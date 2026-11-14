@@ -157,10 +157,208 @@ fn hit(events: &[LuaEventData], id: u64) -> bool {
 }
 
 pub(crate) fn main() {
+  passing_controls_respond_in_paint_order();
+  passing_scrollboxes_share_the_wheel();
+  passing_container_keeps_child_policy();
   fixed_slice_order();
   lifecycle_and_order();
   nested_and_occlusion();
   content_shrink_and_limits();
+}
+fn passing_container_keeps_child_policy() {
+  let mut harness = Harness::new(
+    r#"
+    function Init(ctx)
+      lower=widget.hitbox.create(5,3)
+      box=widget.scrollbox.create(5,3,{event_passthrough=true})
+      child=widget.hitbox.create(5,3)
+      phase=0
+    end
+    function Render()
+      widget.hitbox.draw(lower,0,0)
+      widget.hitbox.draw(child,0,0,{slice_id=box})
+      widget.scrollbox.draw(box,0,0)
+    end
+    function Update(dt)
+      phase=phase+1
+      if phase==1 then widget.hitbox.set(child,{event_passthrough=true})
+      else widget.scrollbox.set(box,{event_passthrough=false}) end
+    end
+    function UpdateFrame(dt,alpha) end
+    function HandleEvent(event) end
+  "#,
+  );
+  for lower_receives in [false, true, false] {
+    harness.render();
+    let events = harness.mouse(1, 2, MouseEventKind::Press, None);
+    assert!(hit(&events, 2));
+    assert_eq!(hit(&events, 1), lower_receives);
+    harness.mouse(1, 2, MouseEventKind::Release, None);
+    harness.update();
+  }
+}
+fn passing_controls_respond_in_paint_order() {
+  let mut harness = Harness::new(
+    r#"
+    function Init(ctx)
+      bottom=widget.hitbox.create(5,3,{drag_event=true})
+      input=widget.input.create(5,3,{text="abc",cursor_shape=widget.input.EMPTY,event_passthrough=true})
+      link=widget.link.create("hello","https://example.com",{event_passthrough=true})
+      document=widget.markdown.create(5,3,"[Doc](https://example.com)",{event_passthrough=true})
+      top=widget.hitbox.create(5,3,{drag_event=true,hover_move_event=true,event_passthrough=true})
+      phase=0
+    end
+    function Render()
+      widget.hitbox.draw(bottom,1,0)
+      widget.input.draw(input,1,0)
+      widget.link.draw(link,1,0)
+      widget.markdown.draw(document,1,0)
+      widget.hitbox.draw(top,1,0)
+    end
+    function Update(dt)
+      phase=phase+1
+      if phase==1 then widget.hitbox.set(top,{event_passthrough=false})
+      elseif phase==2 then
+        widget.hitbox.set(top,{event_passthrough=true})
+        widget.markdown.set(document,{event_passthrough=false})
+      end
+    end
+    function UpdateFrame(dt,alpha) end
+    function HandleEvent(event) end
+  "#,
+  );
+  harness.render();
+  let pressed = harness.mouse(2, 2, MouseEventKind::Press, None);
+  assert!(hit(&pressed, 2) && hit(&pressed, 1));
+  assert!(
+    pressed
+      .iter()
+      .any(|event| matches!(event,LuaEventData::TextInput(data) if data.kind=="focus_requested"))
+  );
+  harness.render();
+  let dragged = harness.mouse(3, 2, MouseEventKind::Drag, None);
+  for id in [2, 1] {
+    assert!(dragged.iter().any(|event| matches!(event,LuaEventData::HitArea(data) if data.id==id && data.kind=="dragged" && data.dx==Some(1))));
+  }
+  let released = harness.mouse(3, 2, MouseEventKind::Release, None);
+  let clicks = released
+    .iter()
+    .filter_map(|event| match event {
+      LuaEventData::HitArea(data) if data.kind == "clicked" => Some(format!("hitbox{}", data.id)),
+      LuaEventData::Markdown(_) => Some("markdown".into()),
+      LuaEventData::Hyperlink(_) => Some("link".into()),
+      _ => None,
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(clicks, ["hitbox2", "markdown", "link", "hitbox1"]);
+  harness.update();
+  harness.render();
+  let pressed = harness.mouse(2, 2, MouseEventKind::Press, None);
+  assert!(hit(&pressed, 2) && !hit(&pressed, 1));
+  let released = harness.mouse(2, 2, MouseEventKind::Release, None);
+  assert!(!released.iter().any(|event| matches!(
+    event,
+    LuaEventData::Markdown(_) | LuaEventData::Hyperlink(_)
+  )));
+  harness.update();
+  harness.render();
+  let pressed = harness.mouse(2, 2, MouseEventKind::Press, None);
+  assert!(hit(&pressed, 2) && !hit(&pressed, 1));
+  let released = harness.mouse(2, 2, MouseEventKind::Release, None);
+  assert!(
+    released
+      .iter()
+      .any(|event| matches!(event, LuaEventData::Markdown(_)))
+  );
+  assert!(
+    !released
+      .iter()
+      .any(|event| matches!(event, LuaEventData::Hyperlink(_)))
+  );
+
+  for kind in ["link", "input"] {
+    let source = if kind == "link" {
+      r#"
+      function Init(ctx)
+        a=widget.link.create("lower","https://example.com")
+        b=widget.link.create("upper","https://example.com",{event_passthrough=true})
+      end
+      function Render() widget.link.draw(a,0,0);widget.link.draw(b,0,0) end
+      "#
+    } else {
+      r#"
+      function Init(ctx)
+        a=widget.input.create(5,1,{text="abc",cursor_shape=widget.input.EMPTY})
+        b=widget.input.create(5,1,{event_passthrough=true})
+      end
+      function Render() widget.input.draw(a,0,0);widget.input.draw(b,0,0) end
+      "#
+    };
+    let source = format!(
+      "{source}\nfunction Update(dt) end\nfunction UpdateFrame(dt,alpha) end\nfunction HandleEvent(event) end"
+    );
+    let mut harness = Harness::new(&source);
+    harness.render();
+    let pressed = harness.mouse(1, 2, MouseEventKind::Press, None);
+    let released = harness.mouse(1, 2, MouseEventKind::Release, None);
+    let ids = pressed
+      .iter()
+      .chain(&released)
+      .filter_map(|event| match event {
+        LuaEventData::Hyperlink(data) => Some(data.id),
+        LuaEventData::TextInput(data) if data.kind == "focus_requested" => Some(data.id),
+        _ => None,
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(ids, [2, 1], "{kind}");
+  }
+}
+
+fn passing_scrollboxes_share_the_wheel() {
+  let mut harness = Harness::new(
+    r#"
+    function Init(ctx)
+      lower=widget.scrollbox.create(6,4)
+      upper=widget.scrollbox.create(6,4,{event_passthrough=true})
+    end
+    function Render()
+      for _,id in ipairs({lower,upper}) do
+        draw.fill_rect(0,0,20,10,{slice_id=id})
+        widget.scrollbox.draw(id,0,0)
+      end
+    end
+    function Update(dt)
+      debug.assert(widget.scrollbox.get_info(lower).scroll_offset_vertical==2)
+      debug.assert(widget.scrollbox.get_info(upper).scroll_offset_vertical==2)
+      widget.scrollbox.set(upper,{event_passthrough=false})
+    end
+    function UpdateFrame(dt,alpha) end
+    function HandleEvent(event) end
+  "#,
+  );
+  harness.render();
+  let events = harness.mouse(1, 3, MouseEventKind::Scroll, Some(ScrollDirection::Down));
+  let ids = events
+    .iter()
+    .filter_map(|event| match event {
+      LuaEventData::ScrollBox(data) => Some(data.id),
+      _ => None,
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(ids, [2, 1]);
+  harness.update();
+  harness.render();
+  let events = harness.mouse(1, 3, MouseEventKind::Scroll, Some(ScrollDirection::Down));
+  assert!(
+    events
+      .iter()
+      .any(|event| matches!(event,LuaEventData::ScrollBox(data) if data.id==2 && data.y==4))
+  );
+  assert!(
+    !events
+      .iter()
+      .any(|event| matches!(event,LuaEventData::ScrollBox(data) if data.id==1))
+  );
 }
 fn fixed_slice_order() {
   let mut harness = Harness::new(
@@ -222,13 +420,13 @@ pub(crate) fn lifecycle_and_order() {
       box=widget.scrollbox.create(6,4)
       debug.assert(box=="scrollbox_001" and widget.scrollbox.count()==1 and widget.scrollbox.list().n==1)
       local info=widget.scrollbox.get_info(box)
-      debug.assert(info.mouse and info.include_scrollbar and info.wheel_step_vertical==2 and info.wheel_step_horizontal==3)
-      for _,options in ipairs({{width=0},{height=65536},{mouse=1},{track_shape_vertical="wide"},{thumb_shape_horizontal="界"},{wheel_step_vertical=0},{unknown=true},{scroll_offset_vertical=widget.scrollbox.TO_LEFT}}) do
+      debug.assert(info.mouse and info.include_scrollbar and info.scroll_step_vertical==2 and info.scroll_step_horizontal==3)
+      for _,options in ipairs({{width=0},{height=65536},{mouse=1},{track_shape_vertical="wide"},{thumb_shape_horizontal="界"},{scroll_step_vertical=0},{unknown=true},{scroll_offset_vertical=widget.scrollbox.TO_LEFT}}) do
         debug.assert(not debug.pcall(widget.scrollbox.set,box,options))
       end
       debug.assert(widget.scrollbox.get_info(box).width==6)
       debug.assert(not debug.pcall(function()widget.scrollbox.TO_TOP=nil end))
-      before=widget.hitbox.create(8,5,{drag=true});inside=widget.hitbox.create(8,8);after=widget.hitbox.create(1,1)
+      before=widget.hitbox.create(8,5,{drag_event=true});inside=widget.hitbox.create(8,8);after=widget.hitbox.create(1,1)
       phase=0;changed=0
     end
     function Render()
@@ -263,8 +461,8 @@ pub(crate) fn lifecycle_and_order() {
         debug.assert(changed==2 and info.scroll_offset_vertical==0 and info.scroll_offset_horizontal==0)
         debug.assert(info.content_width==30 and info.content_height==20)
         debug.assert(widget.scrollbox.delete(box) and not widget.scrollbox.exists(box))
-        debug.assert(not widget.scrollbox.scroll(box,0,0) and not widget.scrollbox.set(box,{mouse=false}))
-        debug.assert(widget.scrollbox.get_info(box)==nil and widget.scrollbox.clear() and widget.scrollbox.list().n==0)
+        debug.assert(not debug.pcall(widget.scrollbox.scroll,box,0,0) and not debug.pcall(widget.scrollbox.set,box,{mouse=false}))
+        debug.assert(not debug.pcall(widget.scrollbox.get_info,box) and widget.scrollbox.clear() and widget.scrollbox.list().n==0)
       end
     end
     function UpdateFrame(dt,alpha) end

@@ -60,7 +60,10 @@ pub(super) fn progressbar(lua: &Lua, state: SharedApiState) -> mlua::Result<Tabl
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(binding) = pool.progressbars.get(&id).cloned() else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         let binding = options(&table, method, binding)?;
         let service = ProgressBarService::new();
@@ -125,6 +128,18 @@ pub(super) fn progressbar(lua: &Lua, state: SharedApiState) -> mlua::Result<Tabl
           args::no_args(&method, values)?;
           None
         };
+        if id.is_some() && name != "exists" {
+          with_pool(&state, &method, |pool| {
+            if pool.progressbars.contains_key(&id.unwrap()) {
+              Ok(())
+            } else {
+              Err(args::message(
+                &method,
+                format!("unknown widget id '{}'", format_id(id.unwrap())),
+              ))
+            }
+          })?;
+        }
         with_pool_mut(&state, &method, |pool| match name {
           "delete" => {
             let id = id.unwrap();

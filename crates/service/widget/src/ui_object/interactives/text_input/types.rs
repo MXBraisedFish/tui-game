@@ -71,6 +71,8 @@ pub struct TextInputOptions {
   pub mode: TextInputMode,
   /// Whether pointer input may focus, position the cursor, or select text.
   pub mouse: bool,
+  /// Respond to pointer input without blocking controls below this widget.
+  pub event_passthrough: bool,
 }
 
 /// Configuration values controlling text input render behavior.

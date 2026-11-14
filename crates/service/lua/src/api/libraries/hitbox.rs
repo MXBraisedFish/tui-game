@@ -23,7 +23,7 @@ pub(super) fn hitbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
         method,
         values,
         &["width", "height"],
-        &["hover_move", "drag"],
+        &["hover_move_event", "drag_event", "event_passthrough"],
       )?;
       let binding = options(
         &table,
@@ -56,12 +56,21 @@ pub(super) fn hitbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
         method,
         values,
         &["id"],
-        &["width", "height", "hover_move", "drag"],
+        &[
+          "width",
+          "height",
+          "hover_move_event",
+          "drag_event",
+          "event_passthrough",
+        ],
       )?;
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(binding) = pool.hitboxes.get(&id).copied() else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         let binding = options(&table, method, binding)?;
         if !HitAreaService::new().set_options(pool.ui_mut(), HitAreaId(id), binding.options) {
@@ -112,6 +121,18 @@ pub(super) fn hitbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       lua.create_function(move |lua, values: MultiValue| {
         let table = positional_table(lua, method, values, &["id"], &[])?;
         let id = table_id(&table, method)?;
+        if name != "exists" {
+          with_pool(&state, method, |pool| {
+            if pool.hitboxes.contains_key(&id) {
+              Ok(())
+            } else {
+              Err(args::message(
+                method,
+                format!("unknown widget id '{}'", format_id(id)),
+              ))
+            }
+          })?;
+        }
         with_pool_mut(&state, method, |pool| match name {
           "delete" => {
             let removed = pool.hitboxes.remove(&id).is_some();
@@ -174,9 +195,19 @@ fn options(
   if !matches!(table.raw_get::<Value>("height")?, Value::Nil) {
     binding.height = positive_u16(table, method, "height")?;
   }
-  binding.options.hover_move =
-    args::optional_bool(table, method, "hover_move", binding.options.hover_move)?;
-  binding.options.drag = args::optional_bool(table, method, "drag", binding.options.drag)?;
+  binding.options.hover_move = args::optional_bool(
+    table,
+    method,
+    "hover_move_event",
+    binding.options.hover_move,
+  )?;
+  binding.options.drag = args::optional_bool(table, method, "drag_event", binding.options.drag)?;
+  binding.options.event_passthrough = args::optional_bool(
+    table,
+    method,
+    "event_passthrough",
+    binding.options.event_passthrough,
+  )?;
   Ok(binding)
 }
 
@@ -196,9 +227,10 @@ fn format_id(id: u64) -> String {
 fn info(lua: &Lua, id: u64, binding: &LuaHitboxBinding) -> mlua::Result<Table> {
   let result = lua.create_table()?;
   result.raw_set("id", format_id(id))?;
+  result.raw_set("event_passthrough", binding.options.event_passthrough)?;
   result.raw_set("width", binding.width)?;
   result.raw_set("height", binding.height)?;
-  result.raw_set("hover_move", binding.options.hover_move)?;
-  result.raw_set("drag", binding.options.drag)?;
+  result.raw_set("hover_move_event", binding.options.hover_move)?;
+  result.raw_set("drag_event", binding.options.drag)?;
   Ok(result)
 }

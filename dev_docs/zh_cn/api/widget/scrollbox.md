@@ -278,8 +278,9 @@ widget.scrollbox.create
 | `thumb_shape_horizontal`    | string               | `█`          | 水平滚动条滑块样式                 |
 | `include_scrollbar`         | boolean              | `true`       | 滚动框尺寸设置是否将滚动条包含在内 |
 | `always_show_scrollbar`     | boolean              | `false`      | 滚动条是否常驻显示                 |
-| `wheel_step_vertical`       | integer              | `2`          | 垂直滚动步长                       |
-| `wheel_step_horizontal`     | integer              | `3`          | 水平滚动步长                       |
+| `scroll_step_vertical`       | integer              | `2`          | 垂直滚动步长                       |
+| `scroll_step_horizontal`     | integer              | `3`          | 水平滚动步长                       |
+| `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -310,8 +311,8 @@ end
 
 - 必填参数 `width` 取值范围为 $[1, 65535]$。
 - 必填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `wheel_step_vertical` 取值范围为 $[1, 65535]$。
-- 选填参数 `wheel_step_horizontal` 取值范围为 $[1, 65535]$。
+- 选填参数 `scroll_step_vertical` 取值范围为 $[1, 65535]$。
+- 选填参数 `scroll_step_horizontal` 取值范围为 $[1, 65535]$。
 - 选填参数 `track_shape_vertical`、选填参数 `thumb_shape_vertical`、选填参数 `track_shape_horizontal` 和选填参数 `thumb_shape_horizontal` 填写时每个字段必须宽度为 `1` 的字符。
 - 选填参数 `include_scrollbar` 仅对当前方法的必填参数 `width` 和必填参数 `height` 生效，实际仍区分内容尺寸和滚动框实际尺寸。
 
@@ -440,6 +441,7 @@ debug.print(table.pretty(widget.scrollbox.list()))
 {
   [1] = {
     id = "scrollbox_001",
+    event_passthrough = false,
     width = 40,
     height = 10,
     content_width = 40,
@@ -458,8 +460,8 @@ debug.print(table.pretty(widget.scrollbox.list()))
     thumb_shape_horizontal = "█",
     include_scrollbar = true,
     always_show_scrollbar = false,
-    wheel_step_vertical = 2,
-    wheel_step_horizontal = 3,
+    scroll_step_vertical = 2,
+    scroll_step_horizontal = 3,
     scroll_offset_vertical = 0,
     scroll_offset_horizontal = 0
   },
@@ -475,8 +477,9 @@ debug.print(table.pretty(widget.scrollbox.list()))
 {
   {
     id = "scrollbox_001",              -- string（滚动框图层切片 ID）
-    width = 40,                        -- string（滚动框设置宽度）
-    height = 10,                       -- string（滚动框设置宽度）
+    event_passthrough = false,
+    width = 40,                        -- integer（滚动框设置宽度）
+    height = 10,                       -- integer（滚动框设置宽度）
     content_width = 40,                -- integer（可视内容区域宽度）
     content_height = 10,               -- integer（可视内容区域高度）
     scrollbox_width = 40,              -- integer（滚动框总宽度）
@@ -493,8 +496,8 @@ debug.print(table.pretty(widget.scrollbox.list()))
     thumb_shape_horizontal = "█",      -- string（水平滚动条滑块样式）
     include_scrollbar = true,          -- boolean（滚动条宽高是否包含在可视区域内）
     always_show_scrollbar = false,     -- boolean（滚动条是否常驻显示）
-    wheel_step_vertical = 2,           -- integer（垂直滚动步长）
-    wheel_step_horizontal = 3,         -- integer（水平滚动步长）
+    scroll_step_vertical = 2,           -- integer（垂直滚动步长）
+    scroll_step_horizontal = 3,         -- integer（水平滚动步长）
     scroll_offset_vertical = 0,        -- integer（垂直已滚动距离）
     scroll_offset_horizontal = 0       -- integer（水平已滚动距离）
   },
@@ -695,10 +698,11 @@ widget.scrollbox.set
 | `thumb_shape_horizontal`    | string                    | 保持原值 | 水平滚动条滑块样式                 |
 | `include_scrollbar`         | boolean                   | 保持原值 | 滚动框尺寸设置是否将滚动条包含在内 |
 | `always_show_scrollbar`     | boolean                   | 保持原值 | 滚动条是否常驻显示                 |
-| `wheel_step_vertical`       | integer                   | 保持原值 | 垂直滚动步长                       |
-| `wheel_step_horizontal`     | integer                   | 保持原值 | 水平滚动步长                       |
+| `scroll_step_vertical`       | integer                   | 保持原值 | 垂直滚动步长                       |
+| `scroll_step_horizontal`     | integer                   | 保持原值 | 水平滚动步长                       |
 | `scroll_offset_vertical`    | integer / const-scrollbox | 保持原值 | 垂直已滚动距离                     |
 | `scroll_offset_horizontal`  | integer / const-scrollbox | 保持原值 | 水平已滚动距离                     |
+| `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -724,6 +728,7 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
 true
 {
   id = "scrollbox_001",
+  event_passthrough = false,
   width = 20,
   height = 5,
   content_width = 20,
@@ -742,8 +747,8 @@ true
   thumb_shape_horizontal = "█",
   include_scrollbar = true,
   always_show_scrollbar = false,
-  wheel_step_vertical = 2,
-  wheel_step_horizontal = 3,
+  scroll_step_vertical = 2,
+  scroll_step_horizontal = 3,
   scroll_offset_vertical = 0,
   scroll_offset_horizontal = 0
 }
@@ -753,8 +758,8 @@ true
 
 - 选填参数 `width` 取值范围为 $[1, 65535]$。
 - 选填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `wheel_step_vertical` 取值范围为 $[1, 65535]$。
-- 选填参数 `wheel_step_horizontal` 取值范围为 $[1, 65535]$。
+- 选填参数 `scroll_step_vertical` 取值范围为 $[1, 65535]$。
+- 选填参数 `scroll_step_horizontal` 取值范围为 $[1, 65535]$。
 - 选填参数 `scroll_offset_vertical` 取值范围为 $[0, n]$；`n` 为滚动框内的内容总高度，超出范围会修正回正常区域。
 - 选填参数 `scroll_offset_horizontal` 取值范围为 $[0, n]$；`n` 为滚动框内的内容总宽度，超出范围会修正回正常区域。
 - 选填参数 `track_shape_vertical`、选填参数 `thumb_shape_vertical`、选填参数 `track_shape_horizontal` 和选填参数 `thumb_shape_horizontal` 填写时每个字段必须宽度为 `1` 的字符。
@@ -782,17 +787,11 @@ widget.scrollbox.get_info
 
 ### 返回值
 
-**该滚动框存在时**，返回一个值。
+返回一个值。
 
 | 类型  | 说明               |
 | ----- | ------------------ |
 | table | 该滚动框信息对象表 |
-
-**该滚动框不存在时**，返回一个值。
-
-| 类型 | 说明           |
-| ---- | -------------- |
-| nil  | 不存在该滚动框 |
 
 ### 示例
 
@@ -807,6 +806,7 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
 ```lua
 {
   id = "scrollbox_001",
+  event_passthrough = false,
   width = 40,
   height = 10,
   content_width = 40,
@@ -825,8 +825,8 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
   thumb_shape_horizontal = "█",
   include_scrollbar = true,
   always_show_scrollbar = false,
-  wheel_step_vertical = 2,
-  wheel_step_horizontal = 3,
+  scroll_step_vertical = 2,
+  scroll_step_horizontal = 3,
   scroll_offset_vertical = 0,
   scroll_offset_horizontal = 0
 }
@@ -839,8 +839,9 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
 ```lua
 {
   id = "scrollbox_001",              -- string（滚动框图层切片 ID）
-  width = 40,                        -- string（滚动框设置宽度）
-  height = 10,                       -- string（滚动框设置宽度）
+  event_passthrough = false,
+  width = 40,                        -- integer（滚动框设置宽度）
+  height = 10,                       -- integer（滚动框设置宽度）
   content_width = 40,                -- integer（可视内容区域宽度）
   content_height = 10,               -- integer（可视内容区域高度）
   scrollbox_width = 40,              -- integer（滚动框总宽度）
@@ -857,8 +858,8 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
   thumb_shape_horizontal = "█",      -- string（水平滚动条滑块样式）
   include_scrollbar = true,          -- boolean（滚动条宽高是否包含在可视区域内）
   always_show_scrollbar = false,     -- boolean（滚动条是否常驻显示）
-  wheel_step_vertical = 2,           -- integer（垂直滚动步长）
-  wheel_step_horizontal = 3,         -- integer（水平滚动步长）
+  scroll_step_vertical = 2,           -- integer（垂直滚动步长）
+  scroll_step_horizontal = 3,         -- integer（水平滚动步长）
   scroll_offset_vertical = 0,        -- integer（垂直已滚动距离）
   scroll_offset_horizontal = 0       -- integer（水平已滚动距离）
 }
@@ -908,3 +909,9 @@ debug.print(widget.scrollbox.exists(scrollbox))
 true
 false
 ```
+
+scrollbox库
+
+1. wheel_step_\*的参数命名均修改为scroll_step_\*的方式
+2. 给scrollbox新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
+3. 除了检查事件外，传入不存在的id直接抛出异常

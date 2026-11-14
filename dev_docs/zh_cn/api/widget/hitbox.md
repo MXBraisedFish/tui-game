@@ -49,8 +49,9 @@ widget.hitbox.create
 
 | 参数         | 类型 | 默认值  | 含义                                          |
 | ------------ | ---- | ------- | --------------------------------------------- |
-| `hover_move` | boolean | `false` | 鼠标在区域内移动时，是否产生 `HoverMove` 事件 |
-| `drag`       | boolean | `false` | 按住鼠标拖动时，是否产生 `Drag` 事件          |
+| `hover_move_event` | boolean | `false` | 鼠标在区域内移动时，是否产生 `HoverMove` 事件 |
+| `drag_event`       | boolean | `false` | 按住鼠标拖动时，是否产生 `Drag` 事件          |
+| `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -217,7 +218,7 @@ widget.hitbox.list
 
 ```lua
 local hitbox1 = widget.hitbox.create(20, 10)
-local hitbox2 = widget.hitbox.create(30, 8, { hover_move = true })
+local hitbox2 = widget.hitbox.create(30, 8, { hover_move_event = true })
 
 debug.print(table.pretty(widget.hitbox.list()))
 ```
@@ -228,17 +229,19 @@ debug.print(table.pretty(widget.hitbox.list()))
 {
   [1] = {
     id = "hitbox_001",
+    event_passthrough = false,
     width = 20,
     height = 10,
-    hover_move = false,
-    drag = false
+    hover_move_event = false,
+    drag_event = false
   },
   [2] = {
     id = "hitbox_002",
+    event_passthrough = false,
     width = 30,
     height = 8,
-    hover_move = true,
-    drag = false
+    hover_move_event = true,
+    drag_event = false
   },
   n = 2
 }
@@ -252,10 +255,11 @@ debug.print(table.pretty(widget.hitbox.list()))
 {
   {
     id = "hitbox_001", -- string（鼠标响应区域 ID）
+    event_passthrough = false,
     width = 20,        -- integer（鼠标响应区域宽度）
     height = 10,       -- integer（鼠标响应区域高度）
-    hover_move = true, -- boolean（鼠标响应区域移动事件）
-    drag = false       -- boolean（鼠标响应区域拖动事件）
+    hover_move_event = true, -- boolean（鼠标响应区域移动事件）
+    drag_event = false       -- boolean（鼠标响应区域拖动事件）
   },
   n = 1,               -- integer（鼠标响应区域数量）
 }
@@ -396,8 +400,9 @@ widget.hitbox.set
 | ------------ | ------- | -------- | --------------------------------------------- |
 | `width`      | integer | 保持原值 | 鼠标响应区域宽度                              |
 | `height`     | integer | 保持原值 | 鼠标响应区域高度                              |
-| `hover_move` | boolean    | 保持原值 | 鼠标在区域内移动时，是否产生 `HoverMove` 事件 |
-| `drag`       | boolean    | 保持原值 | 按住鼠标拖动时，是否产生 `Drag` 事件          |
+| `hover_move_event` | boolean    | 保持原值 | 鼠标在区域内移动时，是否产生 `HoverMove` 事件 |
+| `drag_event`       | boolean    | 保持原值 | 按住鼠标拖动时，是否产生 `Drag` 事件          |
+| `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -423,10 +428,11 @@ debug.print(table.pretty(widget.hitbox.get_info(hitbox)))
 true
 {
   id = "hitbox_001",
+  event_passthrough = false,
   width = 25,
   height = 5,
-  hover_move = false,
-  drag = false
+  hover_move_event = false,
+  drag_event = false
 }
 ```
 
@@ -476,10 +482,11 @@ debug.print(table.pretty(widget.hitbox.get_info(hitbox)))
 ```lua
 {
   id = "hitbox_001",
+  event_passthrough = false,
   width = 20,
   height = 10,
-  hover_move = false,
-  drag = false
+  hover_move_event = false,
+  drag_event = false
 }
 ```
 
@@ -490,10 +497,11 @@ debug.print(table.pretty(widget.hitbox.get_info(hitbox)))
 ```lua
 {
   id = "hitbox_001",  -- string（鼠标响应区域 ID）
+  event_passthrough = false,
   width = 20,         -- integer（鼠标响应区域宽度）
   height = 10,        -- integer（鼠标响应区域高度）
-  hover_move = false, -- boolean（鼠标响应区域移动事件）
-  drag = false        -- boolean（鼠标响应区域拖动事件）
+  hover_move_event = false, -- boolean（鼠标响应区域移动事件）
+  drag_event = false        -- boolean（鼠标响应区域拖动事件）
 }
 ```
 

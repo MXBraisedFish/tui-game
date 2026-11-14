@@ -14,7 +14,8 @@ const FIELDS: &[&str] = &[
   "hover_fg",
   "hover_bg",
   "mouse",
-  "copy",
+  "event_passthrough",
+  "copy_to_clipboard",
   "bold",
   "italic",
   "underline",
@@ -67,7 +68,10 @@ pub(super) fn link(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(binding) = pool.links.get(&id).cloned() else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         let binding = options(&table, method, binding)?;
         if !HyperlinkService::new().set_options(
@@ -122,6 +126,18 @@ pub(super) fn link(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       lua.create_function(move |lua, values: MultiValue| {
         let table = positional_table(lua, method, values, &["id"], &[])?;
         let id = table_id(&table, method)?;
+        if name != "exists" {
+          with_pool(&state, method, |pool| {
+            if pool.links.contains_key(&id) {
+              Ok(())
+            } else {
+              Err(args::message(
+                method,
+                format!("unknown widget id '{}'", format_id(id)),
+              ))
+            }
+          })?;
+        }
         if name == "click" && state.borrow().context.session_kind != LuaSessionKind::Game {
           return Ok(Value::Boolean(false));
         }
@@ -236,7 +252,7 @@ fn options(
       *stored = args::string(value, method, name)?;
     }
   }
-  binding.copy = args::optional_bool(table, method, "copy", binding.copy)?;
+  binding.copy = args::optional_bool(table, method, "copy_to_clipboard", binding.copy)?;
   binding.options.mouse = args::optional_bool(table, method, "mouse", binding.options.mouse)?;
   let style = &mut binding.options.style;
   style.bold = args::optional_bool(table, method, "bold", style.bold)?;
@@ -252,6 +268,12 @@ fn options(
     background: hover.background,
     ..style.clone()
   });
+  binding.options.event_passthrough = args::optional_bool(
+    table,
+    method,
+    "event_passthrough",
+    binding.options.event_passthrough,
+  )?;
   Ok(binding)
 }
 fn table_id(table: &Table, method: &str) -> mlua::Result<u64> {
@@ -267,6 +289,7 @@ fn format_id(id: u64) -> String {
 fn info(lua: &Lua, id: u64, binding: &LuaLinkBinding) -> mlua::Result<Table> {
   let result = lua.create_table()?;
   result.raw_set("id", format_id(id))?;
+  result.raw_set("event_passthrough", binding.options.event_passthrough)?;
   for (name, value) in [
     ("text", binding.options.text.as_str()),
     ("link", binding.options.link.as_str()),
@@ -280,7 +303,7 @@ fn info(lua: &Lua, id: u64, binding: &LuaLinkBinding) -> mlua::Result<Table> {
   let style = &binding.options.style;
   for (name, value) in [
     ("mouse", binding.options.mouse),
-    ("copy", binding.copy),
+    ("copy_to_clipboard", binding.copy),
     ("bold", style.bold),
     ("italic", style.italic),
     ("underline", style.underline),

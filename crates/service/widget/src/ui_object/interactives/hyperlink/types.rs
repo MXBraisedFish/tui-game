@@ -34,6 +34,8 @@ pub struct HyperlinkOptions {
   pub hover_style: Option<TextStyle>,
   /// Whether pointer input can hover or activate the link; scripted clicks remain available.
   pub mouse: bool,
+  /// Respond to pointer input without blocking controls below this widget.
+  pub event_passthrough: bool,
 }
 
 impl HyperlinkOptions {
@@ -45,6 +47,7 @@ impl HyperlinkOptions {
       style: default_hyperlink_style(),
       hover_style: None,
       mouse: true,
+      event_passthrough: false,
     }
   }
 

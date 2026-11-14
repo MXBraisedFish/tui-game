@@ -79,42 +79,46 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
     lua.create_function(|lua, values: MultiValue| utf8_codes(lua, values, true))?,
   )?;
   source.raw_set(
-    "char_position",
+    "char_byte_position",
     lua.create_function(|lua, values: MultiValue| {
       let parameters = args::positional(
         lua,
-        "utf8.char_position",
+        "utf8.char_byte_position",
         values,
-        &["text", "index"],
+        &["text", "offset"],
         &["start"],
       )?;
       let text = args::string(
-        parameters.required(0, "utf8.char_position", "text")?,
-        "utf8.char_position",
+        parameters.required(0, "utf8.char_byte_position", "text")?,
+        "utf8.char_byte_position",
         "text",
       )?;
-      let index = args::integer(
-        parameters.required(1, "utf8.char_position", "index")?,
-        "utf8.char_position",
-        "index",
+      let offset = args::integer(
+        parameters.required(1, "utf8.char_byte_position", "offset")?,
+        "utf8.char_byte_position",
+        "offset",
       )?;
-      if index < 1 {
+      if offset < 1 {
         return Err(args::message(
-          "utf8.char_position",
-          "index must be at least 1",
+          "utf8.char_byte_position",
+          "offset must be at least 1",
         ));
       }
-      let start =
-        args::optional_integer(parameters.options(), "utf8.char_position", "start", Some(1))?
-          .unwrap();
+      let start = args::optional_integer(
+        parameters.options(),
+        "utf8.char_byte_position",
+        "start",
+        Some(1),
+      )?
+      .unwrap();
       let length = text.chars().count();
       let start = resolve_index(start, length, true);
       let target = start.and_then(|start| {
-        let value = start as i128 + index as i128 - 1;
+        let value = start as i128 + offset as i128 - 1;
         (value >= 0 && value < length as i128).then_some(value as usize)
       });
       let position =
-        target.and_then(|index| text.char_indices().nth(index).map(|(byte, _)| byte + 1));
+        target.and_then(|offset| text.char_indices().nth(offset).map(|(byte, _)| byte + 1));
       Ok(position.map_or(Value::Nil, |position| Value::Integer(position as i64)))
     })?,
   )?;
@@ -147,7 +151,7 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
   source.raw_set(
     "next",
     lua.create_function(|lua, values: MultiValue| {
-      let parameters = args::positional(lua, "utf8.next", values, &["text"], &["pos"])?;
+      let parameters = args::positional(lua, "utf8.next", values, &["text"], &["position"])?;
       let text = args::lua_string(
         parameters.required(0, "utf8.next", "text")?,
         "utf8.next",
@@ -157,11 +161,11 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
         .to_str()
         .map_err(|_| args::message("utf8.next", "text must be valid UTF-8"))?;
       let text = text.as_ref();
-      let pos = args::optional_integer(parameters.options(), "utf8.next", "pos", None)?;
-      if pos.is_some_and(|position| position < 1) {
-        return Err(args::message("utf8.next", "pos must be at least 1"));
+      let position = args::optional_integer(parameters.options(), "utf8.next", "position", None)?;
+      if position.is_some_and(|position| position < 1) {
+        return Err(args::message("utf8.next", "position must be at least 1"));
       }
-      let start = match pos {
+      let start = match position {
         Some(position) => {
           let Ok(position) = usize::try_from(position) else {
             return Ok(MultiValue::from_vec(vec![Value::Nil]));

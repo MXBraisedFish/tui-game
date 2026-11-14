@@ -256,18 +256,35 @@ impl UiObjectPool {
         .any(|(rect, current, _)| *current == rank && rect.contains(x, y))
   }
 
-  /// Return the foremost control order or an empty blocking surface at a physical point.
+  /// Return the foremost consuming control or blocking surface at a physical point.
   ///
   /// Controls use their owning surface rank before their frame drawing order. New interactive
-  /// components must participate here so event passthrough never bypasses a visible control.
+  /// components must participate here so lower controls stop at the first consuming control.
   pub(crate) fn pointer_order_at(&self, x: u16, y: u16) -> Option<(usize, u64)> {
-    let area = self.hit_areas.hit(x, y).map(|(_, order)| order);
-    let link = self.hyperlinks.hit(x, y).map(|(_, order)| order);
+    let area = self
+      .hit_areas
+      .areas
+      .values()
+      .filter(|state| !state.options.event_passthrough)
+      .filter_map(|state| state.hit)
+      .filter(|hit| hit.rect.contains(x, y))
+      .map(|hit| (hit.surface_rank, hit.order))
+      .max();
+    let link = self
+      .hyperlinks
+      .links
+      .values()
+      .filter(|state| !state.options.event_passthrough)
+      .filter_map(|state| state.hit)
+      .filter(|hit| hit.rect.contains(x, y))
+      .map(|hit| (hit.surface_rank, hit.order))
+      .max();
     let input = self.text_inputs.pointer_order_at(x, y);
     let markdown = self
       .markdown_views
       .views
       .values()
+      .filter(|view| !view.options.event_passthrough)
       .flat_map(|view| &view.hits)
       .filter(|hit| hit.rect.contains(x, y))
       .map(|hit| (hit.surface_rank, hit.order))

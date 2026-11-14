@@ -44,12 +44,8 @@ impl HyperlinkService {
     if pool.hyperlinks.links.remove(&id).is_none() {
       return false;
     }
-    if pool.hyperlinks.hovered == Some(id) {
-      pool.hyperlinks.hovered = None;
-    }
-    if pool.hyperlinks.pressed == Some(id) {
-      pool.hyperlinks.pressed = None;
-    }
+    pool.hyperlinks.hovered.retain(|current| *current != id);
+    pool.hyperlinks.pressed.retain(|current| *current != id);
     pool.events.retain(|event| event.hyperlink_id() != Some(id));
     true
   }
@@ -217,12 +213,8 @@ impl HyperlinkService {
       return false;
     };
     if !options.mouse {
-      if pool.hyperlinks.pressed == Some(id) {
-        pool.hyperlinks.pressed = None;
-      }
-      if pool.hyperlinks.hovered == Some(id) {
-        pool.hyperlinks.hovered = None;
-      }
+      pool.hyperlinks.pressed.retain(|current| *current != id);
+      pool.hyperlinks.hovered.retain(|current| *current != id);
     }
     state.options = options;
     state.hit = None;
@@ -240,7 +232,7 @@ impl HyperlinkService {
 
   /// Report whether the latest pointer observation belongs to the link's visible hit region.
   pub fn is_hovered(&self, pool: &UiObjectPool, id: HyperlinkId) -> bool {
-    pool.hyperlinks.hovered == Some(id)
+    pool.hyperlinks.hovered.contains(&id)
       && pool.hyperlinks.pointer.is_some_and(|(x, y)| {
         pool
           .hyperlinks
@@ -255,8 +247,8 @@ impl HyperlinkService {
 
   /// Discard pointer state and stale clicks when the pool loses interaction ownership.
   pub fn deactivate(&self, pool: &mut UiObjectPool) {
-    pool.hyperlinks.pressed = None;
-    pool.hyperlinks.hovered = None;
+    pool.hyperlinks.pressed.clear();
+    pool.hyperlinks.hovered.clear();
     pool.hyperlinks.pointer = None;
     pool.hyperlinks.clear_hits();
     pool.events.retain(|event| event.hyperlink_id().is_none());
@@ -297,47 +289,39 @@ impl HyperlinkService {
     event: MouseEvent,
   ) -> bool {
     pool.hyperlinks.pointer = Some((event.x, event.y));
-    pool.hyperlinks.hovered = pool
+    let mut hits = pool
       .hyperlinks
-      .hit(event.x, event.y)
-      .filter(|(_, order)| pool.pointer_region_is_top(order.0, order.1, event.x, event.y))
-      .map(|(id, _)| id);
-    if pool
-      .pointer_order_at(event.x, event.y)
-      .is_some_and(|(_, order)| order == 0)
-    {
-      pool.hyperlinks.pressed = None;
-      return true;
-    }
+      .links
+      .iter()
+      .filter_map(|(id, state)| {
+        let hit = state.hit?;
+        (hit.rect.contains(event.x, event.y)
+          && pool.pointer_region_is_top(hit.surface_rank, hit.order, event.x, event.y))
+        .then_some((*id, (hit.surface_rank, hit.order)))
+      })
+      .collect::<Vec<_>>();
+    hits.sort_by_key(|(_, order)| std::cmp::Reverse(*order));
+    let ids = hits.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    let consumes = ids
+      .iter()
+      .any(|id| !pool.hyperlinks.links[id].options.event_passthrough);
+    pool.hyperlinks.hovered = ids.clone();
     if !matches!(event.kind, MouseEventKind::Press | MouseEventKind::Release)
       || event.button != Some(MouseButton::Left)
     {
       return false;
     }
-    let Some((id, _)) = pool
-      .hyperlinks
-      .hit(event.x, event.y)
-      .filter(|(_, order)| pool.pointer_region_is_top(order.0, order.1, event.x, event.y))
-    else {
-      if matches!(event.kind, MouseEventKind::Press | MouseEventKind::Release) {
-        pool.hyperlinks.pressed = None;
-      }
-      return false;
-    };
-    match event.kind {
-      MouseEventKind::Press => {
-        pool.hyperlinks.pressed = Some(id);
-        true
-      }
-      MouseEventKind::Release => {
-        let clicked = pool.hyperlinks.pressed.take() == Some(id);
-        if clicked {
+    if event.kind == MouseEventKind::Press {
+      pool.hyperlinks.pressed = ids;
+    } else {
+      let previous = std::mem::take(&mut pool.hyperlinks.pressed);
+      for id in ids {
+        if previous.contains(&id) {
           self.click(pool, id);
         }
-        true
       }
-      _ => false,
     }
+    consumes
   }
 }
 

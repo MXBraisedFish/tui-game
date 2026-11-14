@@ -25,6 +25,8 @@ pub struct HitAreaOptions {
   pub hover_move: bool,
   /// The drag.
   pub drag: bool,
+  /// Respond to pointer input without blocking controls below this widget.
+  pub event_passthrough: bool,
 }
 
 /// A hit area event payload queued for its owning consumer.

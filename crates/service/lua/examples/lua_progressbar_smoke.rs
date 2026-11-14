@@ -166,8 +166,8 @@ pub(crate) fn main() {
         debug.assert(widget.progressbar.set(id,{completed_ratio=nil,preview_shape="q"}))
         debug.assert(widget.progressbar.get_info(id).completed_ratio==0.8)
       elseif phase==2 then
-        debug.assert(widget.progressbar.delete(id) and not widget.progressbar.delete(id) and not widget.progressbar.exists(id))
-        debug.assert(widget.progressbar.get_info(id)==nil and not widget.progressbar.set(id,{width=5}))
+        debug.assert(widget.progressbar.delete(id) and not debug.pcall(widget.progressbar.delete,id) and not widget.progressbar.exists(id))
+        debug.assert(not debug.pcall(widget.progressbar.get_info,id) and not debug.pcall(widget.progressbar.set,id,{width=5}))
         debug.assert(widget.progressbar.clear() and widget.progressbar.count()==0 and widget.progressbar.list().n==0)
       end
     end

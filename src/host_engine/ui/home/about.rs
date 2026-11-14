@@ -114,6 +114,7 @@ impl InputDemoUi {
         HitAreaOptions {
           hover_move: false,
           drag: false,
+          event_passthrough: false,
         },
       )
     });

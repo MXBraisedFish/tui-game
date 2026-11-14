@@ -155,13 +155,13 @@ pub(crate) fn main() {
   let mut harness = Harness::new(
     r#"
     function Init(ctx)
-      id=widget.markdown.create(10,5,"[Open](./manual.txt)\n\n- long list with words that wrap onto several lines\n\n```lua\n    print(123456789)\n```",{wheel_step_horizontal=4})
+      id=widget.markdown.create(10,5,"[Open](./manual.txt)\n\n- long list with words that wrap onto several lines\n\n```lua\n    print(123456789)\n```",{scroll_step_horizontal=4})
       debug.assert(id=="markdown_001" and widget.markdown.count()==1 and widget.markdown.list().n==1)
       debug.assert(widget.scrollbox.count()==0 and widget.scrollbox.list().n==0)
       debug.assert(not widget.scrollbox.exists("scrollbox_001"))
       local external=widget.scrollbox.create(2,2)
       debug.assert(external=="scrollbox_001" and widget.scrollbox.clear() and widget.markdown.exists(id))
-      for _,options in ipairs({{width=0},{height=65536},{allow_overflow=1},{unknown=true},{wheel_step_horizontal=0},{mouse=false},{bg="none"},{include_scrollbar=false}}) do debug.assert(not debug.pcall(widget.markdown.set,id,options)) end
+      for _,options in ipairs({{width=0},{height=65536},{allow_overflow=1},{unknown=true},{scroll_step_horizontal=0},{mouse=false},{bg="none"},{include_scrollbar=false}}) do debug.assert(not debug.pcall(widget.markdown.set,id,options)) end
       debug.assert(not debug.pcall(function()widget.markdown.draw=nil end))
       rich=widget.markdown.markdown_to_rich_text("**bold** <fg:red>{value}")
       debug.assert(type(rich)=="string")
@@ -177,7 +177,7 @@ pub(crate) fn main() {
       phase=phase+1
       local info=widget.markdown.get_info(id)
       if phase==1 then
-        debug.assert(clicks==1 and info.width==10 and info.height==5 and not info.allow_overflow and info.wheel_step_horizontal==4)
+        debug.assert(clicks==1 and info.width==10 and info.height==5 and not info.allow_overflow and info.scroll_step_horizontal==4)
         debug.assert(info.width==10 and info.scroll_offset_horizontal==0 and info.bg==nil and info.mouse==nil and info.content_width==nil)
         debug.assert(widget.markdown.scroll(id,0,widget.scrollbox.TO_RIGHT))
         debug.assert(widget.markdown.set(id,{allow_overflow=true,markdown="abcdefghijklmnopqrstuv\n\none\n\ntwo\n\nthree\n\nfour\n\nfive"}))
@@ -187,8 +187,8 @@ pub(crate) fn main() {
         debug.assert(widget.markdown.set(id,{allow_overflow=false,markdown="small"}))
       elseif phase==3 then
         debug.assert(info.scroll_offset_horizontal==0 and info.scroll_offset_vertical==0 and info.width==10 and info.height==5)
-        debug.assert(widget.markdown.delete(id) and not widget.markdown.exists(id) and widget.markdown.get_info(id)==nil)
-        debug.assert(not widget.markdown.scroll(id,1) and not widget.markdown.set(id,{width=1}))
+        debug.assert(widget.markdown.delete(id) and not widget.markdown.exists(id) and not debug.pcall(widget.markdown.get_info,id))
+        debug.assert(not debug.pcall(widget.markdown.scroll,id,1) and not debug.pcall(widget.markdown.set,id,{width=1}))
         debug.assert(widget.markdown.clear() and widget.markdown.count()==0 and widget.scrollbox.count()==0)
       end
     end

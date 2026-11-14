@@ -39,9 +39,10 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
     lua.create_function(move |lua, values: MultiValue| {
       let method = "widget.markdown.create";
       let fields = [
-        "wheel_step_vertical",
-        "wheel_step_horizontal",
+        "scroll_step_vertical",
+        "scroll_step_horizontal",
         "allow_overflow",
+        "event_passthrough",
       ];
       let table = positional_table(
         lua,
@@ -69,7 +70,9 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
         }
         let widget = ScrollBoxWidget::new(&mut pool.ui, options)
           .ok_or_else(|| args::message(method, "invalid scrollbox options"))?;
-        let options = MarkdownViewOptions::new(text);
+        let mut native_options = MarkdownViewOptions::new(text);
+        native_options.event_passthrough = widget.options().event_passthrough;
+        let options = native_options;
         let native = MarkdownService::new()
           .create(&mut pool.ui, options.clone())
           .ok_or_else(|| args::message(method, "cannot create Markdown document"))?;
@@ -144,9 +147,10 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
         "width",
         "height",
         "markdown",
-        "wheel_step_vertical",
-        "wheel_step_horizontal",
+        "scroll_step_vertical",
+        "scroll_step_horizontal",
         "allow_overflow",
+        "event_passthrough",
         "scroll_offset_vertical",
         "scroll_offset_horizontal",
       ];
@@ -154,7 +158,10 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(binding) = pool.markdowns.get_mut(&id) else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         if !MarkdownService::new().exists(&pool.ui, binding.native) {
           return Ok(false);
@@ -205,6 +212,12 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
         {
           return Ok(false);
         }
+        binding.options.event_passthrough = options.event_passthrough;
+        MarkdownService::new().set_event_passthrough(
+          &mut pool.ui,
+          binding.native,
+          options.event_passthrough,
+        );
         if !scrolling.widget.set_options(options) {
           return Ok(false);
         }
@@ -244,7 +257,10 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
       let horizontal = table.raw_get::<Value>("scroll_times_horizontal")?;
       with_pool_mut(&scroll_state, method, |pool| {
         let Some(binding) = pool.markdowns.get(&id) else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         let widget = &mut pool.scrollboxes.get_mut(&binding.scrollbox).unwrap().widget;
         scrolling::scroll_widget(
@@ -276,6 +292,18 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
           args::no_args(&method, values)?;
           None
         };
+        if id.is_some() && name != "exists" {
+          with_pool(&state, &method, |pool| {
+            if pool.markdowns.contains_key(&id.unwrap()) {
+              Ok(())
+            } else {
+              Err(args::message(
+                &method,
+                format!("unknown widget id '{}'", format_id(id.unwrap())),
+              ))
+            }
+          })?;
+        }
         with_pool_mut(&state, &method, |pool| match name {
           "delete" => Ok(Value::Boolean(pool.delete_markdown(id.unwrap()))),
           "exists" => Ok(Value::Boolean(pool.markdowns.contains_key(&id.unwrap()))),
@@ -326,13 +354,14 @@ fn info(
   let options = widget.options();
   let (x, y) = widget.offset();
   table.raw_set("id", format_id(id))?;
+  table.raw_set("event_passthrough", options.event_passthrough)?;
   table.raw_set("markdown", binding.options.markdown.as_str())?;
   table.raw_set("allow_overflow", binding.allow_overflow)?;
   for (name, value) in [
     ("width", options.width),
     ("height", options.height),
-    ("wheel_step_vertical", options.wheel_step_vertical),
-    ("wheel_step_horizontal", options.wheel_step_horizontal),
+    ("scroll_step_vertical", options.wheel_step_vertical),
+    ("scroll_step_horizontal", options.wheel_step_horizontal),
     ("scroll_offset_vertical", y),
     ("scroll_offset_horizontal", x),
   ] {

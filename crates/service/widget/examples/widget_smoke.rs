@@ -6,6 +6,7 @@
 use tg_service_widget::{HitAreaOptions, HitAreaService, SliceOptions, SliceService, UiObjectPool};
 
 fn main() {
+  pointer_passthrough();
   let slices = SliceService::new();
   let mut pool = UiObjectPool::new();
 
@@ -26,7 +27,8 @@ fn main() {
     id,
     HitAreaOptions {
       hover_move: true,
-      drag: true
+      drag: true,
+      event_passthrough: false,
     }
   ));
   let mut canvas = tg_service_canvas::CanvasService::new();
@@ -204,4 +206,69 @@ fn main() {
   assert!(hitboxes.remove(&mut pool, background));
   assert!(scrolls.remove(&mut pool, scroll));
   println!("widget ok: slice lifecycle, signed hits, scrolling, content clicks and cleanup");
+}
+
+fn pointer_passthrough() {
+  use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
+  use tg_service_widget::{HitAreaEvent, TextInputService, UiEvent};
+
+  let mut pool = UiObjectPool::new();
+  let canvas = tg_service_canvas::CanvasService::new();
+  let service = HitAreaService::new();
+  let mut input = TextInputService::new();
+  let lower = service.create(&mut pool, HitAreaOptions::default());
+  let upper = service.create(&mut pool, HitAreaOptions::default());
+  for passing in [true, false] {
+    service.set_options(
+      &mut pool,
+      upper,
+      HitAreaOptions {
+        event_passthrough: passing,
+        ..Default::default()
+      },
+    );
+    pool.begin_render();
+    for id in [lower, upper] {
+      assert!(service.render_at(
+        &mut pool,
+        id,
+        (0, 0),
+        tg_service_layout::Size {
+          width: 3,
+          height: 2
+        },
+        &canvas
+      ));
+    }
+    for kind in [MouseEventKind::Press, MouseEventKind::Release] {
+      assert!(pool.route_mouse_event(
+        &mut input,
+        &canvas,
+        &mut [],
+        MouseEvent {
+          kind,
+          button: Some(MouseButton::Left),
+          scroll: None,
+          x: 1,
+          y: 0,
+        }
+      ));
+    }
+    let clicked = std::iter::from_fn(|| pool.pop_event())
+      .filter_map(|event| match event {
+        UiEvent::HitArea(HitAreaEvent::Click { id, .. }) => Some(id),
+        _ => None,
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(
+      clicked,
+      if passing {
+        vec![upper, lower]
+      } else {
+        vec![upper]
+      }
+    );
+  }
+  assert!(service.remove(&mut pool, lower));
+  assert!(service.remove(&mut pool, upper));
 }

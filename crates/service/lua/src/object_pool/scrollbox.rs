@@ -72,9 +72,10 @@ impl LuaObjectPool {
       .find_map(|(key, binding)| (binding.surface == id).then_some(*key))
   }
   pub(crate) fn take_scrollbox_events(&mut self) -> Vec<LuaEventData> {
-    self
-      .scrollboxes
-      .iter_mut()
+    let mut bindings = self.scrollboxes.iter_mut().collect::<Vec<_>>();
+    bindings.sort_by_key(|(_, binding)| std::cmp::Reverse(binding.widget.frame_order()));
+    bindings
+      .into_iter()
       .filter_map(|(id, binding)| {
         binding
           .widget

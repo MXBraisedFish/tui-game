@@ -43,7 +43,7 @@ fn independent_sessions_enforce_input_limits_and_release_focused_objects() {
       debug.assert(widget.input.delete("input_002"))
       debug.assert(widget.input.clear() and widget.input.count() == 0)
       debug.assert(widget.input.create(1,1) == "input_1025")
-      debug.assert(widget.input.get_info("input_001") == nil)
+      debug.assert(not debug.pcall(widget.input.get_info,"input_001"))
     end
     function Update(dt) end
     function UpdateFrame(dt,alpha) end

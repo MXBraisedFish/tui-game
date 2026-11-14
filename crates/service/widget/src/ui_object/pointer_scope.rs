@@ -14,6 +14,83 @@ pub(super) struct PointerScope {
 }
 
 impl UiObjectPool {
+  /// Route one physical mouse event through visible controls in drawing order.
+  ///
+  /// Passing controls respond while allowing lower controls to receive the same event.
+  /// Preserve pending notifications and order newly generated control events from front to back.
+  ///
+  /// # Arguments
+  ///
+  /// * `text_input` - The text editing service retaining keyboard focus and drag selection.
+  /// * `canvas` - The frame whose clipped geometry is used for interaction.
+  /// * `scrollboxes` - The frame's dynamic containers, including document scrollboxes.
+  /// * `event` - The physical mouse observation.
+  pub fn route_mouse_event(
+    &mut self,
+    text_input: &mut crate::TextInputService,
+    canvas: &tg_service_canvas::CanvasService,
+    scrollboxes: &mut [&mut crate::ScrollBoxWidget],
+    event: tg_core_input::MouseEvent,
+  ) -> bool {
+    let pending = self.events.len();
+    scrollboxes.sort_by_key(|widget| std::cmp::Reverse(widget.frame_order()));
+    let mut consumed = false;
+    for widget in scrollboxes {
+      if widget.route_mouse(self, event) && !widget.options().event_passthrough {
+        consumed = true;
+        break;
+      }
+    }
+    consumed |= crate::MarkdownService::new().route_mouse_event(self, text_input, event);
+    consumed |= crate::HyperlinkService::new().route_mouse_event(self, text_input, event);
+    consumed |= crate::HitAreaService::new().route_mouse_event(self, text_input, canvas, event);
+    let mut generated = self
+      .events
+      .split_off(pending)
+      .into_iter()
+      .collect::<Vec<_>>();
+    generated.sort_by_key(|event| {
+      let order = if let Some(id) = event.hit_area_id() {
+        self
+          .hit_areas
+          .areas
+          .get(&id)
+          .and_then(|state| state.hit)
+          .map(|hit| (hit.surface_rank, hit.order))
+      } else if let Some(id) = event.hyperlink_id() {
+        self
+          .hyperlinks
+          .links
+          .get(&id)
+          .and_then(|state| state.hit)
+          .map(|hit| (hit.surface_rank, hit.order))
+      } else if let Some(id) = event.text_input_id() {
+        self.text_inputs.pointer_order(id)
+      } else if let Some(id) = event.markdown_id() {
+        self.markdown_views.views.get(&id).and_then(|state| {
+          state
+            .hits
+            .iter()
+            .map(|hit| (hit.surface_rank, hit.order))
+            .max()
+        })
+      } else {
+        None
+      };
+      let phase = if matches!(
+        event,
+        UiComponentEvent::HitArea(HitAreaEvent::HoverLeave { .. })
+      ) {
+        0
+      } else {
+        1
+      };
+      (phase, std::cmp::Reverse(order))
+    });
+    self.events.extend(generated);
+    consumed
+  }
+
   /// Allocate a pointer scope independent of user widget identities.
   pub fn allocate_pointer_scope(&mut self) -> PointerScopeId {
     self.next_pointer_scope += 1;

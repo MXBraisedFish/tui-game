@@ -232,33 +232,13 @@ impl LuaObjectPool {
   ) -> Vec<LuaEventData> {
     let mut boxes = self
       .scrollboxes
-      .iter()
-      .filter_map(|(id, binding)| binding.widget.frame_order().map(|order| (*id, order)))
+      .values_mut()
+      .map(|binding| &mut binding.widget)
       .collect::<Vec<_>>();
-    boxes.sort_by_key(|(_, order)| std::cmp::Reverse(*order));
-    for (id, _) in boxes {
-      if self
-        .scrollboxes
-        .get_mut(&id)
-        .unwrap()
-        .widget
-        .route_mouse(&self.ui, event)
-      {
-        break;
-      }
-    }
+    self
+      .ui
+      .route_mouse_event(&mut self.text_input, canvas, &mut boxes, event);
     let event_point = (event.x, event.y);
-    tg_service_widget::MarkdownService::new().route_mouse_event(
-      &mut self.ui,
-      &self.text_input,
-      event,
-    );
-    tg_service_widget::HyperlinkService::new().route_mouse_event(
-      &mut self.ui,
-      &self.text_input,
-      event,
-    );
-    HitAreaService::new().route_mouse_event(&mut self.ui, &mut self.text_input, canvas, event);
     let mut events = Vec::new();
     while let Some(event) = self.ui.pop_event() {
       if let tg_service_widget::UiEvent::Hyperlink(event) = &event

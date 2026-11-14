@@ -49,9 +49,9 @@ pub(crate) struct HyperlinkObjects {
   /// The links indexed by their declared keys.
   pub links: HashMap<HyperlinkId, HyperlinkState>,
   /// The pressed.
-  pub pressed: Option<HyperlinkId>,
+  pub pressed: Vec<HyperlinkId>,
   /// The foremost hovered link from the latest pointer observation.
-  pub hovered: Option<HyperlinkId>,
+  pub hovered: Vec<HyperlinkId>,
   /// The latest physical pointer coordinates.
   pub pointer: Option<(u16, u16)>,
 }
@@ -62,34 +62,19 @@ impl HyperlinkObjects {
     Self {
       next_id: 1,
       links: HashMap::new(),
-      pressed: None,
-      hovered: None,
+      pressed: Vec::new(),
+      hovered: Vec::new(),
       pointer: None,
     }
   }
 
   /// Discard hit rectangles from the previous drawing pass.
   pub(crate) fn clear_hits(&mut self) {
-    self.pressed = self
+    self
       .pressed
-      .filter(|id| self.links.get(id).is_some_and(|state| state.hit.is_some()));
+      .retain(|id| self.links.get(id).is_some_and(|state| state.hit.is_some()));
     for state in self.links.values_mut() {
       state.hit = None;
     }
-  }
-
-  /// Find the component's current hit rectangle containing the pointer position.
-  pub(crate) fn hit(&self, x: u16, y: u16) -> Option<(HyperlinkId, (usize, u64))> {
-    self
-      .links
-      .iter()
-      .filter_map(|(id, state)| {
-        let hit = state.hit?;
-        hit
-          .rect
-          .contains(x, y)
-          .then_some((*id, (hit.surface_rank, hit.order)))
-      })
-      .max_by_key(|(_, order)| *order)
   }
 }

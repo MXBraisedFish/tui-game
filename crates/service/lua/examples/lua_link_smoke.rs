@@ -36,14 +36,14 @@ pub(crate) fn main() {
   let entry = root.0.join("scripts/main.lua");
   fs::write(&entry,r#"
     function Init(ctx)
-      first=widget.link.create("abcd","./manual.txt",{copy=true,hover_fg=color.RED})
+      first=widget.link.create("abcd","./manual.txt",{copy_to_clipboard=true,hover_fg=color.RED})
       debug.assert(first=="link_001")
       local info=widget.link.get_info(first)
       debug.assert(info.fg==color.BRIGHT_BLUE and info.bg==color.NONE and info.underline and info.mouse)
-      debug.assert(info.hover_fg==color.RED and info.hover_bg==color.NONE and info.copy)
+      debug.assert(info.hover_fg==color.RED and info.hover_bg==color.NONE and info.copy_to_clipboard)
       debug.assert(widget.link.count()==1 and widget.link.list().n==1)
       for _,options in ipairs({{link="../secret"},{link="C:/outside.txt"},{link="file:///outside"},
-        {link="mailto:user@example.com"},{link="https://"},{text=""},{mouse=1},{copy=1},{fg=color.TRANSPARENT},{unknown=true}}) do
+        {link="mailto:user@example.com"},{link="https://"},{text=""},{mouse=1},{copy_to_clipboard=1},{fg=color.TRANSPARENT},{unknown=true}}) do
         debug.assert(not debug.pcall(widget.link.set,first,options))
       end
       debug.assert(widget.link.get_info(first).link=="./manual.txt")
@@ -51,14 +51,14 @@ pub(crate) fn main() {
       debug.assert(not debug.pcall(function() widget.link.draw=nil end))
       debug.assert(not debug.pcall(widget.link.draw,first,2147483648,0))
       debug.assert(widget.link.set(first,{mouse=false}))
-      debug.assert(widget.link.set(first,{copy=true}))
+      debug.assert(widget.link.set(first,{copy_to_clipboard=true}))
       debug.assert(widget.link.get_info(first).mouse==false)
       debug.assert(widget.link.set(first,{mouse=true}))
       local deleted=widget.link.create("deleted","./missing",{mouse=false})
       debug.assert(widget.link.get_info(deleted).mouse==false)
       debug.assert(widget.link.click(deleted) and widget.link.delete(deleted))
-      debug.assert(not widget.link.click(deleted) and not widget.link.exists(deleted))
-      debug.assert(widget.link.get_info(deleted)==nil)
+      debug.assert(not debug.pcall(widget.link.click,deleted) and not widget.link.exists(deleted))
+      debug.assert(not debug.pcall(widget.link.get_info,deleted))
       input=widget.input.create(1,1)
       debug.assert(widget.input.get_info(input).mouse==true)
       local disabled=widget.input.create(1,1,{mouse=false})
@@ -92,7 +92,7 @@ pub(crate) fn main() {
         slice.set(overlay,{event_passthrough=true})
       elseif phase==2 then
         debug.assert(clicks==1 and input_focused)
-        debug.assert(widget.link.set(first,{text="new",link="./folder",copy=false,mouse=false,fg=color.GREEN,bold=true}))
+        debug.assert(widget.link.set(first,{text="new",link="./folder",copy_to_clipboard=false,mouse=false,fg=color.GREEN,bold=true}))
         local info=widget.link.get_info(first)
         debug.assert(info.hover_fg==color.RED and info.fg==color.GREEN and info.underline and info.bold and info.mouse==false)
         debug.assert(widget.link.click(first))

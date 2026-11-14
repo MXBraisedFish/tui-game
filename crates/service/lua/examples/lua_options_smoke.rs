@@ -44,6 +44,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     &entry,
     r##"
     function Init(ctx)
+      for _, name in ipairs({"hitbox","input","link","markdown","scrollbox","progressbar"}) do
+        local library = widget[name]
+        local function create(options)
+          if name=="link" then return library.create("link","https://example.com",options)
+          elseif name=="markdown" then return library.create(3,2,"text",options)
+          elseif name=="progressbar" then return library.create(3,options)
+          else return library.create(3,2,options) end
+        end
+        local function check_missing(id)
+          debug.assert(not library.exists(id))
+          local methods = {library.delete,library.get_info,
+            function(id) return library.set(id,{}) end,
+            function(id) return library.draw(id,0,0) end}
+          if name=="input" then table.insert(methods,library.focus)
+          elseif name=="link" then table.insert(methods,library.click)
+          elseif name=="markdown" or name=="scrollbox" then
+            table.insert(methods,function(id) return library.scroll(id,0,0) end)
+          end
+          for _, method in ipairs(methods) do debug.assert(not debug.pcall(method,id)) end
+        end
+        check_missing(name.."_999")
+        local first = create({})
+        if name~="progressbar" then
+          debug.assert(library.get_info(first).event_passthrough==false)
+          debug.assert(library.set(first,{event_passthrough=true}))
+          debug.assert(library.get_info(first).event_passthrough==true)
+          debug.assert(library.list()[1].event_passthrough==true)
+          debug.assert(not debug.pcall(library.set,first,{event_passthrough=1}))
+        else
+          debug.assert(not debug.pcall(library.set,first,{event_passthrough=true}))
+        end
+        for old, value in pairs(({hitbox={hover_move=true,drag=true},input={line_mode="singleline"},
+          link={copy=true},markdown={wheel_step_vertical=2,wheel_step_horizontal=3},
+          scrollbox={wheel_step_vertical=2,wheel_step_horizontal=3}})[name] or {}) do
+          debug.assert(not debug.pcall(library.set,first,{[old]=value}))
+        end
+        if name=="input" then
+          debug.assert(widget.input.EMPTY==" ")
+          debug.assert(library.get_info(first).max_chars==math.POSITIVE_INFINITE)
+          for _, options in ipairs({{max_chars=false},{cursor_shape=false}}) do
+            debug.assert(not debug.pcall(library.set,first,options))
+          end
+          debug.assert(library.set(first,{max_chars=5,cursor_shape=widget.input.EMPTY}))
+          debug.assert(library.get_info(first).cursor_shape==" ")
+          debug.assert(library.set(first,{max_chars=math.POSITIVE_INFINITE}))
+          debug.assert(library.get_info(first).max_chars==math.POSITIVE_INFINITE)
+        end
+        debug.assert(library.delete(first))
+        check_missing(first)
+        local second = create({})
+        debug.assert(library.clear())
+        check_missing(second)
+      end
+      debug.assert(utf8.char_position==nil and utf8.char_byte_position("A你B",2)==2)
+      debug.assert(utf8.char_byte_position("A你B",2,{start=2})==5)
+      debug.assert(utf8.next("A你B",{position=2})==5)
+      debug.assert(not debug.pcall(utf8.next,"A你B",{pos=2}))
+      local ok, message = debug.pcall(utf8.char_byte_position,"A你B")
+      debug.assert(not ok and string.find(message,"offset",{plain=true}) ~= nil)
       for name, methods in pairs({source={table.concat,table.unpack},
         target={table.insert,table.remove,table.sort}}) do
         for _, method in ipairs(methods) do

@@ -17,7 +17,7 @@
 | `ascii_to_char`     | 将一组 ASCII 码转换为字符串                                          | [ascii_to_char](#ascii_to_char)         |
 | `char_to_codepoint` | 将字符串指定区间的 Unicode 标量转换为 Unicode 码点                   | [char_to_codepoint](#char_to_codepoint) |
 | `char_to_ascii`     | 将字符串指定区间的 Unicode 标量转换为 ASCII 码                       | [char_to_ascii](#char_to_ascii)         |
-| `char_position`     | 定位文本中指定序号的 Unicode 标量的首个 UTF-8 字节位置               | [char_position](#char_position)         |
+| `char_byte_position`     | 定位文本中指定序号的 Unicode 标量的首个 UTF-8 字节位置               | [char_byte_position](#char_byte_position)         |
 | `codepoints`        | 返回遍历字符串全部 Unicode 标量的迭代函数                            | [codepoints](#codepoints)               |
 | `next`              | 获取指定 UTF-8 字节位置之后，下一个 Unicode 标量的起始字节位置和码点 | [next](#next)                           |
 
@@ -451,14 +451,14 @@ debug.print(table.pretty(r2))
 
 ---
 
-## `char_position`
+## `char_byte_position`
 
 定位文本中指定序号的 Unicode 标量的首个 UTF-8 字节位置。
 
 ### 调用
 
 ```lua
-utf8.char_position
+utf8.char_byte_position
 ```
 
 ### 参数
@@ -468,7 +468,7 @@ utf8.char_position
 | 参数名  | 类型    | 说明                                   |
 | ------- | ------- | -------------------------------------- |
 | `text`  | string  | 目标字符串                             |
-| `index` | integer | 从 `start` 开始计算的 Unicode 标量序号 |
+| `offset` | integer | 从 `start` 开始计算的 Unicode 标量序号 |
 
 #### 选填参数
 
@@ -494,10 +494,10 @@ utf8.char_position
 
 ```lua
 local s1 = "Hello"
-debug.print(utf8.char_position(s1, 1))
+debug.print(utf8.char_byte_position(s1, 1))
 
 local s2 = "你好世界"
-debug.print(utf8.char_position(s2, 3))
+debug.print(utf8.char_byte_position(s2, 3))
 ```
 
 **输出：**
@@ -509,7 +509,7 @@ debug.print(utf8.char_position(s2, 3))
 
 ### 额外说明
 
-- 必填参数 `index` 取值范围为 $[1, +\infty)$；必须为有限正数。
+- 必填参数 `offset` 取值范围为 $[1, +\infty)$；必须为有限正数。
 - 选填参数 `start` 取值范围为 $[1, n + 1]$；$n$ 为文本的 Unicode 标量数量。
 
 ---
@@ -604,7 +604,7 @@ utf8.next
 
 | 参数名 | 类型          | 默认值 | 说明                                                                  |
 | ------ | ------------- | ------ | --------------------------------------------------------------------- |
-| `pos`  | integer / nil | `nil`  | 当前一基 UTF-8 字节位置；省略或传入 `nil` 时从第一个 Unicode 标量开始 |
+| `position`  | integer / nil | `nil`  | 当前一基 UTF-8 字节位置；省略或传入 `nil` 时从第一个 Unicode 标量开始 |
 
 ### 返回值
 
@@ -628,7 +628,7 @@ local s = "A😊B中"
 local byte_position, codepoint = utf8.next(s)
 while byte_position ~= nil do
   debug.print(byte_position .. " " .. codepoint)
-  byte_position, codepoint = utf8.next(s, { pos = byte_position })
+  byte_position, codepoint = utf8.next(s, { position = byte_position })
 end
 ```
 
@@ -643,6 +643,6 @@ end
 
 ### 额外说明
 
-- 选填参数 `pos` 取值范围为 $[1, +\infty)$；必须为有限正数。
+- 选填参数 `position` 取值范围为 $[1, +\infty)$；必须为有限正数。
 
 utf-8库，char_position方法index命名修正为offset，char_position命名修正为char_byte_position，pos改为position

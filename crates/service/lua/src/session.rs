@@ -5528,11 +5528,11 @@ mod tests {
           local reversed_range = utf8.char_to_codepoint("ABC", { start = 3, finish = 1 })
           debug.assert(reversed_range.n == 0)
 
-          debug.assert(utf8.char_position("A你B", 2) == 2
-              and utf8.char_position("A你B", 2, { start = 2 }) == 5
-              and utf8.char_position("A你B", 9) == nil)
+          debug.assert(utf8.char_byte_position("A你B", 2) == 2
+              and utf8.char_byte_position("A你B", 2, { start = 2 }) == 5
+              and utf8.char_byte_position("A你B", 9) == nil)
           debug.assert(fails(function()
-              utf8.char_position("ABC", 0)
+              utf8.char_byte_position("ABC", 0)
             end))
 
           local iterator = utf8.codepoints("A你B")
@@ -5552,15 +5552,15 @@ mod tests {
           debug.assert(total == 2)
 
           local from_start_position, from_start_codepoint = utf8.next("A你B")
-          local after_first_position, after_first_codepoint = utf8.next("A你B", { pos = 1 })
-          local after_second_position, after_second_codepoint = utf8.next("A你B", { pos = 2 })
+          local after_first_position, after_first_codepoint = utf8.next("A你B", { position = 1 })
+          local after_second_position, after_second_codepoint = utf8.next("A你B", { position = 2 })
           debug.assert(from_start_position == 1 and from_start_codepoint == 65
               and after_first_position == 2 and after_first_codepoint == 20320
               and after_second_position == 5 and after_second_codepoint == 66
-              and utf8.next("A你B", { pos = 3 }) == 5
-              and utf8.next("A你B", { pos = 5 }) == nil
+              and utf8.next("A你B", { position = 3 }) == 5
+              and utf8.next("A你B", { position = 5 }) == nil
               and select('#', utf8.next("A你B")) == 2)
-          debug.assert(fails(function() utf8.next("ABC", { pos = 0 }) end))
+          debug.assert(fails(function() utf8.next("ABC", { position = 0 }) end))
         end
       "#,
     );

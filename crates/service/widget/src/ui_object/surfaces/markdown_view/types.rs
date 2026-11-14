@@ -94,6 +94,8 @@ pub struct MarkdownViewOptions {
   pub theme: MarkdownTheme,
   /// The code theme.
   pub code_theme: CodeHighlightTheme,
+  /// Respond to pointer input without blocking controls below this widget.
+  pub event_passthrough: bool,
 }
 
 /// Configuration values controlling markdown render behavior.
@@ -134,6 +136,7 @@ impl MarkdownViewOptions {
   /// Create a markdown view options initialized from `markdown`.
   pub fn new(markdown: impl Into<String>) -> Self {
     Self {
+      event_passthrough: false,
       markdown: markdown.into(),
       theme: MarkdownTheme::default(),
       code_theme: CodeHighlightTheme::default(),

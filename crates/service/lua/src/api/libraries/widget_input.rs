@@ -15,8 +15,9 @@ const OPTION_FIELDS: &[&str] = &[
   "horizontal_align",
   "text",
   "max_chars",
-  "line_mode",
+  "input_mode",
   "mouse",
+  "event_passthrough",
   "enter_submit",
   "placeholder",
   "placeholder_fg",
@@ -42,6 +43,7 @@ pub(super) fn input(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
   for (name, value) in [
     ("SINGLELINE", "singleline"),
     ("MULTILINE", "multiline"),
+    ("EMPTY", " "),
     ("BLOCK", "█"),
     ("UNDERLINE", "_"),
     ("LINE", "▏"),
@@ -91,7 +93,10 @@ pub(super) fn input(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(mut binding) = pool.inputs.get(&id).cloned() else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         binding.options.initial_text = pool
           .text_input
@@ -151,6 +156,18 @@ pub(super) fn input(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       lua.create_function(move |lua, values: MultiValue| {
         let table = positional_table(lua, method, values, &["id"], &[])?;
         let id = table_id(&table, method)?;
+        if name != "exists" {
+          with_pool(&state, method, |pool| {
+            if pool.inputs.contains_key(&id) {
+              Ok(())
+            } else {
+              Err(args::message(
+                method,
+                format!("unknown widget id '{}'", format_id(id)),
+              ))
+            }
+          })?;
+        }
         let result = with_pool_mut(&state, method, |pool| match name {
           "delete" => Ok(Value::Boolean(pool.delete_input(id))),
           "exists" => Ok(Value::Boolean(pool.inputs.contains_key(&id))),
@@ -304,14 +321,14 @@ fn options(
   .unwrap();
   match table.raw_get::<Value>("max_chars")? {
     Value::Nil => {}
-    Value::Boolean(false) => binding.options.max_chars = None,
+    Value::Number(value) if value == f64::INFINITY => binding.options.max_chars = None,
     _ => binding.options.max_chars = Some(positive_u16(table, method, "max_chars")? as usize),
   }
-  if let Some(mode) = args::optional_string(table, method, "line_mode", None)? {
+  if let Some(mode) = args::optional_string(table, method, "input_mode", None)? {
     binding.options.mode = match mode.as_str() {
       "singleline" => TextInputMode::SingleLine,
       "multiline" => TextInputMode::MultiLine,
-      _ => return Err(args::message(method, "invalid line_mode constant")),
+      _ => return Err(args::message(method, "invalid input_mode constant")),
     };
   }
   binding.options.mouse = args::optional_bool(table, method, "mouse", binding.options.mouse)?;
@@ -320,11 +337,6 @@ fn options(
     args::optional_bool(table, method, "cursor_blink", binding.params.cursor_blink)?;
   match table.raw_get::<Value>("cursor_shape")? {
     Value::Nil => {}
-    Value::Boolean(false) => {
-      binding.cursor_shape = None;
-      binding.params.cursor_character = None;
-      binding.params.cursor_shape = Some(TextInputCursorShape::None);
-    }
     value => {
       let marker = args::string(value, method, "cursor_shape")?;
       if marker.chars().any(char::is_control)
@@ -333,11 +345,15 @@ fn options(
       {
         return Err(args::message(
           method,
-          "cursor_shape must be one visible terminal-cell grapheme or false",
+          "cursor_shape must be one terminal-cell grapheme",
         ));
       }
-      binding.params.cursor_shape = Some(TextInputCursorShape::Block);
-      binding.params.cursor_character = Some(marker.clone());
+      binding.params.cursor_shape = Some(if marker == " " {
+        TextInputCursorShape::None
+      } else {
+        TextInputCursorShape::Block
+      });
+      binding.params.cursor_character = (marker != " ").then(|| marker.clone());
       binding.cursor_shape = Some(marker);
     }
   }
@@ -355,6 +371,12 @@ fn options(
     foreground: binding.params.fg.clone(),
     ..style.clone()
   };
+  binding.options.event_passthrough = args::optional_bool(
+    table,
+    method,
+    "event_passthrough",
+    binding.options.event_passthrough,
+  )?;
   Ok(binding)
 }
 
@@ -371,6 +393,7 @@ fn format_id(id: u64) -> String {
 fn info(lua: &Lua, id: u64, binding: &LuaInputBinding, text: &str) -> mlua::Result<Table> {
   let result = lua.create_table()?;
   result.raw_set("id", format_id(id))?;
+  result.raw_set("event_passthrough", binding.options.event_passthrough)?;
   result.raw_set("width", binding.params.rect.width)?;
   result.raw_set("height", binding.params.rect.height)?;
   result.raw_set("fg", binding.fg.as_str())?;
@@ -379,9 +402,17 @@ fn info(lua: &Lua, id: u64, binding: &LuaInputBinding, text: &str) -> mlua::Resu
   result.raw_set("vertical_align", binding.vertical_align.as_str())?;
   result.raw_set("horizontal_align", binding.horizontal_align.as_str())?;
   result.raw_set("text", text)?;
-  result.raw_set("max_chars", binding.options.max_chars)?;
   result.raw_set(
-    "line_mode",
+    "max_chars",
+    binding
+      .options
+      .max_chars
+      .map_or(Value::Number(f64::INFINITY), |count| {
+        Value::Integer(count as i64)
+      }),
+  )?;
+  result.raw_set(
+    "input_mode",
     if binding.options.mode == TextInputMode::SingleLine {
       "singleline"
     } else {

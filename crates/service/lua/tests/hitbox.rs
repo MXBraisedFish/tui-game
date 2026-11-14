@@ -38,7 +38,7 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
     function Init(ctx)
       owner = slice.create(6, 4)
       overlay = slice.create(1, 1)
-      lower = widget.hitbox.create(5, 3, {drag = true})
+      lower = widget.hitbox.create(5, 3, {drag_event = true})
       upper = widget.hitbox.create(1, 1)
       mode, clicks = 0, 0
     end
@@ -187,23 +187,23 @@ fn hitbox_options_lifecycle_limits_and_sessions_are_independent() {
       debug.assert(id == "hitbox_001" and h.count() == 1 and h.exists(id))
       local info = h.get_info(id)
       debug.assert(info.id == id and info.width == 20 and info.height == 10)
-      debug.assert(not info.hover_move and not info.drag and info.bg == nil)
-      debug.assert(h.set(id, {width = 25, height = 5, hover_move = true, drag = true}))
-      debug.assert(h.set(id, {drag = false}) and h.set(id, {}) and h.set(id, nil))
+      debug.assert(not info.hover_move_event and not info.drag_event and info.bg == nil)
+      debug.assert(h.set(id, {width = 25, height = 5, hover_move_event = true, drag_event = true}))
+      debug.assert(h.set(id, {drag_event = false}) and h.set(id, {}) and h.set(id, nil))
       info = h.get_info(id)
-      debug.assert(info.width == 25 and info.height == 5 and info.hover_move and not info.drag)
+      debug.assert(info.width == 25 and info.height == 5 and info.hover_move_event and not info.drag_event)
       debug.assert(fails(function() h.set(id, {width = 1, height = 0}) end))
       debug.assert(h.get_info(id).width == 25)
       local second = h.create(1, 65535)
       local list = h.list()
       debug.assert(list.n == 2 and list[1].id == id and list[2].id == second)
-      debug.assert(h.delete(id) and not h.delete(id) and not h.exists(id) and h.get_info(id) == nil)
-      debug.assert(not h.set(id, {width = 2}) and not h.exists("hitbox_999"))
+      debug.assert(h.delete(id) and not debug.pcall(h.delete,id) and not h.exists(id) and not debug.pcall(h.get_info,id))
+      debug.assert(not debug.pcall(h.set,id,{width=2}) and not h.exists("hitbox_999"))
       for _, call in ipairs({
         function() h.create(0, 1) end,
         function() h.create(1, 65536) end,
         function() h.create(1.5, 2) end,
-        function() h.create(1, 2, {drag = 1}) end,
+        function() h.create(1, 2, {drag_event = 1}) end,
         function() h.create(1, 2, {bg = color.BLUE}) end,
         function() h.create(1, 2, {[1] = true}) end,
         function() h.create(1, 2, setmetatable({}, {})) end,

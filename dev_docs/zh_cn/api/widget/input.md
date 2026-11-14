@@ -51,13 +51,13 @@ widget.input.SINGLELINE
 
 ### 可用于
 
-- 参数 `line_mode`
+- 参数 `input_mode`
 
 ### 示例
 
 ```lua
 function Init(ctx)
-  input = widget.input.create(20, 1, { line_mode = widget.input.SINGLELINE, text = "Singleline Input" })
+  input = widget.input.create(20, 1, { input_mode = widget.input.SINGLELINE, text = "Singleline Input" })
 end
 
 function HandleEvent(event)
@@ -101,13 +101,13 @@ widget.input.MULTILINE
 
 ### 可用于
 
-- 参数 `line_mode`
+- 参数 `input_mode`
 
 ### 示例
 
 ```lua
 function Init(ctx)
-  input = widget.input.create(20, 2, { line_mode = widget.input.MULTILINE, text = "Multiline\nInput" })
+  input = widget.input.create(20, 2, { input_mode = widget.input.MULTILINE, text = "Multiline\nInput" })
 end
 
 function HandleEvent(event)
@@ -371,9 +371,9 @@ widget.input.create
 | `horizontal_align` | const-align          | `align.AUTO`              | 各行相对于最长显示行的水平对齐方式 |
 | `text`             | string               | `""`                      | 已输入的文本                       |
 | `max_chars`        | integer / const-math | `math.POSITIVE_INFINITE`  | 最大字符数                         |
-| `line_mode`        | const-input          | `widget.input.SINGLELINE` | 输入模式                           |
+| `input_mode`        | const-input          | `widget.input.SINGLELINE` | 输入模式                           |
 | `mouse`            | boolean              | `true`                    | 是否允许鼠标操作                   |
-| `enter_submit`     | boolean              | 跟随选填参数 `line_mode`  | \[Enter] 提交                      |
+| `enter_submit`     | boolean              | 跟随选填参数 `input_mode`  | \[Enter] 提交                      |
 | `placeholder`      | string               | `""`                      | 空内容提示文本                     |
 | `placeholder_fg`   | string / const-color | `color.NONE`              | 空内容提示文本前景色               |
 | `cursor_shape`     | string / const-input | `widget.input.BLOCK`      | 光标样式                           |
@@ -386,6 +386,7 @@ widget.input.create
 | `reverse`          | boolean              | `false`                   | 反显                               |
 | `hidden`           | boolean              | `false`                   | 隐藏                               |
 | `dim`              | boolean              | `false`                   | 暗淡                               |
+| `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -427,10 +428,10 @@ end
 
 - 必填参数 `width` 取值范围为 $[1, 65535]$。
 - 必填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `max_chars` 取值范围为 $[1, 65535]$。
+- 选填参数 `max_chars` 取值范围为 $[1, 65535] \cup \{+\infty\}$。
 - 选填参数 `enter_submit` 作用为是否将 `Enter` 作为提交，`true` 表示使用单键 `[Enter]`、组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为换行；`false` 表示表示使用单键 `[Enter]` 作为换行，组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为提交。
-- 当选填参数 `line_mode` 为 `widget.input.SINGLELINE` 时，选填参数 `enter_submit` 默认为 `true`；当选填参数 `line_mode` 为 `widget.input.MULTILINE` 时，选填参数 `enter_submit` 默认为 `false`。
-- 当选填参数 `line_mode` 为 `widget.input.SINGLELINE` 时，换行键会被解析为提交。
+- 当选填参数 `input_mode` 为 `widget.input.SINGLELINE` 时，选填参数 `enter_submit` 默认为 `true`；当选填参数 `input_mode` 为 `widget.input.MULTILINE` 时，选填参数 `enter_submit` 默认为 `false`。
+- 当选填参数 `input_mode` 为 `widget.input.SINGLELINE` 时，换行键会被解析为提交。
 
 ---
 
@@ -557,6 +558,7 @@ debug.print(table.pretty(widget.input.list()))
 {
   [1] = {
     id = "input_001",
+    event_passthrough = false,
     width = 20,
     height = 10,
     fg = "none",
@@ -564,8 +566,8 @@ debug.print(table.pretty(widget.input.list()))
     vertical_align = "auto",
     horizontal_align = "auto",
     text = "",
-    max_chars = nil,
-    line_mode = "singleline",
+    max_chars = math.POSITIVE_INFINITE,
+    input_mode = "singleline",
     mouse = true,
     enter_submit = true,
     placeholder = "",
@@ -593,6 +595,7 @@ debug.print(table.pretty(widget.input.list()))
 {
   {
     id = "input_001",          -- string（输入框 ID）
+    event_passthrough = false,
     width = 20,                -- integer（输入框宽度）
     height = 10,               -- integer（输入框高度）
     fg = "none",               -- string（前景色）
@@ -600,13 +603,13 @@ debug.print(table.pretty(widget.input.list()))
     vertical_align = "auto",   -- string（文本内容垂直对齐方式）
     horizontal_align = "auto", -- string（各行相对于最长显示行的水平对齐方式）
     text = "",                 -- string（已输入的文本）
-    max_chars = nil,           -- integer / nil / false（最大字符数）
-    line_mode = "singleline",  -- const-input（输入模式）
+    max_chars = math.POSITIVE_INFINITE,           -- integer / const-math（最大字符数）
+    input_mode = "singleline",  -- const-input（输入模式）
     mouse = true               -- boolean（是否允许鼠标操作）
     enter_submit = true,       -- boolean（提交按键模式）
     placeholder = "",          -- string（空内容提示文本）
     placeholder_fg = "none",   -- string（空内容提示文本前景色）
-    cursor_shape = "█",        -- string / nil / false（光标样式）
+    cursor_shape = "█",        -- string / const-input（光标样式）
     cursor_blink = true,       -- boolean（光标是否闪烁）
     bold = false,              -- boolean（粗体）
     italic = false,            -- boolean（斜体）
@@ -832,13 +835,13 @@ widget.input.set
 | `vertical_align`   | const-align                          | 保持原值 | 文本内容垂直对齐方式               |
 | `horizontal_align` | const-align                          | 保持原值 | 各行相对于最长显示行的水平对齐方式 |
 | `text`             | string                               | 保持原值 | 已输入的文本                       |
-| `max_chars`        | integer / nil / `false`              | 保持原值 | 最大字符数                         |
-| `line_mode`        | const-input                          | 保持原值 | 输入模式                           |
+| `max_chars`        | integer / const-math | 保持原值 | 最大字符数                         |
+| `input_mode`        | const-input                          | 保持原值 | 输入模式                           |
 | `mouse`            | boolean                              | 保持原值 | 是否允许鼠标操作                   |
 | `enter_submit`     | boolean                              | 保持原值 | \[Enter] 提交                      |
 | `placeholder`      | string                               | 保持原值 | 空内容提示文本                     |
 | `placeholder_fg`   | string / const-color                 | 保持原值 | 空内容提示文本前景色               |
-| `cursor_shape`     | string / const-input / nil / `false` | 保持原值 | 光标样式                           |
+| `cursor_shape`     | string / const-input | 保持原值 | 光标样式                           |
 | `cursor_blink`     | boolean                              | 保持原值 | 光标是否闪烁                       |
 | `bold`             | boolean                              | 保持原值 | 粗体                               |
 | `italic`           | boolean                              | 保持原值 | 斜体                               |
@@ -848,6 +851,7 @@ widget.input.set
 | `reverse`          | boolean                              | 保持原值 | 反显                               |
 | `hidden`           | boolean                              | 保持原值 | 隐藏                               |
 | `dim`              | boolean                              | 保持原值 | 暗淡                               |
+| `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -873,6 +877,7 @@ debug.print(table.pretty(widget.input.get_info(input)))
 true
 {
   id = "input_001",
+  event_passthrough = false,
   width = 25,
   height = 5,
   fg = "none",
@@ -880,8 +885,8 @@ true
   vertical_align = "auto",
   horizontal_align = "auto",
   text = "",
-  max_chars = nil,
-  line_mode = "singleline",
+  max_chars = math.POSITIVE_INFINITE,
+  input_mode = "singleline",
   mouse = true,
   enter_submit = true,
   placeholder = "",
@@ -903,7 +908,7 @@ true
 
 - 选填参数 `width` 取值范围为 $[1, 65535]$。
 - 选填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `max_chars` 取值范围为 $[1, 65535]$。
+- 选填参数 `max_chars` 取值范围为 $[1, 65535] \cup \{+\infty\}$。
 
 ---
 
@@ -952,6 +957,7 @@ debug.print(table.pretty(widget.input.get_info(input)))
 ```lua
 {
   id = "input_001",
+  event_passthrough = false,
   width = 20,
   height = 10,
   fg = "none",
@@ -959,8 +965,8 @@ debug.print(table.pretty(widget.input.get_info(input)))
   vertical_align = "auto",
   horizontal_align = "auto",
   text = "",
-  max_chars = nil,
-  line_mode = "singleline",
+  max_chars = math.POSITIVE_INFINITE,
+  input_mode = "singleline",
   mouse = true,
   enter_submit = true,
   placeholder = "",
@@ -985,6 +991,7 @@ debug.print(table.pretty(widget.input.get_info(input)))
 ```lua
 {
   id = "input_001",          -- string（输入框 ID）
+  event_passthrough = false,
   width = 20,                -- integer（输入框宽度）
   height = 10,               -- integer（输入框高度）
   fg = "none",               -- string（前景色）
@@ -992,13 +999,13 @@ debug.print(table.pretty(widget.input.get_info(input)))
   vertical_align = "auto",   -- string（文本内容垂直对齐方式）
   horizontal_align = "auto", -- string（各行相对于最长显示行的水平对齐方式）
   text = "",                 -- string（已输入的文本）
-  max_chars = nil,           -- integer / nil / false（最大字符数）
-  line_mode = "singleline",  -- const-input（输入模式）
+  max_chars = math.POSITIVE_INFINITE,           -- integer / const-math（最大字符数）
+  input_mode = "singleline",  -- const-input（输入模式）
   mouse = true               -- boolean（是否允许鼠标操作）
   enter_submit = true,       -- boolean（提交按键模式）
   placeholder = "",          -- string（空内容提示文本）
   placeholder_fg = "none",   -- string（空内容提示文本前景色）
-  cursor_shape = "█",        -- string / nil / false（光标样式）
+  cursor_shape = "█",        -- string / const-input（光标样式）
   cursor_blink = true,       -- boolean（光标是否闪烁）
   bold = false,              -- boolean（粗体）
   italic = false,            -- boolean（斜体）

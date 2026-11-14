@@ -161,6 +161,7 @@ impl ExportSettingsUi {
     let name_input_id = text_input.create(
       &mut objects,
       TextInputOptions {
+        event_passthrough: false,
         initial_text: String::new(),
         max_chars: Some(128),
         mode: TextInputMode::SingleLine,
@@ -170,6 +171,7 @@ impl ExportSettingsUi {
     let path_input_id = text_input.create(
       &mut objects,
       TextInputOptions {
+        event_passthrough: false,
         initial_text: String::new(),
         max_chars: None,
         mode: TextInputMode::SingleLine,

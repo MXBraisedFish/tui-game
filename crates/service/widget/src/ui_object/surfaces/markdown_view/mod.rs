@@ -121,6 +121,26 @@ impl MarkdownService {
     pool.markdown_views.views.contains_key(&id)
   }
 
+  /// Set whether this document's links permit pointer delivery to controls below them.
+  ///
+  /// # Arguments
+  ///
+  /// * `pool` - The object pool owning the document.
+  /// * `id` - The document to update.
+  /// * `enabled` - Whether pointer events continue through the document.
+  pub fn set_event_passthrough(
+    &self,
+    pool: &mut UiObjectPool,
+    id: MarkdownViewId,
+    enabled: bool,
+  ) -> bool {
+    let Some(state) = pool.markdown_views.views.get_mut(&id) else {
+      return false;
+    };
+    state.options.event_passthrough = enabled;
+    true
+  }
+
   /// Return the source text retained by the identified Markdown view.
   pub fn markdown<'a>(&self, pool: &'a UiObjectPool, id: MarkdownViewId) -> Option<&'a str> {
     Some(&pool.markdown_views.views.get(&id)?.options.markdown)
@@ -341,56 +361,41 @@ impl MarkdownService {
     _text_input: &crate::TextInputService,
     event: MouseEvent,
   ) -> bool {
-    if pool
-      .pointer_order_at(event.x, event.y)
-      .is_some_and(|(_, order)| order == 0)
-    {
-      for state in pool.markdown_views.views.values_mut() {
-        state.pressed = None;
-      }
-      return true;
-    }
     if !matches!(event.kind, MouseEventKind::Press | MouseEventKind::Release)
       || event.button != Some(MouseButton::Left)
     {
       return false;
     }
-    let Some((id, link_index, _)) = markdown_hit(pool, event.x, event.y) else {
-      if event.kind == MouseEventKind::Release {
-        for state in pool.markdown_views.views.values_mut() {
-          state.pressed = None;
-        }
+    let hits = markdown_hits(pool, event.x, event.y);
+    let consumes = hits
+      .iter()
+      .any(|(id, _, _)| !pool.markdown_views.views[id].options.event_passthrough);
+    if event.kind == MouseEventKind::Press {
+      self.deactivate(pool);
+      for (id, index, _) in hits {
+        let state = pool.markdown_views.views.get_mut(&id).unwrap();
+        let hit = &state.hits[index];
+        state.pressed = Some((hit.href.clone(), hit.text.clone()));
       }
-      return false;
-    };
-    match event.kind {
-      MouseEventKind::Press => {
-        self.deactivate(pool);
-        if let Some(state) = pool.markdown_views.views.get_mut(&id) {
-          let hit = &state.hits[link_index];
-          state.pressed = Some((hit.href.clone(), hit.text.clone()));
-        }
-        true
-      }
-      MouseEventKind::Release => {
-        let Some(state) = pool.markdown_views.views.get_mut(&id) else {
-          return false;
-        };
-        let hit = &state.hits[link_index];
-        let clicked = state.pressed.take() == Some((hit.href.clone(), hit.text.clone()));
-        if clicked {
-          let hit = state.hits[link_index].clone();
-          pool.push_markdown_event(MarkdownEvent::LinkClicked {
+    } else {
+      let mut clicked = Vec::new();
+      for (id, index, _) in hits {
+        let state = pool.markdown_views.views.get_mut(&id).unwrap();
+        let hit = &state.hits[index];
+        if state.pressed.take() == Some((hit.href.clone(), hit.text.clone())) {
+          clicked.push(MarkdownEvent::LinkClicked {
             id,
-            href: hit.href,
-            text: hit.text,
+            href: hit.href.clone(),
+            text: hit.text.clone(),
           });
         }
-        self.deactivate(pool);
-        true
       }
-      _ => false,
+      self.deactivate(pool);
+      for event in clicked {
+        pool.push_markdown_event(event);
+      }
     }
+    consumes
   }
 }
 
@@ -658,12 +663,12 @@ fn register_links(
   }
 }
 
-fn markdown_hit(
+fn markdown_hits(
   pool: &UiObjectPool,
   x: u16,
   y: u16,
-) -> Option<(MarkdownViewId, usize, (usize, u64))> {
-  pool
+) -> Vec<(MarkdownViewId, usize, (usize, u64))> {
+  let mut hits = pool
     .markdown_views
     .views
     .iter()
@@ -681,7 +686,9 @@ fn markdown_hit(
             .map(|_| (*id, index, (hit.surface_rank, hit.order)))
         })
     })
-    .max_by_key(|(_, _, order)| *order)
+    .collect::<Vec<_>>();
+  hits.sort_by_key(|(_, _, order)| std::cmp::Reverse(*order));
+  hits
 }
 
 fn draw_segments(

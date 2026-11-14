@@ -266,6 +266,7 @@ impl GameListUi {
     let search_input = text_input.create(
       &mut objects,
       TextInputOptions {
+        event_passthrough: false,
         initial_text: String::new(),
         max_chars: Some(64),
         mode: TextInputMode::SingleLine,
@@ -275,6 +276,7 @@ impl GameListUi {
     let jump_input = text_input.create(
       &mut objects,
       TextInputOptions {
+        event_passthrough: false,
         initial_text: "1".to_string(),
         max_chars: Some(4),
         mode: TextInputMode::SingleLine,

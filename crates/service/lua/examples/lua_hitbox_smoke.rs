@@ -36,7 +36,7 @@ fn main() {
   let entry = root.0.join("scripts/main.lua");
   fs::write(&entry, r#"
     function Init(ctx)
-      first = widget.hitbox.create(5, 4, {hover_move = true, drag = true})
+      first = widget.hitbox.create(5, 4, {hover_move_event = true, drag_event = true})
       top = widget.hitbox.create(1, 1)
       surface = slice.create(3, 2, {event_passthrough = true})
       sliced = widget.hitbox.create(3, 2)

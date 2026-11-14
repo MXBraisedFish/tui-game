@@ -61,6 +61,8 @@ pub(super) struct TextInputState {
   pub mode: TextInputMode,
   /// Whether this input accepts pointer-driven focus and selection.
   pub mouse: bool,
+  /// Whether this input permits pointer delivery to controls below it.
+  pub event_passthrough: bool,
   /// Whether unmodified Enter submits instead of inserting a newline.
   pub enter_submit: bool,
   /// The hit.
@@ -92,6 +94,14 @@ impl TextInputObjects {
       }
     }
   }
+  /// Return the last submitted pointer order for one input.
+  pub(crate) fn pointer_order(&self, id: TextInputId) -> Option<(usize, u64)> {
+    self
+      .inputs
+      .get(&id)
+      .and_then(|state| state.hit)
+      .map(|hit| (hit.surface_rank, hit.order))
+  }
   /// Return the foremost mouse-enabled input order at a physical point.
   pub(crate) fn pointer_order_at(&self, x: u16, y: u16) -> Option<(usize, u64)> {
     self
@@ -99,7 +109,8 @@ impl TextInputObjects {
       .values()
       .filter_map(|state| {
         let hit = state.hit?;
-        (state.mouse && hit.rect.contains(x, y)).then_some((hit.surface_rank, hit.order))
+        (state.mouse && !state.event_passthrough && hit.rect.contains(x, y))
+          .then_some((hit.surface_rank, hit.order))
       })
       .max()
   }

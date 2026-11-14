@@ -809,7 +809,7 @@ mod tests {
     let entry = root.0.join("scripts/main.lua");
     std::fs::write(&entry, r#"
       function Init(ctx)
-        id = widget.input.create(4, 2, {text="abcd\nef", mouse=true, line_mode=widget.input.MULTILINE})
+        id = widget.input.create(4, 2, {text="abcd\nef", mouse=true, input_mode=widget.input.MULTILINE})
       end
       function Render() widget.input.draw(id, -1, -1) end
       function Update(dt) end

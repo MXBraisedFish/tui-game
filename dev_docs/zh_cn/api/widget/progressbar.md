@@ -2,7 +2,7 @@
 
 `widget.progressbar` 用于设置进度条。
 
-> 滚动框由绘制组件构成。
+> 进度条由绘制组件构成。
 
 ---
 
@@ -87,7 +87,7 @@ end
 - 必填参数 `width` 取值范围为 $[1, 65535]$。
 - 选填参数 `completed_ratio` 取值范围为 $[0, 1]$。
 - 选填参数 `preview_ratio` 取值范围为 $[0, 1]$。
-- 选填参数 `completed_shape`、选填参数 `preview_shape` 和选填参数 `remaining_shape` 填写时每个字段必须宽度为 `1` 的字符。
+- 选填参数 `completed_shape`、选填参数 `preview_shape` 和选填参数 `remaining_shape` 填写时参数必须宽度为 `1` 的字符。
 
 ---
 
@@ -543,3 +543,9 @@ debug.print(widget.progressbar.exists(progressbar))
 true
 false
 ```
+
+progressbar库
+
+1. wheel_step_\*的参数命名均修改为scroll_step_\*的方式
+2. 给markdown新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
+3. 除了检查事件外，传入不存在的id直接抛出异常

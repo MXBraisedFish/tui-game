@@ -126,7 +126,7 @@ impl TextInputService {
     let pool_id = pool.id();
     match event.kind {
       MouseEventKind::Press => {
-        let hit_id = pool
+        let mut hits = pool
           .text_inputs
           .inputs
           .iter()
@@ -135,46 +135,52 @@ impl TextInputService {
           .filter(|(_, hit)| {
             pool.pointer_region_is_top(hit.surface_rank, hit.order, event.x, event.y)
           })
-          .max_by_key(|(_, hit)| (hit.surface_rank, hit.order))
-          .map(|(id, _)| id);
-        if let Some(id) = hit_id {
-          let focused = self.is_focused(pool, id);
-          let state = pool.text_inputs.inputs.get_mut(&id).unwrap();
-          let (cursor, line) = cursor_from_point(state, event.x, event.y);
-          state.pending_cursor = Some((cursor, line));
-          pool
-            .events
-            .push_back(UiComponentEvent::TextInput(TextInputEvent::Pressed { id }));
-          if focused {
-            state.buffer.move_to(cursor, false);
-            state.visual_line = Some(line);
-            state.pending_cursor = None;
-            self.drag = Some(DragSelection {
-              active: ActiveTextInput {
-                pool_id,
-                input_id: id,
-              },
-              last_scroll: Instant::now(),
-            });
+          .collect::<Vec<_>>();
+        hits.sort_by_key(|(_, hit)| std::cmp::Reverse((hit.surface_rank, hit.order)));
+        if !hits.is_empty() {
+          let consumes = hits
+            .iter()
+            .any(|(id, _)| !pool.text_inputs.inputs[id].event_passthrough);
+          for (id, _) in hits {
+            let focused = self.is_focused(pool, id);
+            let state = pool.text_inputs.inputs.get_mut(&id).unwrap();
+            let (cursor, line) = cursor_from_point(state, event.x, event.y);
+            state.pending_cursor = Some((cursor, line));
+            pool
+              .events
+              .push_back(UiComponentEvent::TextInput(TextInputEvent::Pressed { id }));
+            if focused {
+              state.buffer.move_to(cursor, false);
+              state.visual_line = Some(line);
+              state.pending_cursor = None;
+              self.drag = Some(DragSelection {
+                active: ActiveTextInput {
+                  pool_id,
+                  input_id: id,
+                },
+                last_scroll: Instant::now(),
+              });
+            }
           }
           self.cursor_blink_started = Instant::now();
-          true
+          consumes
         } else if let TextInputActive::Focused(active) = self.active {
           if active.pool_id != pool_id {
             return false;
           }
-          if pool
+          if let Some(state) = pool
             .text_inputs
             .inputs
             .get(&active.input_id)
-            .is_some_and(|state| state.mouse)
+            .filter(|state| state.mouse)
           {
+            let consumes = !state.event_passthrough;
             pool.events.push_back(UiComponentEvent::TextInput(
               TextInputEvent::PressedOutside {
                 id: active.input_id,
               },
             ));
-            true
+            consumes
           } else {
             false
           }
@@ -184,10 +190,14 @@ impl TextInputService {
       }
       MouseEventKind::Drag | MouseEventKind::Hold => self.drag_selection(pool, event),
       MouseEventKind::Release => {
-        let consumed = self
-          .drag
-          .as_ref()
-          .is_some_and(|drag| drag.active.pool_id == pool_id);
+        let consumed = self.drag.as_ref().is_some_and(|drag| {
+          drag.active.pool_id == pool_id
+            && pool
+              .text_inputs
+              .inputs
+              .get(&drag.active.input_id)
+              .is_some_and(|state| !state.event_passthrough)
+        });
         self.drag = None;
         consumed
       }
@@ -242,6 +252,6 @@ impl TextInputService {
       drag.last_scroll = Instant::now();
     }
     self.cursor_blink_started = Instant::now();
-    true
+    !state.event_passthrough
   }
 }

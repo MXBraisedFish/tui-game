@@ -9,6 +9,7 @@ const FIELDS: &[&str] = &[
   "height",
   "bg",
   "mouse",
+  "event_passthrough",
   "wheel_vertical",
   "wheel_horizontal",
   "scrollbar_swap_vertical",
@@ -19,8 +20,8 @@ const FIELDS: &[&str] = &[
   "thumb_shape_horizontal",
   "include_scrollbar",
   "always_show_scrollbar",
-  "wheel_step_vertical",
-  "wheel_step_horizontal",
+  "scroll_step_vertical",
+  "scroll_step_horizontal",
 ];
 
 /// Build the read-only scrollbox library.
@@ -128,7 +129,10 @@ pub(super) fn scrollbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
           .get_mut(&id)
           .filter(|binding| binding.markdown.is_none())
         else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         let (options, background) = options(
           &table,
@@ -183,7 +187,10 @@ pub(super) fn scrollbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
           .get_mut(&id)
           .filter(|binding| binding.markdown.is_none())
         else {
-          return Ok(false);
+          return Err(args::message(
+            method,
+            format!("unknown widget id '{}'", format_id(id)),
+          ));
         };
         scroll_widget(&mut binding.widget, vertical, horizontal, method)?;
         Ok(true)
@@ -198,6 +205,22 @@ pub(super) fn scrollbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
         let method = format!("widget.scrollbox.{name}");
         let table = positional_table(lua, &method, values, &["id"], &[])?;
         let id = table_id(&table, &method)?;
+        if name != "exists" {
+          with_pool(&state, &method, |pool| {
+            if pool
+              .scrollboxes
+              .get(&id)
+              .is_some_and(|binding| binding.markdown.is_none())
+            {
+              Ok(())
+            } else {
+              Err(args::message(
+                &method,
+                format!("unknown widget id '{}'", format_id(id)),
+              ))
+            }
+          })?;
+        }
         with_pool_mut(&state, &method, |pool| match name {
           "delete" => Ok(Value::Boolean(
             pool
@@ -316,8 +339,8 @@ pub(super) fn options(
   for (name, stored) in [
     ("width", &mut options.width),
     ("height", &mut options.height),
-    ("wheel_step_vertical", &mut options.wheel_step_vertical),
-    ("wheel_step_horizontal", &mut options.wheel_step_horizontal),
+    ("scroll_step_vertical", &mut options.wheel_step_vertical),
+    ("scroll_step_horizontal", &mut options.wheel_step_horizontal),
   ] {
     let value = table.raw_get::<Value>(name)?;
     if !matches!(value, Value::Nil) {
@@ -326,6 +349,7 @@ pub(super) fn options(
   }
   for (name, stored) in [
     ("mouse", &mut options.mouse),
+    ("event_passthrough", &mut options.event_passthrough),
     ("wheel_vertical", &mut options.wheel_vertical),
     ("wheel_horizontal", &mut options.wheel_horizontal),
     (
@@ -385,8 +409,8 @@ fn info(lua: &Lua, id: u64, binding: &LuaScrollboxBinding) -> mlua::Result<Table
     ("content_height", layout.content.height),
     ("scrollbox_width", layout.outer.width),
     ("scrollbox_height", layout.outer.height),
-    ("wheel_step_vertical", options.wheel_step_vertical),
-    ("wheel_step_horizontal", options.wheel_step_horizontal),
+    ("scroll_step_vertical", options.wheel_step_vertical),
+    ("scroll_step_horizontal", options.wheel_step_horizontal),
     ("scroll_offset_vertical", y),
     ("scroll_offset_horizontal", x),
   ] {
@@ -394,6 +418,7 @@ fn info(lua: &Lua, id: u64, binding: &LuaScrollboxBinding) -> mlua::Result<Table
   }
   for (name, value) in [
     ("mouse", options.mouse),
+    ("event_passthrough", options.event_passthrough),
     ("wheel_vertical", options.wheel_vertical),
     ("wheel_horizontal", options.wheel_horizontal),
     ("scrollbar_swap_vertical", options.scrollbar_swap_vertical),

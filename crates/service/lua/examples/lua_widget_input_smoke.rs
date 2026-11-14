@@ -40,15 +40,15 @@ pub(crate) fn main() {
       local input = widget.input
       debug.assert(input.SINGLELINE == "singleline" and input.MULTILINE == "multiline")
       debug.assert(input.BLOCK == "█" and input.UNDERLINE == "_" and input.LINE == "▏")
-      first = input.create(6, 3, {mouse=true, line_mode=input.MULTILINE, cursor_blink=false})
+      first = input.create(6, 3, {mouse=true, input_mode=input.MULTILINE, cursor_blink=false})
       debug.assert(first == "input_001")
       local info = input.get_info(first)
-      debug.assert(info.enter_submit == false and info.max_chars == nil and info.cursor_shape == "█")
+      debug.assert(info.enter_submit == false and info.max_chars == math.POSITIVE_INFINITE and info.cursor_shape == "█")
       debug.assert(info.vertical_align == align.AUTO and info.horizontal_align == align.AUTO)
       debug.assert(info.fg == color.NONE and info.bg == color.NONE)
       debug.assert(input.count() == 1 and input.list().n == 1)
       for _, options in ipairs({{max_chars=0}, {max_chars=65536}, {width=0}, {height=1.5},
-        {mouse=1}, {line_mode="multi"}, {cursor_shape="ab"}, {cursor_shape=true},
+        {mouse=1}, {input_mode="multi"}, {cursor_shape="ab"}, {cursor_shape=true}, {cursor_shape=false}, {max_chars=false},
         {horizontal_align=align.TOP}, {vertical_align=align.LEFT}, {unknown=true}}) do
         debug.assert(not debug.pcall(input.set, first, options))
       end
@@ -60,13 +60,13 @@ pub(crate) fn main() {
       info = input.get_info(first)
       debug.assert(info.text == "你好a" and info.max_chars == 3 and info.cursor_shape == "|")
       debug.assert(info.fg == "#112233" and info.bg == color.BLUE and info.bold and info.dim)
-      debug.assert(input.set(first, {max_chars=false, cursor_shape=false, text=""}))
-      debug.assert(input.get_info(first).max_chars == nil and input.get_info(first).cursor_shape == nil)
+      debug.assert(input.set(first, {max_chars=math.POSITIVE_INFINITE, cursor_shape=input.EMPTY, text=""}))
+      debug.assert(input.get_info(first).max_chars == math.POSITIVE_INFINITE and input.get_info(first).cursor_shape == input.EMPTY)
       debug.assert(input.set(first, {cursor_shape=input.LINE}))
       second = input.create(2, 1)
       debug.assert(input.get_info(second).enter_submit == true)
-      debug.assert(input.delete(second) and not input.exists(second) and input.get_info(second) == nil)
-      debug.assert(not input.delete(second) and not input.focus(second) and not input.set(second, {text="x"}))
+      debug.assert(input.delete(second) and not input.exists(second) and not debug.pcall(input.get_info,second))
+      debug.assert(not debug.pcall(input.delete,second) and not debug.pcall(input.focus,second) and not debug.pcall(input.set,second,{text="x"}))
       debug.assert(not debug.pcall(input.draw, first, 2147483648, 0))
       debug.assert(not debug.pcall(input.draw, first, 0, 0, {slice_id="slice_999"}))
       owner = slice.create(5, 3)
@@ -99,7 +99,7 @@ pub(crate) fn main() {
       elseif phase == 3 then
         debug.assert(widget.input.get_info(first).text == "a\nb\n")
         debug.assert(seen.submitted == 2)
-        debug.assert(widget.input.set(first, {line_mode=widget.input.SINGLELINE, max_chars=2}))
+        debug.assert(widget.input.set(first, {input_mode=widget.input.SINGLELINE, max_chars=2}))
         debug.assert(widget.input.get_info(first).text == "ab")
         debug.assert(widget.input.blur())
       elseif phase == 4 then

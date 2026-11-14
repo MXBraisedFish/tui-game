@@ -53,6 +53,7 @@ impl TextInputService {
         buffer: TextBuffer::new(options.initial_text, options.max_chars, options.mode),
         mode: options.mode,
         mouse: options.mouse,
+        event_passthrough: options.event_passthrough,
         enter_submit: true,
         hit: None,
         pending_cursor: None,
@@ -233,6 +234,7 @@ impl TextInputService {
       .configure(options.initial_text, options.max_chars, options.mode);
     state.mode = options.mode;
     state.mouse = options.mouse;
+    state.event_passthrough = options.event_passthrough;
     state.enter_submit = enter_submit;
     if mode_changed {
       state.visual_line = None;
@@ -511,24 +513,6 @@ impl TextInputService {
       })
       .map(|hit| (hit.surface_rank, hit.order))
       .max()
-  }
-
-  /// Queue an outside-press event for the currently focused input.
-  pub(crate) fn push_pressed_outside(&self, pool: &mut UiObjectPool) {
-    let TextInputActive::Focused(active) = self.active else {
-      return;
-    };
-    if active.pool_id == pool.id()
-      && pool
-        .text_inputs
-        .inputs
-        .get(&active.input_id)
-        .is_some_and(|state| state.mouse)
-    {
-      pool.push_text_event(TextInputEvent::PressedOutside {
-        id: active.input_id,
-      });
-    }
   }
 
   /// Clear hit regions and drag state for a UI pool that is no longer interactive.

@@ -38,9 +38,7 @@ impl HitAreaService {
     if pool.hit_areas.areas.remove(&id).is_none() {
       return false;
     }
-    if pool.hit_areas.hovered == Some(id) {
-      pool.hit_areas.hovered = None;
-    }
+    pool.hit_areas.hovered.retain(|current| *current != id);
     pool.hit_areas.pressed.retain(|_, state| state.id != id);
     pool.events.retain(|event| event.hit_area_id() != Some(id));
     true
@@ -116,7 +114,7 @@ impl HitAreaService {
 
   /// Report whether the addressed object is hovered.
   pub fn is_hovered(&self, pool: &UiObjectPool, id: HitAreaId) -> bool {
-    pool.hit_areas.areas.contains_key(&id) && pool.hit_areas.hovered == Some(id)
+    pool.hit_areas.areas.contains_key(&id) && pool.hit_areas.hovered.contains(&id)
   }
 
   /// Report whether the addressed object is pressed.
@@ -130,7 +128,7 @@ impl HitAreaService {
     pool
       .hit_areas
       .pressed
-      .get(&button)
+      .get(&(button, id))
       .is_some_and(|pressed| pressed.id == id)
   }
 
@@ -260,7 +258,6 @@ impl HitAreaService {
     canvas: &CanvasService,
     event: MouseEvent,
   ) -> bool {
-    // A region omitted from the latest frame no longer owns a captured mouse button.
     let pointer_order = pool.pointer_order_at(event.x, event.y);
     let blocking_rank = pointer_order.map_or(0, |order| order.0);
     let areas = &pool.hit_areas.areas;
@@ -270,48 +267,65 @@ impl HitAreaService {
         .and_then(|area| area.hit)
         .is_some_and(|hit| hit.surface_rank >= blocking_rank)
     });
-    if event.kind == MouseEventKind::Hold {
-      let captured = event
-        .button
-        .is_some_and(|button| pool.hit_areas.pressed.contains_key(&button));
-      return text_input.route_mouse_event(pool, event)
-        || captured
-        || pointer_order.is_some_and(|(_, order)| order == 0);
+    let blocked =
+      pointer_order.is_some_and(|(rank, order)| order == 0 || pool.is_pointer_region(rank, order));
+    if matches!(event.kind, MouseEventKind::Hold | MouseEventKind::Scroll) {
+      let captured = event.button.is_some_and(|button| {
+        pool
+          .hit_areas
+          .pressed
+          .iter()
+          .any(|((pressed_button, id), _)| {
+            *pressed_button == button && !pool.hit_areas.areas[id].options.event_passthrough
+          })
+      });
+      return text_input.route_mouse_event(pool, event) || captured || blocked;
     }
-    if event.kind == MouseEventKind::Scroll {
-      return text_input.route_mouse_event(pool, event)
-        || pointer_order.is_some_and(|(_, order)| order == 0);
-    }
-
-    let hit = pool.hit_areas.hit(event.x, event.y);
+    let mut hits = pool
+      .hit_areas
+      .areas
+      .iter()
+      .filter_map(|(id, state)| {
+        let hit = state.hit?;
+        (hit.rect.contains(event.x, event.y)
+          && pool.pointer_region_is_top(hit.surface_rank, hit.order, event.x, event.y))
+        .then_some((*id, (hit.surface_rank, hit.order)))
+      })
+      .collect::<Vec<_>>();
+    hits.sort_by_key(|(_, order)| std::cmp::Reverse(*order));
+    let ids = hits.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let consumes = ids
+      .iter()
+      .any(|id| !pool.hit_areas.areas[id].options.event_passthrough);
     let text_order = text_input.mouse_hit_order(pool, event.x, event.y);
-    let top_hit =
-      hit.filter(|(_, order)| pool.pointer_region_is_top(order.0, order.1, event.x, event.y));
     pool.hit_areas.pointer = canvas.viewport_point(event.x, event.y);
     pool.hit_areas.physical_pointer = Some((event.x, event.y));
-    self.update_hover(pool, top_hit.map(|(id, _)| id), event.x, event.y);
-
-    if pointer_order.is_some_and(|(rank, order)| order == 0 || pool.is_pointer_region(rank, order))
-    {
+    self.update_hover(pool, ids.clone(), event.x, event.y);
+    if blocked && ids.is_empty() && text_order.is_none() {
       if event.kind == MouseEventKind::Release {
         if let Some(button) = event.button {
-          pool.hit_areas.pressed.remove(&button);
+          pool
+            .hit_areas
+            .pressed
+            .retain(|(pressed_button, _), _| *pressed_button != button);
         }
         text_input.route_mouse_event(pool, event);
       }
       return true;
     }
-
     match event.kind {
-      MouseEventKind::Move => top_hit.is_some() || text_order.is_some(),
+      MouseEventKind::Move => consumes || pointer_order.is_some(),
       MouseEventKind::Press => {
         let Some(button) = event.button else {
-          return false;
+          return blocked;
         };
-        if let Some((id, _)) = top_hit {
-          text_input.push_pressed_outside(pool);
+        pool
+          .hit_areas
+          .pressed
+          .retain(|(pressed_button, _), _| *pressed_button != button);
+        for id in ids {
           pool.hit_areas.pressed.insert(
-            button,
+            (button, id),
             PressState {
               id,
               last_x: event.x,
@@ -320,68 +334,80 @@ impl HitAreaService {
           );
           let (x, y) = event_point(pool, id, event.x, event.y);
           pool.push_hit_event(HitAreaEvent::Press { id, button, x, y });
-          true
-        } else if text_order.is_some() {
-          text_input.route_mouse_event(pool, event);
-          true
-        } else {
-          text_input.route_mouse_event(pool, event)
         }
+        text_input.route_mouse_event(pool, event) || consumes || blocked
       }
       MouseEventKind::Drag => {
         let Some(button) = event.button else {
-          return false;
+          return blocked;
         };
-        if let Some(press) = pool.hit_areas.pressed.get_mut(&button) {
-          let (id, dx, dy) = (
-            press.id,
-            event.x as i32 - press.last_x as i32,
-            event.y as i32 - press.last_y as i32,
-          );
-          press.last_x = event.x;
-          press.last_y = event.y;
-          if pool.hit_areas.areas[&id].options.drag {
-            let Some(hit) = pool.hit_areas.areas[&id].hit else {
-              return false;
-            };
-            if !pool.pointer_parent_contains(hit.surface_rank, hit.order, event.x, event.y)
-              || pool
-                .pointer_order_at(event.x, event.y)
-                .is_some_and(|top| top.0 > hit.surface_rank)
-            {
-              return false;
-            }
+        let mut captured = pool
+          .hit_areas
+          .pressed
+          .iter()
+          .filter(|((pressed_button, _), _)| *pressed_button == button)
+          .map(|((_, id), press)| (*id, *press))
+          .collect::<Vec<_>>();
+        captured.sort_by_key(|(id, _)| {
+          std::cmp::Reverse(
+            pool.hit_areas.areas[id]
+              .hit
+              .map(|hit| (hit.surface_rank, hit.order)),
+          )
+        });
+        let mut captured_consumes = false;
+        for (id, press) in captured {
+          let state = &pool.hit_areas.areas[&id];
+          let options = state.options;
+          let Some(hit) = state.hit else {
+            continue;
+          };
+          if !pool.pointer_parent_contains(hit.surface_rank, hit.order, event.x, event.y)
+            || pointer_order.is_some_and(|top| top.0 > hit.surface_rank)
+          {
+            continue;
+          }
+          captured_consumes |= !options.event_passthrough;
+          if let Some(current) = pool.hit_areas.pressed.get_mut(&(button, id)) {
+            current.last_x = event.x;
+            current.last_y = event.y;
+          }
+          if options.drag {
             let (x, y) = event_point(pool, id, event.x, event.y);
             pool.push_hit_event(HitAreaEvent::Drag {
               id,
               button,
               x,
               y,
-              dx,
-              dy,
+              dx: i32::from(event.x) - i32::from(press.last_x),
+              dy: i32::from(event.y) - i32::from(press.last_y),
             });
           }
-          true
-        } else {
-          text_input.route_mouse_event(pool, event) || top_hit.is_some() || text_order.is_some()
         }
+        text_input.route_mouse_event(pool, event) || captured_consumes || consumes || blocked
       }
       MouseEventKind::Release => {
         let Some(button) = event.button else {
-          return false;
+          return blocked;
         };
-        let pressed = pool.hit_areas.pressed.remove(&button);
-        let text_consumed = text_input.route_mouse_event(pool, event);
-        if let Some((id, _)) = top_hit {
+        let pressed = pool
+          .hit_areas
+          .pressed
+          .keys()
+          .filter_map(|(pressed_button, id)| (*pressed_button == button).then_some(*id))
+          .collect::<Vec<_>>();
+        pool
+          .hit_areas
+          .pressed
+          .retain(|(pressed_button, _), _| *pressed_button != button);
+        for id in ids {
           let (x, y) = event_point(pool, id, event.x, event.y);
           pool.push_hit_event(HitAreaEvent::Release { id, button, x, y });
-          if pressed.is_some_and(|press| press.id == id) {
+          if pressed.contains(&id) {
             pool.push_hit_event(HitAreaEvent::Click { id, button, x, y });
           }
-          true
-        } else {
-          text_consumed || pressed.is_some() || text_order.is_some()
         }
+        text_input.route_mouse_event(pool, event) || consumes || blocked
       }
       _ => false,
     }
@@ -389,19 +415,19 @@ impl HitAreaService {
 
   /// Clear pressed and hovered state after terminal focus is lost.
   pub fn focus_lost(&self, pool: &mut UiObjectPool) {
-    if let (Some(id), Some((x, y))) = (
-      pool.hit_areas.hovered.take(),
-      pool.hit_areas.physical_pointer,
-    ) {
-      let (x, y) = event_point(pool, id, x, y);
-      pool.push_hit_event(HitAreaEvent::HoverLeave { id, x, y });
+    let previous = std::mem::take(&mut pool.hit_areas.hovered);
+    if let Some((x, y)) = pool.hit_areas.physical_pointer {
+      for id in previous {
+        let (x, y) = event_point(pool, id, x, y);
+        pool.push_hit_event(HitAreaEvent::HoverLeave { id, x, y });
+      }
     }
     pool.hit_areas.pressed.clear();
   }
 
   /// Clear the component's active pointer state when its surface loses input ownership.
   pub fn deactivate(&self, pool: &mut UiObjectPool) {
-    pool.hit_areas.hovered = None;
+    pool.hit_areas.hovered.clear();
     pool.hit_areas.pressed.clear();
     pool.hit_areas.pointer = None;
     pool.hit_areas.physical_pointer = None;
@@ -411,38 +437,19 @@ impl HitAreaService {
     pool.events.clear();
   }
 
-  fn update_hover(&self, pool: &mut UiObjectPool, current: Option<HitAreaId>, x: u16, y: u16) {
-    let previous = pool.hit_areas.hovered;
-    match (previous, current) {
-      (Some(old), Some(new)) if old == new => {
-        if pool.hit_areas.areas[&new].options.hover_move {
-          let (x, y) = event_point(pool, new, x, y);
-          pool.push_hit_event(HitAreaEvent::HoverMove { id: new, x, y });
-        }
+  fn update_hover(&self, pool: &mut UiObjectPool, current: Vec<HitAreaId>, x: u16, y: u16) {
+    let previous = std::mem::take(&mut pool.hit_areas.hovered);
+    for id in previous.iter().filter(|id| !current.contains(id)) {
+      let (x, y) = event_point(pool, *id, x, y);
+      pool.push_hit_event(HitAreaEvent::HoverLeave { id: *id, x, y });
+    }
+    for id in &current {
+      let (x, y) = event_point(pool, *id, x, y);
+      if !previous.contains(id) {
+        pool.push_hit_event(HitAreaEvent::HoverEnter { id: *id, x, y });
+      } else if pool.hit_areas.areas[id].options.hover_move {
+        pool.push_hit_event(HitAreaEvent::HoverMove { id: *id, x, y });
       }
-      (Some(old), Some(new)) => {
-        let old_point = event_point(pool, old, x, y);
-        let new_point = event_point(pool, new, x, y);
-        pool.push_hit_event(HitAreaEvent::HoverLeave {
-          id: old,
-          x: old_point.0,
-          y: old_point.1,
-        });
-        pool.push_hit_event(HitAreaEvent::HoverEnter {
-          id: new,
-          x: new_point.0,
-          y: new_point.1,
-        });
-      }
-      (Some(old), None) => {
-        let (x, y) = event_point(pool, old, x, y);
-        pool.push_hit_event(HitAreaEvent::HoverLeave { id: old, x, y });
-      }
-      (None, Some(new)) => {
-        let (x, y) = event_point(pool, new, x, y);
-        pool.push_hit_event(HitAreaEvent::HoverEnter { id: new, x, y });
-      }
-      (None, None) => {}
     }
     pool.hit_areas.hovered = current;
   }
@@ -508,6 +515,7 @@ mod tests {
       HitAreaOptions {
         hover_move: false,
         drag: true,
+        event_passthrough: false,
       },
     );
     service.render(&mut pool, id, rect(0, 0, 3, 2), &canvas);
@@ -562,14 +570,16 @@ mod tests {
       id,
       HitAreaOptions {
         hover_move: true,
-        drag: true
+        drag: true,
+        event_passthrough: false,
       }
     ));
     assert_eq!(
       pool.hit_areas.areas[&id].options,
       HitAreaOptions {
         hover_move: true,
-        drag: true
+        drag: true,
+        event_passthrough: false,
       }
     );
     for position in [(i32::MIN, 0), (i32::MAX, i32::MAX)] {
@@ -851,6 +861,7 @@ mod tests {
       HitAreaOptions {
         hover_move: true,
         drag: false,
+        event_passthrough: false,
       },
     );
     service.render(&mut pool, id, rect(0, 0, 3, 3), &canvas);
@@ -925,6 +936,7 @@ mod tests {
       HitAreaOptions {
         hover_move: false,
         drag: true,
+        event_passthrough: false,
       },
     );
     let b = service.create(&mut pool, HitAreaOptions::default());

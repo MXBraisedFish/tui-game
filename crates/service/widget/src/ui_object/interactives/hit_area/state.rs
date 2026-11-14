@@ -73,9 +73,9 @@ pub(crate) struct HitAreaObjects {
   /// The areas indexed by their declared keys.
   pub areas: HashMap<HitAreaId, HitAreaState>,
   /// The hovered.
-  pub hovered: Option<HitAreaId>,
+  pub hovered: Vec<HitAreaId>,
   /// The pressed indexed by their declared keys.
-  pub pressed: HashMap<MouseButton, PressState>,
+  pub pressed: HashMap<(MouseButton, HitAreaId), PressState>,
   /// The pointer.
   pub pointer: Option<(u16, u16)>,
   /// The physical pointer.
@@ -88,26 +88,11 @@ impl HitAreaObjects {
     Self {
       next_id: 1,
       areas: HashMap::new(),
-      hovered: None,
+      hovered: Vec::new(),
       pressed: HashMap::new(),
       pointer: None,
       physical_pointer: None,
     }
-  }
-
-  /// Find the component's current hit rectangle containing the pointer position.
-  pub(crate) fn hit(&self, x: u16, y: u16) -> Option<(HitAreaId, (usize, u64))> {
-    self
-      .areas
-      .iter()
-      .filter_map(|(id, state)| {
-        let hit = state.hit?;
-        hit
-          .rect
-          .contains(x, y)
-          .then_some((*id, (hit.surface_rank, hit.order)))
-      })
-      .max_by_key(|(_, order)| *order)
   }
 
   /// Discard hit rectangles from the previous drawing pass.

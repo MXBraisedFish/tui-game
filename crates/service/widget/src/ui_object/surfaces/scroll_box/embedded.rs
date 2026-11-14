@@ -30,6 +30,8 @@ pub struct ScrollBoxWidgetOptions {
   pub background: Option<TextColor>,
   /// Whether this scrollbox accepts wheel and scrollbar input.
   pub mouse: bool,
+  /// Respond to pointer input without blocking controls below this widget.
+  pub event_passthrough: bool,
   /// Whether vertical wheel events are enabled.
   pub wheel_vertical: bool,
   /// Whether horizontal wheel events are enabled.
@@ -58,6 +60,7 @@ impl Default for ScrollBoxWidgetOptions {
       height: 1,
       background: None,
       mouse: true,
+      event_passthrough: false,
       wheel_vertical: true,
       wheel_horizontal: true,
       horizontal: true,
@@ -300,7 +303,11 @@ impl ScrollBoxWidget {
     if !pool.begin_pointer_scope(self.scope, content_clip) {
       return None;
     }
-    let order = pool.register_pointer_region(rank, clip);
+    let order = if self.options.event_passthrough {
+      pool.next_render_order()
+    } else {
+      pool.register_pointer_region(rank, clip)
+    };
     self.frame = Some(Frame {
       clip,
       parent_clip,
@@ -417,7 +424,9 @@ impl ScrollBoxWidget {
       self.drag_to(frame, event, drag);
       return true;
     }
-    if !owns || !frame.clip.contains(event.x, event.y) {
+    if !(owns || (self.options.event_passthrough && unblocked))
+      || !frame.clip.contains(event.x, event.y)
+    {
       return false;
     }
     if event.kind == MouseEventKind::Scroll {

@@ -55,7 +55,7 @@ widget.link.create
 | `hover_fg`  | string / const-color | `color.BRIGHT_BLUE` | 指针悬浮前景色         |
 | `hover_bg`  | string / const-color | `color.NONE`        | 指针悬浮背景色         |
 | `mouse`     | boolean              | `true`              | 是否允许鼠标操作       |
-| `copy`      | boolean              | `false`             | 执行后是否复制到剪贴板 |
+| `copy_to_clipboard`      | boolean              | `false`             | 执行后是否复制到剪贴板 |
 | `bold`      | boolean              | `false`             | 粗体                   |
 | `italic`    | boolean              | `false`             | 斜体                   |
 | `underline` | boolean              | `true`              | 下划线                 |
@@ -64,6 +64,7 @@ widget.link.create
 | `reverse`   | boolean              | `false`             | 反显                   |
 | `hidden`    | boolean              | `false`             | 隐藏                   |
 | `dim`       | boolean              | `false`             | 暗淡                   |
+| `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -91,7 +92,7 @@ end
 
 ### 额外说明
 
-- 必填参数 `link` 在填写文件路径时，路径相对当前包的 `assets/`，当选填参数 `copy` 为 `true` 时，复制的路径为绝对路径。
+- 必填参数 `link` 在填写文件路径时，路径相对当前包的 `assets/`，当选填参数 `copy_to_clipboard` 为 `true` 时，复制的路径为绝对路径。
 
 ---
 
@@ -218,6 +219,7 @@ debug.print(table.pretty(widget.link.list()))
 {
   [1] = {
     id = "link_001",
+    event_passthrough = false,
     text = "test",
     link = "./test.md",
     fg = "bright_blue",
@@ -225,7 +227,7 @@ debug.print(table.pretty(widget.link.list()))
     hover_fg = "bright_blue",
     hover_bg = "none",
     mouse = true,
-    copy = false,
+    copy_to_clipboard = false,
     bold = false,
     italic = false,
     underline = true,
@@ -247,6 +249,7 @@ debug.print(table.pretty(widget.link.list()))
 {
   {
     id = "link_001",          -- string（链接内容 ID）
+    event_passthrough = false,
     text = "test",            -- string（链接展示文本）
     link = "./test.md",       -- string（链接目标）
     fg = "bright_blue",       -- string（前景色）
@@ -254,7 +257,7 @@ debug.print(table.pretty(widget.link.list()))
     hover_fg = "bright_blue", -- string（指针悬浮前景色）
     hover_bg = "none",        -- string（指针悬浮背景色）
     mouse = true,             -- boolean（是否允许鼠标操作）
-    copy = false,             -- boolean（执行后是否复制到剪贴板）
+    copy_to_clipboard = false,             -- boolean（执行后是否复制到剪贴板）
     bold = false,             -- boolean（粗体）
     italic = false,           -- boolean（斜体）
     underline = true,        -- boolean（下划线）
@@ -387,7 +390,7 @@ widget.link.click
 ### 示例
 
 ```lua
-local link = widget.link.create("Tui Game", "https://github.com/MXBraisedFish/tui-game", { copy = true })
+local link = widget.link.create("Tui Game", "https://github.com/MXBraisedFish/tui-game", { copy_to_clipboard = true })
 debug.print(widget.link.click(link))
 ```
 
@@ -422,7 +425,7 @@ widget.link.set
 | `hover_fg`  | string / const-color | 保持原值 | 指针悬浮前景色         |
 | `hover_bg`  | string / const-color | 保持原值 | 指针悬浮背景色         |
 | `mouse`     | boolean              | 保持原值 | 是否允许鼠标操作       |
-| `copy`      | boolean              | 保持原值 | 执行后是否复制到剪贴板 |
+| `copy_to_clipboard`      | boolean              | 保持原值 | 执行后是否复制到剪贴板 |
 | `bold`      | boolean              | 保持原值 | 粗体                   |
 | `italic`    | boolean              | 保持原值 | 斜体                   |
 | `underline` | boolean              | 保持原值 | 下划线                 |
@@ -431,6 +434,7 @@ widget.link.set
 | `reverse`   | boolean              | 保持原值 | 反显                   |
 | `hidden`    | boolean              | 保持原值 | 隐藏                   |
 | `dim`       | boolean              | 保持原值 | 暗淡                   |
+| `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
 
 ### 返回值
 
@@ -456,6 +460,7 @@ debug.print(table.pretty(widget.link.get_info(link)))
 true
 {
   id = "link_001",
+  event_passthrough = false,
   text = "test",
   link = "./test.md",
   fg = "bright_green",
@@ -463,7 +468,7 @@ true
   hover_fg = "bright_red",
   hover_bg = "none",
   mouse = true,
-  copy = false,
+  copy_to_clipboard = false,
   bold = false,
   italic = false,
   underline = true,
@@ -516,6 +521,7 @@ debug.print(table.pretty(widget.link.get_info(link)))
 ```lua
 {
   id = "link_001",
+  event_passthrough = false,
   text = "test",
   link = "./test.md",
   fg = "bright_blue",
@@ -523,7 +529,7 @@ debug.print(table.pretty(widget.link.get_info(link)))
   hover_fg = "bright_blue",
   hover_bg = "none",
   mouse = true,
-  copy = false,
+  copy_to_clipboard = false,
   bold = false,
   italic = false,
   underline = true,
@@ -542,6 +548,7 @@ debug.print(table.pretty(widget.link.get_info(link)))
 ```lua
 {
   id = "link_001",          -- string（链接内容 ID）
+  event_passthrough = false,
   text = "test",            -- string（链接展示文本）
   link = "./test.md",       -- string（链接目标）
   fg = "bright_blue",       -- string（前景色）
@@ -549,7 +556,7 @@ debug.print(table.pretty(widget.link.get_info(link)))
   hover_fg = "bright_blue", -- string（指针悬浮前景色）
   hover_bg = "none",        -- string（指针悬浮背景色）
   mouse = true,             -- boolean（是否允许鼠标操作）
-  copy = false,             -- boolean（执行后是否复制到剪贴板）
+  copy_to_clipboard = false,             -- boolean（执行后是否复制到剪贴板）
   bold = false,             -- boolean（粗体）
   italic = false,           -- boolean（斜体）
   underline = true,         -- boolean（下划线）
