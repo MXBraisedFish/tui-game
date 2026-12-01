@@ -62,12 +62,44 @@ animation.STEP
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 1
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.STEP,
+      reverse_easing = animation.STEP,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_STEP_example](../image/animation_STEP_example.png)
+![animation_STEP_example](../image/animation_STEP_example.gif)
 
 ### 等值
 
@@ -94,12 +126,44 @@ animation.LINEAR
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.LINEAR,
+      reverse_easing = animation.LINEAR,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_LINEAR_example](../image/animation_LINEAR_example.png)
+![animation_LINEAR_example](../image/animation_LINEAR_example.gif)
 
 ### 等值
 
@@ -130,12 +194,44 @@ animation.EASE_IN_QUAD
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.EASE_IN_QUAD,
+      reverse_easing = animation.EASE_IN_QUAD,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_EASE_IN_QUAD_example](../image/animation_EASE_IN_QUAD_example.png)
+![animation_EASE_IN_QUAD_example](../image/animation_EASE_IN_QUAD_example.gif)
 
 ### 等值
 
@@ -166,12 +262,44 @@ animation.EASE_OUT_QUAD
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.EASE_OUT_QUAD,
+      reverse_easing = animation.EASE_OUT_QUAD,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_EASE_OUT_QUAD_example](../image/animation_EASE_OUT_QUAD_example.png)
+![animation_EASE_OUT_QUAD_example](../image/animation_EASE_OUT_QUAD_example.gif)
 
 ### 等值
 
@@ -202,12 +330,44 @@ animation.EASE_IN_OUT_CUBIC
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.EASE_IN_OUT_CUBIC,
+      reverse_easing = animation.EASE_IN_OUT_CUBIC,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_EASE_IN_OUT_CUBIC_example](../image/animation_EASE_IN_OUT_CUBIC_example.png)
+![animation_EASE_IN_OUT_CUBIC_example](../image/animation_EASE_IN_OUT_CUBIC_example.gif)
 
 ### 等值
 
@@ -238,12 +398,44 @@ animation.EASE_IN_OUT_REVERSE_CUBIC
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.EASE_IN_OUT_REVERSE_CUBIC,
+      reverse_easing = animation.EASE_IN_OUT_REVERSE_CUBIC,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_EASE_IN_OUT_REVERSE_CUBIC_example](../image/animation_EASE_IN_OUT_REVERSE_CUBIC_example.png)
+![animation_EASE_IN_OUT_REVERSE_CUBIC_example](../image/animation_EASE_IN_OUT_REVERSE_CUBIC_example.gif)
 
 ### 等值
 
@@ -274,12 +466,44 @@ animation.NORMAL
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.LINEAR,
+      reverse_easing = animation.LINEAR,
+      loop = true,
+      interval = 0.5,
+      direction = animation.NORMAL
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_NORMAL_example](../image/animation_NORMAL_example.png)
+![animation_NORMAL_example](../image/animation_NORMAL_example.gif)
 
 ### 等值
 
@@ -306,12 +530,44 @@ animation.REVERSE
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.LINEAR,
+      reverse_easing = animation.LINEAR,
+      loop = true,
+      interval = 0.5,
+      direction = animation.REVERSE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_REVERSE_example](../image/animation_REVERSE_example.png)
+![animation_REVERSE_example](../image/animation_REVERSE_example.gif)
 
 ### 等值
 
@@ -338,12 +594,44 @@ animation.ALTERNATE
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.LINEAR,
+      reverse_easing = animation.LINEAR,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_ALTERNATE_example](../image/animation_ALTERNATE_example.png)
+![animation_ALTERNATE_example](../image/animation_ALTERNATE_example.gif)
 
 ### 等值
 
@@ -374,12 +662,44 @@ animation.ALTERNATE_REVERSE
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.LINEAR,
+      reverse_easing = animation.LINEAR,
+      loop = true,
+      interval = 0.5,
+      direction = animation.ALTERNATE_REVERSE
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_ALTERNATE_REVERSE_example](../image/animation_ALTERNATE_REVERSE_example.png)
+![animation_ALTERNATE_REVERSE_example](../image/animation_ALTERNATE_REVERSE_example.gif)
 
 ### 等值
 
@@ -410,12 +730,45 @@ animation.FORWARDS
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.LINEAR,
+      reverse_easing = animation.LINEAR,
+      loop = true,
+      interval = 0.5,
+      fill_mode = animation.FORWARDS,
+      direction = animation.NORMAL
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_FORWARDS_example](../image/animation_FORWARDS_example.png)
+![animation_FORWARDS_example](../image/animation_FORWARDS_example.gif)
 
 ### 等值
 
@@ -442,12 +795,45 @@ animation.BACKWARDS
 ### 示例
 
 ```lua
+function Init(ctx)
+  local duration = 3
+  an = animation.create(duration,
+    {
+      [1] = {
+        timestamp = 0,
+        values = {
+          pos = 0
+        }
+      },
+      [2] = {
+        timestamp = duration,
+        values = {
+          pos = 20
+        }
+      }
+    },
+    {
+      easing = animation.LINEAR,
+      reverse_easing = animation.LINEAR,
+      loop = true,
+      interval = 0.5,
+      fill_mode = animation.BACKWARDS,
+      direction = animation.NORMAL
+    }
+  )
+  animation.play(an)
+end
 
+function Render()
+  local pos = math.round(animation.sample(an, { key = "pos" }))
+  draw.text(pos, 1, "@", { fg = color.BRIGHT_BLUE })
+  draw.text(0, 2, pos)
+end
 ```
 
 **输出：**
 
-![animation_BACKWARDS_example](../image/animation_BACKWARDS_example.png)
+![animation_BACKWARDS_example](../image/animation_BACKWARDS_example.gif)
 
 ### 等值
 
@@ -473,23 +859,25 @@ animation.create
 
 #### 必填参数
 
-| 参数名     | 类型            | 说明         |
-| ---------- | --------------- | ------------ |
-| `duration` | integer / float | 总时长（秒） |
-| `keyframes`    | table           | 参数关键帧轨道     |
+| 参数名      | 类型            | 说明           |
+| ----------- | --------------- | -------------- |
+| `duration`  | integer / float | 总时长（秒）   |
+| `keyframes` | table           | 参数关键帧轨道 |
 
 #### 选填参数
 
-| 参数名             | 类型                               | 默认值               | 说明                   |
-| ------------------ | ---------------------------------- | -------------------- | ---------------------- |
-| `easing`           | table / function / const-animation | `animation.STEP`     | 插值函数               |
-| `callback_easing`   | table / function / const-animation | `animation.STEP`     | 默认回退插值函数       |
-| `delay`            | integer / float                    | `0`                  | 首次启动延迟时长（秒） |
-| `loop`             | boolean                            | `false`              | 是否循环               |
-| `interval`         | integer / float                    | `0`                  | 循环之间间隔时长（秒） |
-| `repeat`           | integer / const-math         | `math.POSITIVE_INFINITE`                | 循环次数               |
-| `direction`   | const-animation                    | `animation.NORMAL`   | 播放方向               |
-| `fill_mode` | const-animation                    | `animation.FORWARDS` | 播放结束后的取值位置   |
+| 参数名                    | 类型                               | 默认值                   | 说明                   |
+| ------------------------- | ---------------------------------- | ------------------------ | ---------------------- |
+| `easing`                  | table / function / const-animation | `animation.STEP`         | 插值函数               |
+| `reverse_easing`          | table / function / const-animation | `{}`                     | 反向插值函数           |
+| `callback_easing`         | table / function / const-animation | `animation.STEP`         | 默认回退插值函数       |
+| `callback_reverse_easing` | table / function / const-animation | `{}`                     | 反向回退插值函数       |
+| `delay`                   | integer / float                    | `0`                      | 首次启动延迟时长（秒） |
+| `loop`                    | boolean                            | `false`                  | 是否循环               |
+| `interval`                | integer / float                    | `0`                      | 循环之间间隔时长（秒） |
+| `repeat`                  | integer / const-math               | `math.POSITIVE_INFINITE` | 循环次数               |
+| `direction`               | const-animation                    | `animation.NORMAL`       | 播放方向               |
+| `fill_mode`               | const-animation                    | `animation.FORWARDS`     | 播放结束后的取值位置   |
 
 ### 返回值
 
@@ -539,14 +927,6 @@ end
 **输出：**
 
 ![animation_create_example](../image/animation_create_example.gif)
-
-### 额外说明
-
-- 必填参数 `duration` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `delay` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `interval` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `repeat` 取值范围为 $[1, 4294967295]$；常量 `math.POSITIVE_INFINITE` 表示无限循环。
-- 选填参数 `fill_mode` 在选填参数为 `loop` 为 `false` 时恒为 `animation.FORWARDS`，传递 `animation.BACKWARDS` 不会生效。
 
 ---
 
@@ -676,11 +1056,13 @@ debug.print(table.pretty(animation.list()))
     duration = 1,
     keyframes = {},
     easing = "step",
+    reverse_easing = {},
     callback_easing = "step",
+    callback_reverse_easing = {},
     delay = 0,
     loop = false,
     interval = 0,
-    repeat = math.POSITIVE_INFINITE,
+    repeat = "inf",
     direction = "normal",
     fill_mode = "forwards",
     state = "idle",
@@ -699,23 +1081,25 @@ debug.print(table.pretty(animation.list()))
 ```lua
 {
   {
-    id = "animation_001",          -- string（插值轨道引擎 ID）
-    duration = 1,                  -- integer（总时长）
-    keyframes = {},                -- table（参数关键帧轨道）
-    easing = "step",               -- string / table / function（插值函数）
-    callback_easing = "step",      -- string / table / function（默认回退插值函数）
-    delay = 0,                     -- integer（首次启动延迟时长）
-    loop = false,                  -- boolean（是否循环）
-    interval = 0,                  -- integer（循环之间间隔时长）
-    repeat = math.POSITIVE_INFINITE,                  -- integer / const-math（循环次数）
-    direction = "normal",          -- string（播放方向）
-    fill_mode = "forwards",        -- string（播放结束后的取值位置）
-    state = "idle"                 -- string（当前计时器状态）
-    elapsed = 0,                   -- integer（当轮计时已过时长）
-    executed_count = 0,            -- integer（当前计时器已循环次数）
-    remaining = 1,                 -- integer / float（距离下次触发还剩多久）
+    id = "animation_001",            -- string（插值轨道引擎 ID）
+    duration = 1,                    -- integer（总时长）
+    keyframes = {},                  -- table（参数关键帧轨道）
+    easing = "step",                 -- string / table / function（插值函数）
+    reverse_easing = {},             -- table / string / function（反向插值函数）
+    callback_easing = "step",        -- string / table / function（默认回退插值函数）
+    callback_reverse_easing = {},    -- table / string / function（反向回退插值函数）
+    delay = 0,                       -- integer（首次启动延迟时长）
+    loop = false,                    -- boolean（是否循环）
+    interval = 0,                    -- integer（循环之间间隔时长）
+    repeat = "inf",                  -- integer / const-math（循环次数）
+    direction = "normal",            -- string（播放方向）
+    fill_mode = "forwards",          -- string（播放结束后的取值位置）
+    state = "idle"                   -- string（当前计时器状态）
+    elapsed = 0,                     -- integer（当轮计时已过时长）
+    executed_count = 0,              -- integer（当前计时器已循环次数）
+    remaining = 1,                   -- integer / float（距离下次触发还剩多久）
   },
-  n = 1,                           -- integer（插值轨道引擎数量）
+  n = 1,                             -- integer（插值轨道引擎数量）
 }
 ```
 
@@ -784,8 +1168,8 @@ animation.sample
 
 I**若未填写选填参数 `key`**，返回一个值。
 
-| 类型   | 说明                                   |
-| ------ | -------------------------------------- |
+| 类型  | 说明                                   |
+| ----- | -------------------------------------- |
 | table | 所有参数在当前帧插值计算后的结果对象表 |
 
 **若填写选填参数 `key`**，返回一个值。
@@ -1046,18 +1430,20 @@ animation.set
 
 #### 选填参数
 
-| 参数名             | 类型                               | 默认值   | 说明                   |
-| ------------------ | ---------------------------------- | -------- | ---------------------- |
-| `duration`         | integer / float                    | 保持原值 | 总时长（秒）           |
-| `keyframes`            | table                              | 保持原值 | 参数关键帧轨道               |
-| `easing`           | table / function / const-animation | 保持原值 | 插值函数               |
-| `callback_easing`   | table / function / const-animation | 保持原值 | 默认回退插值函数       |
-| `delay`            | integer / float                    | 保持原值 | 首次启动延迟时长（秒） |
-| `loop`             | boolean                            | 保持原值 | 是否循环               |
-| `interval`         | integer / float                    | 保持原值 | 循环之间间隔时长（秒） |
-| `repeat`           | integer / const-math         | 保持原值 | 循环次数               |
-| `direction`   | const-animation                    | 保持原值 | 播放方向               |
-| `fill_mode` | const-animation                    | 保持原值 | 播放结束后的取值位置   |
+| 参数名                    | 类型                               | 默认值   | 说明                   |
+| ------------------------- | ---------------------------------- | -------- | ---------------------- |
+| `duration`                | integer / float                    | 保持原值 | 总时长（秒）           |
+| `keyframes`               | table                              | 保持原值 | 参数关键帧轨道         |
+| `easing`                  | table / function / const-animation | 保持原值 | 插值函数               |
+| `reverse_easing`          | table / function / const-animation | 保持原值 | 反向插值函数           |
+| `callback_easing`         | table / function / const-animation | 保持原值 | 默认回退插值函数       |
+| `callback_reverse_easing` | table / function / const-animation | 保持原值 | 反向回退插值函数       |
+| `delay`                   | integer / float                    | 保持原值 | 首次启动延迟时长（秒） |
+| `loop`                    | boolean                            | 保持原值 | 是否循环               |
+| `interval`                | integer / float                    | 保持原值 | 循环之间间隔时长（秒） |
+| `repeat`                  | integer / const-math               | 保持原值 | 循环次数               |
+| `direction`               | const-animation                    | 保持原值 | 播放方向               |
+| `fill_mode`               | const-animation                    | 保持原值 | 播放结束后的取值位置   |
 
 ### 返回值
 
@@ -1086,11 +1472,13 @@ true
   duration = 5,
   keyframes = {},
   easing = "step",
+  reverse_easing = {},
   callback_easing = "step",
+  callback_reverse_easing = {},
   delay = 0,
   loop = false,
   interval = 0,
-  repeat = math.POSITIVE_INFINITE,
+  repeat = "inf",
   direction = "normal",
   fill_mode = "forwards",
   state = "idle",
@@ -1099,14 +1487,6 @@ true
   remaining = 1
 }
 ```
-
-### 额外说明
-
-- 选填参数 `duration` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `delay` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `interval` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `repeat` 取值范围为 $[1, 4294967295]$；常量 `math.POSITIVE_INFINITE` 表示无限循环。
-- 选填参数 `fill_mode` 在选填参数为 `loop` 为 `false` 时恒为 `animation.FORWARDS`，传递 `animation.BACKWARDS` 不会生效。
 
 ---
 
@@ -1152,11 +1532,13 @@ debug.print(table.pretty(animation.get_info(an)))
   duration = 10,
   keyframes = {},
   easing = "step",
+  reverse_easing = {},
   callback_easing = "step",
+  callback_reverse_easing = {},
   delay = 0,
   loop = false,
   interval = 0,
-  repeat = math.POSITIVE_INFINITE,
+  repeat = "inf",
   direction = "normal",
   fill_mode = "forwards",
   state = "idle",
@@ -1172,21 +1554,23 @@ debug.print(table.pretty(animation.get_info(an)))
 
 ```lua
 {
-  id = "animation_001",          -- string（插值轨道引擎 ID）
-  duration = 10,                 -- integer（总时长）
-  keyframes = {},                -- table（参数关键帧轨道）
-  easing = "step",               -- string / table / function（插值函数）
-  callback_easing = "step",      -- string / table / function（默认回退插值函数）
-  delay = 0,                     -- integer（首次启动延迟时长）
-  loop = false,                  -- boolean（是否循环）
-  interval = 0,                  -- integer（循环之间间隔时长）
-  repeat = math.POSITIVE_INFINITE,                  -- integer / const-math（循环次数）
-  direction = "normal",          -- string（播放方向）
-  fill_mode = "forwards",        -- string（播放结束后的取值位置）
-  state = "idle"                 -- string（当前计时器状态）
-  elapsed = 0,                   -- integer（当轮计时已过时长）
-  executed_count = 0,            -- integer（当前计时器已循环次数）
-  remaining = 1,                 -- integer / float（距离下次触发还剩多久）
+  id = "animation_001",            -- string（插值轨道引擎 ID）
+  duration = 10,                   -- integer（总时长）
+  keyframes = {},                  -- table（参数关键帧轨道）
+  easing = "step",                 -- string / table / function（插值函数）
+  reverse_easing = {},             -- table / string / function（反向插值函数）
+  callback_easing = "step",        -- string / table / function（默认回退插值函数）
+  callback_reverse_easing = {},    -- table / string / function（反向回退插值函数）
+  delay = 0,                       -- integer（首次启动延迟时长）
+  loop = false,                    -- boolean（是否循环）
+  interval = 0,                    -- integer（循环之间间隔时长）
+  repeat = "inf",                  -- integer / const-math（循环次数）
+  direction = "normal",            -- string（播放方向）
+  fill_mode = "forwards",          -- string（播放结束后的取值位置）
+  state = "idle"                   -- string（当前计时器状态）
+  elapsed = 0,                     -- integer（当轮计时已过时长）
+  executed_count = 0,              -- integer（当前计时器已循环次数）
+  remaining = 1,                   -- integer / float（距离下次触发还剩多久）
 }
 ```
 

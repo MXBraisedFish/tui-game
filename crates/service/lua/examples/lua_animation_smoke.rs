@@ -54,6 +54,8 @@ pub(crate) fn main() {
       debug.assert(empty == "animation_001" and animation.count() == 1)
       debug.assert(animation.sample(empty) == nil and animation.sample(empty, {key="missing"}) == nil)
       debug.assert(animation.exists(empty) and animation.get_info(empty).state == "idle")
+      debug.assert(next(animation.get_info(empty).reverse_easing) == nil)
+      debug.assert(next(animation.get_info(empty).callback_reverse_easing) == nil)
       debug.assert(animation.list().n == 1 and animation.list()[1].id == empty)
       debug.assert(animation.delete(empty) and not animation.exists(empty))
       for _, missing in ipairs({empty, "animation_999999"}) do
@@ -86,16 +88,30 @@ pub(crate) fn main() {
       end
       for _, options in ipairs({{["repeat"]=false}, {["repeat"]=0}, {["repeat"]=2.5},
         {delay=-1}, {interval=-1}, {direction="sideways"}, {fill_mode="none"},
-        {easing="unknown"}, {callback_easing={x={animation.LINEAR}}}, {unknown=1}}) do
+        {easing="unknown"}, {callback_easing={x={animation.LINEAR}}},
+        {reverse_easing={x={[0]=animation.STEP}}}, {callback_reverse_easing={x={animation.LINEAR}}},
+        {unknown=1}}) do
         debug.assert(fails(function() animation.create(1, {}, options) end))
       end
       for _, keyframes in ipairs({{{timestamp=-1,values={x=0}}}, {{timestamp=2,values={x=0}}},
         {{timestamp="0",values={x=0}}}, {{timestamp=0,values={[1]=0}}}}) do
         debug.assert(fails(function() animation.create(1, keyframes) end))
       end
+      local first, last = {timestamp=0,values={}}, {timestamp=3,values={}}
+      for _, invalid in ipairs({{first}, {last}, {last,first}, {first,{timestamp=2.7,values={}}},
+        {{timestamp=1,values={}},{timestamp=2.7,values={}}}, {[1]=first,[3]=last},
+        {[1]=first,[2]=last,[4]=last,n=2}}) do
+        debug.assert(not debug.pcall(animation.create, 3, invalid))
+      end
+      local zero = animation.create(0, {first})
+      debug.assert(animation.sample(zero) == nil and animation.delete(zero))
+      local rounded = animation.create(1/60, {first, {timestamp=1/60,values={}}})
+      local round_trip = animation.get_info(rounded)
+      debug.assert(round_trip.keyframes[2].timestamp == round_trip.duration)
+      debug.assert(animation.set(rounded,{keyframes=round_trip.keyframes}) and animation.delete(rounded))
       local sparse = animation.create(3, {
-        {timestamp=2,values={a=2,b=1}}, {timestamp=0,values={b=3}},
-        {timestamp=1,values={a=1,c=4}}, {timestamp=3,values={}}, {timestamp=1,values={a=99,discarded=1}},
+        {timestamp=0,values={b=3}}, {timestamp=2,values={a=2,b=1}},
+        {timestamp=1,values={a=1,c=4}}, {timestamp=1,values={a=99,discarded=1}}, {timestamp=3,values={}},
       }, {easing={b={[1]=animation.LINEAR,[99]=animation.STEP}}, callback_easing={a=animation.LINEAR}})
       local info = animation.get_info(sparse)
       debug.assert(info.track == nil and info.default_easing == nil and info.play_direction == nil and info.repeat_fill_mode == nil)
@@ -104,12 +120,16 @@ pub(crate) fn main() {
       debug.assert(info.keyframes[2].values.b == nil and info.keyframes[2].values.discarded == nil)
       debug.assert(animation.sample(sparse).b == 3 and animation.sample(sparse).a == 1)
       debug.assert(not debug.pcall(animation.set, sparse, {duration=1}))
+      debug.assert(not debug.pcall(animation.set, sparse, {duration=4}))
       debug.assert(animation.get_info(sparse).duration == 3)
       debug.assert(animation.set(sparse, {keyframes={{timestamp=0,values={x=0}},{timestamp=3,values={x=6}}}, easing=animation.LINEAR}))
       debug.assert(animation.play(sparse) and not animation.play(sparse))
       debug.assert(animation.pause(sparse) and animation.get_info(sparse).state == "paused")
       debug.assert(animation.play(sparse) and animation.reset(sparse))
       debug.assert(animation.get_info(sparse).state == "idle" and animation.replay(sparse))
+      debug.assert(not debug.pcall(animation.set, sparse, {duration=4,keyframes={first,last}}))
+      debug.assert(animation.get_info(sparse).state == "running")
+      debug.assert(animation.set(sparse,{duration=4,keyframes={first,{timestamp=4,values={x=8}}}}))
       debug.assert(animation.delete(sparse))
 
       animations = {}
@@ -233,7 +253,7 @@ pub(crate) fn main() {
         eased[#eased+1] = id
       end
       sparse = animation.create(3, {
-        {timestamp=2,values={a=2,b=1}}, {timestamp=0,values={b=3}},
+        {timestamp=0,values={b=3}}, {timestamp=2,values={a=2,b=1}},
         {timestamp=1,values={a=1,c=4}}, {timestamp=3,values={}},
       }, {easing={b={[1]=animation.LINEAR}}, callback_easing={a=animation.LINEAR}})
       animation.play(sparse)
@@ -265,6 +285,76 @@ pub(crate) fn main() {
   session
     .update_frame(Duration::from_millis(1500), 0.0)
     .unwrap();
+  session.stop();
+
+  // STEP retraces the original timeline by default. An explicit reverse STEP holds the
+  // turnaround value until the end of the return pass.
+  fs::write(
+    &entry,
+    r#"
+    function Init(ctx)
+      frame = 0
+      local track = {{timestamp=0,values={x=0}},{timestamp=1,values={x=20}}}
+      local options = {
+        easing=animation.STEP, loop=true, interval=0.5, direction=animation.ALTERNATE,
+      }
+      retraced = animation.create(1, track, options)
+      stepped = animation.create(1, track, options)
+      debug.assert(animation.set(stepped,{reverse_easing=animation.STEP}))
+      debug.assert(animation.play(retraced) and animation.play(stepped))
+      local curve = function(t, first, last, a, b)
+        debug.assert(t == .75 and first == 0 and last == 3 and a == 40 and b == 10)
+        return a + (b-a) * ((t-first)/(last-first))^2
+      end
+      local segment = {x={[2]=animation.EASE_IN_QUAD}, z={[2]=animation.LINEAR}}
+      asymmetric = animation.create(4, {
+        {timestamp=0,values={x=0,y=0,z=0}}, {timestamp=1,values={x=10,y=10,z=10}},
+        {timestamp=4,values={x=40,y=40,z=40}},
+      }, {
+        direction=animation.REVERSE, easing=animation.EASE_IN_QUAD, reverse_easing=segment,
+        callback_reverse_easing={x=animation.STEP,y=curve},
+      })
+      segment.x[2] = animation.STEP
+      local info = animation.get_info(asymmetric)
+      debug.assert(info.callback_reverse_easing.y == curve and info.reverse_easing.x[2] == animation.EASE_IN_QUAD)
+      info.reverse_easing.x[2] = animation.STEP
+      debug.assert(animation.play(asymmetric))
+    end
+    function HandleEvent(event) end
+    function Update(dt) end
+    function UpdateFrame(dt, alpha)
+      frame = frame + 1
+      local default_steps = {0,0,0,20,20,20,0,0,0,0,0,0,0}
+      local reverse_steps = {0,0,0,20,20,20,20,20,20,0,0,0,0}
+      debug.assert(animation.sample(retraced,{key="x"}) == default_steps[frame])
+      debug.assert(animation.sample(stepped).x == reverse_steps[frame])
+      if frame == 3 then
+        debug.assert(animation.sample(asymmetric,{key="x"}) == 38.125)
+        debug.assert(animation.sample(asymmetric,{key="y"}) == 38.125)
+        debug.assert(animation.sample(asymmetric,{key="z"}) == 32.5)
+        debug.assert(animation.set(asymmetric,{reverse_easing={},callback_reverse_easing={}}))
+        debug.assert(animation.play(asymmetric))
+      elseif frame == 6 then
+        debug.assert(animation.sample(asymmetric,{key="x"}) == 26.875)
+      end
+    end
+    function Render() end
+  "#,
+  )
+  .unwrap();
+  let mut session = LuaService::new()
+    .create_session(spec(entry.clone(), LuaSessionKind::Game))
+    .unwrap();
+  for _ in 0..13 {
+    session
+      .with_objects_mut(|objects| {
+        TimeService::new().update(&mut objects.runtime_mut().time, Duration::from_millis(250))
+      })
+      .unwrap();
+    session
+      .update_frame(Duration::from_millis(250), 0.0)
+      .unwrap();
+  }
   session.stop();
 
   for failure in ["error('easing failed')", "while true do end"] {

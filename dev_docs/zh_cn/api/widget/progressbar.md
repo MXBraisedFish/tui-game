@@ -82,13 +82,6 @@ end
 
 ![widget_progressbar_create_example](../../image/widget_progressbar_create_example.png)
 
-### 额外说明
-
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 选填参数 `completed_ratio` 取值范围为 $[0, 1]$。
-- 选填参数 `preview_ratio` 取值范围为 $[0, 1]$。
-- 选填参数 `completed_shape`、选填参数 `preview_shape` 和选填参数 `remaining_shape` 填写时参数必须宽度为 `1` 的字符。
-
 ---
 
 ## `delete`
@@ -335,11 +328,6 @@ end
 
 ![widget_progressbar_create_example](../../image/widget_progressbar_create_example.png)
 
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
-
 ---
 
 ## `set`
@@ -412,13 +400,6 @@ true
 }
 ```
 
-### 额外说明
-
-- 选填参数 `width` 取值范围为 $[1, 65535]$。
-- 选填参数 `completed_ratio` 取值范围为 $[0, 1]$。
-- 选填参数 `preview_ratio` 取值范围为 $[0, 1]$。
-- 选填参数 `completed_shape`、选填参数 `preview_shape` 和选填参数 `remaining_shape` 填写时每个字段必须宽度为 `1` 的字符。
-
 ---
 
 ## `get_info`
@@ -441,17 +422,11 @@ widget.progressbar.get_info
 
 ### 返回值
 
-**该进度条存在时**，返回一个值。
+返回一个值。
 
 | 类型  | 说明               |
 | ----- | ------------------ |
 | table | 该进度条信息对象表 |
-
-**该进度条不存在时**，返回一个值。
-
-| 类型 | 说明           |
-| ---- | -------------- |
-| nil  | 不存在该进度条 |
 
 ### 示例
 
@@ -543,9 +518,3 @@ debug.print(widget.progressbar.exists(progressbar))
 true
 false
 ```
-
-progressbar库
-
-1. wheel_step_\*的参数命名均修改为scroll_step_\*的方式
-2. 给markdown新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
-3. 除了检查事件外，传入不存在的id直接抛出异常

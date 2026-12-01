@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 mod animation;
 mod input;
@@ -77,6 +78,13 @@ pub(crate) struct LuaHitboxPlacement {
   position: (i32, i32),
 }
 
+/// A session-owned table grid and its scroll animation origin.
+pub(crate) struct LuaTableBinding {
+  pub grid: tg_service_widget::TableGrid,
+  pub started_at: Duration,
+  pub text_bytes: usize,
+}
+
 /// The shared type used for shared Lua object pool.
 pub(crate) type SharedLuaObjectPool = Rc<RefCell<Option<LuaObjectPool>>>;
 /// The shared type used for weak Lua object pool.
@@ -103,6 +111,9 @@ pub struct LuaObjectPool {
   /// The script links indexed by their pool-local native identities.
   pub(crate) links: BTreeMap<u64, LuaLinkBinding>,
   pub(crate) progressbars: BTreeMap<u64, LuaProgressbarBinding>,
+  pub(crate) tables: BTreeMap<u64, LuaTableBinding>,
+  pub(crate) next_table_id: u64,
+  pub(crate) table_clock: Duration,
   /// The character shaders owned by this session.
   pub(crate) effects: BTreeMap<u64, crate::LuaCellEffect>,
   pub(crate) next_effect_id: u64,
@@ -130,6 +141,9 @@ impl LuaObjectPool {
       inputs: BTreeMap::new(),
       links: BTreeMap::new(),
       progressbars: BTreeMap::new(),
+      tables: BTreeMap::new(),
+      next_table_id: 0,
+      table_clock: Duration::ZERO,
       effects: BTreeMap::new(),
       next_effect_id: 0,
       scrollboxes: BTreeMap::new(),

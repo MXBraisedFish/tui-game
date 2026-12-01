@@ -120,11 +120,6 @@ debug.print(json)
 }
 ```
 
-### 额外说明
-
-- 必填参数 `value` 必须可序列化，详细结构见⌊[多格式序列化与反序列化规范](../format/SERIALIZATION_FORMATS.md)⌉。
-- `serialization.NULL` 会被解析为 JSON `null`。
-
 ---
 
 ## `json_decode`
@@ -169,10 +164,6 @@ debug.print(table.pretty(data))
   version = 1
 }
 ```
-
-### 额外说明
-
-- JSON `null` 会被解析为 `serialization.NULL`
 
 ---
 
@@ -221,10 +212,6 @@ Name,Score
 Alice,95
 Bob,87
 ```
-
-### 额外说明
-
-- 参数 `rows` 必须是二维稠密数组表。
 
 ---
 
@@ -281,10 +268,6 @@ debug.print(table.pretty(data))
 }
 ```
 
-### 额外说明
-
-- CSV 的每个字段都解码为字符串，空字段为普通空字符串。
-
 ---
 
 ## `yaml_encode`
@@ -327,11 +310,6 @@ debug.print(yaml)
 name: TUI
 version: 1
 ```
-
-### 额外说明
-
-- 必填参数 `value` 必须可序列化，详细结构见⌊[多格式序列化与反序列化规范](../format/SERIALIZATION_FORMATS.md)⌉。
-- `serialization.NULL` 会被解析为 YAML `null`。
 
 ---
 
@@ -378,10 +356,6 @@ debug.print(table.pretty(data))
 }
 ```
 
-### 额外说明
-
-- YAML `null` 会被解析为 `serialization.NULL`。
-
 ---
 
 ## `toml_encode`
@@ -424,10 +398,6 @@ debug.print(toml)
 name = "TUI"
 version = 1
 ```
-
-### 额外说明
-
-- 必填参数 `value` 必须可序列化，详细结构见⌊[多格式序列化与反序列化规范](../format/SERIALIZATION_FORMATS.md)⌉。
 
 ---
 
@@ -524,10 +494,6 @@ host=127.0.0.1
 port=8080
 ```
 
-### 额外说明
-
-- 必填参数 `value` 必须可序列化，详细结构见⌊[多格式序列化与反序列化规范](../format/SERIALIZATION_FORMATS.md)⌉。
-
 ---
 
 ## `ini_decode`
@@ -623,10 +589,6 @@ debug.print(xml)
   <child id="1">Hello</child>
 </root>
 ```
-
-### 额外说明
-
-- 必填参数 `value` 必须可序列化，详细结构见⌊[多格式序列化与反序列化规范](../format/SERIALIZATION_FORMATS.md)⌉。
 
 ---
 
@@ -774,10 +736,6 @@ debug.print(tostring(values[1]) .. ", " .. tostring(values[2]) .. "; next=" .. n
 100, 200; next=9
 ```
 
-### 额外说明
-
-- 选填参数 `position` 取值范围为 $[1, x]$，$x$ 为 `data` 的字节数加 $1$。
-
 ---
 
 ## `binary_packsize`
@@ -818,7 +776,3 @@ debug.print(tostring(size))
 ```lua
 8
 ```
-
-### 额外说明
-
-- 参数 `format` 只能包含定长项，含变长项时会抛出错误。

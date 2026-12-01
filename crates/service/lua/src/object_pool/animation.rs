@@ -26,6 +26,10 @@ pub(crate) struct LuaAnimationBinding {
   pub easing: Value,
   /// The validated fallback selector.
   pub callback_easing: Value,
+  /// The validated selector for segments evaluated in reverse playback order.
+  pub reverse_easing: Value,
+  /// The validated fallback selector for reverse playback.
+  pub callback_reverse_easing: Value,
   /// The configured playback direction.
   pub direction: String,
   /// The configured value retained between repeated cycles.

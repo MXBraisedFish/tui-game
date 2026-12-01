@@ -151,6 +151,17 @@ pub enum LuaDrawTarget {
 pub enum LuaDrawCommand {
   /// Apply a captured shader after drawing its target surface.
   Effect(crate::LuaEffectRequest),
+  /// Draw a session-owned table in its parent surface.
+  Table {
+    /// The table identity within the current session.
+    id: u64,
+    /// The owning base or slice destination.
+    target: LuaDrawTarget,
+    /// The signed local column.
+    x: i32,
+    /// The signed local row.
+    y: i32,
+  },
   /// Render a session-owned single-row progress bar in its parent surface.
   Progressbar {
     /// The pool-local progress bar identity.

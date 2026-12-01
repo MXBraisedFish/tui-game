@@ -1,5 +1,6 @@
 //! Column sizing, overflow handling, alignment, and table drawing.
 
+mod grid;
 mod state;
 mod types;
 
@@ -13,6 +14,7 @@ pub use self::types::{
 };
 use crate::SliceId;
 use crate::UiObjectPool;
+pub use grid::{GridAlign, GridAlignment, GridLimit, TableGrid, TableGridOptions};
 use tg_service_canvas::CanvasService;
 use tg_service_text_layout::{self as text_layout, DrawTextParams, TextWrapMode};
 

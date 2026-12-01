@@ -739,6 +739,9 @@ impl LuaSession {
   /// Return a session error for an invalid callback state, a Lua callback failure, or an exceeded
   /// execution budget.
   pub fn update_frame(&mut self, real_delta: Duration, alpha: f64) -> Result<(), LuaSessionError> {
+    self.with_objects_mut(|objects| {
+      objects.table_clock = objects.table_clock.saturating_add(real_delta);
+    });
     self.invoke_hot(
       Callback::UpdateFrame,
       (real_delta.as_secs_f64(), alpha.clamp(0.0, 1.0)),
@@ -6674,7 +6677,7 @@ mod tests {
     let source = valid_script(
       r#"
       function Init(ctx)
-        animation_id = animation.create(1, {{timestamp=0, values={x=0}}})
+        animation_id = animation.create(1, {})
         hitbox_id = widget.hitbox.create(2, 1)
         link_id = widget.link.create("old", "https://example.com")
         input_id = widget.input.create(2, 1)

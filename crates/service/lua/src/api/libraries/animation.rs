@@ -14,6 +14,8 @@ use parameters::{keyframes_table, parse_keyframes, resolve_easing, selector_copy
 const OPTIONS: &[&str] = &[
   "easing",
   "callback_easing",
+  "reverse_easing",
+  "callback_reverse_easing",
   "delay",
   "loop",
   "interval",
@@ -26,6 +28,8 @@ const SET_OPTIONS: &[&str] = &[
   "keyframes",
   "easing",
   "callback_easing",
+  "reverse_easing",
+  "callback_reverse_easing",
   "delay",
   "loop",
   "interval",
@@ -80,6 +84,8 @@ pub(super) fn animation(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
         )?),
         easing: Value::String(lua.create_string("step")?),
         callback_easing: Value::String(lua.create_string("step")?),
+        reverse_easing: Value::Table(lua.create_table()?),
+        callback_reverse_easing: Value::Table(lua.create_table()?),
         direction: "normal".into(),
         fill_mode: "forwards".into(),
       };
@@ -224,9 +230,9 @@ pub(super) fn animation(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
         Ok((binding.clone(), info))
       })?;
       let (binding, info) = snapshot;
-      let time = sample_time(&binding, info);
+      let (time, reverse_duration) = sample_time(&binding, info);
       if let Some(key) = key {
-        return sample_parameter(&binding, &interpolate, &key, time);
+        return sample_parameter(&binding, &interpolate, &key, time, reverse_duration);
       }
       let mut keys = binding.keyframes.keys().peekable();
       if keys.peek().is_none() {
@@ -234,7 +240,10 @@ pub(super) fn animation(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
       }
       let output = lua.create_table()?;
       for key in keys {
-        output.raw_set(key, sample_parameter(&binding, &interpolate, key, time)?)?;
+        output.raw_set(
+          key,
+          sample_parameter(&binding, &interpolate, key, time, reverse_duration)?,
+        )?;
       }
       Ok(Value::Table(output))
     })?,
@@ -248,6 +257,7 @@ fn binding_options(
   options: &Table,
   method: &str,
 ) -> mlua::Result<LuaAnimationBinding> {
+  let original_duration = binding.duration;
   for (name, target) in [
     ("duration", &mut binding.duration),
     ("delay", &mut binding.delay),
@@ -259,18 +269,23 @@ fn binding_options(
     }
   }
   let keyframes = options.raw_get::<Value>("keyframes")?;
-  binding.keyframes = Rc::new(if keyframes.is_nil() {
-    tg_service_animation::ParameterTrack::new(
-      seconds(binding.duration, method, "duration")?,
-      binding.keyframes.frames().to_vec(),
-    )
-    .map_err(|error| args::message(method, error.to_string()))?
-  } else {
-    parse_keyframes(keyframes, binding.duration, method)?
-  });
+  if !keyframes.is_nil() {
+    binding.keyframes = Rc::new(parse_keyframes(keyframes, binding.duration, method)?);
+  } else if binding.duration != original_duration && !binding.keyframes.frames().is_empty() {
+    return Err(args::message(
+      method,
+      "changing duration requires keyframes ending at the new duration",
+    ));
+  }
   for (name, target, segments) in [
     ("easing", &mut binding.easing, true),
     ("callback_easing", &mut binding.callback_easing, false),
+    ("reverse_easing", &mut binding.reverse_easing, true),
+    (
+      "callback_reverse_easing",
+      &mut binding.callback_reverse_easing,
+      false,
+    ),
   ] {
     let value = options.raw_get::<Value>(name)?;
     if !value.is_nil() {
@@ -346,7 +361,10 @@ fn schedule_options(
   })
 }
 
-fn sample_time(binding: &LuaAnimationBinding, info: ScheduledTimerInfo) -> Duration {
+fn sample_time(
+  binding: &LuaAnimationBinding,
+  info: ScheduledTimerInfo,
+) -> (Duration, Option<Duration>) {
   let duration = info.options.duration;
   let (cycle, elapsed) = if info.state == TimerState::Finished {
     (info.executed_count.saturating_sub(1), duration)
@@ -372,9 +390,9 @@ fn sample_time(binding: &LuaAnimationBinding, info: ScheduledTimerInfo) -> Durat
     _ => false,
   };
   if reverse {
-    duration.saturating_sub(elapsed)
+    (duration.saturating_sub(elapsed), Some(duration))
   } else {
-    elapsed
+    (elapsed, None)
   }
 }
 
@@ -383,24 +401,46 @@ fn sample_parameter(
   interpolate: &Function,
   key: &str,
   time: Duration,
+  reverse_duration: Option<Duration>,
 ) -> mlua::Result<Value> {
   let Some(segment) = binding.keyframes.segment(key, time) else {
     return Ok(Value::Nil);
   };
-  let current = time.clamp(segment.start_time, segment.end_time);
-  let easing = resolve_easing(
-    &binding.easing,
-    &binding.callback_easing,
-    key,
-    segment.index,
-  )?;
+  let mut current = time.clamp(segment.start_time, segment.end_time);
+  let mut start_time = segment.start_time;
+  let mut end_time = segment.end_time;
+  let mut start_value = segment.start_value;
+  let mut end_value = segment.end_value;
+  let mut easing = Value::Nil;
+  if let Some(duration) = reverse_duration {
+    easing = resolve_easing(
+      &binding.reverse_easing,
+      &binding.callback_reverse_easing,
+      key,
+      segment.index,
+    )?;
+    if !easing.is_nil() {
+      // Keep the segment's original index, but express callback arguments in playback order.
+      current = duration - current;
+      (start_time, end_time) = (duration - end_time, duration - start_time);
+      std::mem::swap(&mut start_value, &mut end_value);
+    }
+  }
+  if easing.is_nil() {
+    easing = resolve_easing(
+      &binding.easing,
+      &binding.callback_easing,
+      key,
+      segment.index,
+    )?;
+  }
   if let Value::Function(function) = easing {
     return function.call((
       current.as_secs_f64(),
-      segment.start_time.as_secs_f64(),
-      segment.end_time.as_secs_f64(),
-      segment.start_value.clone(),
-      segment.end_value.clone(),
+      start_time.as_secs_f64(),
+      end_time.as_secs_f64(),
+      start_value.clone(),
+      end_value.clone(),
     ));
   }
   let name = if easing.is_nil() {
@@ -409,20 +449,16 @@ fn sample_parameter(
     args::string(easing, "animation.sample", "easing")?
   };
   if name == "step" {
-    return Ok(
-      if current < segment.end_time {
-        segment.start_value
-      } else {
-        segment.end_value
-      }
-      .clone(),
-    );
+    return Ok(if current < end_time {
+      start_value.clone()
+    } else {
+      end_value.clone()
+    });
   }
-  let progress = if segment.end_time == segment.start_time {
+  let progress = if end_time == start_time {
     1.0
   } else {
-    (current - segment.start_time).as_secs_f64()
-      / (segment.end_time - segment.start_time).as_secs_f64()
+    (current - start_time).as_secs_f64() / (end_time - start_time).as_secs_f64()
   };
   let easing = match name.as_str() {
     "linear" => AnimationEasing::Linear,
@@ -433,8 +469,8 @@ fn sample_parameter(
     _ => unreachable!("easing selectors are validated before storage"),
   };
   interpolate.call((
-    segment.start_value.clone(),
-    segment.end_value.clone(),
+    start_value.clone(),
+    end_value.clone(),
     easing.sample(progress),
   ))
 }
@@ -462,20 +498,25 @@ fn info_table(
         Value::Integer(i64::from(count))
       }),
   )?;
-  output.raw_set("keyframes", keyframes_table(lua, &binding.keyframes)?)?;
   output.raw_set(
-    "easing",
-    selector_copy(lua, binding.easing.clone(), "animation.get_info", true)?,
+    "keyframes",
+    keyframes_table(lua, &binding.keyframes, binding.duration)?,
   )?;
-  output.raw_set(
-    "callback_easing",
-    selector_copy(
-      lua,
-      binding.callback_easing.clone(),
-      "animation.get_info",
+  for (name, selector, segments) in [
+    ("easing", &binding.easing, true),
+    ("callback_easing", &binding.callback_easing, false),
+    ("reverse_easing", &binding.reverse_easing, true),
+    (
+      "callback_reverse_easing",
+      &binding.callback_reverse_easing,
       false,
-    )?,
-  )?;
+    ),
+  ] {
+    output.raw_set(
+      name,
+      selector_copy(lua, selector.clone(), "animation.get_info", segments)?,
+    )?;
+  }
   output.raw_set("direction", binding.direction.as_str())?;
   output.raw_set(
     "fill_mode",

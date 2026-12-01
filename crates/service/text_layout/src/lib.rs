@@ -468,33 +468,38 @@ fn wrap_paragraph(items: &[StyledGrapheme], max_width: Option<usize>) -> Vec<Lay
   let mut lines = Vec::new();
   let breaks = line_breaks(items);
   let mut start = 0usize;
+  let mut remaining_width = item_width(items);
+  let mut word_end = 0;
 
   while start < items.len() {
-    start = skip_leading_whitespace(items, start);
+    let next_start = skip_leading_whitespace(items, start);
+    remaining_width -= item_width(&items[start..next_start]);
+    start = next_start;
     if start >= items.len() {
       lines.push(LayoutLine::default());
       break;
     }
 
-    if item_width(&items[start..]) <= max_width {
+    if remaining_width <= max_width {
       lines.push(line_from_items(&items[start..]));
       break;
     }
 
-    if let Some((break_index, trim_end)) = best_break(items, &breaks, start, max_width) {
-      lines.push(line_from_items(&items[start..trim_end]));
-      start = break_index;
-      continue;
-    }
-
-    if let Some((line, next_start)) = hyphenate_english_word(items, start, max_width) {
-      lines.push(line);
-      start = next_start;
-      continue;
-    }
-
-    let next_start = hard_break(items, start, max_width);
-    lines.push(line_from_items(&items[start..next_start]));
+    let (line, next_start) =
+      if let Some((break_index, trim_end)) = best_break(items, &breaks, start, max_width) {
+        (line_from_items(&items[start..trim_end]), break_index)
+      } else {
+        // Consecutive wraps inside a long word can reuse its original end.
+        if start >= word_end && max_width > 1 {
+          word_end = english_word_end(items, start);
+        }
+        hyphenate_english_word(items, start, word_end, max_width).unwrap_or_else(|| {
+          let next_start = hard_break(items, start, max_width);
+          (line_from_items(&items[start..next_start]), next_start)
+        })
+      };
+    lines.push(line);
+    remaining_width -= item_width(&items[start..next_start]);
     start = next_start;
   }
 
@@ -569,13 +574,13 @@ fn is_inside_english_word_break(items: &[StyledGrapheme], index: usize) -> bool 
 fn hyphenate_english_word(
   items: &[StyledGrapheme],
   start: usize,
+  end: usize,
   max_width: usize,
 ) -> Option<(LayoutLine, usize)> {
   if max_width <= 1 {
     return None;
   }
 
-  let end = english_word_end(items, start);
   let word_len = end.saturating_sub(start);
   if word_len < 8 {
     return None;

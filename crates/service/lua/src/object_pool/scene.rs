@@ -218,6 +218,12 @@ impl LuaObjectPool {
             },
           )
         }
+        LuaDrawCommand::Table { id, x, y, .. } => {
+          let Some(binding) = self.tables.get(id) else {
+            continue;
+          };
+          (0, 0, binding.grid.extent_at((*x, *y)))
+        }
         LuaDrawCommand::Hitbox { id, x, y, .. } => {
           let Some(binding) = self.hitboxes.get(id) else {
             continue;
@@ -500,6 +506,20 @@ impl LuaObjectPool {
       LuaDrawCommand::Progressbar { id, target, x, y } => {
         self.draw_progressbar(id, target, (x, y), canvas)
       }
+      LuaDrawCommand::Table { id, target, x, y } => {
+        if let Some(binding) = self.tables.get(&id) {
+          let slice = match target {
+            LuaDrawTarget::Base => None,
+            LuaDrawTarget::Slice(id) => Some(id),
+          };
+          binding.grid.draw(
+            canvas,
+            slice,
+            (x, y),
+            self.table_clock.saturating_sub(binding.started_at),
+          );
+        }
+      }
       LuaDrawCommand::Link { id, target, x, y } => self.draw_link(id, target, (x, y), canvas),
       LuaDrawCommand::Input { id, target, x, y } => self.draw_input(id, target, (x, y), canvas),
       LuaDrawCommand::Hitbox { id, target, x, y } => self.draw_hitbox(id, target, (x, y), canvas),
@@ -568,6 +588,7 @@ fn command_target(command: &LuaDrawCommand) -> LuaDrawTarget {
   match command {
     LuaDrawCommand::Effect(request) => request.target,
     LuaDrawCommand::Progressbar { target, .. }
+    | LuaDrawCommand::Table { target, .. }
     | LuaDrawCommand::Surface { target, .. }
     | LuaDrawCommand::Link { target, .. }
     | LuaDrawCommand::Input { target, .. }

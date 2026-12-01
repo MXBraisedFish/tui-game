@@ -307,15 +307,6 @@ end
 
 ![widget_scrollbox_create_example](../../image/widget_scrollbox_create_example.png)
 
-### 额外说明
-
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 必填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_vertical` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_horizontal` 取值范围为 $[1, 65535]$。
-- 选填参数 `track_shape_vertical`、选填参数 `thumb_shape_vertical`、选填参数 `track_shape_horizontal` 和选填参数 `thumb_shape_horizontal` 填写时每个字段必须宽度为 `1` 的字符。
-- 选填参数 `include_scrollbar` 仅对当前方法的必填参数 `width` 和必填参数 `height` 生效，实际仍区分内容尺寸和滚动框实际尺寸。
-
 ---
 
 ## `delete`
@@ -477,7 +468,6 @@ debug.print(table.pretty(widget.scrollbox.list()))
 {
   {
     id = "scrollbox_001",              -- string（滚动框图层切片 ID）
-    event_passthrough = false,
     width = 40,                        -- integer（滚动框设置宽度）
     height = 10,                       -- integer（滚动框设置宽度）
     content_width = 40,                -- integer（可视内容区域宽度）
@@ -496,10 +486,11 @@ debug.print(table.pretty(widget.scrollbox.list()))
     thumb_shape_horizontal = "█",      -- string（水平滚动条滑块样式）
     include_scrollbar = true,          -- boolean（滚动条宽高是否包含在可视区域内）
     always_show_scrollbar = false,     -- boolean（滚动条是否常驻显示）
-    scroll_step_vertical = 2,           -- integer（垂直滚动步长）
-    scroll_step_horizontal = 3,         -- integer（水平滚动步长）
+    scroll_step_vertical = 2,          -- integer（垂直滚动步长）
+    scroll_step_horizontal = 3,        -- integer（水平滚动步长）
     scroll_offset_vertical = 0,        -- integer（垂直已滚动距离）
-    scroll_offset_horizontal = 0       -- integer（水平已滚动距离）
+    scroll_offset_horizontal = 0,      -- integer（水平已滚动距离）
+    event_passthrough = false          -- boolean（事件是否穿透到下方）
   },
   n = 1,                               -- integer（滚动框数量）
 }
@@ -589,11 +580,6 @@ end
 
 ![widget_scrollbox_create_example](../../image/widget_scrollbox_create_example.png)
 
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
-
 ---
 
 ## `scroll`
@@ -654,11 +640,6 @@ end
 **输出：**
 
 ![widget_scrollbox_scroll_example](../../image/widget_scrollbox_scroll_example.png)
-
-### 额外说明
-
-- 必填参数 `scroll_times_vertical` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `scroll_times_horizontal` 取值范围为 $[-2147483648, 2147483647]$。
 
 ---
 
@@ -754,17 +735,6 @@ true
 }
 ```
 
-### 额外说明
-
-- 选填参数 `width` 取值范围为 $[1, 65535]$。
-- 选填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_vertical` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_horizontal` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_offset_vertical` 取值范围为 $[0, n]$；`n` 为滚动框内的内容总高度，超出范围会修正回正常区域。
-- 选填参数 `scroll_offset_horizontal` 取值范围为 $[0, n]$；`n` 为滚动框内的内容总宽度，超出范围会修正回正常区域。
-- 选填参数 `track_shape_vertical`、选填参数 `thumb_shape_vertical`、选填参数 `track_shape_horizontal` 和选填参数 `thumb_shape_horizontal` 填写时每个字段必须宽度为 `1` 的字符。
-- 选填参数 `include_scrollbar` 仅对当前方法的选填参数 `width` 和选填参数 `height` 生效，实际仍区分内容尺寸和滚动框实际尺寸。
-
 ---
 
 ## `get_info`
@@ -839,7 +809,6 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
 ```lua
 {
   id = "scrollbox_001",              -- string（滚动框图层切片 ID）
-  event_passthrough = false,
   width = 40,                        -- integer（滚动框设置宽度）
   height = 10,                       -- integer（滚动框设置宽度）
   content_width = 40,                -- integer（可视内容区域宽度）
@@ -858,10 +827,11 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
   thumb_shape_horizontal = "█",      -- string（水平滚动条滑块样式）
   include_scrollbar = true,          -- boolean（滚动条宽高是否包含在可视区域内）
   always_show_scrollbar = false,     -- boolean（滚动条是否常驻显示）
-  scroll_step_vertical = 2,           -- integer（垂直滚动步长）
-  scroll_step_horizontal = 3,         -- integer（水平滚动步长）
+  scroll_step_vertical = 2,          -- integer（垂直滚动步长）
+  scroll_step_horizontal = 3,        -- integer（水平滚动步长）
   scroll_offset_vertical = 0,        -- integer（垂直已滚动距离）
-  scroll_offset_horizontal = 0       -- integer（水平已滚动距离）
+  scroll_offset_horizontal = 0,      -- integer（水平已滚动距离）
+  event_passthrough = false          -- boolean（事件是否穿透到下方）
 }
 ```
 
@@ -909,9 +879,3 @@ debug.print(widget.scrollbox.exists(scrollbox))
 true
 false
 ```
-
-scrollbox库
-
-1. wheel_step_\*的参数命名均修改为scroll_step_\*的方式
-2. 给scrollbox新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
-3. 除了检查事件外，传入不存在的id直接抛出异常

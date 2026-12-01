@@ -96,10 +96,6 @@ debug.print(table.pretty(date.now({ timezone = date.LOCAL, return_type = date.DA
 "local"
 ```
 
-### 额外说明
-
-- 本地时间跟随程序运行系统所设时区，且按照夏令规则做时间转换。
-
 ---
 
 ## `UTC`
@@ -143,10 +139,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC, return_type = date.DATE
 ```text
 "utc"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -192,10 +184,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_12, return_type = 
 "utc-12"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_MINUS_11`
@@ -239,10 +227,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_11, return_type = 
 ```text
 "utc-11"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -288,10 +272,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_10, return_type = 
 "utc-10"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_MINUS_9`
@@ -335,10 +315,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_9, return_type = d
 ```text
 "utc-9"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -384,10 +360,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_8, return_type = d
 "utc-8"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_MINUS_7`
@@ -431,10 +403,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_7, return_type = d
 ```text
 "utc-7"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -480,10 +448,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_6, return_type = d
 "utc-6"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_MINUS_5`
@@ -527,10 +491,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_5, return_type = d
 ```text
 "utc-5"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -576,10 +536,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_4, return_type = d
 "utc-4"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_MINUS_3`
@@ -623,10 +579,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_3, return_type = d
 ```text
 "utc-3"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -672,10 +624,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_2, return_type = d
 "utc-2"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_MINUS_1`
@@ -719,10 +667,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_1, return_type = d
 ```text
 "utc-1"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -768,10 +712,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_1, return_type = da
 "utc+1"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_PLUS_2`
@@ -815,10 +755,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_2, return_type = da
 ```text
 "utc+2"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -864,10 +800,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_3, return_type = da
 "utc+3"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_PLUS_4`
@@ -911,10 +843,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_4, return_type = da
 ```text
 "utc+4"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -960,10 +888,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_5, return_type = da
 "utc+5"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_PLUS_6`
@@ -1007,10 +931,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_6, return_type = da
 ```text
 "utc+6"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -1056,10 +976,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_7, return_type = da
 "utc+7"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_PLUS_8`
@@ -1103,10 +1019,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_8, return_type = da
 ```text
 "utc+8"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -1152,10 +1064,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_9, return_type = da
 "utc+9"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_PLUS_10`
@@ -1199,10 +1107,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_10, return_type = d
 ```text
 "utc+10"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -1248,10 +1152,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_11, return_type = d
 "utc+11"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_PLUS_12`
@@ -1295,10 +1195,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_12, return_type = d
 ```text
 "utc+12"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -1344,10 +1240,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_13, return_type = d
 "utc+13"
 ```
 
-### 额外说明
-
-- 该常量无夏令规则转换。
-
 ---
 
 ## `UTC_PLUS_14`
@@ -1391,10 +1283,6 @@ debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_14, return_type = d
 ```text
 "utc+14"
 ```
-
-### 额外说明
-
-- 该常量无夏令规则转换。
 
 ---
 
@@ -1783,5 +1671,3 @@ debug.print(diff)
 - 日期表字段 `minute` 取值范围为 $[0, 59]$。
 - 日期表字段 `second` 取值范围为 $[0, 59]$。
 - 日期表字段 `millisecond` 取值范围为 $[0, 999]$。
-- 必填参数 `start_time` 必须小于等于必填参数 `end_time`。
-- 必填参数 `start_time` 和必填参数 `end_time` 为时间戳时，不受选填参数 `timezone` 控制。

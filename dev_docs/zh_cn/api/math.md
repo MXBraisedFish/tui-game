@@ -337,8 +337,6 @@ math.huge
 ### 额外说明
 
 - 别名 `INFINITE`。
-- 该值大于所有有限数。
-- 不可用于计算。
 
 ---
 
@@ -373,11 +371,6 @@ true
 **表达式**
 
 $-1 / 0$
-
-### 额外说明
-
-- 该值小于所有有限数。
-- 不可用于计算。
 
 ---
 
@@ -428,10 +421,6 @@ debug.print(tostring(n))
 math.abs
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-
 ---
 
 ## `ceil`
@@ -478,10 +467,6 @@ debug.print(tostring(n))
 ```lua
 math.ceil
 ```
-
-### 额外说明
-
-- 必填参数 `value` 为取值范围为 $[-9223372036854775808, 9223372036854775807]$。
 
 ---
 
@@ -530,10 +515,6 @@ debug.print(tostring(n))
 math.floor
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $[-9223372036854775808, 9223372036854775807]$。
-
 ---
 
 ## `round`
@@ -575,10 +556,6 @@ debug.print(tostring(n1) .. ", " .. tostring(n2))
 ```lua
 4, -4
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $[-9223372036854775808, 9223372036854775807]$。
 
 ---
 
@@ -622,11 +599,6 @@ debug.print(tostring(r1) .. ", " .. tostring(r2))
 ```lua
 3.14, 12300
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 必填参数 `precision` 取值范围为 $[-308, 308]$。
 
 ---
 
@@ -679,8 +651,6 @@ math.fmod
 ### 额外说明
 
 - 结果符号与被除数一致。
-- 必填参数 `x` 取值范围为 $[-9223372036854775808, 9223372036854775807]$。
-- 必填参数 `y` 取值范围为 $[-9223372036854775808, 9223372036854775807]$；不得为 $0$。
 
 ---
 
@@ -730,11 +700,6 @@ debug.print(tostring(p))
 math.pow
 ```
 
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 必填参数 `y` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-
 ---
 
 ## `exp`
@@ -781,10 +746,6 @@ debug.print(tostring(e2))
 ```lua
 math.exp
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, \ln(1.7976931348623157 \times 10^{308})]$；必须为有限数。
 
 ---
 
@@ -834,11 +795,6 @@ debug.print(tostring(log))
 math.log
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(0, +\infty)$；必须为有限正数。
-- 必填参数 `base` 取值范围为 $(0, +\infty)$；必须为有限正数，且不得等于 $1$。
-
 ---
 
 ## `lg`
@@ -880,10 +836,6 @@ debug.print(tostring(lg))
 2
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(0, +\infty)$；必须为有限正数。
-
 ---
 
 ## `ln`
@@ -924,10 +876,6 @@ debug.print(tostring(ln))
 ```lua
 1
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(0, +\infty)$；必须为有限正数。
 
 ---
 
@@ -975,10 +923,6 @@ debug.print(tostring(r))
 ```lua
 math.sqrt
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $[0, +\infty)$；必须为有限正数。
 
 ---
 
@@ -1028,11 +972,6 @@ debug.print(tostring(v))
 math.ldexp
 ```
 
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $(-\infty, +\infty)$；必须为有限数，，且不得等于 $0$。
-- 必填参数 `exp` 取值范围为 $[-2097, 2097]$。
-
 ---
 
 ## `frexp`
@@ -1081,11 +1020,6 @@ debug.print(tostring(mantissa) .. ", " .. tostring(exponent))
 math.frexp
 ```
 
-### 额外说明
-
-- 必填参数 `value`、返回值 `mantissa` 和返回值 `exponent` 满足公式 $value = mantissa \times 2^{exponent}$。
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-
 ---
 
 ## `sin`
@@ -1132,10 +1066,6 @@ debug.print(tostring(s))
 ```lua
 math.sin
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
 
 ---
 
@@ -1184,10 +1114,6 @@ debug.print(tostring(c))
 math.cos
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-
 ---
 
 ## `tan`
@@ -1234,10 +1160,6 @@ debug.print(tostring(t))
 ```lua
 math.tan
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
 
 ---
 
@@ -1286,10 +1208,6 @@ debug.print(tostring(r))
 math.asin
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $[-1, 1]$。
-
 ---
 
 ## `acos`
@@ -1337,10 +1255,6 @@ debug.print(tostring(r))
 math.acos
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $[-1, 1]$。
-
 ---
 
 ## `atan`
@@ -1387,10 +1301,6 @@ debug.print(tostring(r))
 ```lua
 math.atan
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
 
 ---
 
@@ -1440,11 +1350,6 @@ debug.print(tostring(a))
 math.atan2
 ```
 
-### 额外说明
-
-- 必填参数 `y` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 必填参数 `x` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-
 ---
 
 ## `deg`
@@ -1491,10 +1396,6 @@ debug.print(tostring(d))
 ```lua
 math.deg
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
 
 ---
 
@@ -1543,10 +1444,6 @@ debug.print(tostring(r))
 math.rad
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-
 ---
 
 ## `normalize_angle`
@@ -1588,10 +1485,6 @@ debug.print(tostring(a1) .. ", " .. tostring(a2))
 ```lua
 90, 270
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
 
 ---
 
@@ -1640,12 +1533,6 @@ debug.print(tostring(m))
 math.max
 ```
 
-### 额外说明
-
-- 必填参数 `values` 必须为稠密数组。
-- 必填参数 `values` 的元素类型为 integer / float，取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 必填参数 `values` 的数组长度取值范围为 $[1, 16384]$；若提供 `n`，其类型必须为 integer，取值范围相同。
-
 ---
 
 ## `min`
@@ -1692,12 +1579,6 @@ debug.print(tostring(m))
 ```lua
 math.min
 ```
-
-### 额外说明
-
-- 必填参数 `values` 必须为稠密数组。
-- 必填参数 `values` 的元素类型为 integer / float，取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 必填参数 `values` 的数组长度取值范围为 $[1, 16384]$；若提供 `n`，其类型必须为 integer，取值范围相同。
 
 ---
 
@@ -1746,10 +1627,6 @@ debug.print(tostring(integer_part) .. ", " .. tostring(fractional_part))
 ```lua
 math.modf
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $[-9223372036854775808, 9223372036854775807]$。
 
 ---
 
@@ -1804,10 +1681,6 @@ debug.print(tostring(i1) .. ", " .. tostring(i2))
 ```lua
 math.tointeger
 ```
-
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $[-9223372036854775808, 9223372036854775807]$。
 
 ---
 
@@ -1916,8 +1789,6 @@ math.ult
 ### 额外说明
 
 - 负数会直接以二进制码进行比较，而非取绝对值。
-- 必填参数 `left` 取值范围为 $[-9223372036854775808, 9223372036854775807]$。
-- 必填参数 `right` 取值范围为 $[-9223372036854775808, 9223372036854775807]$。
 
 ---
 
@@ -1971,12 +1842,6 @@ true
 false
 ```
 
-### 额外说明
-
-- 必填参数 `left` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 必填参数 `right` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 选填参数 `epsilon` 取值范围为 $[0, +\infty)$；必须为有限正数。
-
 ---
 
 ## `ratio`
@@ -2029,11 +1894,6 @@ debug.print(tostring(p2))
 31.25
 ```
 
-### 额外说明
-
-- 必填参数 `value` 取值范围为 $(-\infty, +\infty)$；必须为有限数。
-- 必填参数 `total` 取值范围为 $(-\infty, +\infty)$；必须为有限数，且不得为 $0$。
-
 ---
 
 ## `factorial`
@@ -2074,10 +1934,6 @@ debug.print(tostring(f))
 ```lua
 120
 ```
-
-### 额外说明
-
-- 必填参数 `n` 取值范围为 $[0, 170]$。
 
 ---
 
@@ -2120,8 +1976,3 @@ debug.print(tostring(c))
 ```lua
 10
 ```
-
-### 额外说明
-
-- 必填参数 `n` 取值范围为 $[0, 9223372036854775807]$。
-- 必填参数 `k` 取值范围为 $[0, 9223372036854775807]$；且不得大于 `n`。

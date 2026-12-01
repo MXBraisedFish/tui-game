@@ -60,11 +60,6 @@ debug.print(encoded)
 SGVsbG8gVHVpIEdhbWU=
 ```
 
-### 额外说明
-
-- Base64 使用标准字母表，编码结果一律带 `=` 填充。
-- 不支持 URL-safe 字母表。
-
 ---
 
 ## `base64_decode`
@@ -105,10 +100,6 @@ debug.print(decoded)
 ```lua
 Hello Tui Game
 ```
-
-### 额外说明
-
-- 解码要求规范的 `=` 填充。
 
 ---
 
@@ -273,7 +264,3 @@ debug.print(decoded)
 ```lua
 Hello
 ```
-
-### 额外说明
-
-- 十六进制字母不区分大小写。

@@ -54,7 +54,8 @@ pub use ui_object::surfaces::scroll_box::{
 pub use ui_object::surfaces::slice::{SliceId, SliceLength, SliceOptions, SliceRect, SliceService};
 pub use ui_object::surfaces::surface::SurfaceId;
 pub use ui_object::surfaces::table::{
-  TableAlign, TableBorderMode, TableBorderStyle, TableCell, TableColumn, TableDrawParams, TableId,
-  TableOptions, TableOverflow, TableRow, TableService, TableStyle,
+  GridAlign, GridAlignment, GridLimit, TableAlign, TableBorderMode, TableBorderStyle, TableCell,
+  TableColumn, TableDrawParams, TableGrid, TableGridOptions, TableId, TableOptions, TableOverflow,
+  TableRow, TableService, TableStyle,
 };
 pub use ui_object::{PointerScopeId, UiEvent, UiObjectPool, UiObjectPoolOwner};

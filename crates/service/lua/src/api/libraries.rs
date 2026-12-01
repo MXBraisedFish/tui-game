@@ -58,6 +58,7 @@ mod widget_link;
 mod widget_markdown;
 mod widget_progressbar;
 mod widget_scrollbox;
+mod widget_table;
 
 use measurement::{
   draw_target_size, draw_text_parameters, parse_color, parse_draw_target, parse_draw_text_params,
@@ -122,6 +123,7 @@ pub fn install(lua: &Lua, environment: &Table, state: SharedApiState) -> mlua::R
     widget_scrollbox::scrollbox(lua, state.clone())?,
   )?;
   widget.raw_set("markdown", widget_markdown::markdown(lua, state.clone())?)?;
+  widget.raw_set("table", widget_table::table_widget(lua, state.clone())?)?;
   widget.raw_set(
     "progressbar",
     widget_progressbar::progressbar(lua, state.clone())?,

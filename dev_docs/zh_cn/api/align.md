@@ -141,10 +141,6 @@ draw.text(x, 3, "H_CENTER", { fg = color.BRIGHT_RED })
 "horizontal_center"
 ```
 
-### 额外说明
-
-- 用于方法 `draw.text` 时，各行在最长显示行的宽度内居中。
-
 ---
 
 ## `RIGHT`
@@ -178,10 +174,6 @@ draw.text(x, 3, "RIGHT", { fg = color.BRIGHT_RED })
 ```text
 "right"
 ```
-
-### 额外说明
-
-- 用于方法 `draw.text` 时，各行向最长显示行的右边缘对齐。
 
 ---
 
@@ -320,7 +312,6 @@ draw.text(x, y, "CENTER", { fg = color.BRIGHT_RED })
 
 - 水平对齐时等价于常量 `align.HORIZONTAL_CENTER`。
 - 垂直对齐时等价于常量 `align.VERTICAL_CENTER`。
-- 用于方法 `draw.text` 时，各行在最长显示行的宽度内居中。
 - `widget.progressbar` 库中用于填充方向时等价于常量 `align.HORIZONTAL_CENTER`。
 
 ---
@@ -348,10 +339,10 @@ align.resolve_x
 
 #### 选填参数
 
-| 参数名        | 类型    | 默认值       | 说明             |
-| ------------- | ------- | ------------ | ---------------- |
-| `offset_x`    | integer | `0`          | 锚点上的水平偏移 |
-| `anchor_x`    | integer | 图层切片锚点 | 自定义水平锚点   |
+| 参数名     | 类型    | 默认值       | 说明             |
+| ---------- | ------- | ------------ | ---------------- |
+| `offset_x` | integer | `0`          | 锚点上的水平偏移 |
+| `anchor_x` | integer | 图层切片锚点 | 自定义水平锚点   |
 | `slice_id` | string  | `"base"`     | 目标图层切片     |
 
 ### 返回值
@@ -379,10 +370,6 @@ draw.text(x3, 4, "Game", { fg = color.BRIGHT_GREEN })
 
 ![align_resolve_x_example](../image/align_resolve_x_example.png)
 
-### 额外说明
-
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-
 ---
 
 ## `resolve_y`
@@ -406,10 +393,10 @@ align.resolve_y
 
 #### 选填参数
 
-| 参数名        | 类型    | 默认值       | 说明             |
-| ------------- | ------- | ------------ | ---------------- |
-| `offset_y`    | integer | `0`          | 锚点上的垂直偏移 |
-| `anchor_y`    | integer | 图层切片锚点 | 自定义垂直锚点   |
+| 参数名     | 类型    | 默认值       | 说明             |
+| ---------- | ------- | ------------ | ---------------- |
+| `offset_y` | integer | `0`          | 锚点上的垂直偏移 |
+| `anchor_y` | integer | 图层切片锚点 | 自定义垂直锚点   |
 | `slice_id` | string  | `"base"`     | 目标图层切片     |
 
 ### 返回值
@@ -437,10 +424,6 @@ draw.text(5, y3, "Game", { fg = color.BRIGHT_GREEN, max_width = 1 })
 
 ![align_resolve_y_example](../image/align_resolve_y_example.png)
 
-### 额外说明
-
-- 必填参数 `height` 取值范围为 $[1, 65535]$。
-
 ---
 
 ## `resolve_rect`
@@ -466,12 +449,12 @@ align.resolve_rect
 
 #### 选填参数
 
-| 参数名        | 类型    | 默认值       | 说明             |
-| ------------- | ------- | ------------ | ---------------- |
-| `offset_x`    | integer | `0`          | 锚点上的水平偏移 |
-| `offset_y`    | integer | `0`          | 锚点上的垂直偏移 |
-| `anchor_x`    | integer | 图层切片锚点 | 自定义水平锚点   |
-| `anchor_y`    | integer | 图层切片锚点 | 自定义垂直锚点   |
+| 参数名     | 类型    | 默认值       | 说明             |
+| ---------- | ------- | ------------ | ---------------- |
+| `offset_x` | integer | `0`          | 锚点上的水平偏移 |
+| `offset_y` | integer | `0`          | 锚点上的垂直偏移 |
+| `anchor_x` | integer | 图层切片锚点 | 自定义水平锚点   |
+| `anchor_y` | integer | 图层切片锚点 | 自定义垂直锚点   |
 | `slice_id` | string  | `"base"`     | 目标图层切片     |
 
 ### 返回值
@@ -496,8 +479,3 @@ draw.fill_rect(x2, y2, 10, 4, { bg = color.BRIGHT_GREEN })
 **输出：**
 
 ![align_resolve_rect_example](../image/align_resolve_rect_example.png)
-
-### 额外说明
-
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 必填参数 `height` 取值范围为 $[1, 65535]$。

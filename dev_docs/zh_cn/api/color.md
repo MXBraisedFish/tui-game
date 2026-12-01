@@ -86,7 +86,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 - 别名 `GREY`。
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#d3d7cf
   RGB rgb(211, 215, 207)
 
@@ -138,7 +138,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 - 别名 `BRIGHT_GREY`。
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#eeeeec
   RGB rgb(238, 238, 236)
 
@@ -189,7 +189,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#000000
   RGB rgb(0, 0, 0)
 
@@ -240,7 +240,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#cc0000
   RGB rgb(204, 0, 0)
 
@@ -291,7 +291,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#4e9a06
   RGB rgb(78, 154, 6)
 
@@ -342,7 +342,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#c4a000
   RGB rgb(196, 160, 0)
 
@@ -393,7 +393,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#3465a4
   RGB rgb(52, 101, 164)
 
@@ -444,7 +444,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#75507b
   RGB rgb(117, 80, 123)
 
@@ -495,7 +495,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#06989a
   RGB rgb(6, 152, 154)
 
@@ -546,7 +546,7 @@ draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#ef2929
   RGB rgb(239, 41, 41)
 
@@ -597,7 +597,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#8ae234
   RGB rgb(138, 226, 52)
 
@@ -648,7 +648,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#fce94f
   RGB rgb(252, 233, 79)
 
@@ -699,7 +699,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#729fcf
   RGB rgb(114, 159, 207)
 
@@ -750,7 +750,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#ad7fa8
   RGB rgb(173, 127, 168)
 
@@ -801,7 +801,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#34e2e2
   RGB rgb(52, 226, 226)
 
@@ -852,7 +852,7 @@ draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 
 - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 - 该常量不可参与颜色数值差值计算。
-- 参考图实际色：
+- 参考图实际色值：
   HEX \#eeeeec
   RGB rgb(238, 238, 236)
 
@@ -973,12 +973,6 @@ draw.text(0, 0, rgb, {fg = rgb})
 
 ![color_rgb_example](../image/color_rgb_example.png)
 
-### 额外说明
-
-- 必填参数 `red` 取值范围为 $[0, 255]$。
-- 必填参数 `green` 取值范围为 $[0, 255]$。
-- 必填参数 `blue` 取值范围为 $[0, 255]$。
-
 ---
 
 ## `hex`
@@ -1019,9 +1013,3 @@ draw.text(0, 0, hex, {fg = hex})
 **输出：**
 
 ![color_hex_example](../image/color_hex_example.png)
-
-### 额外说明
-
-- 必填参数 `red` 取值范围为 $[0, 255]$。
-- 必填参数 `green` 取值范围为 $[0, 255]$。
-- 必填参数 `blue` 取值范围为 $[0, 255]$。

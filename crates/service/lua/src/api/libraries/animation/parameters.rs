@@ -9,11 +9,32 @@ pub(super) fn parse_keyframes(
   duration: f64,
   method: &str,
 ) -> mlua::Result<ParameterTrack<Value>> {
-  let rows = args::array_values(value, method, "keyframes")?;
+  let table = plain_table(value, method, "keyframes")?;
+  let rows = args::array_values(Value::Table(table.clone()), method, "keyframes")?;
+  let mut row_count = 0;
+  for pair in table.pairs::<Value, Value>() {
+    let (key, _) = pair?;
+    match key {
+      Value::Integer(index) if index > 0 && index <= rows.len() as i64 => row_count += 1,
+      Value::String(name) if name.as_bytes().as_ref() == b"n" => {}
+      _ => return Err(args::message(method, "keyframes must be a dense array")),
+    }
+  }
+  if row_count != rows.len() {
+    return Err(args::message(method, "keyframes must be a dense array"));
+  }
+  let track_duration = seconds(duration, method, "duration")?;
+  if !rows.is_empty() && duration > 0.0 && track_duration.is_zero() {
+    return Err(args::message(
+      method,
+      "duration is too short for distinct keyframe endpoints",
+    ));
+  }
   let mut frames = Vec::with_capacity(rows.len());
   let mut parameters = BTreeSet::new();
   let mut entries = 0;
-  for row in rows {
+  let last_index = rows.len().saturating_sub(1);
+  for (index, row) in rows.into_iter().enumerate() {
     let row = plain_table(row, method, "keyframe")?;
     let timestamp = seconds_number(
       args::required(&row, method, "timestamp")?,
@@ -22,6 +43,15 @@ pub(super) fn parse_keyframes(
     )?;
     if timestamp > duration {
       return Err(args::message(method, "timestamp exceeds duration"));
+    }
+    if index == 0 && timestamp != 0.0 {
+      return Err(args::message(method, "first keyframe timestamp must be 0"));
+    }
+    if index == last_index && timestamp != duration {
+      return Err(args::message(
+        method,
+        "last keyframe timestamp must equal duration",
+      ));
     }
     let keys = plain_table(args::required(&row, method, "values")?, method, "values")?;
     let mut values = BTreeMap::new();
@@ -47,15 +77,26 @@ pub(super) fn parse_keyframes(
       "normalized keyframes exceed 16384 parameter positions",
     ));
   }
-  ParameterTrack::new(seconds(duration, method, "duration")?, frames)
+  ParameterTrack::new(track_duration, frames)
     .map_err(|error| args::message(method, error.to_string()))
 }
 
-pub(super) fn keyframes_table(lua: &Lua, keyframes: &ParameterTrack<Value>) -> mlua::Result<Table> {
+pub(super) fn keyframes_table(
+  lua: &Lua,
+  keyframes: &ParameterTrack<Value>,
+  duration: f64,
+) -> mlua::Result<Table> {
   let output = lua.create_table()?;
-  for (index, frame) in keyframes.frames().iter().enumerate() {
+  let frames = keyframes.frames();
+  for (index, frame) in frames.iter().enumerate() {
     let row = lua.create_table()?;
-    row.raw_set("timestamp", frame.timestamp.as_secs_f64())?;
+    let timestamp = if index + 1 == frames.len() {
+      // Preserve the original endpoint so the queried track can be passed back to set.
+      duration
+    } else {
+      frame.timestamp.as_secs_f64()
+    };
+    row.raw_set("timestamp", timestamp)?;
     let keys = lua.create_table()?;
     for (key, value) in &frame.values {
       keys.raw_set(key.as_str(), value.clone())?;

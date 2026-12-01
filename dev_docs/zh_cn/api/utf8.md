@@ -231,10 +231,6 @@ Hello
 utf8.char
 ```
 
-### 额外说明
-
-- 必填参数 `values` 取值范围为 $[0, 1114111]$；即 `U+0000` 至 `U+10FFFF`，不含代理区 $[55296, 57343]$。
-
 ---
 
 ## `ascii_to_char`
@@ -280,10 +276,6 @@ ABC
 Hi
 There
 ```
-
-### 额外说明
-
-- 必填参数 `values` 取值范围为 $[0, 127]$。
 
 ---
 
@@ -368,9 +360,6 @@ utf8.codepoint
 }
 ```
 
-- 选填参数 `start` 取值范围为 $[1, n]$，也可取 $[-n, -1]$；$n$ 为文本的 Unicode 标量数量。
-- 选填参数 `finish` 取值范围为 $[1, n]$，也可取 $[-n, -1]$；$n$ 为文本的 Unicode 标量数量，$finish$ 不得小于 $start$。
-
 ---
 
 ## `char_to_ascii`
@@ -435,20 +424,15 @@ debug.print(table.pretty(r2))
 
 ### 额外说明
 
-- 若 Unicode 标量不属于 ASCII 范围，对应结果位置标记为 `nil`。
 - 返回值表结构如下：
 
 ```lua
 {
   [1] = 65,  -- integer（ASCII 码）
-  -- 非 ASCII 字符的位置为 nil
+             -- 非 ASCII 字符的位置为 nil
   n = 2,     -- integer（元素数量）
 }
 ```
-
-- 选填参数 `start` 取值范围为 $[1, n]$，也可取 $[-n, -1]$；$n$ 为文本的 Unicode 标量数量。
-- 选填参数 `finish` 取值范围为 $[1, n]$，也可取 $[-n, -1]$；$n$ 为文本的 Unicode 标量数量，$finish$ 不得小于 $start$。
-
 ---
 
 ## `char_byte_position`
@@ -506,11 +490,6 @@ debug.print(utf8.char_byte_position(s2, 3))
 1
 7
 ```
-
-### 额外说明
-
-- 必填参数 `offset` 取值范围为 $[1, +\infty)$；必须为有限正数。
-- 选填参数 `start` 取值范围为 $[1, n + 1]$；$n$ 为文本的 Unicode 标量数量。
 
 ---
 
@@ -640,9 +619,3 @@ end
 6 66
 7 20013
 ```
-
-### 额外说明
-
-- 选填参数 `position` 取值范围为 $[1, +\infty)$；必须为有限正数。
-
-utf-8库，char_position方法index命名修正为offset，char_position命名修正为char_byte_position，pos改为position

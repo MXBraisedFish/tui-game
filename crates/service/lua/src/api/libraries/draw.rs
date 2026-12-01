@@ -121,6 +121,9 @@ pub(super) fn enqueue_draw(
 ) -> mlua::Result<()> {
   let text_bytes = match &command {
     LuaDrawCommand::Text { params, .. } => params.text.len(),
+    LuaDrawCommand::Table { id, .. } => with_pool(state, method, |pool| {
+      Ok(pool.tables.get(id).map_or(0, |binding| binding.text_bytes))
+    })?,
     LuaDrawCommand::Link { id, .. } => with_pool(state, method, |pool| {
       Ok(
         pool

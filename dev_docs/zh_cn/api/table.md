@@ -85,11 +85,6 @@ a | b | c
 table.concat
 ```
 
-### 额外说明
-
-- 选填参数 `start_index` 取值范围为 $[1, n]$；$n$ 为 `source` 的数组长度，$end_index - start_index + 1$ 不得超过 $16384$。
-- 选填参数 `end_index` 取值范围为 $[1, n]$；$n$ 为 `source` 的数组长度。
-
 ---
 
 ## `insert`
@@ -153,10 +148,6 @@ debug.print(table.pretty(t2))
 ```lua
 table.insert
 ```
-
-### 额外说明
-
-- 选填参数 `position` 取值范围为 $[1, n + 1]$；$n$ 为 `target` 的数组长度。
 
 ---
 
@@ -243,12 +234,6 @@ true
 table.move
 ```
 
-### 额外说明
-
-- 方法实际操作为复制元素并覆盖目标位置的元素，而非剪切并移动。
-- 必填参数 `start_index` 与 `end_index` 的跨度 $end_index - start_index + 1$ 不得超过 $16384$。
-- 必填参数 `target_start_index` 加上跨度 $end_index - start_index + 1$ 后不得超过 $9223372036854775807$。
-
 ---
 
 ## `pack`
@@ -317,13 +302,11 @@ table.pack
 ```lua
 {
   [1] = 1, -- any（参数1）
-  -- nil 不会显式保留
+           -- nil 不会显式保留
   [3] = 3, -- any（参数3）
   n = 3,   -- integer（元素数量）
 }
 ```
-
-- `nil` 值不会被显式存储，但 `n` 保留所有参数位置，包括末尾的 `nil`。
 
 ---
 
@@ -384,10 +367,6 @@ a b c
 ```lua
 table.unpack
 ```
-
-### 额外说明
-
-- 选填参数 `start_index` 与选填参数 `end_index` 的跨度 $end_index - start_index + 1$ 不得超过 $16384$。
 
 ---
 
@@ -460,10 +439,6 @@ d
 ```lua
 table.remove
 ```
-
-### 额外说明
-
-- 选填参数 `position` 取值范围为 $[1, n + 1]$；$n$ 为 `target` 的数组长度。
 
 ---
 
@@ -556,11 +531,6 @@ debug.print(table.pretty(t4))
 ```lua
 table.sort
 ```
-
-### 额外说明
-
-- 目标数组表最多 4096 个元素。
-- 参数 `comparator` 函数返回值为 `true` 时，表示 `left` 排在 `right` 之前；返回值为 `false` 时，表示 `right` 排在 `left` 之前。
 
 ---
 
@@ -699,10 +669,6 @@ debug.print(contiguous)
 false
 ```
 
-### 额外说明
-
-- 数组部分为空时（包括空表和只有哈希项的表），返回值 `contiguous` 为 `true`。
-
 ---
 
 ## `count_array`
@@ -754,10 +720,6 @@ false
   [2] = 3
 }
 ```
-
-### 额外说明
-
-- `indexes` 按下标从小到大排序。
 
 ---
 
@@ -851,9 +813,3 @@ true
   name = "Tui Game"
 }
 ```
-
-### 额外说明
-
-- 数组元素按照压实前的下标升序排列，元素之间的相对顺序不会改变。
-- 哈希项不会被删除或移动。
-- 该方法直接修改原始表，不会创建新表。

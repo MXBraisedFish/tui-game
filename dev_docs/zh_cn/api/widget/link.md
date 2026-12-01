@@ -90,10 +90,6 @@ end
 
 ![widget_link_create_example](../../image/widget_link_create_example.png)
 
-### 额外说明
-
-- 必填参数 `link` 在填写文件路径时，路径相对当前包的 `assets/`，当选填参数 `copy_to_clipboard` 为 `true` 时，复制的路径为绝对路径。
-
 ---
 
 ## `delete`
@@ -248,26 +244,26 @@ debug.print(table.pretty(widget.link.list()))
 ```lua
 {
   {
-    id = "link_001",          -- string（链接内容 ID）
-    event_passthrough = false,
-    text = "test",            -- string（链接展示文本）
-    link = "./test.md",       -- string（链接目标）
-    fg = "bright_blue",       -- string（前景色）
-    bg = "none",              -- string（背景色）
-    hover_fg = "bright_blue", -- string（指针悬浮前景色）
-    hover_bg = "none",        -- string（指针悬浮背景色）
-    mouse = true,             -- boolean（是否允许鼠标操作）
-    copy_to_clipboard = false,             -- boolean（执行后是否复制到剪贴板）
-    bold = false,             -- boolean（粗体）
-    italic = false,           -- boolean（斜体）
-    underline = true,        -- boolean（下划线）
-    strike = false,           -- boolean（删除线）
-    blink = false,            -- boolean（闪烁）
-    reverse = false,          -- boolean（反显）
-    hidden = false,           -- boolean（隐藏）
-    dim = false               -- boolean（暗淡）
+    id = "link_001",           -- string（链接内容 ID）
+    text = "test",             -- string（链接展示文本）
+    link = "./test.md",        -- string（链接目标）
+    fg = "bright_blue",        -- string（前景色）
+    bg = "none",               -- string（背景色）
+    hover_fg = "bright_blue",  -- string（指针悬浮前景色）
+    hover_bg = "none",         -- string（指针悬浮背景色）
+    mouse = true,              -- boolean（是否允许鼠标操作）
+    copy_to_clipboard = false, -- boolean（执行后是否复制到剪贴板）
+    bold = false,              -- boolean（粗体）
+    italic = false,            -- boolean（斜体）
+    underline = true,          -- boolean（下划线）
+    strike = false,            -- boolean（删除线）
+    blink = false,             -- boolean（闪烁）
+    reverse = false,           -- boolean（反显）
+    hidden = false,            -- boolean（隐藏）
+    dim = false,               -- boolean（暗淡）
+    event_passthrough = false  -- boolean（事件是否穿透到下方）
   },
-  n = 1,                      -- integer（链接内容数量）
+  n = 1,                       -- integer（链接内容数量）
 }
 ```
 
@@ -353,11 +349,6 @@ end
 **输出：**
 
 ![widget_link_create_example](../../image/widget_link_create_example.png)
-
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
 
 ---
 
@@ -547,24 +538,24 @@ debug.print(table.pretty(widget.link.get_info(link)))
 
 ```lua
 {
-  id = "link_001",          -- string（链接内容 ID）
-  event_passthrough = false,
-  text = "test",            -- string（链接展示文本）
-  link = "./test.md",       -- string（链接目标）
-  fg = "bright_blue",       -- string（前景色）
-  bg = "none",              -- string（背景色）
-  hover_fg = "bright_blue", -- string（指针悬浮前景色）
-  hover_bg = "none",        -- string（指针悬浮背景色）
-  mouse = true,             -- boolean（是否允许鼠标操作）
-  copy_to_clipboard = false,             -- boolean（执行后是否复制到剪贴板）
-  bold = false,             -- boolean（粗体）
-  italic = false,           -- boolean（斜体）
-  underline = true,         -- boolean（下划线）
-  strike = false,           -- boolean（删除线）
-  blink = false,            -- boolean（闪烁）
-  reverse = false,          -- boolean（反显）
-  hidden = false,           -- boolean（隐藏）
-  dim = false               -- boolean（暗淡）
+  id = "link_001",           -- string（链接内容 ID）
+  text = "test",             -- string（链接展示文本）
+  link = "./test.md",        -- string（链接目标）
+  fg = "bright_blue",        -- string（前景色）
+  bg = "none",               -- string（背景色）
+  hover_fg = "bright_blue",  -- string（指针悬浮前景色）
+  hover_bg = "none",         -- string（指针悬浮背景色）
+  mouse = true,              -- boolean（是否允许鼠标操作）
+  copy_to_clipboard = false, -- boolean（执行后是否复制到剪贴板）
+  bold = false,              -- boolean（粗体）
+  italic = false,            -- boolean（斜体）
+  underline = true,          -- boolean（下划线）
+  strike = false,            -- boolean（删除线）
+  blink = false,             -- boolean（闪烁）
+  reverse = false,           -- boolean（反显）
+  hidden = false,            -- boolean（隐藏）
+  dim = false,               -- boolean（暗淡）
+  event_passthrough = false  -- boolean（事件是否穿透到下方）
 }
 ```
 
@@ -612,11 +603,3 @@ debug.print(widget.link.exists(link))
 true
 false
 ```
-
-`mouse` 默认为 `true`。设置为 `false` 后，链接继续绘制，但不参与鼠标命中、不应用悬浮样式，也不响应鼠标点击；关闭时会取消尚未完成的鼠标按下状态。`widget.link.click(id)` 不受此开关影响。`set` 省略 `mouse` 时保留原值。
-
-link库
-
-1. copy参数命名修正为copy_to_clipboard
-2. 给link新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
-3. 除了检查事件外，传入不存在的id直接抛出异常

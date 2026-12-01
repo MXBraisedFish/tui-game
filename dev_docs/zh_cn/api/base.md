@@ -220,10 +220,6 @@ name TUI GAME
 next
 ```
 
-### 额外说明
-
-- 选填参数 `key` 为 `nil` 时表示从头开始。
-
 ---
 
 ## `select`
@@ -283,11 +279,6 @@ c
 select
 ```
 
-### 额外说明
-
-- `nil` 也占参数位置。
-- 必填参数 `index` 取值范围为 $[-n, -1] \cup [1, n + 1]$；$n$ 为变参数量，负值从末尾倒数。
-
 ---
 
 ## `rawequal`
@@ -334,10 +325,6 @@ true
 ```lua
 rawequal
 ```
-
-### 额外说明
-
-- 不触发 `__eq` 元方法。
 
 ---
 
@@ -393,10 +380,6 @@ debug.print(tostring(value))
 rawget
 ```
 
-### 额外说明
-
-- 不触发 `__index` 元方法。
-
 ---
 
 ## `rawset`
@@ -446,10 +429,6 @@ debug.print(tostring(values.answer))
 ```lua
 rawset
 ```
-
-### 额外说明
-
-- 不触发 `__newindex` 元方法。
 
 ---
 
@@ -558,10 +537,6 @@ number
 ```lua
 tonumber
 ```
-
-### 额外说明
-
-- 选填参数 `base` 取值范围为 $[2, 36]$。
 
 ---
 
@@ -712,10 +687,6 @@ debug.print(tostring(values.answer))
 ```lua
 setmetatable
 ```
-
-### 额外说明
-
-- 受保护的元表不能被设置或移除。
 
 ---
 

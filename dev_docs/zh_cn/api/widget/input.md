@@ -426,12 +426,7 @@ end
 
 ### 额外说明
 
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 必填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `max_chars` 取值范围为 $[1, 65535] \cup \{+\infty\}$。
 - 选填参数 `enter_submit` 作用为是否将 `Enter` 作为提交，`true` 表示使用单键 `[Enter]`、组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为换行；`false` 表示表示使用单键 `[Enter]` 作为换行，组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为提交。
-- 当选填参数 `input_mode` 为 `widget.input.SINGLELINE` 时，选填参数 `enter_submit` 默认为 `true`；当选填参数 `input_mode` 为 `widget.input.MULTILINE` 时，选填参数 `enter_submit` 默认为 `false`。
-- 当选填参数 `input_mode` 为 `widget.input.SINGLELINE` 时，换行键会被解析为提交。
 
 ---
 
@@ -566,7 +561,7 @@ debug.print(table.pretty(widget.input.list()))
     vertical_align = "auto",
     horizontal_align = "auto",
     text = "",
-    max_chars = math.POSITIVE_INFINITE,
+    max_chars = "inf",
     input_mode = "singleline",
     mouse = true,
     enter_submit = true,
@@ -594,33 +589,33 @@ debug.print(table.pretty(widget.input.list()))
 ```lua
 {
   {
-    id = "input_001",          -- string（输入框 ID）
-    event_passthrough = false,
-    width = 20,                -- integer（输入框宽度）
-    height = 10,               -- integer（输入框高度）
-    fg = "none",               -- string（前景色）
-    bg = "none",               -- string（背景色）
-    vertical_align = "auto",   -- string（文本内容垂直对齐方式）
-    horizontal_align = "auto", -- string（各行相对于最长显示行的水平对齐方式）
-    text = "",                 -- string（已输入的文本）
-    max_chars = math.POSITIVE_INFINITE,           -- integer / const-math（最大字符数）
-    input_mode = "singleline",  -- const-input（输入模式）
-    mouse = true               -- boolean（是否允许鼠标操作）
-    enter_submit = true,       -- boolean（提交按键模式）
-    placeholder = "",          -- string（空内容提示文本）
-    placeholder_fg = "none",   -- string（空内容提示文本前景色）
-    cursor_shape = "█",        -- string / const-input（光标样式）
-    cursor_blink = true,       -- boolean（光标是否闪烁）
-    bold = false,              -- boolean（粗体）
-    italic = false,            -- boolean（斜体）
-    underline = false,         -- boolean（下划线）
-    strike = false,            -- boolean（删除线）
-    blink = false,             -- boolean（闪烁）
-    reverse = false,           -- boolean（反显）
-    hidden = false,            -- boolean（隐藏）
-    dim = false                -- boolean（暗淡）
+    id = "input_001",                   -- string（输入框 ID）
+    width = 20,                         -- integer（输入框宽度）
+    height = 10,                        -- integer（输入框高度）
+    fg = "none",                        -- string（前景色）
+    bg = "none",                        -- string（背景色）
+    vertical_align = "auto",            -- string（文本内容垂直对齐方式）
+    horizontal_align = "auto",          -- string（各行相对于最长显示行的水平对齐方式）
+    text = "",                          -- string（已输入的文本）
+    max_chars = "inf",                  -- integer / const-math（最大字符数）
+    input_mode = "singleline",          -- const-input（输入模式）
+    mouse = true                        -- boolean（是否允许鼠标操作）
+    enter_submit = true,                -- boolean（提交按键模式）
+    placeholder = "",                   -- string（空内容提示文本）
+    placeholder_fg = "none",            -- string（空内容提示文本前景色）
+    cursor_shape = "█",                 -- string / const-input（光标样式）
+    cursor_blink = true,                -- boolean（光标是否闪烁）
+    bold = false,                       -- boolean（粗体）
+    italic = false,                     -- boolean（斜体）
+    underline = false,                  -- boolean（下划线）
+    strike = false,                     -- boolean（删除线）
+    blink = false,                      -- boolean（闪烁）
+    reverse = false,                    -- boolean（反显）
+    hidden = false,                     -- boolean（隐藏）
+    dim = false,                        -- boolean（暗淡）
+    event_passthrough = false           -- boolean（事件是否穿透到下方）
   },
-  n = 1,                       -- integer（输入框数量）
+  n = 1,                                -- integer（输入框数量）
 }
 ```
 
@@ -718,11 +713,6 @@ end
 **输出：**
 
 ![widget_input_create_example](../../image/widget_input_create_example.png)
-
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
 
 ---
 
@@ -885,7 +875,7 @@ true
   vertical_align = "auto",
   horizontal_align = "auto",
   text = "",
-  max_chars = math.POSITIVE_INFINITE,
+  max_chars = "inf",
   input_mode = "singleline",
   mouse = true,
   enter_submit = true,
@@ -903,12 +893,6 @@ true
   dim = false
 }
 ```
-
-### 额外说明
-
-- 选填参数 `width` 取值范围为 $[1, 65535]$。
-- 选填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `max_chars` 取值范围为 $[1, 65535] \cup \{+\infty\}$。
 
 ---
 
@@ -965,7 +949,7 @@ debug.print(table.pretty(widget.input.get_info(input)))
   vertical_align = "auto",
   horizontal_align = "auto",
   text = "",
-  max_chars = math.POSITIVE_INFINITE,
+  max_chars = "inf",
   input_mode = "singleline",
   mouse = true,
   enter_submit = true,
@@ -990,31 +974,31 @@ debug.print(table.pretty(widget.input.get_info(input)))
 
 ```lua
 {
-  id = "input_001",          -- string（输入框 ID）
-  event_passthrough = false,
-  width = 20,                -- integer（输入框宽度）
-  height = 10,               -- integer（输入框高度）
-  fg = "none",               -- string（前景色）
-  bg = "none",               -- string（背景色）
-  vertical_align = "auto",   -- string（文本内容垂直对齐方式）
-  horizontal_align = "auto", -- string（各行相对于最长显示行的水平对齐方式）
-  text = "",                 -- string（已输入的文本）
-  max_chars = math.POSITIVE_INFINITE,           -- integer / const-math（最大字符数）
-  input_mode = "singleline",  -- const-input（输入模式）
-  mouse = true               -- boolean（是否允许鼠标操作）
-  enter_submit = true,       -- boolean（提交按键模式）
-  placeholder = "",          -- string（空内容提示文本）
-  placeholder_fg = "none",   -- string（空内容提示文本前景色）
-  cursor_shape = "█",        -- string / const-input（光标样式）
-  cursor_blink = true,       -- boolean（光标是否闪烁）
-  bold = false,              -- boolean（粗体）
-  italic = false,            -- boolean（斜体）
-  underline = false,         -- boolean（下划线）
-  strike = false,            -- boolean（删除线）
-  blink = false,             -- boolean（闪烁）
-  reverse = false,           -- boolean（反显）
-  hidden = false,            -- boolean（隐藏）
-  dim = false                -- boolean（暗淡）
+  id = "input_001",                   -- string（输入框 ID）
+  width = 20,                         -- integer（输入框宽度）
+  height = 10,                        -- integer（输入框高度）
+  fg = "none",                        -- string（前景色）
+  bg = "none",                        -- string（背景色）
+  vertical_align = "auto",            -- string（文本内容垂直对齐方式）
+  horizontal_align = "auto",          -- string（各行相对于最长显示行的水平对齐方式）
+  text = "",                          -- string（已输入的文本）
+  max_chars = "inf",                  -- integer / const-math（最大字符数）
+  input_mode = "singleline",          -- const-input（输入模式）
+  mouse = true                        -- boolean（是否允许鼠标操作）
+  enter_submit = true,                -- boolean（提交按键模式）
+  placeholder = "",                   -- string（空内容提示文本）
+  placeholder_fg = "none",            -- string（空内容提示文本前景色）
+  cursor_shape = "█",                 -- string / const-input（光标样式）
+  cursor_blink = true,                -- boolean（光标是否闪烁）
+  bold = false,                       -- boolean（粗体）
+  italic = false,                     -- boolean（斜体）
+  underline = false,                  -- boolean（下划线）
+  strike = false,                     -- boolean（删除线）
+  blink = false,                      -- boolean（闪烁）
+  reverse = false,                    -- boolean（反显）
+  hidden = false,                     -- boolean（隐藏）
+  dim = false,                        -- boolean（暗淡）
+  event_passthrough = false           -- boolean（事件是否穿透到下方）
 }
 ```
 
@@ -1062,12 +1046,3 @@ debug.print(widget.input.exists(input))
 true
 false
 ```
-
-input库
-
-1. line_mode参数命名修正为input_mode
-2. 给input新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
-3. 除了检查事件外，传入不存在的id直接抛出异常
-4. max_chars不再接收nil为默认值，接受math常量正无穷作为默认值
-5. cursor_shape不再接收false和nil，如果想要关闭光标可以使用widget.input.EMPTY
-6. 新增常量EMPTY用于cursor_shape，其实本质就是传递了一个" "空格作为光标，就相当于没有光标

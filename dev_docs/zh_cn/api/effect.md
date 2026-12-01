@@ -236,11 +236,6 @@ end
 
 ### 额外说明
 
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 必填参数 `height` 取值范围为 $[1, 65535]$。
-- 当选填参数 `scope` 为 `effect.CANVAS` 时，选填参数 `slice_id` 会被忽略。
 - 返回值混合表结构如下：
 
 ```lua
@@ -317,15 +312,6 @@ effect.effect(5, 2, 5, 3, {
 
 ![effect_effect_example](../image/effect_effect_example.gif)
 
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 必填参数 `height` 取值范围为 $[1, 65535]$。
-- 当选填参数 `scope` 为 `effect.CANVAS` 时，选填参数 `slice_id` 会被忽略。
-- 选填参数 `process` 处理函数详细用法见⌊[字符着色器](../education/EFFECT.md)⌉。
-
 ---
 
 ## `create`
@@ -385,11 +371,6 @@ end
 **输出：**
 
 ![effect_effect_example](../image/effect_effect_example.gif)
-
-### 额外说明
-
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 必填参数 `height` 取值范围为 $[1, 65535]$。
 
 ---
 
@@ -634,12 +615,6 @@ end
 
 ![effect_effect_example](../image/effect_effect_example.gif)
 
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
-- 选填参数 `slice_id` 仅在当前着色器对象的配置字段 `scope` 为 `effect.SLICE` 时生效。
-
 ---
 
 ## `set`
@@ -701,11 +676,6 @@ true
   include_continuation_cells = false
 }
 ```
-
-### 额外说明
-
-- 选填参数 `width` 取值范围为 $[1, 65535]$。
-- 选填参数 `height` 取值范围为 $[1, 65535]$。
 
 ---
 

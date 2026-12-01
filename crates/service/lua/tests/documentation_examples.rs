@@ -237,6 +237,7 @@ fn session_object_libraries_match_documented_members() {
     "widget/scrollbox",
     "widget/markdown",
     "widget/progressbar",
+    "widget/table",
   ] {
     assert_documented_members(library, &docs, &entry);
   }

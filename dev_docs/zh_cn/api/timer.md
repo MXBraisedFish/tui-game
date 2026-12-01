@@ -75,14 +75,6 @@ timer.start(id)
 
 ```
 
-### 额外说明
-
-- 必填参数 `duration` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `delay` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `interval` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `repeat` 取值范围为 $[1, 4294967295]$；常量 `math.POSITIVE_INFINITE` 表示无限循环。
-- 创建后状态为 idle。
-
 ---
 
 ## `delete`
@@ -235,18 +227,18 @@ debug.print(table.pretty(timers))
 ```lua
 {
   [1] = {
-    id = "timer_001",   -- string（计时器 ID）
-    duration = 1,       -- integer / float（计时时长）
-    delay = 0,          -- integer / float（首次启动延迟时长）
-    loop = false,       -- boolean（是否循环）
-    interval = 0,       -- integer / float（循环之间间隔时长）
-    state = "idle"      -- string（当前计时器状态）
-    elapsed = 0,        -- integer（当轮计时已过时长）
-    executed_count = 0, -- integer（当前计时器已循环次数）
-    remaining = 1,      -- integer / float（距离下次触发还剩多久）
-    repeat = math.POSITIVE_INFINITE,       -- integer / const-math（循环次数）
+    id = "timer_001",                -- string（计时器 ID）
+    duration = 1,                    -- integer / float（计时时长）
+    delay = 0,                       -- integer / float（首次启动延迟时长）
+    loop = false,                    -- boolean（是否循环）
+    interval = 0,                    -- integer / float（循环之间间隔时长）
+    state = "idle"                   -- string（当前计时器状态）
+    elapsed = 0,                     -- integer（当轮计时已过时长）
+    executed_count = 0,              -- integer（当前计时器已循环次数）
+    remaining = 1,                   -- integer / float（距离下次触发还剩多久）
+    repeat = "inf",                  -- integer / const-math（循环次数）
   },
-  n = 1                 -- integer（计时器数量）
+  n = 1                              -- integer（计时器数量）
 }
 ```
 
@@ -564,14 +556,6 @@ debug.print(table.pretty(timer.get_info(id)))
 }
 ```
 
-### 额外说明
-
-- 选填参数 `duration` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `delay` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `interval` 取值范围为 $[0, 18446744073709551616]$；单位秒。
-- 选填参数 `repeat` 取值范围为 $[1, 4294967295]$；常量 `math.POSITIVE_INFINITE` 表示无限循环。
-- 修改后计时器状态会强制改为 idle。
-
 ---
 
 ## `get_info`
@@ -629,16 +613,16 @@ debug.print(table.pretty(timer.get_info(id)))
 
 ```lua
 {
-  id = "timer_001",   -- string（计时器 ID）
-  duration = 1,       -- integer / float（计时时长）
-  delay = 0,          -- integer / float（首次启动延迟时长）
-  loop = false,       -- boolean（是否循环）
-  interval = 0,       -- integer / float（循环之间间隔时长）
-  state = "idle"      -- string（当前计时器状态）
-  elapsed = 0,        -- integer（当轮计时已过时长）
-  executed_count = 0, -- integer（当前计时器已循环次数）
-  remaining = 1,      -- integer / float（距离下次触发还剩多久）
-  repeat = math.POSITIVE_INFINITE,       -- integer / const-math（循环次数）
+  id = "timer_001",                -- string（计时器 ID）
+  duration = 1,                    -- integer / float（计时时长）
+  delay = 0,                       -- integer / float（首次启动延迟时长）
+  loop = false,                    -- boolean（是否循环）
+  interval = 0,                    -- integer / float（循环之间间隔时长）
+  state = "idle"                   -- string（当前计时器状态）
+  elapsed = 0,                     -- integer（当轮计时已过时长）
+  executed_count = 0,              -- integer（当前计时器已循环次数）
+  remaining = 1,                   -- integer / float（距离下次触发还剩多久）
+  repeat = "inf",                  -- integer / const-math（循环次数）
 }
 ```
 

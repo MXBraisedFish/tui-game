@@ -7,6 +7,7 @@ use tg_service_widget::{HitAreaOptions, HitAreaService, SliceOptions, SliceServi
 
 fn main() {
   pointer_passthrough();
+  table_grid();
   let slices = SliceService::new();
   let mut pool = UiObjectPool::new();
 
@@ -206,6 +207,50 @@ fn main() {
   assert!(hitboxes.remove(&mut pool, background));
   assert!(scrolls.remove(&mut pool, scroll));
   println!("widget ok: slice lifecycle, signed hits, scrolling, content clicks and cleanup");
+}
+
+fn table_grid() {
+  use std::{num::NonZeroU16, time::Duration};
+  use tg_core_style::parse_text_color;
+  use tg_service_canvas::CanvasService;
+  use tg_service_layout::{LayoutService, Size};
+  use tg_service_widget::{GridAlign, GridAlignment, GridLimit, TableGrid, TableGridOptions};
+
+  let grid = TableGrid::new(
+    vec![
+      vec!["界".into(), "f%<fg:red>A</fg>".into()],
+      vec!["B".into(), "C".into()],
+    ],
+    TableGridOptions {
+      max_width: GridLimit::Uniform(NonZeroU16::new(4)),
+      max_height: GridLimit::Uniform(NonZeroU16::new(2)),
+      align: GridAlignment {
+        cols: [(0, GridAlign::Left)].into(),
+        rows: [(0, GridAlign::Right)].into(),
+        cells: [(0, [(0, GridAlign::Bottom), (1, GridAlign::Left)].into())].into(),
+        ..Default::default()
+      },
+      ..Default::default()
+    },
+  );
+  assert_eq!(
+    grid.extent_at((0, 0)),
+    Size {
+      width: 11,
+      height: 7
+    }
+  );
+  let mut layout = LayoutService::new();
+  layout.resize_physical(12, 8);
+  let mut canvas = CanvasService::new();
+  canvas.begin_frame(&layout);
+  grid.draw(&mut canvas, None, (-1, 0), Duration::ZERO);
+  assert_eq!(canvas.base_buffer().row_text(0).trim_end(), "────┬────┐");
+  assert_eq!(canvas.base_buffer().row_text(3).trim_end(), "────┼────┤");
+  assert_eq!(canvas.cell_at(2, 2).unwrap().text, "界");
+  let rich = canvas.cell_at(5, 1).unwrap();
+  assert_eq!(rich.text, "A");
+  assert_eq!(rich.style.foreground, parse_text_color("red"));
 }
 
 fn pointer_passthrough() {

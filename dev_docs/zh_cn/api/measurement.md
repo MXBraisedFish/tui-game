@@ -71,11 +71,6 @@ debug.print("width: " .. tostring(width) .. ", height: " .. tostring(height))
 width: 5, height: 2
 ```
 
-### 额外说明
-
-- 选填参数 `max_height` 取值范围为 $[1, 65535]$。
-- 选填参数 `max_width` 取值范围为 $[1, 65535]$。
-
 ---
 
 ## `get_text_width`
@@ -130,11 +125,6 @@ debug.print("width: " .. tostring(width))
 width: 9
 ```
 
-### 额外说明
-
-- 选填参数 `max_height` 取值范围为 $[1, 65535]$。
-- 选填参数 `max_width` 取值范围为 $[1, 65535]$。
-
 ---
 
 ## `get_text_height`
@@ -188,8 +178,3 @@ debug.print("height: " .. tostring(height))
 ```lua
 height: 3
 ```
-
-### 额外说明
-
-- 选填参数 `max_height` 取值范围为 $[1, 65535]$。
-- 选填参数 `max_width` 取值范围为 $[1, 65535]$。

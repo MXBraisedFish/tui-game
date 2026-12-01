@@ -98,11 +98,6 @@ end
 }
 ```
 
-### 额外说明
-
-- 必填参数 `width` 取值范围为 $[1, 65535]$。
-- 必填参数 `height` 取值范围为 $[1, 65535]$。
-
 ---
 
 ## `delete`
@@ -254,14 +249,14 @@ debug.print(table.pretty(widget.hitbox.list()))
 ```lua
 {
   {
-    id = "hitbox_001", -- string（鼠标响应区域 ID）
-    event_passthrough = false,
-    width = 20,        -- integer（鼠标响应区域宽度）
-    height = 10,       -- integer（鼠标响应区域高度）
-    hover_move_event = true, -- boolean（鼠标响应区域移动事件）
-    drag_event = false       -- boolean（鼠标响应区域拖动事件）
+    id = "hitbox_001",         -- string（鼠标响应区域 ID）
+    width = 20,                -- integer（鼠标响应区域宽度）
+    height = 10,               -- integer（鼠标响应区域高度）
+    hover_move_event = true,   -- boolean（鼠标响应区域移动事件）
+    drag_event = false,        -- boolean（鼠标响应区域拖动事件）
+    event_passthrough = false  -- boolean（事件是否穿透到下方）
   },
-  n = 1,               -- integer（鼠标响应区域数量）
+  n = 1,                       -- integer（鼠标响应区域数量）
 }
 ```
 
@@ -369,11 +364,6 @@ end
 }
 ```
 
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
-
 ---
 
 ## `set`
@@ -436,11 +426,6 @@ true
 }
 ```
 
-### 额外说明
-
-- 选填参数 `width` 取值范围为 $[1, 65535]$。
-- 选填参数 `height` 取值范围为 $[1, 65535]$。
-
 ---
 
 ## `get_info`
@@ -496,12 +481,12 @@ debug.print(table.pretty(widget.hitbox.get_info(hitbox)))
 
 ```lua
 {
-  id = "hitbox_001",  -- string（鼠标响应区域 ID）
-  event_passthrough = false,
-  width = 20,         -- integer（鼠标响应区域宽度）
-  height = 10,        -- integer（鼠标响应区域高度）
-  hover_move_event = false, -- boolean（鼠标响应区域移动事件）
-  drag_event = false        -- boolean（鼠标响应区域拖动事件）
+  id = "hitbox_001",         -- string（鼠标响应区域 ID）
+  width = 20,                -- integer（鼠标响应区域宽度）
+  height = 10,               -- integer（鼠标响应区域高度）
+  hover_move_event = false,  -- boolean（鼠标响应区域移动事件）
+  drag_event = false,        -- boolean（鼠标响应区域拖动事件）
+  event_passthrough = false  -- boolean（事件是否穿透到下方）
 }
 ```
 
@@ -549,9 +534,3 @@ debug.print(widget.hitbox.exists(hitbox))
 true
 false
 ```
-
-
-hitbox库
-1. hover_move和drag参数命名修正为hover_move_event和drag_event
-2. 给hitbox新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
-3. 除了检查事件外，传入不存在的id直接抛出异常

@@ -14,7 +14,7 @@ values = { -> 当前时间点记录的参数
 }
 }
 
-easing 插值函数（也可以直接写function / const-animation）
+easing / reverse_easing 插值函数（也可以直接写function / const-animation）
 {
 "参数1" = function / const-animation, -> 表示所有插值区段共用一个插值函数
 "参数2" = {
@@ -23,7 +23,7 @@ easing 插值函数（也可以直接写function / const-animation）
 }
 }
 
-callback_easing 默认插值函数（也可以直接写function / const-animation）
+callback_easing / callback_reverse_easing 默认插值函数（也可以直接写function / const-animation）
 {
 "参数1" = function / const-animation
 "参数2" = function / const-animation
@@ -50,9 +50,9 @@ end_value -> 当前插值区段结束值
 
 特殊处理：
 
-1. 对于参数 `keyframes` 中的数组，应当按照时间点的递增顺序排列
+1. 参数 `keyframes` 可传空表。非空时必须是无空洞的数组，首项时间点为 `0`，末项为 `duration`，首末项允许填写 `values = {}`。
 
-- 遇到顺序错误（例如大时间点在上，小时间点在下），程序会自动重排序
+- 中间帧未按时间点递增排列时，程序会自动重排序。
 - 遇到时间点相等的，保留首个被扫的轨道内容，其他的全部丢弃
 - 如果时间点值非法（例如小于0，超过持续时间，类型错误等）会直接抛出错误
 - 对于存在键未闭合阶段节点缺少的值，优先使用前者补齐，否则使用后者
@@ -145,7 +145,7 @@ end_value -> 当前插值区段结束值
 - 如果不传递任何值，则默认使用`animation.STEP`作为插值函数
 - 如果直接传递一个函数或者常量，则表示所有字段共用一个插值函数
 - 如果传递表，则表示要求字段使用指定的插值函数
-- 对于传递的表方式，如果有注册的字段没有注册插值函数，或插值区段缺少对应的插值函数，则均默认使用`animation.STEP`，可在参数`callback_easing`来指定缺少插值函数时使用的默认函数
+- 未指定区段插值时，使用 `callback_easing` 回退，最终默认使用 `animation.STEP`。回程优先使用 `reverse_easing` 和 `callback_reverse_easing`，区段编号沿用原轨道，命中后按本轮时间和端点顺序插值。两者均未命中时，在原时间轴上倒着采样。
 - 对于插值函数出现错误依旧会抛出错误
 - 对于不存在的区段所设置的插值函数会被忽略
 - 存在对相同区段设置的插值函数会保留第一个，其余的均被忽略

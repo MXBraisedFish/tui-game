@@ -67,10 +67,6 @@ nil
 require
 ```
 
-### 额外说明
-
-- 路径相对当前包的 `scripts/`。
-
 ---
 
 ## `dofile`
@@ -121,10 +117,6 @@ nil
 ```lua
 dofile
 ```
-
-### 额外说明
-
-- 路径相对当前包的 `scripts/`。
 
 ---
 
@@ -177,7 +169,3 @@ nil
 ```lua
 loadfile
 ```
-
-### 额外说明
-
-- 路径相对当前包的 `scripts/`。

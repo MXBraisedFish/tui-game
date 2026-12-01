@@ -36,7 +36,7 @@
 
 ## `VERSION`
 
-返回运行时和 TUI GAME API 的版本标识。
+返回运行时的 Lua 和 TUI GAME API 的版本标识。
 
 ### 调用
 
@@ -669,7 +669,3 @@ nil
 ```lua
 xpcall
 ```
-
-### 额外说明
-
-- 必填参数 `error_callback` 回调函数接收一个值，为错误信息；返回值仅保留第一个。

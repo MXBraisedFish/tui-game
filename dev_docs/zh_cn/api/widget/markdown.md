@@ -82,7 +82,7 @@ f%<reset><fg:#DCDFDA>This is a <reset><fg:#DCDFDA><bold>test Markdown document<r
 
 ### 额外说明
 
-- 该方法转换出来的富文本仅具有展示作用，链接、代办事项等内容无实用交互。
+- 该方法转换出来的富文本仅具有文本展示作用，内容无实用交互。
 
 ---
 
@@ -108,12 +108,12 @@ widget.markdown.create
 
 #### 选填参数
 
-| 参数                    | 类型    | 默认值  | 含义                                 |
-| ----------------------- | ------- | ------- | ------------------------------------ |
+| 参数                     | 类型    | 默认值  | 含义                                 |
+| ------------------------ | ------- | ------- | ------------------------------------ |
 | `scroll_step_vertical`   | integer | `2`     | 垂直滚动步长                         |
 | `scroll_step_horizontal` | integer | `3`     | 水平滚动步长                         |
-| `allow_overflow`        | boolean | `false` | 是否允许超宽内容保持原行宽并横向滚动 |
-| `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
+| `allow_overflow`         | boolean | `false` | 是否允许超宽内容保持原行宽并横向滚动 |
+| `event_passthrough`      | boolean | `false` | 事件是否穿透到下方                   |
 
 ### 返回值
 
@@ -144,13 +144,6 @@ end
 **输出：**
 
 ![widget_markdown_create_example](../../image/widget_markdown_create_example.png)
-
-### 额外说明
-
-- 必填参数 `markdown` 中的链接内容在填写路径时，文件路径起始位置相对当前包的 `assets/`。
-- 选填参数 `scroll_step_vertical` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_horizontal` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_horizontal` 仅在选填参数 `allow_overflow` 为 `true` 时生效。
 
 ---
 
@@ -299,15 +292,15 @@ debug.print(table.pretty(widget.markdown.list()))
 {
   {
     id = "markdown_001",          -- string（Markdown 文档 ID）
-    event_passthrough = false,
     width = 40,                   -- integer（Markdown 文档宽度）
     height = 15,                  -- integer（Markdown 文档高度）
     markdown = "Test",            -- string（Markdown 文档内容）
     allow_overflow = false,       -- boolean（是否允许超宽内容保持原行宽并横向滚动）
-    scroll_step_vertical = 2,      -- integer（垂直滚动步长）
-    scroll_step_horizontal = 3,    -- integer（水平滚动步长）
+    scroll_step_vertical = 2,     -- integer（垂直滚动步长）
+    scroll_step_horizontal = 3,   -- integer（水平滚动步长）
     scroll_offset_vertical = 0,   -- integer（垂直已滚动距离）
     scroll_offset_horizontal = 0, -- integer（水平已滚动距离）
+    event_passthrough = false     -- boolean（事件是否穿透到下方）
   },
   n = 1,                          -- integer（ Markdown 文档数量）
 }
@@ -372,8 +365,8 @@ widget.markdown.draw
 
 #### 选填参数
 
-| 参数名        | 类型   | 默认值   | 说明             |
-| ------------- | ------ | -------- | ---------------- |
+| 参数名     | 类型   | 默认值   | 说明             |
+| ---------- | ------ | -------- | ---------------- |
 | `slice_id` | string | `"base"` | 绘制目标图层切片 |
 
 ### 返回值
@@ -401,11 +394,6 @@ end
 **输出：**
 
 ![widget_markdown_create_example](../../image/widget_markdown_create_example.png)
-
-### 额外说明
-
-- 必填参数 `x` 取值范围为 $[-2147483648, 2147483647]$。
-- 必填参数 `y` 取值范围为 $[-2147483648, 2147483647]$。
 
 ---
 
@@ -478,12 +466,6 @@ end
 
 ![widget_markdown_scroll_example](../../image/widget_markdown_scroll_example.png)
 
-### 额外说明
-
-- 必填参数 `scroll_times_vertical` 取值范围为 $[-2147483648, 2147483647]$。
-- 选填参数 `scroll_times_horizontal` 取值范围为 $[-2147483648, 2147483647]$。
-- 选填参数 `scroll_times_horizontal` 仅在当前 Markdown 文档对象的配置字段 `allow_overflow` 为 `true` 时生效。
-
 ---
 
 ## `set`
@@ -511,12 +493,12 @@ widget.markdown.set
 | `width`                    | integer                   | 保持原值 | Markdown 文档宽度                    |
 | `height`                   | integer                   | 保持原值 | Markdown 文档高度                    |
 | `markdown`                 | string                    | 保持原值 | Markdown 文档内容                    |
-| `scroll_step_vertical`      | integer                   | 保持原值 | 垂直滚动步长                         |
-| `scroll_step_horizontal`    | integer                   | 保持原值 | 水平滚动步长                         |
+| `scroll_step_vertical`     | integer                   | 保持原值 | 垂直滚动步长                         |
+| `scroll_step_horizontal`   | integer                   | 保持原值 | 水平滚动步长                         |
 | `scroll_offset_vertical`   | integer / const-scrollbox | 保持原值 | 垂直绝对偏移                         |
 | `scroll_offset_horizontal` | integer / const-scrollbox | 保持原值 | 水平绝对偏移                         |
 | `allow_overflow`           | boolean                   | 保持原值 | 是否允许超宽内容保持原行宽并横向滚动 |
-| `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
+| `event_passthrough`        | boolean                   | 保持原值 | 事件是否穿透到下方                   |
 
 ### 返回值
 
@@ -553,16 +535,6 @@ true
   scroll_offset_horizontal = 0,
 }
 ```
-
-### 额外说明
-
-- 选填参数 `width` 取值范围为 $[1, 65535]$。
-- 选填参数 `height` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_vertical` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_step_horizontal` 取值范围为 $[1, 65535]$。
-- 选填参数 `scroll_offset_vertical` 取值范围为 $[0, n]$；`n` 为滚动框内的内容总高度，超出范围会修正回正常区域。
-- 选填参数 `scroll_offset_horizontal` 取值范围为 $[0, n]$；`n` 为滚动框内的内容总宽度，超出范围会修正回正常区域。
-- 选填参数 `scroll_step_horizontal`、选填参数 `scroll_offset_horizontal` 仅在选填参数 `allow_overflow` 为 `true` 时生效。
 
 ---
 
@@ -630,15 +602,15 @@ debug.print(table.pretty(widget.markdown.get_info(markdown)))
 ```lua
 {
   id = "markdown_001",          -- string（Markdown 文档 ID）
-  event_passthrough = false,
   width = 40,                   -- integer（Markdown 文档宽度）
   height = 15,                  -- integer（Markdown 文档高度）
   markdown = "Test",            -- string（Markdown 文档内容）
   allow_overflow = false,       -- boolean（是否允许超宽内容保持原行宽并横向滚动）
-  scroll_step_vertical = 2,      -- integer（垂直滚动步长）
-  scroll_step_horizontal = 3,    -- integer（水平滚动步长）
+  scroll_step_vertical = 2,     -- integer（垂直滚动步长）
+  scroll_step_horizontal = 3,   -- integer（水平滚动步长）
   scroll_offset_vertical = 0,   -- integer（垂直已滚动距离）
   scroll_offset_horizontal = 0, -- integer（水平已滚动距离）
+  event_passthrough = false     -- boolean（事件是否穿透到下方）
 }
 ```
 
@@ -686,9 +658,3 @@ debug.print(widget.markdown.exists(markdown))
 true
 false
 ```
-
-markdown库
-
-1. wheel_step_\*的参数命名均修改为scroll_step_\*的方式
-2. 给markdown新增event_passthrough选填参数，boolean，在此处的含义为事件是否穿透到下方，不会在此控件消费事件，默认为false
-3. 除了检查事件外，传入不存在的id直接抛出异常
