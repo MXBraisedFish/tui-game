@@ -18,7 +18,7 @@
 
 `ide-dev` 是插件开发分支，同样与 dev 没有共同历史，由 `ide` 拉出；插件在这里开发，开发完成后再由它同步到 `ide`。
 
-`全部 git 任务` 覆盖上表前六项；`ide-dev` 是独立的一条开发线，不随它一起推送。
+`全部 git 任务` 覆盖上表全部七项，包含 `ide-dev`。
 
 ---
 
@@ -105,8 +105,8 @@ git -C temp\main-worktree checkout dev -- assets crates dev_docs README-i18n scr
 # 3. 删掉 main 里不该有的东西（报错说找不到就说明本来没有，不用管）
 git -C temp\main-worktree rm -r -q .github .gitignore .gitattributes test_package build.rs
 
-# 4. 提交并推送
-git -C temp\main-worktree commit -m "chore: main 同步白名单内容"
+# 4. 提交并推送（提交信息按上面的统一格式书写，不用 chore: 之类的类型前缀）
+git -C temp\main-worktree commit -F <消息文件>
 git -C temp\main-worktree -c http.proxy= -c https.proxy= push origin main
 
 # 5. 收工，把临时工作区删掉
@@ -163,6 +163,8 @@ git show --stat <提交号>
 提交信息以**一行英文标题**开头，空一行后接英文、中文两部分正文：英文在前、中文在后，两部分之间用单独一行 `---` 分隔。
 
 标题用祈使句英文概括本次提交，与中文部分的「提交总结」对应；不加 `feat:` 这类类型前缀，类型由正文的分节体现。
+
+本格式适用于**所有分支**的提交：`dev`、`main`、`test`、`web`、`ide`、`ide-dev` 一律按此书写，没有例外。
 
 **英文部分**
 
