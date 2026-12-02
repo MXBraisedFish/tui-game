@@ -1,0 +1,93 @@
+{
+  "name": "tui-game-vscode",
+  "displayName": "TUI GAME",
+  "description": "VS Code glue extension for TUI GAME Lua game & screensaver packages (powered by Lua Language Server).",
+  "version": "0.1.1",
+  "publisher": "tui-game",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Other"
+  ],
+  "keywords": [
+    "tui-game",
+    "lua",
+    "terminal",
+    "game",
+    "screensaver"
+  ],
+  "extensionDependencies": [
+    "sumneko.lua"
+  ],
+  "activationEvents": [
+    "workspaceContains:package.json",
+    "onLanguage:lua",
+    "onLanguage:tui-game-package",
+    "onCommand:tuiGame.refreshWorkspace"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "tui-game-package",
+        "aliases": [
+          "TUI GAME Package JSON"
+        ],
+        "configuration": "./language-configuration/tui-game-package.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tui-game-package",
+        "scopeName": "source.json.tui-game-package",
+        "path": "./syntaxes/tui-game-package.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "tuiGame.refreshWorkspace",
+        "title": "TUI GAME: Refresh Workspace Environment"
+      }
+    ],
+    "configuration": {
+      "title": "TUI GAME",
+      "properties": {
+        "tuiGame.enableNpmSuppression": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Automatically suppress VS Code npm/Node scanning and npm package.json schema when workspace root package.json declares \"package\": \"tui game\"."
+        },
+        "tuiGame.enableLuaBridge": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Automatically configure Lua Language Server (sumneko.lua) with TUI GAME Lua 5.4 sandbox API definitions and disabled native stdlibs."
+        },
+        "tuiGame.enableSemanticHighlighting": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Enhance Lua semantic highlighting inside TUI GAME workspaces for redirected APIs, libraries, constants, and lifecycle callbacks."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "sync-meta": "node ./scripts/sync-meta.mjs",
+    "compile": "npm run sync-meta && tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "test": "npm run compile && node --test dist/test/*.test.js",
+    "package": "node ./scripts/package-vsix.mjs",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.8.0"
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "name": "TUI GAME",
+  "words": [
+    "draw%.%w+",
+    "slice%.%w+",
+    "widget%.%w+",
+    "loader%.require",
+    "debug%.print"
+  ],
+  "files": [
+    "package.json"
+  ],
+  "settings": {
+    "Lua.runtime.version": "Lua 5.4",
+    "Lua.runtime.builtin": {
+      "basic": "disable",
+      "bit": "disable",
+      "bit32": "disable",
+      "builtin": "enable",
+      "coroutine": "disable",
+      "debug": "disable",
+      "ffi": "disable",
+      "io": "disable",
+      "jit": "disable",
+      "jit.profile": "disable",
+      "jit.util": "disable",
+      "math": "disable",
+      "os": "disable",
+      "package": "disable",
+      "string": "disable",
+      "string.buffer": "disable",
+      "table": "disable",
+      "table.clear": "disable",
+      "table.new": "disable",
+      "utf8": "disable"
+    },
+    "Lua.runtime.special": {
+      "loader.require": "require",
+      "loader.dofile": "dofile",
+      "loader.loadfile": "loadfile"
+    },
+    "Lua.completion.requireFunction": "loader.require",
+    "Lua.runtime.path": [
+      "scripts/?.lua",
+      "scripts/?/init.lua",
+      "?.lua",
+      "?/init.lua"
+    ]
+  }
+}

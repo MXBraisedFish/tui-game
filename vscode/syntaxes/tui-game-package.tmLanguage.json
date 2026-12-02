@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "TUI GAME Package JSON",
+  "scopeName": "source.json.tui-game-package",
+  "patterns": [
+    {
+      "include": "source.json"
+    }
+  ]
+}

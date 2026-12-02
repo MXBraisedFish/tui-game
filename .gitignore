@@ -1,0 +1,4 @@
+# Local build artifacts (unified output root for all IDE plugins)
+build/
+.DS_Store
+Thumbs.db
