@@ -62,8 +62,8 @@
 | `write`      | 异步写入文件到 `assets/` 目录                 | [write](#write)           |
 | `list_dir`   | 异步枚举 `assets/` 目录下的条目               | [list_dir](#list_dir)     |
 | `create_dir` | 异步创建指定目录到 `assets/` 目录             | [create_dir](#create_dir) |
-| `exists`     | 判断 `assets/` 目录下的指定文件或目录是否存在 | [exists](#exists)         |
 | `remove`     | 异步删除 `assets/` 目录下指定文件或目录       | [remove](#remove)         |
+| `exists`     | 判断 `assets/` 目录下的指定文件或目录是否存在 | [exists](#exists)         |
 
 ---
 
@@ -2185,50 +2185,6 @@ end
 
 ---
 
-## `exists`
-
-判断 `assets/` 目录下的指定文件或目录是否存在。
-
-### 调用
-
-```lua
-file.exists
-```
-
-### 参数
-
-#### 必填参数
-
-| 参数名 | 类型   | 说明                  |
-| ------ | ------ | --------------------- |
-| `path` | string | 相对 `assets/` 的路径 |
-
-### 返回值
-
-返回一个值。
-
-| 类型    | 说明               |
-| ------- | ------------------ |
-| boolean | 文件或目录是否存在 |
-
-### 示例
-
-> assets/test/
-
-```lua
-debug.print(tostring(file.exists("test")))
-debug.print(tostring(file.exists("none")))
-```
-
-**输出：**
-
-```lua
-true
-false
-```
-
----
-
 ## `remove`
 
 异步删除 `assets/` 目录下指定文件或目录。
@@ -2297,4 +2253,48 @@ end
     path = "test1",
   }
 }
+```
+
+---
+
+## `exists`
+
+判断 `assets/` 目录下的指定文件或目录是否存在。
+
+### 调用
+
+```lua
+file.exists
+```
+
+### 参数
+
+#### 必填参数
+
+| 参数名 | 类型   | 说明                  |
+| ------ | ------ | --------------------- |
+| `path` | string | 相对 `assets/` 的路径 |
+
+### 返回值
+
+返回一个值。
+
+| 类型    | 说明               |
+| ------- | ------------------ |
+| boolean | 文件或目录是否存在 |
+
+### 示例
+
+> assets/test/
+
+```lua
+debug.print(tostring(file.exists("test")))
+debug.print(tostring(file.exists("none")))
+```
+
+**输出：**
+
+```lua
+true
+false
 ```
