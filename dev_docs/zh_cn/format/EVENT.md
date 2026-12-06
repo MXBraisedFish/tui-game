@@ -2,112 +2,106 @@
 
 ## 前言
 
-为保证程序与脚本之间能够以非阻断的方式持续循环运行，程序会将输入、状态变化和异步操作结果以事件的形式传递给脚本处理。当前生产事件由 `HandleEvent` 接收。
-
-这些事件遵循统一的结构，即事件协议。本文档详细说明各类事件的结构、发送条件和使用示例。
-
-本页是事件 schema 参考，其中某些类型还没有生产 Lua 事件源。当前包能收到的事件、以及通过 `HandleEvent` 投递的类型，请先查看 [当前事件与注册范围](../EVENT.md)；timer 已开放，支持指定 callback；widget.hitbox 已开放，使用 hitbox 事件；widget.input 已开放，使用带 id/kind 的 input 事件；widget.link 已开放，使用 link 事件；animation、audio、network 及其余 widget 事件不能仅凭本页结构示例视为已经实现。
+为保证脚本与外界输入进行统一交互，程序会将外界输入转换为固定结构的事件表，并传递给脚本的 `HandleEvent` 回调进行处理。本文档将详细说明各类事件表的结构及发送限制。
 
 ---
 
 ## 目录
 
-| 章节                | 说明                  | 索引                                  |
-| ----------------- | ------------------- | ----------------------------------- |
-| 通用结构              | 所有事件共用的父结构          | [通用结构](#通用结构)                       |
-| 类型事件结构            | 各类事件的数据结构           | [类型事件结构](#类型事件结构)                   |
-| `action`          | 游戏动作触发事件            | [action](#action)                   |
-| `key`             | 原始按键触发事件            | [key](#key)                         |
-| `input`           | 终端提交的文字             | [input](#input)                     |
-| `mouse`           | 使用鼠标触发的事件           | [mouse](#mouse)                     |
-| `resize`          | Base 画布尺寸变化事件       | [resize](#resize)                   |
-| `focus`           | 终端焦点变化事件            | [focus](#focus)                     |
-| `overlay_started` | 覆盖屏开始接管事件           | [overlay_started](#overlay_started) |
-| `overlay_stopped` | 覆盖屏结束接管事件           | [overlay_stopped](#overlay_stopped) |
-| `timer`           | 计时器触发或结束事件          | [timer](#timer)                     |
-| `animation`       | 动画播放状态变化或触发标记的事件    | [animation](#animation)             |
-| `file`            | 异步文件操作结果事件          | [file](#file)                       |
-| `image`           | 图片转换结果事件            | [image](#image)                     |
-| `network`         | 网络请求结果事件            | [network](#network)                 |
-| `i18n`            | 国际化语言加载结果事件         | [i18n](#i18n)                       |
-| `audio`           | 音频对象状态变化事件          | [audio](#audio)                     |
-| `hitbox`          | 点击区域交互事件            | [hitbox](#hitbox)                   |
-| `link`            | 超链接点击事件             | [link](#link)                       |
-| `markdown`        | Markdown 文本中的链接点击事件 | [markdown](#markdown)               |
-| `input`（组件）       | 输入框状态变化或交互事件        | [widget.input](#input输入框组件)         |
-| `scroll_box`      | 滚动框位置变化事件           | [scroll_box](#scroll_box)           |
+| 章节                        | 说明                         | 索引                                              |
+| --------------------------- | ---------------------------- | ------------------------------------------------- |
+| 通用结构                    | 所有事件共用的外层结构       | [通用结构](#通用结构)                             |
+| 错误                        | 失败事件共用的错误表结构     | [错误](#错误)                                     |
+| `action` 事件               | 游戏动作触发事件             | [`action` 事件](#action-事件)                     |
+| `key` 事件                  | 原始物理按键状态变化事件     | [`key` 事件](#key-事件)                           |
+| `input` 事件（终端输入）    | 终端提交的文本输入事件       | [`input` 事件（终端输入）](#input-事件终端输入)   |
+| `mouse` 事件                | 鼠标按键、移动与滚轮事件     | [`mouse` 事件](#mouse-事件)                       |
+| `resize` 事件               | Base 画布尺寸变化事件        | [`resize` 事件](#resize-事件)                     |
+| `focus` 事件                | 终端窗口焦点变化事件         | [`focus` 事件](#focus-事件)                       |
+| `overlay_started` 事件      | 覆盖屏开始接管交互事件       | [`overlay_started` 事件](#overlay_started-事件)   |
+| `overlay_stopped` 事件      | 覆盖屏结束接管交互事件       | [`overlay_stopped` 事件](#overlay_stopped-事件)   |
+| `timer` 事件                | 计时器触发与结束事件         | [`timer` 事件](#timer-事件)                       |
+| `file` 事件                 | 异步文件操作结果事件         | [`file` 事件](#file-事件)                         |
+| `i18n` 事件                 | 国际化语言加载结果事件       | [`i18n` 事件](#i18n-事件)                         |
+| `image` 事件                | 异步图片转换结果事件         | [`image` 事件](#image-事件)                       |
+| `hitbox` 事件               | 点击区域组件交互事件         | [`hitbox` 事件](#hitbox-事件)                     |
+| `link` 事件                 | 链接组件点击事件             | [`link` 事件](#link-事件)                         |
+| `markdown` 事件             | Markdown 组件点击与滚动事件  | [`markdown` 事件](#markdown-事件)                 |
+| `input` 事件（输入框组件）  | 输入框组件焦点与编辑事件     | [`input` 事件（输入框组件）](#input-事件输入框组件) |
+| `scrollbox` 事件            | 滚动框组件滚动偏移变化事件   | [`scrollbox` 事件](#scrollbox-事件)               |
 
 ---
 
 ## 通用结构
 
-所有事件共用同一个外层父结构，用于表示事件的基本信息。
-
-### 结构
+所有传递给 `HandleEvent` 的事件表都遵循同一套外层结构：
 
 ```lua
 {
-  type = ...,     -- string
-  sequence = ..., -- integer
-  frame = ...,    -- integer
-  data = ...,     -- table
+  type = ...,     -- string（事件类型）
+  sequence = ..., -- integer（全局单调递增的事件序号）
+  frame = ...,    -- integer（事件入队时的程序帧号）
+  data = ...,     -- table（事件载荷，无额外数据时为空表）
 }
 ```
 
-| 字段       | 类型    | 说明                                |
-| ---------- | ------- | ----------------------------------- |
-| `type`     | string  | 事件类型，用于判断 `data` 的结构    |
-| `sequence` | integer | 宿主运行期间全局单调递增的事件序号  |
-| `frame`    | integer | 事件进入 Lua 事件队列时的宿主帧序号 |
-| `data`     | table   | 事件数据，无额外数据时为空表        |
+| 字段       | 类型    | 说明                             |
+| ---------- | ------- | -------------------------------- |
+| `type`     | string  | 事件类型，用于判断 `data` 的结构 |
+| `sequence` | integer | 程序运行期间单调递增的事件序号   |
+| `frame`    | integer | 事件进入事件队列时的程序帧号     |
+| `data`     | table   | 事件数据表，无额外字段时为空表   |
 
 ### 额外说明
 
-- 相邻事件的 `sequence` 不一定连续，事件经过会话过滤后可能出现跳号。
-- `frame` 不等同于游戏自行维护的帧号，也不表示脚本处理事件时的帧号。
-- 带有 `error` 字段的事件共用以下错误表，`code` 用于判断错误类型，`message` 为不含绝对路径、系统调用栈、宿主 ID 或敏感请求内容的说明：
-
-```lua
-{
-  code = ...,    -- string
-  message = ..., -- string
-}
-```
-
-| 字段      | 类型   | 说明                   |
-| --------- | ------ | ---------------------- |
-| `code`    | string | 稳定错误码             |
-| `message` | string | 经过净化的通用错误说明 |
-
-- 错误码包含以下固定值：
-
-```lua
-local error_codes = {
-  "invalid_request",
-  "permission_denied",
-  "not_found",
-  "too_large",
-  "invalid_utf8",
-  "cancelled",
-  "timeout",
-  "io",
-  "network",
-  "unsupported",
-  "decode",
-  "backend_unavailable",
-  "internal",
-}
-```
+- 在文档后续的具体事件说明中，`sequence` 与 `frame` 字段将省略简写，但在实际使用中仍然包含。
 
 ---
 
-## 类型事件结构
+## `error` 事件
 
-> 父结构中的字段 `sequence` 和字段 `frame` 在后续“结构”说明中会被省略，但在实际使用时依然存在。
+带有 `error` 字段的事件（当前为 `file` 与 `image` 事件在 `ok == false` 时）共用统一的错误表结构。错误说明经过净化处理，不会包含绝对路径、系统调用栈或敏感信息。
 
-## `action`
+```lua
+{
+  code = ...,    -- string（稳定错误码）
+  message = ..., -- string（经过净化的通用错误说明）
+}
+```
 
-游戏动作触发事件。
+**`error` 字段表：**
+
+| 字段      | 类型   | 限定值                                                                                                                | 说明                   |
+| --------- | ------ | --------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `code`    | string | `"not_found"` \| `"permission_denied"` \| `"invalid_utf8"` \| `"too_large"` \| `"cancelled"` \| `"timeout"` \| `"io"` \| `"internal"` | 稳定错误码             |
+| `message` | string | -                                                                                                                     | 经过净化的通用错误说明 |
+
+### 限定值含义
+
+**code**
+
+| 值                    | 类型   | 说明                                       |
+| --------------------- | ------ | ------------------------------------------ |
+| `"not_found"`         | string | 目标资源不存在                             |
+| `"permission_denied"` | string | 权限不足或访问被拒绝                       |
+| `"invalid_utf8"`      | string | 内容无法按目标文本编码解码或包含非法字符   |
+| `"too_large"`         | string | 目标资源超过允许的体积上限                 |
+| `"cancelled"`         | string | 请求已被取消                               |
+| `"timeout"`           | string | 请求超时                                   |
+| `"io"`                | string | 通用输入输出操作失败                       |
+| `"internal"`          | string | 程序内部处理失败                           |
+
+---
+
+## `action` 事件
+
+### 触发条件
+
+当玩家按下、持续按住或释放按键且命中动作注册表时触发。默认开启接收，可通过 `keyboard.disable_action_event()` 关闭、`keyboard.enable_action_event()` 开启。覆盖屏接管或终端失焦期间不发送新动作；已处于按下状态的动作在开启收尾释放事件时会补发一次 `"released"`。
+
+### 接收会话
+
+- 游戏会话
 
 ### 结构
 
@@ -115,20 +109,28 @@ local error_codes = {
 {
   type = "action",
   data = {
-    action = ...,  -- string
-    state = ...,   -- string
-  },
+    action = ..., -- string（命中动作的 ID）
+    state = ...,  -- string（按键状态）
+  }
 }
 ```
 
-| 字段     | 类型   | 说明                 |
-| -------- | ------ | -------------------- |
-| `action` | string | 游戏包注册的动作名称 |
-| `state`  | string | 动作触发状态         |
+**`data` 字段表：**
 
-### 发送条件
+| 字段     | 类型   | 限定值                                  | 说明          |
+| -------- | ------ | --------------------------------------- | ------------- |
+| `action` | string | -                                       | 命中动作的 ID |
+| `state`  | string | `"pressed"` \| `"held"` \| `"released"` | 按键状态      |
 
-玩家按下、持续按住或松开按键，且输入命中游戏包的动作映射时，发送给游戏会话。宿主先执行全局快捷键行为，全部命中动作按优先级派发；默认接收，可用 keyboard.disable_action_event 关闭。覆盖屏期间不发送普通动作，但已交付活动输入的收尾 released 仍会交付。
+### 限定值含义
+
+**state**
+
+| 值           | 类型   | 说明                                       |
+| ------------ | ------ | ------------------------------------------ |
+| `"pressed"`  | string | 按键按下                                   |
+| `"held"`     | string | 按键持续按下（按下后下一帧发送一次，不逐帧重复） |
+| `"released"` | string | 按键释放                                   |
 
 ### 示例
 
@@ -179,25 +181,17 @@ end
 }
 ```
 
-## 额外补充
-
-- 字段 `state` 包含以下固定值：
-
-```lua
-"pressed"  -- 当前帧按下按键
-"held"     -- pressed 后下一宿主帧仍有效时发送一次，不逐帧重复
-"released" -- 当前帧松开按键
-```
-
-- 优先级规则：宿主层优先，各层 priority 降序，同值按实际命中组合键优先，再按注册顺序。游戏以 actions.json 声明顺序注册，所有命中动作均发送。备选绑定按任意一个有效合并，最后一个结束才释放。
-- 同帧快速点按保留 pressed/released；自动重复按下被过滤。失焦、首个覆盖屏接管、拒收或映射更新会作废未交付普通输入，已交付活动输入补发一次 released。恢复等待旧键松开后的新按下。
-- 持续移动请在 HandleEvent 中保存按住状态，在 Update 中处理，不依赖 held 逐帧发送。
-
 ---
 
-## `key`
+## `key` 事件
 
-原始按键触发事件。
+### 触发条件
+
+当玩家按下、持续按住或释放物理按键时触发。默认关闭，需调用 `keyboard.enable_key_event()` 开启接收，可通过 `keyboard.disable_key_event()` 关闭。同一次按键变化会先发送 `key` 事件，再发送对应的 `action` 事件。覆盖屏接管或终端失焦期间不发送新按键；已处于按下状态的按键在开启收尾释放事件时会补发一次 `"released"`。
+
+### 接收会话
+
+- 游戏会话
 
 ### 结构
 
@@ -205,24 +199,36 @@ end
 {
   type = "key",
   data = {
-    key = ...,    -- string
-    state = ...,  -- string
-  },
+    key = ...,   -- string（规范化物理按键名称）
+    state = ..., -- string（按键状态）
+  }
 }
 ```
 
-| 字段    | 类型   | 说明         |
-| ------- | ------ | ------------ |
-| `key`   | string | 按键名称     |
-| `state` | string | 按键触发状态 |
+**`data` 字段表：**
 
-### 发送条件
+| 字段    | 类型   | 限定值                                  | 说明                 |
+| ------- | ------ | --------------------------------------- | -------------------- |
+| `key`   | string | -                                       | 规范化物理按键名称   |
+| `state` | string | `"pressed"` \| `"held"` \| `"released"` | 按键状态             |
 
-游戏调用 keyboard.enable_key_event() 后接收规范化原始键状态变化，默认关闭；屏保不接收。每次键变化先发送 key，再发送对应有序 action。
+### 限定值含义
+
+**state**
+
+| 值           | 类型   | 说明                                       |
+| ------------ | ------ | ------------------------------------------ |
+| `"pressed"`  | string | 按键按下                                   |
+| `"held"`     | string | 按键持续按下（按下后下一帧发送一次，不逐帧重复） |
+| `"released"` | string | 按键释放                                   |
 
 ### 示例
 
 ```lua
+function Init(ctx)
+  keyboard.enable_key_event()
+end
+
 function HandleEvent(event)
   if event.type == "key" then
     debug.print(table.pretty(event))
@@ -269,39 +275,78 @@ end
 }
 ```
 
-## 额外补充
+---
 
-- 字段 `state` 包含以下固定值：
+## `input` 事件（终端输入）
+
+### 触发条件
+
+当玩家通过键盘或输入法向终端提交文本（含普通字符与粘贴内容，不含未提交的输入法候选词）时触发。默认关闭，需调用 `ime.enable_input_event()` 开启接收，可通过 `ime.disable_input_event()` 关闭。终端失焦、覆盖屏接管或输入框组件聚焦时不会发送。
+
+> 该事件与输入框组件事件共用 `type = "input"`，可通过 `event.data.id == nil` 区分终端输入事件。
+
+### 接收会话
+
+- 游戏会话
+
+### 结构
 
 ```lua
-"pressed"  -- 当前帧按下按键
-"held"     -- pressed 后下一宿主帧仍有效时发送一次，不逐帧重复
-"released" -- 当前帧松开按键
+{
+  type = "input",
+  data = {
+    text = ..., -- string（终端提交的文本内容）
+  }
+}
 ```
 
-- key 保留左右修饰键、数字小键盘和未知键表示，不表示输入法文字。可以观察宿主快捷键但不能阻止宿主，仍受焦点和覆盖屏归属限制；对应 reject 和失焦会为已交付活动键收尾一次。
+**`data` 字段表：**
+
+| 字段   | 类型   | 限定值 | 说明               |
+| ------ | ------ | ------ | ------------------ |
+| `text` | string | -      | 终端提交的文本内容 |
+
+### 示例
+
+```lua
+function Init(ctx)
+  ime.enable_input_event()
+end
+
+function HandleEvent(event)
+  if event.type == "input" and event.data.id == nil then
+    debug.print(table.pretty(event))
+  end
+end
+```
+
+输出：
+
+> X 为占位符
+
+```lua
+{
+  type = "input",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    text = "你好",
+  },
+}
+```
 
 ---
 
-## `input`
+## `mouse` 事件
 
-接收终端提交的文字。游戏通过 ime.enable_input_event() 开启接收，默认关闭，屏保不接收。
+### 触发条件
 
-```lua
-{type = "input", data = {text = "你好"}}
-```
+当玩家在终端窗口内按下、释放、移动、拖动、持续按住鼠标键或滚动鼠标滚轮时触发。覆盖屏接管交互期间不发送。尚未处理的 `"moved"` 或 `"held"` 事件中，相同 `kind` 与 `button` 的事件仅保留最新坐标；按键、拖动与滚轮事件不会合并。
 
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| text | string | 提交的文字，包括普通字符和粘贴内容 |
+### 接收会话
 
-不包含输入法候选词或未提交文字。终端失焦、覆盖屏或程序输入框接管时不向游戏投递；ime.disable_input_event() 会作废尚未交付的文字。
-
----
-
-## `mouse`
-
-使用鼠标触发的事件。
+- 游戏会话
 
 ### 结构
 
@@ -309,22 +354,54 @@ end
 {
   type = "mouse",
   data = {
-    state = ...,   -- string
-    button = ...,  -- string / nil
-    scroll = ...,  -- string / nil
-    x = ...,       -- integer
-    y = ...,       -- integer
-  },
+    kind = ...,   -- string（鼠标事件类型）
+    button = ..., -- string / nil（鼠标按键名称）
+    scroll = ..., -- string / nil（鼠标滚轮滚动方向）
+    x = ...,      -- integer（指针相对 Base 画布左上角的水平坐标）
+    y = ...,      -- integer（指针相对 Base 画布左上角的垂直坐标）
+  }
 }
 ```
 
-| 字段       | 类型           | 说明       |
-| -------- | ------------ | -------- |
-| `state`  | string       | 鼠标触发状态型  |
-| `button` | string / nil | 鼠标按键名称   |
-| `scroll` | string / nil | 鼠标滚轮滚动方向 |
-| `x`      | integer      | 指针 x 轴坐标 |
-| `y`      | integer      | 指针 y 轴坐标 |
+**`data` 字段表：**
+
+| 字段     | 类型         | 限定值                                                                       | 说明                                               |
+| -------- | ------------ | ---------------------------------------------------------------------------- | -------------------------------------------------- |
+| `kind`   | string       | `"pressed"` \| `"released"` \| `"moved"` \| `"dragged"` \| `"held"` \| `"scrolled"` | 鼠标事件类型                                       |
+| `button` | string / nil | `"left"` \| `"middle"` \| `"right"`                                          | 鼠标按键名称，涉及按键操作时出现，其余情况为 `nil` |
+| `scroll` | string / nil | `"up"` \| `"down"` \| `"left"` \| `"right"`                                  | 滚轮滚动方向，仅 `"scrolled"` 时出现，其余为 `nil` |
+| `x`      | integer      | -                                                                            | 指针相对 Base 画布左上角的水平坐标（从 `0` 开始）  |
+| `y`      | integer      | -                                                                            | 指针相对 Base 画布左上角的垂直坐标（从 `0` 开始）  |
+
+### 限定值含义
+
+**kind**
+
+| 值           | 类型   | 说明             |
+| ------------ | ------ | ---------------- |
+| `"pressed"`  | string | 按下鼠标键       |
+| `"released"` | string | 释放鼠标键       |
+| `"moved"`    | string | 移动鼠标         |
+| `"dragged"`  | string | 按住鼠标键并拖动 |
+| `"held"`     | string | 持续按住鼠标键   |
+| `"scrolled"` | string | 滚动鼠标滚轮     |
+
+**button**
+
+| 值         | 类型   | 说明     |
+| ---------- | ------ | -------- |
+| `"left"`   | string | 鼠标左键 |
+| `"middle"` | string | 鼠标中键 |
+| `"right"`  | string | 鼠标右键 |
+
+**scroll**
+
+| 值        | 类型   | 说明     |
+| --------- | ------ | -------- |
+| `"up"`    | string | 向上滚动 |
+| `"down"`  | string | 向下滚动 |
+| `"left"`  | string | 向左滚动 |
+| `"right"` | string | 向右滚动 |
 
 ### 示例
 
@@ -353,47 +430,33 @@ end
     y = 4,
   },
 }
+
+{
+  type = "mouse",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    kind = "scrolled",
+    scroll = "down",
+    x = 12,
+    y = 4,
+  },
+}
 ```
-
-## 额外补充
-
-- 字段 `kind` 包含以下固定值：
-
-```lua
-"pressed"  -- 按下鼠标键
-"released" -- 松开鼠标键
-"moved"    -- 移动鼠标
-"dragged"  -- 拖动鼠标
-"held"     -- 持续按住鼠标键
-"scrolled" -- 滚动鼠标滚轮
-```
-
-- 字段 `button` 包含以下固定值：
-
-```lua
-"left"   -- 鼠标左键
-"middle" -- 鼠标中键
-"right"  -- 鼠标右键
-```
-
-- 字段 `scrolled` 包含以下固定值：
-
-```lua
-"up"    -- 向上滚动
-"down"  -- 向下滚动
-"left"  -- 向左滚动
-"right" -- 向右滚动
-```
-
-- 坐标以 Base 画布左上角为原点，从 `0` 开始。
-- 游戏包中的鼠标声明用于说明所需能力，不作为事件权限开关。
-- 尚未处理的 `moved` 或 `held` 事件中，具有相同 `kind` 和 `button` 的事件只保留最新坐标；鼠标按键、拖动和滚轮事件不会合并。
 
 ---
 
-## `resize`
+## `resize` 事件
 
-Base 画布尺寸变化事件。
+### 触发条件
+
+当终端尺寸变化并引起当前会话的 Base 画布尺寸更新时触发。覆盖屏接管交互期间仍会发送。尚未处理的多个 `resize` 事件仅保留最新尺寸。
+
+### 接收会话
+
+- 游戏会话
+- 屏保会话
 
 ### 结构
 
@@ -401,20 +464,18 @@ Base 画布尺寸变化事件。
 {
   type = "resize",
   data = {
-    width = ...,   -- integer
-    height = ...,  -- integer
-  },
+    width = ...,  -- integer（Base 画布宽度，单位：单元格）
+    height = ..., -- integer（Base 画布高度，单位：单元格）
+  }
 }
 ```
 
-| 字段     | 类型    | 说明                                   |
-| -------- | ------- | -------------------------------------- |
-| `width`  | integer | 当前会话的 Base 画布宽度，单位为单元格 |
-| `height` | integer | 当前会话的 Base 画布高度，单位为单元格 |
+**`data` 字段表：**
 
-### 发送条件
-
-终端尺寸变化并引起当前会话的 Base 画布尺寸更新时，发送给存活的游戏和屏保会话。覆盖屏接管交互期间仍会发送。
+| 字段     | 类型    | 限定值 | 说明                                   |
+| -------- | ------- | ------ | -------------------------------------- |
+| `width`  | integer | -      | 当前会话的 Base 画布宽度（单位：单元格） |
+| `height` | integer | -      | 当前会话的 Base 画布高度（单位：单元格） |
 
 ### 示例
 
@@ -443,17 +504,18 @@ end
 }
 ```
 
-## 额外补充
-
-- 宿主会分别换算游戏和屏保的 Base 画布尺寸，事件中的宽高不直接代表物理终端尺寸。
-- 尚未处理的多个 `resize` 事件只保留最新尺寸。
-- 即使覆盖屏已经消费本帧输入，尺寸变化事件仍可送达脚本。
-
 ---
 
-## `focus`
+## `focus` 事件
 
-终端焦点变化事件。
+### 触发条件
+
+当终端窗口获得或失去系统焦点时触发。覆盖屏接管交互期间仍会发送。失去焦点时，若开启了收尾释放事件，会先为已交付且尚未释放的 `action` 与 `key` 补发一次 `"released"`，再发送 `focus` 事件。
+
+### 接收会话
+
+- 游戏会话
+- 屏保会话
 
 ### 结构
 
@@ -461,18 +523,16 @@ end
 {
   type = "focus",
   data = {
-    gained = ...,  -- boolean
-  },
+    gained = ..., -- boolean（是否获得终端焦点）
+  }
 }
 ```
 
-| 字段     | 类型    | 说明             |
-| -------- | ------- | ---------------- |
-| `gained` | boolean | 是否获得终端焦点 |
+**`data` 字段表：**
 
-### 发送条件
-
-终端获得或失去焦点时，发送给存活的游戏和屏保会话。覆盖屏接管交互期间仍会发送。
+| 字段     | 类型    | 限定值 | 说明                                       |
+| -------- | ------- | ------ | ------------------------------------------ |
+| `gained` | boolean | -      | `true` 表示获得终端焦点，`false` 表示失去焦点 |
 
 ### 示例
 
@@ -498,36 +558,42 @@ end
     gained = false,
   },
 }
+
+{
+  type = "focus",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    gained = true,
+  },
+}
 ```
-
-## 额外补充
-
-- 字段 `gained` 为 `true` 时表示获得焦点，为 `false` 时表示失去焦点。
-- 失去焦点时，实际已交付且尚未释放的 action 和 key 会先补发一次 released，再发送 focus(false)；未交付 pressed 不产生孤立 released。
-- 焦点事件不会合并。
 
 ---
 
-## `overlay_started`
+## `overlay_started` 事件
 
-覆盖屏开始接管事件。
+### 触发条件
+
+当覆盖屏栈从空变为非空（首个覆盖屏开始接管交互，如截屏模式、尺寸提醒或屏保启动）时触发。在已有覆盖屏之上叠加其他覆盖屏时不会重复发送。覆盖屏存在期间，游戏仍可更新并接收非交互事件，但不会接收键盘、鼠标或组件交互事件。
+
+### 接收会话
+
+- 游戏会话
 
 ### 结构
 
 ```lua
 {
   type = "overlay_started",
-  data = {},
+  data = {}
 }
 ```
 
-| 字段   | 类型  | 说明                       |
-| ------ | ----- | -------------------------- |
-| `data` | table | 固定为空表，不包含额外字段 |
+**`data` 字段表：**
 
-### 发送条件
-
-覆盖屏栈从空变为非空时，发送给游戏会话。
+无，`data` 固定为空表 `{}`。
 
 ### 示例
 
@@ -552,36 +618,30 @@ end
 }
 ```
 
-## 额外补充
-
-- `data` 固定为空表。
-- 覆盖屏包括截屏模式、尺寸提醒和屏保等使用同一覆盖屏栈的界面。
-- 第一个覆盖屏之上再加入其他覆盖屏时，不会重复发送此事件。
-- 覆盖屏存在期间，游戏仍可更新并接收非交互事件，但不会接收动作、鼠标或组件交互事件。
-- 此事件描述整个覆盖阶段，不代表某一种具体覆盖屏，也不会与其他事件合并。
-
 ---
 
-## `overlay_stopped`
+## `overlay_stopped` 事件
 
-覆盖屏结束接管事件。
+### 触发条件
+
+当覆盖屏栈从非空变为空（最后一个覆盖屏退出并归还交互控制权）时触发。若仅退出顶层覆盖屏而栈内仍存在其他覆盖屏，不会发送此事件。
+
+### 接收会话
+
+- 游戏会话
 
 ### 结构
 
 ```lua
 {
   type = "overlay_stopped",
-  data = {},
+  data = {}
 }
 ```
 
-| 字段   | 类型  | 说明                       |
-| ------ | ----- | -------------------------- |
-| `data` | table | 固定为空表，不包含额外字段 |
+**`data` 字段表：**
 
-### 发送条件
-
-覆盖屏栈从非空变为空，即最后一个覆盖屏退出时，发送给游戏会话。
+无，`data` 固定为空表 `{}`。
 
 ### 示例
 
@@ -606,17 +666,18 @@ end
 }
 ```
 
-## 额外补充
-
-- `data` 固定为空表。
-- 移除顶层覆盖屏后，如果栈内仍存在其他覆盖屏，不会发送此事件。
-- 此事件与 `overlay_started` 对应，描述整个覆盖阶段的结束，不代表某一种具体覆盖屏，也不会与其他事件合并。
-
 ---
 
-## `timer`
+## `timer` 事件
 
-计时器到时后的通知。
+### 触发条件
+
+当通过 `timer.create` 创建并启动的计时器到达单次计时终点时触发。暂停、重置、重启、修改、删除或清空计时器会使尚未投递的旧事件失效。每次触发仅产生一条事件：非末次触发为 `"ticked"`，末次触发为 `"finished"`；无限循环计时器仅产生 `"ticked"`。
+
+### 接收会话
+
+- 游戏会话
+- 屏保会话
 
 ### 结构
 
@@ -624,32 +685,47 @@ end
 {
   type = "timer",
   data = {
-    id = ...,              -- string
-    timer_kind = "timer",  -- string
-    kind = ...,            -- string
-    executed_count = ...,  -- integer
-    tip = ...,             -- string / nil
-  },
+    id = ...,             -- string（计时器 ID）
+    timer_kind = ...,     -- string（计时器类型）
+    kind = ...,           -- string（触发类型）
+    executed_count = ..., -- integer（累计已触发次数，从 1 开始）
+    tip = ...,            -- string（预留字段，当前固定为空字符串）
+    callback = ...,       -- string（预留字段，当前固定为空字符串）
+  }
 }
 ```
 
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `id` | string | 与 timer.create 返回的 ID 相同 |
-| `timer_kind` | string | 当前为 timer |
-| `kind` | string | 非末次触发为 ticked，末次为 finished |
-| `executed_count` | integer | 已触发的次数，从 1 开始 |
-| `tip` | string / nil | 创建或修改时填写的自定义文字 |
+**`data` 字段表：**
 
-### 发送条件
+| 字段             | 类型    | 限定值                     | 说明                                             |
+| ---------------- | ------- | -------------------------- | ------------------------------------------------ |
+| `id`             | string  | -                          | 计时器 ID，与 `timer.create` 返回值一致          |
+| `timer_kind`     | string  | `"timer"`                  | 计时器类型                                       |
+| `kind`           | string  | `"ticked"` \| `"finished"` | 触发类型                                         |
+| `executed_count` | integer | -                          | 累计已触发次数，从 `1` 开始                      |
+| `tip`            | string  | -                          | 预留字段，当前固定为空字符串 `""`                |
+| `callback`       | string  | -                          | 预留字段，当前固定为空字符串 `""`                |
 
-计时到期时，发送给创建计时器的游戏或屏保脚本。
+### 限定值含义
+
+**timer_kind**
+
+| 值        | 类型   | 说明             |
+| --------- | ------ | ---------------- |
+| `"timer"` | string | 常规计划计时器   |
+
+**kind**
+
+| 值           | 类型   | 说明                     |
+| ------------ | ------ | ------------------------ |
+| `"ticked"`   | string | 循环计时器的非末次触发   |
+| `"finished"` | string | 计时器完成最后一次触发   |
 
 ### 示例
 
 ```lua
 function Init(ctx)
-  local id = timer.create(1, {tip = "到时间了"})
+  local id = timer.create(1, { loop = true, ["repeat"] = 2 })
   timer.start(id)
 end
 
@@ -662,98 +738,52 @@ end
 
 输出：
 
-```lua
-```
-
-## 额外补充
-
-- 当前 timer 库的每次触发只产生一次事件：非末次为 ticked，末次为 finished；无限循环只产生 ticked。
-- 提供 callback 时只调用它，否则交给 HandleEvent；结束后保留对象和回调，便于重启。
-- 每个计时器每帧最多触发一次；投递上限为每帧 128 条，待处理上限 1024 条。
-- 暂停、重置、重启、修改、删除或清空计时器会让尚未投递的旧事件失效。
-- delay、repeat、sleep 为预留类型，没有对应的脚本 API。
-- 查看⌊[计时器事件](../EVENT.md#41-timer)⌉与⌊[timer 库](../api/timer.md)⌉。
-
----
-
-## `animation`
-
-动画播放状态变化或触发标记的事件。
-
-### 结构
-
-```lua
-{
-  type = "animation",
-  data = {
-    id = ...,         -- string
-    kind = ...,       -- string
-    name = ...,       -- string / nil
-    completed = ...,  -- integer / nil
-  },
-}
-```
-
-| 字段        | 类型          | 说明                                   |
-| ----------- | ------------- | -------------------------------------- |
-| `id`        | string        | 当前会话内的动画 ID                    |
-| `kind`      | string        | 动画事件类型                           |
-| `name`      | string / nil  | 标记事件中出现，表示当前触发的标记名称 |
-| `completed` | integer / nil | 循环事件中出现，表示已经完成的循环次数 |
-
-### 发送条件
-
-动画开始播放、触发标记、完成循环、结束或取消时，发送给创建该动画的游戏、屏保会话。
-
-### 示例
-
-```lua
-function HandleEvent(event)
-  if event.type == "animation" then
-    debug.print(table.pretty(event))
-  end
-end
-```
-
-输出：
-
 > X 为占位符
 
 ```lua
 {
-  type = "animation",
+  type = "timer",
   frame = X,
   sequence = X,
   data =
   {
-    id = "2",
-    kind = "marker_reached",
-    name = "impact",
+    id = "timer_001",
+    timer_kind = "timer",
+    kind = "ticked",
+    executed_count = 1,
+    tip = "",
+    callback = "",
+  },
+}
+
+{
+  type = "timer",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    id = "timer_001",
+    timer_kind = "timer",
+    kind = "finished",
+    executed_count = 2,
+    tip = "",
+    callback = "",
   },
 }
 ```
 
-## 额外补充
-
-- 字段 `kind` 包含以下固定值：
-
-```lua
-"started"   -- 动画开始
-"marker_reached"    -- 触发动画标记
-"looped"      -- 完成一次循环
-"finished"  -- 动画结束
-"cancelled" -- 动画取消
-```
-
-- `name` 仅在 `kind == "marker_reached"` 时出现。
-- `completed` 仅在 `kind == "looped"` 时出现。
-- 动画标记事件不会合并。
-
 ---
 
-## `file`
+## `file` 事件
 
-异步文件操作结果事件。
+### 触发条件
+
+当异步文件操作（`file.read`、`file.write`、`file.list_dir`、`file.create_dir`、`file.remove`）完成或失败时触发。同步方法 `file.exists` 直接返回布尔值，不产生事件。`file.read` 与 `file.write` 默认按文本模式执行，传入 `binary_mode = true` 时按二进制模式执行。每个请求仅产生一条终态事件。
+
+### 接收会话
+
+- 游戏会话
+- 屏保会话（仅支持 `file.read`，即 `"read_text_completed"` 与 `"read_bytes_completed"`）
 
 ### 结构
 
@@ -761,38 +791,57 @@ end
 {
   type = "file",
   data = {
-    request_id = ...,  -- string
-    kind = ...,        -- string
-    path = ...,        -- string
-    tip = ...,         -- string / nil
-    ok = ...,          -- boolean
-    text = ...,        -- string / nil
-    bytes = ...,       -- string / nil
-    entries = ...,     -- table / nil
-    error = ...,       -- table / nil
-  },
+    request_id = ..., -- string（会话内请求 ID）
+    kind = ...,       -- string（文件操作类型）
+    path = ...,       -- string（相对 assets/ 的虚拟相对路径）
+    tip = ...,        -- string（预留字段，当前固定为空字符串）
+    ok = ...,         -- boolean（操作是否成功）
+    text = ...,       -- string / nil（读取文本成功时出现）
+    bytes = ...,      -- string / nil（读取二进制成功时出现）
+    entries = ...,    -- table / nil（枚举目录成功时出现）
+    error = ...,      -- table / nil（操作失败时出现，见“错误”）
+  }
 }
 ```
 
-| 字段         | 类型         | 说明                                                |
-| ------------ | ------------ | --------------------------------------------------- |
-| `request_id` | string       | 当前会话内的请求 ID                                 |
-| `kind`       | string       | 文件操作类型                                        |
-| `path`       | string       | 调用方可见的虚拟相对路径                            |
-| `tip`        | string / nil | 请求传入 event_tip 时出现，原样返回调用方的事件标记 |
-| `ok`         | boolean      | 操作是否成功完成                                    |
-| `text`       | string / nil | 读取文本成功时出现，表示解码后的文本                |
-| `bytes`      | string / nil | 读取二进制内容成功时出现，类型为 Lua 二进制字符串   |
-| `entries`    | table / nil  | 列出文件成功时出现，表示文件条目数组                |
-| `error`      | table / nil  | 操作失败时出现，包含通用错误码和错误说明            |
+**`data` 字段表：**
 
-### 发送条件
+| 字段         | 类型         | 限定值                                                                                                                                                              | 说明                                                                                                                  |
+| ------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `request_id` | string       | -                                                                                                                                                                   | 当前会话内的请求 ID，与发起请求时的返回值一致                                                                         |
+| `kind`       | string       | `"read_text_completed"` \| `"read_bytes_completed"` \| `"write_text_completed"` \| `"write_bytes_completed"` \| `"list_dir_completed"` \| `"create_dir_completed"` \| `"remove_completed"` | 文件操作类型                                                                                                          |
+| `path`       | string       | -                                                                                                                                                                   | 相对 `assets/` 目录的规范化虚拟相对路径                                                                               |
+| `tip`        | string       | -                                                                                                                                                                   | 预留字段，当前固定为空字符串 `""`                                                                                     |
+| `ok`         | boolean      | -                                                                                                                                                                   | 操作是否成功完成                                                                                                      |
+| `text`       | string / nil | -                                                                                                                                                                   | `kind == "read_text_completed"` 且 `ok == true` 时出现，解码后的文本内容（换行统一为 `\n`）                           |
+| `bytes`      | string / nil | -                                                                                                                                                                   | `kind == "read_bytes_completed"` 且 `ok == true` 时出现，类型为 Lua 二进制字符串                                      |
+| `entries`    | table / nil  | -                                                                                                                                                                   | `kind == "list_dir_completed"` 且 `ok == true` 时出现，为文件条目数组，每项为 `{ path = string, file_type = string }` |
+| `error`      | table / nil  | -                                                                                                                                                                   | `ok == false` 时出现，结构见⌊[错误](#错误)⌉                                                                           |
 
-异步文件请求成功完成或失败时，发送给登记该请求的会话。屏保只能接收自身只读文件请求的结果，不接收写入和目录操作请求的结果。
+> `entries` 仅包含文件条目，目录仅用于递归扫描而不作为条目返回。每个条目包含 `path`（相对路径，例如 `"src/main.lua"`）与 `file_type`（不含点号的扩展名，例如 `"lua"`）。
+> `text`、`bytes`、`entries`、`error` 互斥；写入、创建目录和删除操作成功时除基本字段外仅包含 `ok = true`。
+
+### 限定值含义
+
+**kind**
+
+| 值                        | 类型   | 说明             |
+| ------------------------- | ------ | ---------------- |
+| `"read_text_completed"`   | string | 文本读取完成     |
+| `"read_bytes_completed"`  | string | 二进制读取完成   |
+| `"write_text_completed"`  | string | 文本写入完成     |
+| `"write_bytes_completed"` | string | 二进制写入完成   |
+| `"list_dir_completed"`    | string | 目录文件枚举完成 |
+| `"create_dir_completed"`  | string | 目录创建完成     |
+| `"remove_completed"`      | string | 文件或目录删除完成 |
 
 ### 示例
 
 ```lua
+function Init(ctx)
+  file.read("config/state.txt")
+end
+
 function HandleEvent(event)
   if event.type == "file" then
     debug.print(table.pretty(event))
@@ -811,10 +860,10 @@ end
   sequence = X,
   data =
   {
-    request_id = "4",
+    request_id = "1",
     kind = "read_text_completed",
     path = "config/state.txt",
-    tip = "load_state",
+    tip = "",
     ok = true,
     text = "content",
   },
@@ -826,230 +875,32 @@ end
   sequence = X,
   data =
   {
-    request_id = "5",
-    kind = "create_dir_completed",
-    path = "save/slot-a",
-    tip = "create_slot",
-    ok = true,
-  },
-}
-
-{
-  type = "file",
-  frame = X,
-  sequence = X,
-  data =
-  {
-    request_id = "6",
-    kind = "remove_completed",
-    path = "save/slot-a",
-    tip = "remove_slot",
-    ok = true,
+    request_id = "2",
+    kind = "read_text_completed",
+    path = "config/missing.txt",
+    tip = "",
+    ok = false,
+    error =
+    {
+      code = "not_found",
+      message = "resource not found",
+    },
   },
 }
 ```
-
-## 额外补充
-
-- 字段 `kind` 包含以下固定值：
-
-```lua
-"read_text_completed"   -- 读取文本
-"read_bytes_completed"  -- 读取二进制内容
-"write_text_completed"  -- 写入文本
-"write_bytes_completed" -- 写入二进制内容
-"list_dir_completed"    -- 列出文件
-"create_dir_completed"  -- 创建目录
-"remove_completed"      -- 删除文件或目录
-```
-
-- `file.read` 和 `file.write` 默认产生 `read_text_completed`、`write_text_completed`；传入 `byte = true` 时产生 `read_bytes_completed`、`write_bytes_completed`。
-- 同步的 `file.exists` 直接返回布尔值，不产生事件。
-- `path` 为虚拟相对路径，不是操作系统绝对路径。
-- `text` 经过严格解码，换行统一为 `\n`。`text`、`bytes`、`entries` 互斥。
-- `write_text_completed`、`write_bytes_completed`、`create_dir_completed` 和 `remove_completed` 成功时不携带正文；除请求标识、操作类型、路径和可选标记外，只携带 `ok = true`。
-- 创建目录与删除操作仅允许关闭安全模式的游戏发起。
-- `entries` 只包含文件，目录仅在递归扫描时使用，不作为条目返回。每个条目的结构如下：
-
-```lua
-{
-  path = ...,      -- string
-  file_type = ..., -- string
-}
-```
-
-| 字段        | 类型   | 说明                                                   |
-| ----------- | ------ | ------------------------------------------------------ |
-| `path`      | string | 相对于安全文件根目录的虚拟文件路径，例如 `src/main.rs` |
-| `file_type` | string | 不含点号的扩展名，例如 `rs`                            |
-
-- 失败时 `ok == false`，并携带 `error`；异步文件操作的终态事件不会合并。
 
 ---
 
-## `image`
+## `i18n` 事件
 
-图片转换结果事件。
+### 触发条件
 
-### 结构
+当 `i18n.create` 或 `i18n.reload` 发起的异步语言加载完成或失败时触发。事件进入 `HandleEvent` 前，成功加载的语言数据已提交生效，可直接调用 `i18n.get_value` 查询；`reload` 失败时会保留上一次成功加载的数据。
 
-```lua
-{
-  type = "image",
-  data = {
-    request_id = ...,  -- string
-    kind = ...,        -- string
-    ok = ...,          -- boolean
-    output = ...,      -- string / nil
-    error = ...,       -- table / nil
-  },
-}
-```
+### 接收会话
 
-| 字段         | 类型         | 说明                                                                  |
-| ------------ | ------------ | --------------------------------------------------------------------- |
-| `request_id` | string       | 当前会话内的请求 ID                                                   |
-| `kind`       | string       | 图片操作类型                                                          |
-| `ok`         | boolean      | 转换是否成功                                                          |
-| `output`     | string / nil | 转换成功时出现，表示可直接交给 `draw.text(x, y, output)` 的终端富文本 |
-| `error`      | table / nil  | 转换失败时出现，包含通用错误码和错误说明                              |
-
-### 发送条件
-
-图片转换任务成功完成或失败时，发送给登记该请求的游戏、屏保会话。
-
-### 示例
-
-```lua
-function HandleEvent(event)
-  if event.type == "image" then
-    debug.print(table.pretty(event))
-  end
-end
-```
-
-输出：
-
-> X 为占位符
-
-```lua
-{
-  type = "image",
-  frame = X,
-  sequence = X,
-  data =
-  {
-    request_id = "5",
-    kind = "conversion_completed",
-    ok = true,
-    output = "f%<bg:#000000><fg:#ffffff>▅",
-  },
-}
-```
-
-## 额外补充
-
-- 字段 `kind` 固定为 `"convert"`。
-- 转换成功时携带可绘制的 `f%...` 富文本 `output`；转换失败时携带 `error`，两者不会同时出现。
-- 图片转换的终态事件不会合并。
-
----
-
-## `network`
-
-网络请求结果事件。
-
-### 结构
-
-```lua
-{
-  type = "network",
-  data = {
-    request_id = ...,  -- string
-    kind = ...,        -- string
-    url = ...,         -- string
-    ok = ...,          -- boolean
-    final_url = ...,   -- string / nil
-    status = ...,      -- integer / nil
-    headers = ...,     -- table / nil
-    text = ...,        -- string / nil
-    bytes = ...,       -- string / nil
-    error = ...,       -- table / nil
-  },
-}
-```
-
-| 字段         | 类型          | 说明                                              |
-| ------------ | ------------- | ------------------------------------------------- |
-| `request_id` | string        | 当前会话内的请求 ID                               |
-| `kind`       | string        | 网络请求类型                                      |
-| `url`        | string        | 原始规范化 URL                                    |
-| `ok`         | boolean       | 请求是否正常完成                                  |
-| `final_url`  | string / nil  | 请求成功时出现，表示重定向后的最终 URL            |
-| `status`     | integer / nil | 请求成功时出现，表示 HTTP 状态码                  |
-| `headers`    | table / nil   | 请求成功时出现，表示字符串键和值组成的响应头表    |
-| `text`       | string / nil  | 文本响应模式成功时出现，表示严格 UTF-8 响应正文   |
-| `bytes`      | string / nil  | 二进制响应模式成功时出现，类型为 Lua 二进制字符串 |
-| `error`      | table / nil   | 请求失败时出现，包含通用错误码和错误说明          |
-
-### 发送条件
-
-GET 或 POST 请求产生最终结果时，发送给登记该请求的游戏、屏保会话。每个请求只产生一个终态结果。
-
-### 示例
-
-```lua
-function HandleEvent(event)
-  if event.type == "network" then
-    debug.print(table.pretty(event))
-  end
-end
-```
-
-输出：
-
-> X 为占位符
-
-```lua
-{
-  type = "network",
-  frame = X,
-  sequence = X,
-  data =
-  {
-    request_id = "6",
-    kind = "get_completed",
-    url = "https://example.com/data",
-    ok = true,
-    final_url = "https://example.com/data",
-    status = 200,
-    headers = { ["content-type"] = "application/json" },
-    text = "{}",
-  },
-}
-```
-
-## 额外补充
-
-- 字段 `kind` 包含以下固定值：
-
-```lua
-"get_completed"  -- GET 请求
-"post_completed" -- POST 请求
-```
-
-- HTTP `4xx`、`5xx` 表示已收到 HTTP 响应，`ok` 仍为 `true`；校验、传输、超时或取消等失败才令 `ok` 为 `false`。
-- `headers` 只保留允许暴露的响应头，键名为小写，重复值用逗号连接。
-- `text` 与 `bytes` 互斥，具体取决于请求使用的响应模式。
-- 请求取消时，`error.code` 为 `"cancelled"`。
-- URL、响应头和错误在进入脚本前会经过安全过滤。
-- 网络请求的终态事件不会合并。
-
----
-
-## `i18n`
-
-国际化语言加载结果事件。
+- 游戏会话
+- 屏保会话
 
 ### 结构
 
@@ -1057,34 +908,54 @@ end
 {
   type = "i18n",
   data = {
-    request_id = ...,              -- string
-    kind = ...,                    -- string
-    ok = ...,                      -- boolean
-    warning = ...,                 -- string / nil
-    message = ...,                 -- string
-    language_code = ...,           -- string
-    callback_language_code = ...,  -- string
-  },
+    request_id = ...,             -- string（会话内请求 ID）
+    kind = ...,                   -- string（语言加载事件类型）
+    ok = ...,                     -- boolean（加载是否成功）
+    message = ...,                -- string（经过净化的结果说明）
+    warning = ...,                -- string / nil（缺少语言资源时的警告提示）
+    language_code = ...,          -- string（本次请求的首选语言代码）
+    callback_language_code = ..., -- string（本次请求的回退语言代码）
+  }
 }
 ```
 
-| 字段                     | 类型         | 说明                                                                         |
-| ------------------------ | ------------ | ---------------------------------------------------------------------------- |
-| `request_id`             | string       | 与 `i18n.create(options)` 或 `i18n.reload(options)` 返回的会话内请求 ID 相同 |
-| `kind`                   | string       | 语言加载事件类型                                                             |
-| `ok`                     | boolean      | 本次语言加载是否成功                                                         |
-| `message`                | string       | 经过净化的加载结果说明                                                       |
-| `warning`                | string / nil | 首选语言或回退语言缺少目录、JSON 时的提示；无警告时为 nil                    |
-| `language_code`          | string       | 请求指定的首选语言代码，缺失时也不切换为回退代码                             |
-| `callback_language_code` | string       | 本次请求使用的备用语言代码                                                   |
+**`data` 字段表：**
 
-### 发送条件
+| 字段                     | 类型         | 限定值                       | 说明                                                                 |
+| ------------------------ | ------------ | ---------------------------- | -------------------------------------------------------------------- |
+| `request_id`             | string       | -                            | 当前会话内的请求 ID，与 `i18n.create` 或 `i18n.reload` 返回值一致    |
+| `kind`                   | string       | `"created"` \| `"reloaded"`  | 语言加载事件类型                                                     |
+| `ok`                     | boolean      | -                            | 本次语言加载是否成功（缺少语言目录或 JSON 时仍为 `true` 并附带警告） |
+| `message`                | string       | `"i18n instance created"` \| `"i18n instance reloaded"` \| `"failed to create i18n instance"` \| `"failed to reload i18n instance"` | 经过净化的加载结果说明 |
+| `warning`                | string / nil | -                            | 缺少首选语言或回退语言目录、JSON 时的提示；无警告时为 `nil`          |
+| `language_code`          | string       | -                            | 请求指定的首选语言代码                                               |
+| `callback_language_code` | string       | -                            | 请求指定的回退语言代码                                               |
 
-调用 `i18n.create(options)` 或 `i18n.reload(options)` 并成功入队后，包语言文件异步加载结束时，发送给发起请求的游戏、屏保会话；`data.request_id` 与调用立即返回的 ID 相同。
+### 限定值含义
+
+**kind**
+
+| 值           | 类型   | 说明                 |
+| ------------ | ------ | -------------------- |
+| `"created"`  | string | `i18n.create` 完成   |
+| `"reloaded"` | string | `i18n.reload` 完成   |
+
+**message**
+
+| 值                                 | 类型   | 说明                     |
+| ---------------------------------- | ------ | ------------------------ |
+| `"i18n instance created"`          | string | 语言实例创建成功         |
+| `"i18n instance reloaded"`         | string | 语言实例重载成功         |
+| `"failed to create i18n instance"` | string | 语言实例创建失败         |
+| `"failed to reload i18n instance"` | string | 语言实例重载失败         |
 
 ### 示例
 
 ```lua
+function Init(ctx)
+  i18n.create()
+end
+
 function HandleEvent(event)
   if event.type == "i18n" then
     debug.print(table.pretty(event))
@@ -1103,7 +974,7 @@ end
   sequence = X,
   data =
   {
-    request_id = X,
+    request_id = "1",
     kind = "created",
     ok = true,
     message = "i18n instance created",
@@ -1113,62 +984,61 @@ end
 }
 ```
 
-## 额外补充
-
-- 字段 `kind` 包含以下固定值：
-
-```lua
-"created"  -- create 请求结束
-"reloaded" -- reload 请求结束
-```
-
-- 事件进入 `HandleEvent` 前，宿主已经提交成功加载的语言数据，可立即调用 `i18n.get_value(namespace, key)` 获取文本。
-- 包语言文件从 `assets/language/<language_code>/*.json` 读取，不递归扫描子目录；每个命名空间 JSON 必须是单层对象，所有值必须是字符串。
-- 主语言缺少的命名空间和键由备用语言补齐，已有主语言值不会被覆盖。
-- 缺少语言目录或 JSON 时使用空语言，ok 仍为 true；warning 会指出缺少首选语言或回退语言及其代码。无警告时为 nil。
-- 两种语言都没有某个键时，get_value 的末尾选项 callback 指定最终返回文字；省略时使用程序的缺失键提示。
-- 重载成功时替换旧资源，即使新资源为空；真正的加载错误才返回 ok 为 false 并保留旧资源。
-- `message` 不包含绝对路径、系统错误或宿主任务 ID。
-- `reload` 失败时保留上一次成功加载的数据。
-
 ---
 
-## `audio`
+## `image` 事件
 
-音频对象状态变化事件。
+### 触发条件
+
+当 `image.load` 发起的异步图片转换完成或失败时触发。每个请求仅产生一条终态事件。
+
+### 接收会话
+
+- 游戏会话
+- 屏保会话
 
 ### 结构
 
 ```lua
 {
-  type = "audio",
+  type = "image",
   data = {
-    id = ...,           -- string
-    kind = ...,         -- string
-    duration_ms = ...,  -- integer / nil
-    position_ms = ...,  -- integer / nil
-    error = ...,        -- table / nil
-  },
+    request_id = ..., -- string（会话内请求 ID）
+    kind = ...,       -- string（图片操作类型）
+    ok = ...,         -- boolean（转换是否成功）
+    output = ...,     -- string / nil（转换成功时出现的富文本结果）
+    error = ...,      -- table / nil（转换失败时出现，见“错误”）
+  }
 }
 ```
 
-| 字段          | 类型          | 说明                                                                        |
-| ------------- | ------------- | --------------------------------------------------------------------------- |
-| `id`          | string        | 当前会话内的音频对象 ID                                                     |
-| `kind`        | string        | 音频事件类型                                                                |
-| `duration_ms` | integer / nil | ready、finished 事件中出现，表示音频总时长，单位为毫秒                      |
-| `position_ms` | integer / nil | started、paused、resumed、finished 事件中出现，表示当前播放位置，单位为毫秒 |
-| `error`       | table / nil   | failed 事件中出现，包含通用错误码和错误说明                                 |
+**`data` 字段表：**
 
-### 发送条件
+| 字段         | 类型         | 限定值                   | 说明                                                               |
+| ------------ | ------------ | ------------------------ | ------------------------------------------------------------------ |
+| `request_id` | string       | -                        | 当前会话内的请求 ID，与 `image.load` 返回值一致                    |
+| `kind`       | string       | `"conversion_completed"` | 图片操作类型                                                       |
+| `ok`         | boolean      | -                        | 图片转换是否成功                                                   |
+| `output`     | string / nil | -                        | `ok == true` 时出现，可直接交给 `draw.text` 绘制的富文本字符串     |
+| `error`      | table / nil  | -                        | `ok == false` 时出现，结构见⌊[错误](#错误)⌉                        |
 
-音频对象就绪、开始、暂停、恢复、停止、播放结束或失败时，发送给登记该对象的游戏、屏保会话。
+### 限定值含义
+
+**kind**
+
+| 值                       | 类型   | 说明         |
+| ------------------------ | ------ | ------------ |
+| `"conversion_completed"` | string | 图片转换完成 |
 
 ### 示例
 
 ```lua
+function Init(ctx)
+  image.load("banner.png", { block_width = 40, block_height = 20 })
+end
+
 function HandleEvent(event)
-  if event.type == "audio" then
+  if event.type == "image" then
     debug.print(table.pretty(event))
   end
 end
@@ -1180,43 +1050,30 @@ end
 
 ```lua
 {
-  type = "audio",
+  type = "image",
   frame = X,
   sequence = X,
   data =
   {
-    id = "7",
-    kind = "paused",
-    position_ms = 530,
+    request_id = "1",
+    kind = "conversion_completed",
+    ok = true,
+    output = "f%<bg:#000000><fg:#ffffff>▅",
   },
 }
 ```
 
-## 额外补充
-
-- 字段 `kind` 包含以下固定值：
-
-```lua
-"prepared"    -- 音频就绪
-"started"  -- 开始播放
-"paused"   -- 暂停播放
-"resumed"  -- 恢复播放
-"stopped"  -- 停止播放
-"finished" -- 播放结束
-"failed"   -- 音频操作失败
-```
-
-- `finished` 事件中的 `position_ms` 等于音频总时长。
-- 音频回调是与对象生命周期绑定的持久回调。`finished` 不会自动删除对象或回调，同一对象仍可再次播放。
-- 删除对象或停止会话时，才会清理相应回调。
-- 全局音频后端故障、录音保存事件和其他对象的状态不会作为该对象的事件发送给脚本。
-- 常见音频错误码为 `"decode"` 和 `"backend_unavailable"`。
-
 ---
 
-## `hitbox`
+## `hitbox` 事件
 
-点击区域交互事件。
+### 触发条件
+
+当玩家鼠标在已绘制的 `widget.hitbox` 点击区域内悬停进入、移动、离开、按下、释放、点击或拖动时触发。覆盖屏接管交互期间不发送。同一对象尚未处理的 `"hover_moved"` 事件仅保留最新坐标，拖动事件不会合并。
+
+### 接收会话
+
+- 游戏会话
 
 ### 结构
 
@@ -1224,34 +1081,54 @@ end
 {
   type = "hitbox",
   data = {
-    id = ...,      -- string
-    kind = ...,    -- string
-    x = ...,       -- integer
-    y = ...,       -- integer
-    relative_x = ..., -- integer
-    relative_y = ..., -- integer
-    button = ...,  -- string / nil
-    dx = ...,      -- integer / nil
-    dy = ...,      -- integer / nil
-  },
+    id = ...,         -- string（点击区域 ID）
+    kind = ...,       -- string（点击区域事件类型）
+    x = ...,          -- integer（相对所属画布原始坐标系的水平坐标）
+    y = ...,          -- integer（相对所属画布原始坐标系的垂直坐标）
+    relative_x = ..., -- integer（相对点击区域未裁剪左上角的水平坐标）
+    relative_y = ..., -- integer（相对点击区域未裁剪左上角的垂直坐标）
+    button = ...,     -- string / nil（鼠标按键名称）
+    dx = ...,         -- integer / nil（拖动时的水平位移）
+    dy = ...,         -- integer / nil（拖动时的垂直位移）
+  }
 }
 ```
 
-| 字段           | 类型            | 说明                     |
-| ------------ | ------------- | ---------------------- |
-| `id`         | string        | 当前会话内的点击区域 ID          |
-| `kind`       | string        | 点击区域事件类型               |
-| `x`          | integer       | 事件相对于目标切片原始坐标系的水平坐标    |
-| `y`          | integer       | 事件相对于目标切片原始坐标系的垂直坐标    |
-| `relative_x` | integer       | 相对于 hitbox 未裁剪左上角的水平坐标 |
-| `relative_y` | integer       | 相对于 hitbox 未裁剪左上角的垂直坐标 |
-| `button`     | string / nil  | 按下、松开、点击或拖动时出现，表示对应鼠标键 |
-| `dx`         | integer / nil | 拖动时出现，表示本次水平位移         |
-| `dy`         | integer / nil | 拖动时出现，表示本次垂直位移         |
+**`data` 字段表：**
 
-### 发送条件
+| 字段         | 类型          | 限定值                                                                                             | 说明                                                               |
+| ------------ | ------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `id`         | string        | -                                                                                                  | 点击区域 ID，格式如 `"hitbox_001"`                                 |
+| `kind`       | string        | `"hover_entered"` \| `"hover_moved"` \| `"hover_left"` \| `"pressed"` \| `"released"` \| `"clicked"` \| `"dragged"` | 点击区域事件类型                                                   |
+| `x`          | integer       | -                                                                                                  | 事件相对目标画布（Base 或切片）原始坐标系的水平坐标                |
+| `y`          | integer       | -                                                                                                  | 事件相对目标画布（Base 或切片）原始坐标系的垂直坐标                |
+| `relative_x` | integer       | -                                                                                                  | 相对点击区域未裁剪左上角的水平坐标                                 |
+| `relative_y` | integer       | -                                                                                                  | 相对点击区域未裁剪左上角的垂直坐标                                 |
+| `button`     | string / nil  | `"left"` \| `"middle"` \| `"right"`                                                                | 仅在 `"pressed"`、`"released"`、`"clicked"`、`"dragged"` 时出现    |
+| `dx`         | integer / nil | -                                                                                                  | 仅在 `"dragged"` 时出现，本次拖动的水平位移                        |
+| `dy`         | integer / nil | -                                                                                                  | 仅在 `"dragged"` 时出现，本次拖动的垂直位移                        |
 
-玩家在点击区域内悬停、移动、按下、松开、点击或拖动鼠标，或将鼠标移出点击区域时，发送给创建并登记该组件的游戏会话。覆盖屏接管交互期间不发送，屏保不接收此事件。
+### 限定值含义
+
+**kind**
+
+| 值                | 类型   | 说明               |
+| ----------------- | ------ | ------------------ |
+| `"hover_entered"` | string | 鼠标进入点击区域   |
+| `"hover_moved"`   | string | 鼠标在点击区域移动 |
+| `"hover_left"`    | string | 鼠标离开点击区域   |
+| `"pressed"`       | string | 在区域内按下鼠标键 |
+| `"released"`      | string | 释放鼠标键         |
+| `"clicked"`       | string | 完成一次区域点击   |
+| `"dragged"`       | string | 在区域上拖动鼠标   |
+
+**button**
+
+| 值         | 类型   | 说明     |
+| ---------- | ------ | -------- |
+| `"left"`   | string | 鼠标左键 |
+| `"middle"` | string | 鼠标中键 |
+| `"right"`  | string | 鼠标右键 |
 
 ### 示例
 
@@ -1274,7 +1151,7 @@ end
   sequence = X,
   data =
   {
-    id = "hitbox_008",
+    id = "hitbox_001",
     kind = "dragged",
     x = 30,
     y = 12,
@@ -1287,46 +1164,86 @@ end
 }
 ```
 
-## 额外补充
+---
 
-- 字段 `kind` 包含以下固定值：
+## `link` 事件
+
+### 触发条件
+
+当玩家鼠标点击已绘制的 `widget.link` 链接组件，或脚本调用 `widget.link.click` 模拟点击时触发。覆盖屏接管交互期间不发送，对象删除后会丢弃尚未投递的事件。
+
+### 接收会话
+
+- 游戏会话
+
+### 结构
 
 ```lua
-"hover_entered" -- 鼠标进入区域
-"hover_moved"  -- 鼠标在区域内移动
-"hover_left" -- 鼠标离开区域
-"pressed"       -- 按下鼠标键
-"released"     -- 松开鼠标键
-"clicked"       -- 点击区域
-"dragged"        -- 拖动鼠标
+{
+  type = "link",
+  data = {
+    id = ...,   -- string（链接组件 ID）
+    kind = ..., -- string（链接事件类型）
+    link = ..., -- string（被点击链接的原始目标文本）
+  }
+}
 ```
 
-- 字段 `button` 的值为 `"left"`、`"middle"` 或 `"right"`，仅在 `pressed`、`released`、`clicked`、`dragged` 事件中出现。
-- `dx`、`dy` 仅在 `kind == "dragged"` 时出现。
-- 同一对象尚未处理的 `hover_moved` 事件只保留最新坐标，拖动事件不会合并。
+**`data` 字段表：**
+
+| 字段   | 类型   | 限定值      | 说明                             |
+| ------ | ------ | ----------- | -------------------------------- |
+| `id`   | string | -           | 链接组件 ID，格式如 `"link_001"` |
+| `kind` | string | `"clicked"` | 链接事件类型                     |
+| `link` | string | -           | 被点击链接的原始目标文本         |
+
+### 限定值含义
+
+**kind**
+
+| 值          | 类型   | 说明       |
+| ----------- | ------ | ---------- |
+| `"clicked"` | string | 链接被点击 |
+
+### 示例
+
+```lua
+function HandleEvent(event)
+  if event.type == "link" then
+    debug.print(table.pretty(event))
+  end
+end
+```
+
+输出：
+
+> X 为占位符
+
+```lua
+{
+  type = "link",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    id = "link_001",
+    kind = "clicked",
+    link = "./manual.txt",
+  },
+}
+```
 
 ---
 
-## `link`
+## `markdown` 事件
 
-`widget.link` 通过 `HandleEvent` 发送点击通知：
+### 触发条件
 
-```lua
-{type = "link", data = {id = "link_001", kind = "clicked", link = "./manual.txt"}}
-```
+当玩家点击已绘制的 `widget.markdown` 文档中的有效链接，或通过鼠标滚轮、拖拽滚动条及 `widget.markdown.scroll` 改变文档滚动位置时触发。覆盖屏接管交互期间不发送。同一对象尚未处理的 `"scrolled"` 事件仅保留最新滚动偏移量。
 
-真实鼠标点击和 `widget.link.click` 均自动请求系统默认程序打开目标，并在开启 `copy` 时复制目标；文件/目录复制解析后的绝对路径，网页复制 URL。打开或复制失败静默，事件仍保留原始 `link` 文本。对象删除后丢弃未交付事件。屏保不接收此类交互事件。详见 [link API](../api/widget/link.md)。
+### 接收会话
 
-## 额外补充
-
-- 字段 `kind` 固定为 `"clicked"`。
-- `link` 表示被点击的超链接目标。
-
----
-
-## `markdown`
-
-Markdown 文本中的链接点击事件。
+- 游戏会话
 
 ### 结构
 
@@ -1334,24 +1251,35 @@ Markdown 文本中的链接点击事件。
 {
   type = "markdown",
   data = {
-    id = ...,    -- string
-    kind = ...,  -- string
-    href = ...,  -- string
-    text = ...,  -- string
-  },
+    id = ...,                       -- string（Markdown 组件 ID）
+    kind = ...,                     -- string（Markdown 事件类型）
+    link = ...,                     -- string / nil（点击链接时出现，链接目标）
+    text = ...,                     -- string / nil（点击链接时出现，链接显示文本）
+    scroll_offset_horizontal = ..., -- integer / nil（滚动时出现，当前水平滚动偏移量）
+    scroll_offset_vertical = ...,   -- integer / nil（滚动时出现，当前垂直滚动偏移量）
+  }
 }
 ```
 
-| 字段   | 类型   | 说明                          |
-| ------ | ------ | ----------------------------- |
-| `id`   | string | 当前会话内的 Markdown 对象 ID |
-| `kind` | string | Markdown 事件类型             |
-| `href` | string | 被点击链接的目标              |
-| `text` | string | 被点击链接的显示文本          |
+**`data` 字段表：**
 
-### 发送条件
+| 字段                       | 类型          | 限定值                      | 说明                                                 |
+| -------------------------- | ------------- | --------------------------- | ---------------------------------------------------- |
+| `id`                       | string        | -                           | Markdown 组件 ID，格式如 `"markdown_001"`            |
+| `kind`                     | string        | `"clicked"` \| `"scrolled"` | Markdown 事件类型                                    |
+| `link`                     | string / nil  | -                           | 仅在 `kind == "clicked"` 时出现，被点击链接的目标    |
+| `text`                     | string / nil  | -                           | 仅在 `kind == "clicked"` 时出现，被点击链接的显示文本 |
+| `scroll_offset_horizontal` | integer / nil | -                           | 仅在 `kind == "scrolled"` 时出现，当前水平滚动偏移量 |
+| `scroll_offset_vertical`   | integer / nil | -                           | 仅在 `kind == "scrolled"` 时出现，当前垂直滚动偏移量 |
 
-玩家点击 Markdown 文本中的链接时，发送给创建并登记该组件的游戏会话。覆盖屏接管交互期间不发送，屏保不接收此事件。
+### 限定值含义
+
+**kind**
+
+| 值           | 类型   | 说明                 |
+| ------------ | ------ | -------------------- |
+| `"clicked"`  | string | 文档中的链接被点击   |
+| `"scrolled"` | string | 文档滚动偏移量变化   |
 
 ### 示例
 
@@ -1374,61 +1302,81 @@ end
   sequence = X,
   data =
   {
-    id = "10",
+    id = "markdown_001",
     kind = "clicked",
-    href = "guide.md",
+    link = "guide.md",
     text = "Guide",
+  },
+}
+
+{
+  type = "markdown",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    id = "markdown_001",
+    kind = "scrolled",
+    scroll_offset_horizontal = 0,
+    scroll_offset_vertical = 12,
   },
 }
 ```
 
-## 额外补充
-
-- 字段 `kind` 固定为 `"clicked"`。
-- `href` 表示链接目标，`text` 表示该链接在 Markdown 中显示的文本。
-
 ---
 
-## `input`（输入框组件）
+## `input` 事件（输入框组件）
 
-`widget.input` 的事件使用 `type = "input"`。`data.id` 为 `input_001` 形式的字符串，`data.kind` 为 `focus_requested`、`focused`、`blur_requested`、`blurred`、`changed`、`submitted`、`cancelled`。`changed/submitted/cancelled` 另有 `data.text`，内容为完整文本。
+### 触发条件
 
-`focus_requested/blur_requested` 是鼠标请求通知，需要脚本决定是否调用聚焦/失焦方法；`focused/blurred` 是实际焦点变化通知。提交、取消不会自动清空或失焦。原始终端文字事件没有 `data.id/kind`。详见 [input API](../api/widget/input.md)。
+当玩家与已绘制的 `widget.input` 输入框组件交互（点击组件内外请求聚焦或失焦、编辑文本、提交或取消），或脚本调用 `widget.input.focus` / `widget.input.blur` 改变焦点状态时触发。覆盖屏接管交互期间不发送。
 
-## `scroll_box`
+> 该事件与终端输入事件共用 `type = "input"`，可通过 `event.data.id ~= nil` 区分输入框组件事件。
 
-滚动框位置变化事件。
+### 接收会话
+
+- 游戏会话
 
 ### 结构
 
 ```lua
 {
-  type = "scroll_box",
+  type = "input",
   data = {
-    id = ...,    -- string
-    kind = ...,  -- string
-    x = ...,     -- integer
-    y = ...,     -- integer
-  },
+    id = ...,   -- string（输入框组件 ID）
+    kind = ..., -- string（输入框事件类型）
+    text = ..., -- string / nil（文本变更、提交或取消时出现的完整文本）
+  }
 }
 ```
 
-| 字段   | 类型    | 说明                  |
-| ------ | ------- | --------------------- |
-| `id`   | string  | 当前会话内的滚动框 ID |
-| `kind` | string  | 滚动框事件类型        |
-| `x`    | integer | 当前水平滚动位置      |
-| `y`    | integer | 当前垂直滚动位置      |
+**`data` 字段表：**
 
-### 发送条件
+| 字段   | 类型         | 限定值                                                                                                                    | 说明                                                                      |
+| ------ | ------------ | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `id`   | string       | -                                                                                                                         | 输入框组件 ID，格式如 `"input_001"`                                       |
+| `kind` | string       | `"focus_requested"` \| `"blur_requested"` \| `"focused"` \| `"blurred"` \| `"changed"` \| `"submitted"` \| `"cancelled"` | 输入框事件类型                                                            |
+| `text` | string / nil | -                                                                                                                         | 仅在 `"changed"`、`"submitted"`、`"cancelled"` 时出现，为输入框当前完整文本 |
 
-滚动框的滚动位置变化时，发送给创建并登记该组件的游戏会话。覆盖屏接管交互期间不发送，屏保不接收此事件。
+### 限定值含义
+
+**kind**
+
+| 值                  | 类型   | 说明                                                               |
+| ------------------- | ------ | ------------------------------------------------------------------ |
+| `"focus_requested"` | string | 鼠标点击输入框内部，通知脚本决定是否调用 `widget.input.focus`      |
+| `"blur_requested"`  | string | 鼠标点击输入框外部，通知脚本决定是否调用 `widget.input.blur`       |
+| `"focused"`         | string | 输入框已获得焦点                                                   |
+| `"blurred"`         | string | 输入框已失去焦点                                                   |
+| `"changed"`         | string | 输入框文本内容发生变化                                             |
+| `"submitted"`       | string | 玩家提交输入（不会自动清空文本或失焦）                             |
+| `"cancelled"`       | string | 玩家取消输入（不会自动清空文本或失焦）                             |
 
 ### 示例
 
 ```lua
 function HandleEvent(event)
-  if event.type == "scroll_box" then
+  if event.type == "input" and event.data.id ~= nil then
     debug.print(table.pretty(event))
   end
 end
@@ -1440,21 +1388,97 @@ end
 
 ```lua
 {
-  type = "scroll_box",
+  type = "input",
   frame = X,
   sequence = X,
   data =
   {
-    id = "12",
-    kind = "scrolled",
-    x = 5,
-    y = 20,
+    id = "input_001",
+    kind = "focus_requested",
+  },
+}
+
+{
+  type = "input",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    id = "input_001",
+    kind = "submitted",
+    text = "PlayerOne",
   },
 }
 ```
 
-## 额外补充
+---
 
-- 字段 `kind` 固定为 `"scrolled"`。
-- `x`、`y` 表示当前滚动位置。
-- 同一对象尚未处理的滚动事件只保留最新滚动位置。
+## `scrollbox` 事件
+
+### 触发条件
+
+当已绘制的 `widget.scrollbox` 滚动框组件因鼠标滚轮、拖拽滚动条或 `widget.scrollbox.scroll` 调用导致滚动偏移变化时触发。覆盖屏接管交互期间不发送。同一对象尚未处理的滚动事件仅保留最新滚动偏移量。
+
+### 接收会话
+
+- 游戏会话
+
+### 结构
+
+```lua
+{
+  type = "scrollbox",
+  data = {
+    id = ...,                       -- string（滚动框组件 ID）
+    kind = ...,                     -- string（滚动框事件类型）
+    scroll_offset_horizontal = ..., -- integer（当前水平滚动偏移量）
+    scroll_offset_vertical = ...,   -- integer（当前垂直滚动偏移量）
+  }
+}
+```
+
+**`data` 字段表：**
+
+| 字段                       | 类型    | 限定值       | 说明                                     |
+| -------------------------- | ------- | ------------ | ---------------------------------------- |
+| `id`                       | string  | -            | 滚动框组件 ID，格式如 `"scrollbox_001"`  |
+| `kind`                     | string  | `"scrolled"` | 滚动框事件类型                           |
+| `scroll_offset_horizontal` | integer | -            | 当前水平滚动偏移量                       |
+| `scroll_offset_vertical`   | integer | -            | 当前垂直滚动偏移量                       |
+
+### 限定值含义
+
+**kind**
+
+| 值           | 类型   | 说明               |
+| ------------ | ------ | ------------------ |
+| `"scrolled"` | string | 滚动框偏移量变化   |
+
+### 示例
+
+```lua
+function HandleEvent(event)
+  if event.type == "scrollbox" then
+    debug.print(table.pretty(event))
+  end
+end
+```
+
+输出：
+
+> X 为占位符
+
+```lua
+{
+  type = "scrollbox",
+  frame = X,
+  sequence = X,
+  data =
+  {
+    id = "scrollbox_001",
+    kind = "scrolled",
+    scroll_offset_horizontal = 5,
+    scroll_offset_vertical = 20,
+  },
+}
+```

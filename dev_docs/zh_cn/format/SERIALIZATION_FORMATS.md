@@ -108,35 +108,6 @@ debug.print(tostring(data.name))  -- TUI GAME
 TUI GAME
 ```
 
-**错误结构**
-
-> Lua 表值混合
-
-```lua
-local invalid_data = {
-  1,
-  "A",
-  obj = { name = "value" },
-}
-```
-
-> 数组表不连续，存在数据空洞
-
-```lua
-local sparse_data = {
-  [1] = "A",
-  [3] = "C",
-}
-```
-
-> 在对象表或数组表中使用 nil 值
-
-```lua
-local data = {
-  is_null = nil,
-}
-```
-
 ---
 
 ## TOML
@@ -213,30 +184,6 @@ debug.print(tostring(data.window.width))
 
 ```text
 120
-```
-
-**错误示例**
-
-> 根值类型错误
-
-```lua
-{ 1, 2, 3 }
-```
-
-> 对象键为非字符串
-
-```lua
-{ [2] = "value" }
-```
-
-> 误认为单向映射值可逆
-
-```toml
-date = 2026-10-01T15:20:45
-```
-
-```lua
-"2026-10-01T15:20:45" -- 被转换为字符串，且不可再转回日期类型
 ```
 
 ---
@@ -319,28 +266,6 @@ debug.print(tostring(data.tags[1]))
 tui
 ```
 
-**错误示例**
-
-> 原始数据中包含自定义标签
-
-```yaml
-name: !person TUI # 反序列化不支持自定义标签
-```
-
-> 映射键不是字符串
-
-```yaml
-1: one
-```
-
-> 在对象表中使用 nil 值
-
-```lua
-{
-  is_null = nil
-}
-```
-
 ---
 
 ## CSV
@@ -416,32 +341,6 @@ debug.print(tostring(type(rows[2][2])))
 ```text
 Alice
 string
-```
-
-**错误示例**
-
-> 各行列数不一致
-
-```lua
-{
-  { "name", "age" },
-  { "Alice" }
-}
-```
-
-> 过度嵌套
-
-```lua
-{
-  { "name", { "nested" } }
-}
-```
-
-> 误认为单向映射值可逆
-
-```csv
-true -- Lua 为 "true"
-1    -- Lua 为 "1"
 ```
 
 ---
@@ -583,7 +482,7 @@ local players_data = {
 }
 ```
 
-苏处：
+输出：
 
 ```xml
 <player>
@@ -653,34 +552,6 @@ debug.print(tostring(data.root.item[1].name))
 
 ```
 Alice
-```
-
-**错误示例**
-
-> 根标签不唯一
-
-```lua
-data = {
-  root1 = "value1",
-  root2 = "value2"
-}
-```
-
-> 标签同时包含子标签和子元素
-
-```lua
-{
-  root = {
-    _text = "before",
-    child = "value"
-  }
-}
-```
-
-> 子元素使用命名空间语法
-
-```xml
-<ns:root>value</ns:root> <!-- 反序列化不支持命名空间语法 -->
 ```
 
 ---
@@ -759,32 +630,6 @@ debug.print(data.server.host)
 127.0.0.1
 ```
 
-**错误示例**
-
-> 过度嵌套
-
-```lua
-data = {
-  server = {
-    network = {
-      host = "127.0.0.1" -- ini 最多嵌套两层
-    }
-  }
-}
-```
-
-> 键为空值
-
-```ini
-key =
-```
-
-> 键名包含非法字符
-
-```ini
-key# = value
-```
-
 ---
 
 ## 二进制数据
@@ -834,24 +679,4 @@ debug.print(tostring(size))
 
 ```text
 8
-```
-
-**错误示例**
-
-> 必填参数 `format` 和必填参数 `values` 数量不匹配
-
-```lua
-serialization.binary_pack("<I4 I4", table.unpack({ 100 }))
-```
-
-> 必填参数 `data` 长度不足
-
-```lua
-serialization.binary_unpack("<I4", "\x01") -- 需要 4 字节数据
-```
-
-> 必填参数 `position` 超出数据范围
-
-```lua
-serialization.binary_unpack("<I2", "\1\2\3\4", {position = 6}) -- 数据长 4 字节时最大位置为 5
 ```
