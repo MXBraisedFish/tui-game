@@ -3,16 +3,16 @@
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
 ---@class (exact) tg.WidgetHitboxCreateOptions
----@field hover_move_event? boolean 鼠标在区域内移动时，是否产生 `HoverMove` 事件（默认: `false`）
----@field drag_event? boolean 按住鼠标拖动时，是否产生 `Drag` 事件（默认: `false`）
+---@field hover_move_event? boolean 鼠标在区域内移动时，是否产生 `hover_moved` 事件（默认: `false`）
+---@field drag_event? boolean 按住鼠标拖动时，是否产生 `dragged` 事件（默认: `false`）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: `false`）
 ---@class (exact) tg.WidgetHitboxDrawOptions
 ---@field slice_id? string 绘制目标图层切片（默认: `"base"`）
 ---@class (exact) tg.WidgetHitboxSetOptions
 ---@field width? integer 鼠标响应区域宽度（默认: 保持原值）
 ---@field height? integer 鼠标响应区域高度（默认: 保持原值）
----@field hover_move_event? boolean 鼠标在区域内移动时，是否产生 `HoverMove` 事件（默认: 保持原值）
----@field drag_event? boolean 按住鼠标拖动时，是否产生 `Drag` 事件（默认: 保持原值）
+---@field hover_move_event? boolean 鼠标在区域内移动时，是否产生 `hover_moved` 事件（默认: 保持原值）
+---@field drag_event? boolean 按住鼠标拖动时，是否产生 `dragged` 事件（默认: 保持原值）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: 保持原值）
 
 ---`widget.hitbox` 用于设置鼠标响应区域。

@@ -28,5 +28,5 @@ npm run package
 Install the generated VSIX locally in VS Code:
 
 ```powershell
-code --install-extension ..\build\vscode\tui-game-vscode-0.1.1.vsix --force
+code --install-extension ..\build\vscode\tui-game-vscode-0.1.2.vsix --force
 ```

@@ -66,7 +66,7 @@ file = {}
 ---异步读取 `assets/` 目录下的文件。
 ---@param path string 相对 `assets/` 的文件路径
 ---@param options? tg.FileReadOptions 可选配置表（可省略或传入空表 `{}`）
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"file_001"`
 function file.read(path, options) end
 
 ---异步写入文件到 `assets/` 目录。
@@ -74,30 +74,30 @@ function file.read(path, options) end
 ---@param path string 相对 `assets/` 的文件路径
 ---@param text string 要写入的内容
 ---@param options? tg.FileWriteOptions 可选配置表（可省略或传入空表 `{}`）
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"file_001"`
 function file.write(path, text, options) end
 
 ---异步枚举 `assets/` 目录下的条目。
 ---限制: 仅游戏脚本可用。
 ---@param path string 相对 `assets/` 目录路径
 ---@param options? tg.FileListDirOptions 可选配置表（可省略或传入空表 `{}`）
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"file_001"`
 function file.list_dir(path, options) end
 
 ---异步创建指定目录到 `assets/` 目录。
 ---限制: 仅游戏脚本可用。
 ---@param path string 相对 `assets/` 目录路径
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"file_001"`
 function file.create_dir(path) end
-
----判断 `assets/` 目录下的指定文件或目录是否存在。
----@param path string 相对 `assets/` 的路径
----@return boolean # 文件或目录是否存在
-function file.exists(path) end
 
 ---异步删除 `assets/` 目录下指定文件或目录。
 ---限制: 仅游戏脚本可用。
 ---@param path string 相对 `assets/` 的路径
 ---@param options? tg.FileRemoveOptions 可选配置表（可省略或传入空表 `{}`）
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"file_001"`
 function file.remove(path, options) end
+
+---判断 `assets/` 目录下的指定文件或目录是否存在。
+---@param path string 相对 `assets/` 的路径
+---@return boolean # 文件或目录是否存在
+function file.exists(path) end

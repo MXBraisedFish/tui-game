@@ -17,7 +17,7 @@ i18n = {}
 
 ---请求创建语言实例。
 ---@param options? tg.I18nCreateOptions 可选配置表（可省略或传入空表 `{}`）
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"i18n_001"`
 function i18n.create(options) end
 
 ---按命名空间和键名查询翻译文本。
@@ -33,5 +33,5 @@ function i18n.get_language_code() end
 
 ---请求重新加载现有语言实例。
 ---@param options? tg.I18nReloadOptions 可选配置表（可省略或传入空表 `{}`）
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"i18n_001"`
 function i18n.reload(options) end

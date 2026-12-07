@@ -24,5 +24,5 @@ image = {}
 ---读取包内图片，并转换为可以绘制的终端字符画。
 ---@param path string 相对 `assets/` 的路径
 ---@param options? tg.ImageLoadOptions 可选配置表（可省略或传入空表 `{}`）
----@return string # 事件 ID
+---@return string # 事件 ID，格式如 `"image_001"`
 function image.load(path, options) end

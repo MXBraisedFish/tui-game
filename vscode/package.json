@@ -2,7 +2,7 @@
   "name": "tui-game-vscode",
   "displayName": "TUI GAME",
   "description": "VS Code glue extension for TUI GAME Lua game & screensaver packages (powered by Lua Language Server).",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "tui-game",
   "license": "MIT",
   "engines": {

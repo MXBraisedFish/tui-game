@@ -54,6 +54,7 @@ export const TUI_GAME_LIBRARIES = new Set<string>([
   "loader",
   "math",
   "measurement",
+  "mouse",
   "random",
   "serialization",
   "slice",

@@ -149,6 +149,7 @@ test("luaLexer highlights TUI GAME APIs, lifecycle callbacks, and removed native
     "  draw.text(0, 0, msg, { fg = color.BRIGHT_RED })",
     "  local tb = widget.table.create({ { 'A' } }, {})",
     "  local mode = widget.input.SINGLELINE",
+    "  mouse.enable_mouse_event()",
     "  print(math.pi)",
     "  local opts = { print = 1 }",
     "  local _ = string.len(tb .. mode)",
@@ -206,11 +207,23 @@ test("luaLexer highlights TUI GAME APIs, lifecycle callbacks, and removed native
     )
   );
 
-  // `print` and `math.pi` on line 6 flagged as deprecated; `string.len` on line 8 flagged
+  // `mouse` namespace on line 6
   assert.ok(
     tokens.some(
       (t) =>
         t.line === 6 &&
+        t.startChar === 2 &&
+        t.length === "mouse".length &&
+        t.tokenType === TOKEN_TYPE_NAMESPACE &&
+        t.tokenModifiers === MOD_DEFAULT_LIBRARY
+    )
+  );
+
+  // `print` and `math.pi` on line 7 flagged as deprecated; `string.len` on line 9 flagged
+  assert.ok(
+    tokens.some(
+      (t) =>
+        t.line === 7 &&
         t.startChar === 2 &&
         t.tokenType === TOKEN_TYPE_VARIABLE &&
         t.tokenModifiers === MOD_DEPRECATED
@@ -219,7 +232,7 @@ test("luaLexer highlights TUI GAME APIs, lifecycle callbacks, and removed native
   assert.ok(
     tokens.some(
       (t) =>
-        t.line === 6 &&
+        t.line === 7 &&
         t.length === 2 &&
         t.tokenType === TOKEN_TYPE_VARIABLE &&
         t.tokenModifiers === MOD_DEPRECATED
@@ -228,15 +241,15 @@ test("luaLexer highlights TUI GAME APIs, lifecycle callbacks, and removed native
   assert.ok(
     tokens.some(
       (t) =>
-        t.line === 8 &&
+        t.line === 9 &&
         t.length === 3 &&
         t.tokenType === TOKEN_TYPE_VARIABLE &&
         t.tokenModifiers === MOD_DEPRECATED
     )
   );
 
-  // Comments (line 0), strings (line 1), and table key `{ print = 1 }` (line 7) must NOT produce tokens
+  // Comments (line 0), strings (line 1), and table key `{ print = 1 }` (line 8) must NOT produce tokens
   assert.equal(tokens.filter((t) => t.line === 0).length, 0);
   assert.equal(tokens.filter((t) => t.line === 1).length, 0);
-  assert.equal(tokens.filter((t) => t.line === 7).length, 0);
+  assert.equal(tokens.filter((t) => t.line === 8).length, 0);
 });
