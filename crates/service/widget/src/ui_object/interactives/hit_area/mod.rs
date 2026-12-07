@@ -258,6 +258,27 @@ impl HitAreaService {
     canvas: &CanvasService,
     event: MouseEvent,
   ) -> bool {
+    self.route_pointer(pool, text_input, canvas, event, false)
+  }
+
+  pub(crate) fn route_widget_mouse_event(
+    &self,
+    pool: &mut UiObjectPool,
+    text_input: &mut TextInputService,
+    canvas: &CanvasService,
+    event: MouseEvent,
+  ) -> bool {
+    self.route_pointer(pool, text_input, canvas, event, true)
+  }
+
+  fn route_pointer(
+    &self,
+    pool: &mut UiObjectPool,
+    text_input: &mut TextInputService,
+    canvas: &CanvasService,
+    event: MouseEvent,
+    raw_transitions: bool,
+  ) -> bool {
     let pointer_order = pool.pointer_order_at(event.x, event.y);
     let blocking_rank = pointer_order.map_or(0, |order| order.0);
     let areas = &pool.hit_areas.areas;
@@ -269,15 +290,11 @@ impl HitAreaService {
     });
     let blocked =
       pointer_order.is_some_and(|(rank, order)| order == 0 || pool.is_pointer_region(rank, order));
-    if matches!(event.kind, MouseEventKind::Hold | MouseEventKind::Scroll) {
+    if !raw_transitions && matches!(event.kind, MouseEventKind::Hold | MouseEventKind::Scroll) {
       let captured = event.button.is_some_and(|button| {
-        pool
-          .hit_areas
-          .pressed
-          .iter()
-          .any(|((pressed_button, id), _)| {
-            *pressed_button == button && !pool.hit_areas.areas[id].options.event_passthrough
-          })
+        pool.hit_areas.pressed.keys().any(|(pressed_button, id)| {
+          *pressed_button == button && !pool.hit_areas.areas[id].options.event_passthrough
+        })
       });
       return text_input.route_mouse_event(pool, event) || captured || blocked;
     }
@@ -300,7 +317,9 @@ impl HitAreaService {
     let text_order = text_input.mouse_hit_order(pool, event.x, event.y);
     pool.hit_areas.pointer = canvas.viewport_point(event.x, event.y);
     pool.hit_areas.physical_pointer = Some((event.x, event.y));
-    self.update_hover(pool, ids.clone(), event.x, event.y);
+    if !matches!(event.kind, MouseEventKind::Hold | MouseEventKind::Scroll) {
+      self.update_hover(pool, ids.clone(), event.x, event.y);
+    }
     if blocked && ids.is_empty() && text_order.is_none() {
       if event.kind == MouseEventKind::Release {
         if let Some(button) = event.button {
@@ -390,26 +409,36 @@ impl HitAreaService {
         let Some(button) = event.button else {
           return blocked;
         };
-        let pressed = pool
-          .hit_areas
-          .pressed
-          .keys()
-          .filter_map(|(pressed_button, id)| (*pressed_button == button).then_some(*id))
-          .collect::<Vec<_>>();
+        for id in ids {
+          let (x, y) = event_point(pool, id, event.x, event.y);
+          pool.push_hit_event(HitAreaEvent::Release { id, button, x, y });
+          if !raw_transitions && pool.hit_areas.pressed.contains_key(&(button, id)) {
+            pool.push_hit_event(HitAreaEvent::Click { id, button, x, y });
+          }
+        }
         pool
           .hit_areas
           .pressed
           .retain(|(pressed_button, _), _| *pressed_button != button);
+        text_input.route_mouse_event(pool, event) || consumes || blocked
+      }
+      MouseEventKind::Hold | MouseEventKind::Scroll => {
         for id in ids {
           let (x, y) = event_point(pool, id, event.x, event.y);
-          pool.push_hit_event(HitAreaEvent::Release { id, button, x, y });
-          if pressed.contains(&id) {
-            pool.push_hit_event(HitAreaEvent::Click { id, button, x, y });
-          }
+          let notification = match (event.kind, event.button, event.scroll) {
+            (MouseEventKind::Hold, Some(button), _) => HitAreaEvent::Hold { id, button, x, y },
+            (MouseEventKind::Scroll, _, Some(direction)) => HitAreaEvent::Scroll {
+              id,
+              direction,
+              x,
+              y,
+            },
+            _ => break,
+          };
+          pool.push_hit_event(notification);
         }
         text_input.route_mouse_event(pool, event) || consumes || blocked
       }
-      _ => false,
     }
   }
 
@@ -1023,7 +1052,10 @@ mod tests {
     );
     assert_eq!(
       events(&mut pool),
-      vec![UiEvent::TextInput(TextInputEvent::Pressed { id: input })]
+      vec![UiEvent::TextInput(TextInputEvent::Pressed {
+        id: input,
+        value: String::new(),
+      })]
     );
 
     pool.begin_render();
@@ -1048,7 +1080,8 @@ mod tests {
     let events = events(&mut pool);
     assert!(
       events.contains(&UiEvent::TextInput(TextInputEvent::PressedOutside {
-        id: input
+        id: input,
+        value: String::new(),
       }))
     );
     assert!(events.contains(&UiEvent::HitArea(HitAreaEvent::Press {

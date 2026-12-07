@@ -16,7 +16,9 @@ use mlua::{Lua, Table};
 
 use super::LuaSessionKind;
 use super::object_pool::WeakLuaObjectPool;
-use super::{LuaI18nEvent, LuaI18nEventKind, LuaImageEvent};
+use super::{
+  LuaAsyncErrorEvent, LuaAsyncErrorSource, LuaI18nEvent, LuaI18nEventKind, LuaImageEvent,
+};
 use crate::LuaFileOperation;
 use tg_core_style::TextColor;
 use tg_service_file::FileTask;
@@ -344,8 +346,6 @@ pub enum LuaHostCommand {
     operation: LuaFileOperation,
     /// The filesystem path for virtual.
     virtual_path: String,
-    /// The event tip.
-    event_tip: Option<String>,
   },
   /// The i18n request setting for Lua host command.
   I18nRequest {
@@ -523,15 +523,30 @@ pub(crate) fn build_environment(
 pub(crate) fn apply_i18n_event(state: &SharedApiState, event: &LuaI18nEvent) {
   let mut state = state.borrow_mut();
   state.i18n.loading = false;
-  if event.ok {
-    state.i18n.created = true;
-    state.i18n.language_code = Some(event.language_code.clone());
-    state.i18n.callback_language_code = Some(event.callback_language_code.clone());
-    if let Some(namespaces) = &event.namespaces {
-      state.i18n.namespaces = namespaces.clone();
+  state.i18n.created = true;
+  state.i18n.language_code = Some(event.language_code.clone());
+  state.i18n.callback_language_code = Some(event.callback_language_code.clone());
+  if let Some(namespaces) = &event.namespaces {
+    state.i18n.namespaces = namespaces.clone();
+  }
+}
+
+/// Settle a failed request before delivering its error to the script.
+pub(crate) fn apply_error_event(state: &SharedApiState, event: &LuaAsyncErrorEvent) {
+  let mut state = state.borrow_mut();
+  match event.source {
+    LuaAsyncErrorSource::File => {
+      state.pending_file_request_ids.remove(&event.request_id);
     }
-  } else if event.kind == LuaI18nEventKind::Created {
-    state.i18n.created = false;
+    LuaAsyncErrorSource::Image => {
+      state.pending_image_request_ids.remove(&event.request_id);
+    }
+    LuaAsyncErrorSource::I18n => {
+      state.i18n.loading = false;
+      if event.i18n_kind == Some(LuaI18nEventKind::Created) {
+        state.i18n.created = false;
+      }
+    }
   }
 }
 

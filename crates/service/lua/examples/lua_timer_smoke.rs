@@ -82,7 +82,7 @@ pub(crate) fn main() {
       debug.assert(timer.start(phased) and timer.get_info(phased).state == "delay")
     end
     function HandleEvent(event)
-      debug.assert(event.type == "timer" and event.data.tip == "" and event.data.callback == "")
+      debug.assert(event.type == "timer" and event.data.tip == nil and event.data.callback == nil)
       debug.assert(event.sequence > 0 and event.frame > 0)
       if burst[event.data.id] then
         debug.assert(event.data.kind == "finished")

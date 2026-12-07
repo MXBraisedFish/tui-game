@@ -379,10 +379,10 @@ impl GamePackageUi {
         self.handle_hover(*id);
         None
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.search_input => {
         Some(GamePackageCommand::FocusSearch)
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.search_input => {
         Some(GamePackageCommand::BlurSearch)
       }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {
@@ -395,10 +395,10 @@ impl GamePackageUi {
         self.needs_rebuild_areas = true;
         None
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.jump_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.jump_input => {
         Some(GamePackageCommand::FocusJump)
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { id }) if *id == self.jump_input => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.jump_input => {
         Some(GamePackageCommand::BlurJump)
       }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.jump_input => {

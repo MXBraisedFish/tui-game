@@ -424,23 +424,29 @@ debug.print(table.pretty(widget.table.get_info(tb)))
 ```lua
 true
 {
-  id = "table_001",       -- string（表格 ID）
-  content = {             -- table（表格内容）
-    { [1] = "1", [2] = "2"},
-    { [1] = "3", [2] = "4"}
+  id = "table_001",
+  content = {
+    [1] = {
+      [1] = "1",
+      [2] = "2"
+    },
+    [2] = {
+      [1] = "3",
+      [2] = "4"
+    }
   },
-  auto_wrap = true,       -- boolean（自动换行）
-  overflow_scroll = true, -- boolean（越界内容是否左右滚动显示）
-  align = {               -- table（单元格对齐方式）
+  auto_wrap = true,
+  overflow_scroll = true,
+  align = {
     default = {
-      [1] = "left", 
+      [1] = "left",
       [2] = "top"
     }
   },
-  max_width = inf,        -- integer / table / const-math（列最大宽度）
-  max_height = inf,       -- integer / table / const-math（行最大高度）
-  fixed_width = true,     -- boolean（固定列宽）
-  fixed_height = true     -- boolean（固定行高）
+  max_width = inf,
+  max_height = inf,
+  fixed_width = true,
+  fixed_height = true
 }
 ```
 

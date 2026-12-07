@@ -1,5 +1,6 @@
 //! Translation of service events into the Lua session event model.
 
+use tg_core_input::MouseEventKind;
 #[cfg(test)]
 use tg_service_animation::{AnimationEvent, AnimationEventKind};
 #[cfg(test)]
@@ -13,7 +14,7 @@ use super::{
   LuaAnimationEvent, LuaAnimationEventKind, LuaScrollBoxEvent, LuaTimerEvent, LuaTimerEventKind,
   LuaTimerKind,
 };
-use super::{LuaEventData, LuaHitAreaEvent};
+use super::{LuaEventData, LuaHitAreaEvent, mouse_button, mouse_kind, scroll_direction};
 
 /// Convert a repeating-timer outcome into its session-local script event.
 #[cfg(test)]
@@ -25,7 +26,6 @@ pub fn translate_repeat_timer_event(lua_id: u64, event: RepeatTimerEvent) -> Lua
       kind: LuaTimerEventKind::Tick,
       executed_count: Some(executed_count),
       object_id: None,
-      tip: None,
       revision: None,
     }),
     RepeatTimerEvent::Finished { executed_count, .. } => LuaEventData::Timer(LuaTimerEvent {
@@ -34,7 +34,6 @@ pub fn translate_repeat_timer_event(lua_id: u64, event: RepeatTimerEvent) -> Lua
       kind: LuaTimerEventKind::Finished,
       executed_count: Some(executed_count),
       object_id: None,
-      tip: None,
       revision: None,
     }),
   }
@@ -56,20 +55,46 @@ pub fn translate_animation_event(lua_id: u64, event: &AnimationEvent) -> LuaEven
 }
 
 /// Convert a pointer-region outcome into its script-visible hit-area event.
-pub fn translate_hit_area_event(lua_id: u64, event: &HitAreaEvent) -> LuaEventData {
-  let (kind, x, y, button, dx, dy) = match event {
-    HitAreaEvent::HoverEnter { x, y, .. } => ("hover_entered", *x, *y, None, None, None),
-    HitAreaEvent::HoverMove { x, y, .. } => ("hover_moved", *x, *y, None, None, None),
-    HitAreaEvent::HoverLeave { x, y, .. } => ("hover_left", *x, *y, None, None, None),
-    HitAreaEvent::Press { button, x, y, .. } => {
-      ("pressed", *x, *y, Some(mouse_button(*button)), None, None)
-    }
-    HitAreaEvent::Release { button, x, y, .. } => {
-      ("released", *x, *y, Some(mouse_button(*button)), None, None)
-    }
-    HitAreaEvent::Click { button, x, y, .. } => {
-      ("clicked", *x, *y, Some(mouse_button(*button)), None, None)
-    }
+pub fn translate_hit_area_event(lua_id: u64, event: &HitAreaEvent) -> Option<LuaEventData> {
+  let (kind, x, y, button, scroll, delta) = match *event {
+    HitAreaEvent::HoverEnter { x, y, .. } => ("hover_entered", x, y, None, None, None),
+    HitAreaEvent::HoverMove { x, y, .. } => ("hover_moved", x, y, None, None, None),
+    HitAreaEvent::HoverLeave { x, y, .. } => ("hover_left", x, y, None, None, None),
+    HitAreaEvent::Press { button, x, y, .. } => (
+      mouse_kind(MouseEventKind::Press),
+      x,
+      y,
+      Some(button),
+      None,
+      None,
+    ),
+    HitAreaEvent::Release { button, x, y, .. } => (
+      mouse_kind(MouseEventKind::Release),
+      x,
+      y,
+      Some(button),
+      None,
+      None,
+    ),
+    HitAreaEvent::Hold { button, x, y, .. } => (
+      mouse_kind(MouseEventKind::Hold),
+      x,
+      y,
+      Some(button),
+      None,
+      None,
+    ),
+    HitAreaEvent::Scroll {
+      direction, x, y, ..
+    } => (
+      mouse_kind(MouseEventKind::Scroll),
+      x,
+      y,
+      None,
+      Some(direction),
+      None,
+    ),
+    HitAreaEvent::Click { .. } => return None,
     HitAreaEvent::Drag {
       button,
       x,
@@ -78,25 +103,26 @@ pub fn translate_hit_area_event(lua_id: u64, event: &HitAreaEvent) -> LuaEventDa
       dy,
       ..
     } => (
-      "dragged",
-      *x,
-      *y,
-      Some(mouse_button(*button)),
-      Some(*dx),
-      Some(*dy),
+      mouse_kind(MouseEventKind::Drag),
+      x,
+      y,
+      Some(button),
+      None,
+      Some((dx, dy)),
     ),
   };
-  LuaEventData::HitArea(LuaHitAreaEvent {
+  Some(LuaEventData::HitArea(LuaHitAreaEvent {
     id: lua_id,
     kind,
     x: i32::from(x),
     y: i32::from(y),
     relative_x: i64::from(x),
     relative_y: i64::from(y),
-    button,
-    dx,
-    dy,
-  })
+    button: button.map(mouse_button),
+    scroll: scroll.map(scroll_direction),
+    dx: delta.map(|(dx, _)| dx),
+    dy: delta.map(|(_, dy)| dy),
+  }))
 }
 
 /// Convert a scroll-position change into its script-visible scroll-box event.
@@ -109,18 +135,10 @@ pub fn translate_scroll_box_event(lua_id: u64, event: ScrollBoxEvent) -> LuaEven
   }
 }
 
-fn mouse_button(button: tg_core_input::MouseButton) -> &'static str {
-  match button {
-    tg_core_input::MouseButton::Left => "left",
-    tg_core_input::MouseButton::Middle => "middle",
-    tg_core_input::MouseButton::Right => "right",
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
-  use tg_core_input::MouseButton;
+  use tg_core_input::{MouseButton, ScrollDirection};
   use tg_service_animation::AnimationId;
   use tg_service_time::RepeatTimerId;
   use tg_service_widget::{HitAreaId, ScrollBoxId};
@@ -152,13 +170,22 @@ mod tests {
         "released",
       ),
       (
-        HitAreaEvent::Click {
+        HitAreaEvent::Hold {
           id,
           button,
           x: 2,
           y: 3,
         },
-        "clicked",
+        "held",
+      ),
+      (
+        HitAreaEvent::Scroll {
+          id,
+          direction: ScrollDirection::Up,
+          x: 2,
+          y: 3,
+        },
+        "scrolled",
       ),
       (
         HitAreaEvent::Drag {
@@ -172,11 +199,23 @@ mod tests {
         "dragged",
       ),
     ] {
-      let LuaEventData::HitArea(data) = translate_hit_area_event(1, &event) else {
+      let Some(LuaEventData::HitArea(data)) = translate_hit_area_event(1, &event) else {
         panic!("hitbox event")
       };
       assert_eq!(data.kind, expected);
     }
+    assert!(
+      translate_hit_area_event(
+        1,
+        &HitAreaEvent::Click {
+          id,
+          button,
+          x: 2,
+          y: 3
+        }
+      )
+      .is_none()
+    );
   }
 
   #[test]
@@ -188,7 +227,8 @@ mod tests {
         x: 2,
         y: 3,
       },
-    );
+    )
+    .unwrap();
     let newer_hover = translate_hit_area_event(
       1,
       &HitAreaEvent::HoverMove {
@@ -196,7 +236,8 @@ mod tests {
         x: 3,
         y: 4,
       },
-    );
+    )
+    .unwrap();
     assert!(hover.is_coalescible_with(&newer_hover));
     let other_hover = translate_hit_area_event(
       2,
@@ -205,7 +246,8 @@ mod tests {
         x: 3,
         y: 4,
       },
-    );
+    )
+    .unwrap();
     assert!(!hover.is_coalescible_with(&other_hover));
     for event in [
       HitAreaEvent::Press {
@@ -223,7 +265,7 @@ mod tests {
         dy: 0,
       },
     ] {
-      let event = translate_hit_area_event(1, &event);
+      let event = translate_hit_area_event(1, &event).unwrap();
       assert!(!event.is_coalescible_with(&event));
     }
   }
@@ -243,7 +285,6 @@ mod tests {
         id: 91,
         executed_count: Some(3),
         object_id: None,
-        tip: None,
         revision: None,
         ..
       })
@@ -251,7 +292,7 @@ mod tests {
 
     let hit = translate_hit_area_event(
       7,
-      &HitAreaEvent::Click {
+      &HitAreaEvent::Press {
         id: HitAreaId(800),
         button: MouseButton::Left,
         x: 4,
@@ -260,7 +301,7 @@ mod tests {
     );
     assert!(matches!(
       hit,
-      LuaEventData::HitArea(LuaHitAreaEvent { id: 7, .. })
+      Some(LuaEventData::HitArea(LuaHitAreaEvent { id: 7, .. }))
     ));
 
     let animation = AnimationEvent {

@@ -469,7 +469,7 @@ debug.print(table.pretty(widget.scrollbox.list()))
   {
     id = "scrollbox_001",              -- string（滚动框图层切片 ID）
     width = 40,                        -- integer（滚动框设置宽度）
-    height = 10,                       -- integer（滚动框设置宽度）
+    height = 10,                       -- integer（滚动框设置高度）
     content_width = 40,                -- integer（可视内容区域宽度）
     content_height = 10,               -- integer（可视内容区域高度）
     scrollbox_width = 40,              -- integer（滚动框总宽度）
@@ -810,7 +810,7 @@ debug.print(table.pretty(widget.scrollbox.get_info(scrollbox)))
 {
   id = "scrollbox_001",              -- string（滚动框图层切片 ID）
   width = 40,                        -- integer（滚动框设置宽度）
-  height = 10,                       -- integer（滚动框设置宽度）
+  height = 10,                       -- integer（滚动框设置高度）
   content_width = 40,                -- integer（可视内容区域宽度）
   content_height = 10,               -- integer（可视内容区域高度）
   scrollbox_width = 40,              -- integer（滚动框总宽度）

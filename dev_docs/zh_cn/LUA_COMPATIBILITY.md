@@ -36,6 +36,7 @@
 | `measurement` | `get_text_size`, `get_text_width`, `get_text_height` |
 | `random` | 常量 `INT`, `FLOAT`；函数 `randint`, `randfloat`, `create`, `delete`, `clear`, `list`, `count`, `generate`, `set`, `exists`, `get_info` |
 | `keyboard` | `enable_action_event`、`disable_action_event`、`enable_key_event`、`disable_key_event`；游戏 action 默认开启、key 默认关闭，开关独立；仅游戏脚本可用；详见 [keyboard](api/keyboard.md) |
+| `mouse` | `enable_mouse_event`、`disable_mouse_event`；原生鼠标事件默认开启，与 `hitbox` 独立；仅游戏脚本可用。详见 [mouse](api/mouse.md) |
 | `ime` | `lock`、`unlock`、`enable_input_event`、`disable_input_event`、`write_clipboard`；文字事件默认不接收；unlock 的 restore_ime 选项默认为 true；仅游戏脚本可用；详见 [ime](api/ime.md) |
 | `timer` | `create`, `list`, `count`, `delete`, `clear`, `exists`, `set`, `get_info`, `start`, `pause`, `reset`, `restart` |
 | `slice` | `create`, `delete`, `clear`, `set`, `draw`, `exists`, `get_info`, `list`, `count` |
@@ -58,7 +59,7 @@
 
 ### 尚未开放
 
-`image.load` 已开放，通过请求编号关联异步结果。`widget.hitbox` 已开放，提供 `create`、`delete`、`clear`、`list`、`count`、`draw`、`set`、`get_info`、`exists`，事件类型为 `hitbox`。命中区域只在本帧调用 `draw` 后生效；`slice_id` 指定绘制目标，默认 `"base"`。事件 `x/y` 为目标切片坐标，`relative_x/relative_y` 为相对于 hitbox 原始左上角的坐标，`dx/dy` 仍为拖动位移。切片 `create/set` 的 `event_passthrough` 默认 `false`，控制没有本层控件命中时是否允许穿透到下层；屏保可管理和提交对象，但沿用屏保不接收交互事件的规则。`widget.input` 已开放，事件类型为 `input`，通过 `data.id/kind` 与原始终端文字区分；聚焦输入框暂停普通游戏按键及原始文字投递。`widget.link` 已开放，使用 `link` 点击事件，支持包内 assets 文件/目录与 http/https 网页的系统默认应用打开及可选复制；失败静默。`widget.input.create` 的 `mouse` 默认 `true`。`audio`、`animation`、`http`、`effect` 及其他 `widget` 子库未由当前 `install` 注册。存在相应服务、事件类型或文档页不等于 Lua 脚本可以调用。
+`image.load` 已开放，通过请求编号关联异步结果。`widget.hitbox` 已开放，提供 `create`、`delete`、`clear`、`list`、`count`、`draw`、`set`、`get_info`、`exists`，事件类型为 `hitbox`。命中区域只在本帧调用 `draw` 后生效；`slice_id` 指定绘制目标，默认 `"base"`。事件 `x/y` 为目标切片坐标，`relative_x/relative_y` 为相对于 hitbox 原始左上角的坐标，`dx/dy` 仍为拖动位移。切片 `create/set` 的 `event_passthrough` 默认 `false`，控制没有本层控件命中时是否允许穿透到下层；屏保可管理和提交对象，但沿用屏保不接收交互事件的规则。`widget.input` 已开放，事件类型为 `widget_input`，与原始终端文字的 `input` 事件按类型区分；聚焦输入框暂停普通游戏按键及原始文字投递。`widget.link` 已开放，使用 `link` 点击事件，支持包内 assets 文件/目录与 http/https 网页的系统默认应用打开及可选复制；失败静默。`widget.input.create` 的 `mouse` 默认 `true`。`audio`、`animation`、`http`、`effect` 及其他 `widget` 子库未由当前 `install` 注册。存在相应服务、事件类型或文档页不等于 Lua 脚本可以调用。
 
 ## 调用差异
 

@@ -1,6 +1,6 @@
 # effect 库
 
-`effect` 提供对画布字符着色器。
+`effect` 提供画布字符着色器。
 
 ---
 
@@ -217,7 +217,7 @@ end
   },
   [2] = {
     char = "@",
-    x = 5,
+    x = 6,
     y = 2,
     fg = "bright_red",
     bg = "none",
@@ -242,8 +242,8 @@ end
 {
   {
     char = "@",         -- string（字符）
-    x = 5,              -- string（当前字符起始x坐标）
-    y = 2,              -- string（当前字符起始y坐标）
+    x = 5,              -- integer（当前字符起始 x 坐标）
+    y = 2,              -- integer（当前字符起始 y 坐标）
     fg = "bright_blue", -- string（前景色）
     bg = "none",        -- string（背景色）
     bold = false,       -- boolean（加粗）

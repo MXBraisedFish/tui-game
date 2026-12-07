@@ -354,7 +354,7 @@ end
 
 ## `click`
 
-模拟点击链接内容。
+模拟点击链接内容。事件 `data.kind` 为 `"simulated_click"`，`data.link` 为链接目标，`data.text` 为展示文本。
 
 ### 调用
 

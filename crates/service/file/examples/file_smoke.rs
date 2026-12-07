@@ -71,17 +71,11 @@ fn main() {
       task_id,
       language_code,
       namespaces,
-      warning,
       ..
     } => {
       assert_eq!(task_id, request);
       assert_eq!(language_code, "zh_cn");
       assert!(namespaces.is_empty());
-      let warning = warning.expect("missing-language warning");
-      assert!(
-        warning.contains("primary language 'zh_cn'")
-          && warning.contains("fallback language 'en_us'")
-      );
     }
     other => panic!("missing translations unexpectedly failed: {other:?}"),
   }

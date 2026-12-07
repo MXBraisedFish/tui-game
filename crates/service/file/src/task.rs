@@ -3,6 +3,7 @@
 use std::{
   collections::HashMap,
   fs,
+  io::{self, Read},
   path::{Path, PathBuf},
 };
 
@@ -14,6 +15,81 @@ use tg_core_sandbox_path::{
   SafeRelativePath, SandboxPathError, SandboxPathKind, resolve_sandbox_path,
 };
 use tg_service_async::{AsyncJob, TaskCancellation, TaskId};
+
+/// Classify a failed file or language resource operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileErrorCode {
+  /// A required file or directory is missing.
+  NotFound,
+  /// An access rule or the operating system denied the operation.
+  PermissionDenied,
+  /// An operating system operation timed out.
+  Timeout,
+  /// The resource state conflicts with the operation.
+  Conflict,
+  /// A size, entry count, or nesting limit was exceeded.
+  TooLarge,
+  /// The requested encoding or mode is unsupported.
+  Unsupported,
+  /// The resource cannot be decoded, encoded, or parsed as requested.
+  InvalidContent,
+  /// The operation was cancelled before completion.
+  Cancelled,
+  /// A filesystem operation failed without a more specific classification.
+  Io,
+}
+
+#[derive(Debug)]
+struct FileFailure {
+  code: FileErrorCode,
+  message: String,
+}
+
+impl FileFailure {
+  fn new(code: FileErrorCode, message: impl Into<String>) -> Self {
+    Self {
+      code,
+      message: message.into(),
+    }
+  }
+}
+
+impl From<io::Error> for FileFailure {
+  fn from(error: io::Error) -> Self {
+    use io::ErrorKind;
+    let code = match error.kind() {
+      ErrorKind::NotFound => FileErrorCode::NotFound,
+      ErrorKind::PermissionDenied => FileErrorCode::PermissionDenied,
+      ErrorKind::TimedOut => FileErrorCode::Timeout,
+      ErrorKind::DirectoryNotEmpty
+      | ErrorKind::NotADirectory
+      | ErrorKind::IsADirectory
+      | ErrorKind::AlreadyExists => FileErrorCode::Conflict,
+      ErrorKind::InvalidData => FileErrorCode::InvalidContent,
+      _ => FileErrorCode::Io,
+    };
+    Self::new(code, error.to_string())
+  }
+}
+
+impl From<SandboxPathError> for FileFailure {
+  fn from(error: SandboxPathError) -> Self {
+    let code = match error {
+      SandboxPathError::NotFound
+      | SandboxPathError::ParentUnavailable
+      | SandboxPathError::RootUnavailable => FileErrorCode::NotFound,
+      SandboxPathError::NotFile | SandboxPathError::NotDirectory => FileErrorCode::Conflict,
+      SandboxPathError::TooLong => FileErrorCode::TooLarge,
+      SandboxPathError::ContainsNul => FileErrorCode::InvalidContent,
+      SandboxPathError::EscapesRoot
+      | SandboxPathError::Absolute
+      | SandboxPathError::ParentTraversal
+      | SandboxPathError::InvalidSegment
+      | SandboxPathError::Empty => FileErrorCode::PermissionDenied,
+    };
+    Self::new(code, error.to_string())
+  }
+}
 
 /// The inputs of an asynchronous file operation.
 #[derive(Clone, Debug)]
@@ -208,8 +284,6 @@ pub enum FileEvent {
     language_code: String,
     /// The callback language code.
     callback_language_code: String,
-    /// Missing primary or fallback resources, or `None` when both languages were available.
-    warning: Option<String>,
     /// The namespaces indexed by their declared keys.
     namespaces: HashMap<String, HashMap<String, String>>,
   },
@@ -219,7 +293,9 @@ pub enum FileEvent {
     task_id: TaskId,
     /// The filesystem path to read, write, or resolve.
     path: PathBuf,
-    /// The error.
+    /// The category of the failure.
+    code: FileErrorCode,
+    /// Diagnostic details for the host.
     error: String,
   },
 }
@@ -270,20 +346,14 @@ fn run_file_task<E: From<FileEvent>>(
         );
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.to_string());
-        Err(error.to_string())
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
     FileTask::WriteText { path, text } => match atomic_write(&path, text.as_bytes(), true) {
       Ok(()) => {
         let _ = event_tx.send(FileEvent::WriteTextFinished { task_id, path }.into());
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.to_string());
-        Err(error.to_string())
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
     FileTask::ReadBytes { path } => match fs::read(&path) {
       Ok(bytes) => {
@@ -297,20 +367,14 @@ fn run_file_task<E: From<FileEvent>>(
         );
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.to_string());
-        Err(error.to_string())
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
     FileTask::WriteBytes { path, bytes } => match atomic_write(&path, &bytes, true) {
       Ok(()) => {
         let _ = event_tx.send(FileEvent::WriteBytesFinished { task_id, path }.into());
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.to_string());
-        Err(error.to_string())
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
     FileTask::LuaReadText { path, encoding } => match read_lua_text(&path, &encoding) {
       Ok(text) => {
@@ -324,10 +388,7 @@ fn run_file_task<E: From<FileEvent>>(
         );
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.clone());
-        Err(error)
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
     },
     FileTask::LuaReadBytes { path } => match read_lua_bytes(&path) {
       Ok(bytes) => {
@@ -341,10 +402,7 @@ fn run_file_task<E: From<FileEvent>>(
         );
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.clone());
-        Err(error)
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
     },
     FileTask::LuaWriteText {
       path,
@@ -356,26 +414,23 @@ fn run_file_task<E: From<FileEvent>>(
         let _ = event_tx.send(FileEvent::LuaWriteTextFinished { task_id, path }.into());
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.clone());
-        Err(error)
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
     },
     FileTask::LuaWriteBytes { path, bytes } => {
       let result = if bytes.len() > LUA_FILE_LIMIT {
-        Err("file exceeds 1 MiB".to_string())
+        Err(FileFailure::new(
+          FileErrorCode::TooLarge,
+          "file exceeds 1 MiB",
+        ))
       } else {
-        atomic_write(&path, &bytes, true).map_err(|error| error.to_string())
+        atomic_write(&path, &bytes, true).map_err(FileFailure::from)
       };
       match result {
         Ok(()) => {
           let _ = event_tx.send(FileEvent::WriteBytesFinished { task_id, path }.into());
           Ok(())
         }
-        Err(error) => {
-          send_file_error(event_tx, task_id, path, error.clone());
-          Err(error)
-        }
+        Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
       }
     }
     FileTask::LuaListDir {
@@ -394,10 +449,7 @@ fn run_file_task<E: From<FileEvent>>(
         );
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.clone());
-        Err(error)
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
     },
     FileTask::LuaCreateDir {
       root,
@@ -417,10 +469,7 @@ fn run_file_task<E: From<FileEvent>>(
         let _ = event_tx.send(FileEvent::LuaCreateDirFinished { task_id, path }.into());
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.clone());
-        Err(error)
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
     },
     FileTask::LuaRemove {
       root,
@@ -434,33 +483,26 @@ fn run_file_task<E: From<FileEvent>>(
         let _ = event_tx.send(FileEvent::LuaRemoveFinished { task_id, path }.into());
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, path, error.clone());
-        Err(error)
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
     },
     FileTask::LuaLoadI18n {
       assets_root,
       language_code,
       callback_language_code,
     } => match load_lua_i18n(&assets_root, &language_code, &callback_language_code) {
-      Ok((namespaces, warning)) => {
+      Ok(namespaces) => {
         let _ = event_tx.send(
           FileEvent::LuaI18nFinished {
             task_id,
             language_code,
             callback_language_code,
-            warning,
             namespaces,
           }
           .into(),
         );
         Ok(())
       }
-      Err(error) => {
-        send_file_error(event_tx, task_id, assets_root, error.clone());
-        Err(error)
-      }
+      Err(error) => Err(send_file_error(event_tx, task_id, assets_root, error)),
     },
   }
 }
@@ -485,42 +527,18 @@ type I18nNamespaces = HashMap<String, HashMap<String, String>>;
 /// # Errors
 ///
 /// Return an error for invalid language identifiers, unreadable or invalid translation files,
-/// resource limits, or unsafe paths. Missing languages produce empty maps and a warning.
+/// resource limits, or unsafe paths. Missing languages contribute no translations.
 fn load_lua_i18n(
   assets_root: &Path,
   language_code: &str,
   callback_language_code: &str,
-) -> Result<(I18nNamespaces, Option<String>), String> {
+) -> Result<I18nNamespaces, FileFailure> {
   validate_lua_language_code(language_code)?;
   validate_lua_language_code(callback_language_code)?;
 
-  let primary = load_lua_language(assets_root, language_code)?;
-  let fallback = if callback_language_code == language_code {
-    None
-  } else {
-    load_lua_language(assets_root, callback_language_code)?
-  };
-  let fallback_missing = if callback_language_code == language_code {
-    primary.is_none()
-  } else {
-    fallback.is_none()
-  };
-
-  let mut warnings = Vec::new();
-  if primary.is_none() {
-    warnings.push(format!(
-      "primary language '{language_code}' has no language resources"
-    ));
-  }
-  if fallback_missing {
-    warnings.push(format!(
-      "fallback language '{callback_language_code}' has no language resources"
-    ));
-  }
-  let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
-  let mut namespaces = primary.unwrap_or_default();
-
-  if let Some(fallback) = fallback {
+  let mut namespaces = load_lua_language(assets_root, language_code)?;
+  if callback_language_code != language_code {
+    let fallback = load_lua_language(assets_root, callback_language_code)?;
     for (namespace, values) in fallback {
       let target = namespaces.entry(namespace).or_default();
       for (key, value) in values {
@@ -528,17 +546,20 @@ fn load_lua_i18n(
       }
     }
   }
-  Ok((namespaces, warning))
+  Ok(namespaces)
 }
 
-fn validate_lua_language_code(language_code: &str) -> Result<(), String> {
+fn validate_lua_language_code(language_code: &str) -> Result<(), FileFailure> {
   if language_code.is_empty()
     || language_code.len() > 64
     || !language_code
       .bytes()
       .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'.' | b'_' | b'-'))
   {
-    return Err("invalid i18n language code".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::InvalidContent,
+      "invalid i18n language code",
+    ));
   }
   Ok(())
 }
@@ -546,40 +567,41 @@ fn validate_lua_language_code(language_code: &str) -> Result<(), String> {
 fn load_lua_language(
   assets_root: &Path,
   language_code: &str,
-) -> Result<Option<I18nNamespaces>, String> {
-  if let Err(error) = fs::symlink_metadata(assets_root) {
-    return if error.kind() == std::io::ErrorKind::NotFound {
-      Ok(None)
-    } else {
-      Err("i18n assets directory is unavailable".to_string())
-    };
+) -> Result<I18nNamespaces, FileFailure> {
+  let root = assets_root.canonicalize()?;
+  if !root.metadata()?.is_dir() {
+    return Err(FileFailure::from(SandboxPathError::NotDirectory));
   }
-  let relative = SafeRelativePath::parse(&format!("language/{language_code}"))
-    .map_err(|_| "invalid i18n language path".to_string())?;
-  let directory = match resolve_sandbox_path(assets_root, &relative, SandboxPathKind::Directory) {
-    Ok(path) => path,
-    Err(SandboxPathError::NotFound) => return Ok(None),
-    Err(error) => return Err(format!("unsafe i18n language path: {error}")),
+  let relative = SafeRelativePath::parse(&format!("language/{language_code}"))?;
+  let canonical_directory = match root.join(relative.virtual_path()).canonicalize() {
+    Ok(directory) if !directory.starts_with(&root) => {
+      return Err(FileFailure::from(SandboxPathError::EscapesRoot));
+    }
+    Ok(directory) => directory,
+    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+      // Check existing ancestors before accepting missing language resources.
+      resolve_sandbox_path(&root, &relative, SandboxPathKind::WritableDirectory)?;
+      return Ok(HashMap::new());
+    }
+    Err(error) => return Err(error.into()),
   };
-  let canonical_directory = directory
-    .canonicalize()
-    .map_err(|_| "i18n language directory is unavailable".to_string())?;
   let mut paths = Vec::new();
-  for entry in fs::read_dir(&canonical_directory)
-    .map_err(|_| "i18n language directory could not be read".to_string())?
-  {
-    let entry = entry.map_err(|_| "i18n language entry could not be read".to_string())?;
+  for entry in fs::read_dir(&canonical_directory)? {
+    let entry = entry?;
     let path = entry.path();
-    let metadata = fs::symlink_metadata(&path)
-      .map_err(|_| "i18n language entry metadata could not be read".to_string())?;
+    let metadata = fs::symlink_metadata(&path)?;
     if metadata.is_dir() {
       continue;
     }
-    let resolved = path
-      .canonicalize()
-      .map_err(|_| "i18n language file could not be resolved".to_string())?;
-    if !resolved.starts_with(&canonical_directory) || !resolved.is_file() {
-      return Err("i18n language file escapes its language directory".to_string());
+    let resolved = path.canonicalize()?;
+    if !resolved.starts_with(&canonical_directory) {
+      return Err(FileFailure::new(
+        FileErrorCode::PermissionDenied,
+        "i18n language file escapes its language directory",
+      ));
+    }
+    if !resolved.metadata()?.is_file() {
+      return Err(FileFailure::from(SandboxPathError::NotFile));
     }
     if resolved
       .extension()
@@ -591,7 +613,10 @@ fn load_lua_language(
   }
   paths.sort();
   if paths.len() > LUA_I18N_NAMESPACE_LIMIT {
-    return Err("i18n language exceeds 256 namespaces".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "i18n language exceeds 256 namespaces",
+    ));
   }
 
   let mut total_bytes = 0usize;
@@ -600,43 +625,69 @@ fn load_lua_language(
     let namespace = path
       .file_stem()
       .and_then(|value| value.to_str())
-      .ok_or_else(|| "i18n namespace is not valid UTF-8".to_string())?;
+      .ok_or_else(|| {
+        FileFailure::new(
+          FileErrorCode::InvalidContent,
+          "i18n namespace is not valid UTF-8",
+        )
+      })?;
     if namespace.is_empty()
       || namespace.len() > 128
       || !namespace
         .bytes()
         .all(|value| value.is_ascii_alphanumeric() || matches!(value, b'.' | b'_' | b'-'))
     {
-      return Err("invalid i18n namespace name".to_string());
+      return Err(FileFailure::new(
+        FileErrorCode::InvalidContent,
+        "invalid i18n namespace name",
+      ));
     }
-    let size = fs::metadata(&path)
-      .map_err(|_| "i18n language file metadata could not be read".to_string())?
-      .len() as usize;
-    if size > LUA_FILE_LIMIT {
-      return Err("i18n namespace exceeds 1 MiB".to_string());
-    }
-    total_bytes = total_bytes.saturating_add(size);
+    let bytes = read_lua_bytes(&path)?;
+    total_bytes += bytes.len();
     if total_bytes > LUA_I18N_TOTAL_LIMIT {
-      return Err("i18n language exceeds 4 MiB".to_string());
+      return Err(FileFailure::new(
+        FileErrorCode::TooLarge,
+        "i18n language exceeds 4 MiB",
+      ));
     }
-    let bytes = fs::read(&path).map_err(|_| "i18n language file could not be read".to_string())?;
-    let _: &str = std::str::from_utf8(&bytes)
-      .map_err(|_| "i18n language file is not valid UTF-8".to_string())?;
-    let values: HashMap<String, String> = serde_json::from_slice(&bytes)
-      .map_err(|_| "i18n namespace must be a flat string object".to_string())?;
+    let _: &str = std::str::from_utf8(&bytes).map_err(|_| {
+      FileFailure::new(
+        FileErrorCode::InvalidContent,
+        "i18n language file is not valid UTF-8",
+      )
+    })?;
+    let values: HashMap<String, String> = serde_json::from_slice(&bytes).map_err(|_| {
+      FileFailure::new(
+        FileErrorCode::InvalidContent,
+        "i18n namespace must be a flat string object",
+      )
+    })?;
     namespaces.insert(namespace.to_string(), values);
   }
-  Ok((!namespaces.is_empty()).then_some(namespaces))
+  Ok(namespaces)
 }
 
-fn read_lua_bytes(path: &Path) -> Result<Vec<u8>, String> {
-  let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
-  if size > LUA_FILE_LIMIT as u64 {
-    return Err("file exceeds 1 MiB".to_string());
+fn read_lua_bytes(path: &Path) -> Result<Vec<u8>, FileFailure> {
+  let metadata = fs::metadata(path)?;
+  if !metadata.is_file() {
+    return Err(FileFailure::from(SandboxPathError::NotFile));
   }
-  let bytes = fs::read(path).map_err(|error| error.to_string())?;
+  let size = metadata.len();
+  if size > LUA_FILE_LIMIT as u64 {
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "file exceeds 1 MiB",
+    ));
+  }
+  let mut bytes = Vec::new();
+  fs::File::open(path)?
+    .take(LUA_FILE_LIMIT as u64 + 1)
+    .read_to_end(&mut bytes)?;
   if bytes.len() > LUA_FILE_LIMIT {
-    return Err("file exceeds 1 MiB".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "file exceeds 1 MiB",
+    ));
   }
   Ok(bytes)
 }
@@ -646,25 +697,49 @@ fn revalidate_lua_path(
   submitted_path: &Path,
   virtual_path: &str,
   kind: SandboxPathKind,
-) -> Result<PathBuf, String> {
-  let relative = SafeRelativePath::parse(virtual_path).map_err(|error| error.to_string())?;
+) -> Result<PathBuf, FileFailure> {
+  let relative = SafeRelativePath::parse(virtual_path)?;
   if relative.is_root() && matches!(kind, SandboxPathKind::Removable) {
-    return Err("cannot remove the assets root".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::PermissionDenied,
+      "cannot remove the assets root",
+    ));
   }
-  let resolved = resolve_sandbox_path(root, &relative, kind).map_err(|error| error.to_string())?;
+  // Preserve OS error categories that the shared sandbox resolver summarizes.
+  let canonical_root = root.canonicalize()?;
+  if !canonical_root.metadata()?.is_dir() {
+    return Err(FileFailure::from(SandboxPathError::NotDirectory));
+  }
+  let candidate = canonical_root.join(relative.virtual_path());
+  match fs::symlink_metadata(&candidate) {
+    Ok(_) => {}
+    Err(error)
+      if error.kind() == io::ErrorKind::NotFound && kind == SandboxPathKind::WritableDirectory => {}
+    Err(error) => return Err(error.into()),
+  }
+  let resolved = resolve_sandbox_path(&canonical_root, &relative, kind)?;
   if resolved != submitted_path {
-    return Err("safe path changed before the operation started".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::Conflict,
+      "safe path changed before the operation started",
+    ));
   }
   Ok(resolved)
 }
 
-fn create_lua_directory_tree(root: &Path, target: &Path) -> Result<(), String> {
-  let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
-  let relative = target
-    .strip_prefix(&canonical_root)
-    .map_err(|_| "directory path escapes assets root".to_string())?;
+fn create_lua_directory_tree(root: &Path, target: &Path) -> Result<(), FileFailure> {
+  let canonical_root = root.canonicalize()?;
+  let relative = target.strip_prefix(&canonical_root).map_err(|_| {
+    FileFailure::new(
+      FileErrorCode::PermissionDenied,
+      "directory path escapes assets root",
+    )
+  })?;
   if relative.components().count() > LUA_DIRECTORY_DEPTH_LIMIT {
-    return Err("directory creation exceeds 32 levels".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "directory creation exceeds 32 levels",
+    ));
   }
 
   let mut current = canonical_root.clone();
@@ -672,68 +747,86 @@ fn create_lua_directory_tree(root: &Path, target: &Path) -> Result<(), String> {
     current.push(component.as_os_str());
     match fs::symlink_metadata(&current) {
       Ok(_) => {
-        let resolved = current.canonicalize().map_err(|error| error.to_string())?;
+        let resolved = current.canonicalize()?;
         if !resolved.starts_with(&canonical_root) {
-          return Err("symbolic link escapes assets root".to_string());
+          return Err(FileFailure::new(
+            FileErrorCode::PermissionDenied,
+            "symbolic link escapes assets root",
+          ));
         }
-        if !resolved.is_dir() {
-          return Err("directory path contains a non-directory entry".to_string());
+        if !resolved.metadata()?.is_dir() {
+          return Err(FileFailure::new(
+            FileErrorCode::Conflict,
+            "directory path contains a non-directory entry",
+          ));
         }
         current = resolved;
       }
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-        fs::create_dir(&current).map_err(|error| error.to_string())?;
-        let resolved = current.canonicalize().map_err(|error| error.to_string())?;
+        fs::create_dir(&current)?;
+        let resolved = current.canonicalize()?;
         if !resolved.starts_with(&canonical_root) {
-          return Err("created directory escapes assets root".to_string());
+          return Err(FileFailure::new(
+            FileErrorCode::PermissionDenied,
+            "created directory escapes assets root",
+          ));
         }
         current = resolved;
       }
-      Err(error) => return Err(error.to_string()),
+      Err(error) => return Err(error.into()),
     }
   }
   Ok(())
 }
 
-fn remove_lua_path(path: &Path, recursive: bool) -> Result<(), String> {
-  let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+fn remove_lua_path(path: &Path, recursive: bool) -> Result<(), FileFailure> {
+  let metadata = fs::symlink_metadata(path)?;
   if metadata.file_type().is_symlink() {
     return if fs::metadata(path).is_ok_and(|target| target.is_dir()) {
-      fs::remove_dir(path).map_err(|error| error.to_string())
+      fs::remove_dir(path).map_err(FileFailure::from)
     } else {
-      fs::remove_file(path).map_err(|error| error.to_string())
+      fs::remove_file(path).map_err(FileFailure::from)
     };
   }
   if metadata.is_file() {
-    return fs::remove_file(path).map_err(|error| error.to_string());
+    return fs::remove_file(path).map_err(FileFailure::from);
   }
   if !metadata.is_dir() {
-    return Err("path is not a file or directory".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::Conflict,
+      "path is not a file or directory",
+    ));
   }
   if !recursive {
-    return fs::remove_dir(path).map_err(|error| error.to_string());
+    return fs::remove_dir(path).map_err(FileFailure::from);
   }
 
   let mut entries = 0usize;
   validate_lua_remove_tree(path, 0, &mut entries)?;
-  fs::remove_dir_all(path).map_err(|error| error.to_string())
+  fs::remove_dir_all(path).map_err(FileFailure::from)
 }
 
 fn validate_lua_remove_tree(
   directory: &Path,
   depth: usize,
   entries: &mut usize,
-) -> Result<(), String> {
+) -> Result<(), FileFailure> {
   if depth > LUA_DIRECTORY_DEPTH_LIMIT {
-    return Err("directory recursion exceeds 32 levels".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "directory recursion exceeds 32 levels",
+    ));
   }
-  for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-    let entry = entry.map_err(|error| error.to_string())?;
+  for entry in fs::read_dir(directory)? {
+    let entry = entry?;
     *entries = entries.saturating_add(1);
     if *entries > LUA_DIRECTORY_LIMIT {
-      return Err("directory operation exceeds 4096 entries".to_string());
+      return Err(FileFailure::new(
+        FileErrorCode::TooLarge,
+        "directory operation exceeds 4096 entries",
+      ));
     }
-    let metadata = fs::symlink_metadata(entry.path()).map_err(|error| error.to_string())?;
+    let metadata = fs::symlink_metadata(entry.path())?;
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
       validate_lua_remove_tree(&entry.path(), depth + 1, entries)?;
     }
@@ -741,11 +834,8 @@ fn validate_lua_remove_tree(
   Ok(())
 }
 
-fn read_lua_text(path: &Path, encoding: &str) -> Result<String, String> {
-  let bytes = fs::read(path).map_err(|error| error.to_string())?;
-  if bytes.len() > LUA_FILE_LIMIT {
-    return Err("file exceeds 1 MiB".to_string());
-  }
+fn read_lua_text(path: &Path, encoding: &str) -> Result<String, FileFailure> {
+  let bytes = read_lua_bytes(path)?;
   let text = decode_lua_text(&bytes, encoding)?;
   validate_lua_text(&text)?;
   Ok(normalize_lua_newlines(&text))
@@ -756,7 +846,7 @@ fn write_lua_text(
   text: &str,
   encoding: &str,
   end_of_line: &str,
-) -> Result<(), String> {
+) -> Result<(), FileFailure> {
   validate_lua_text(text)?;
   let normalized = normalize_lua_newlines(text);
   let eol = match end_of_line {
@@ -764,7 +854,7 @@ fn write_lua_text(
     "lf" => "\n",
     "crlf" => "\r\n",
     "auto" if path.is_file() => {
-      let old = fs::read(path).map_err(|error| error.to_string())?;
+      let old = read_lua_bytes(path)?;
       let old = decode_lua_text(&old, "auto")?;
       if old.contains("\r\n") {
         "\r\n"
@@ -781,7 +871,12 @@ fn write_lua_text(
         "\n"
       }
     }
-    _ => return Err("unsupported end-of-line mode".to_string()),
+    _ => {
+      return Err(FileFailure::new(
+        FileErrorCode::Unsupported,
+        "unsupported end-of-line mode",
+      ));
+    }
   };
   let converted = if eol == "\n" {
     normalized
@@ -789,7 +884,7 @@ fn write_lua_text(
     normalized.replace('\n', eol)
   };
   let selected_encoding = if encoding == "auto" && path.is_file() {
-    detect_encoding_name(&fs::read(path).map_err(|error| error.to_string())?)
+    detect_encoding_name(&read_lua_bytes(path)?)
   } else if encoding == "auto" {
     "utf-8".to_string()
   } else {
@@ -797,15 +892,19 @@ fn write_lua_text(
   };
   let bytes = encode_lua_text(&converted, &selected_encoding)?;
   if bytes.len() > LUA_FILE_LIMIT {
-    return Err("encoded file exceeds 1 MiB".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "encoded file exceeds 1 MiB",
+    ));
   }
-  atomic_write(path, &bytes, true).map_err(|error| error.to_string())
+  atomic_write(path, &bytes, true).map_err(FileFailure::from)
 }
 
-fn decode_lua_text(bytes: &[u8], encoding: &str) -> Result<String, String> {
+fn decode_lua_text(bytes: &[u8], encoding: &str) -> Result<String, FileFailure> {
   if encoding.eq_ignore_ascii_case("auto") {
     if let Some(bytes) = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]) {
-      return String::from_utf8(bytes.to_vec()).map_err(|_| "invalid UTF-8 text".to_string());
+      return String::from_utf8(bytes.to_vec())
+        .map_err(|_| FileFailure::new(FileErrorCode::InvalidContent, "invalid UTF-8 text"));
     }
     if bytes.starts_with(&[0xff, 0xfe]) {
       return decode_utf16(&bytes[2..], true);
@@ -822,23 +921,33 @@ fn decode_lua_text(bytes: &[u8], encoding: &str) -> Result<String, String> {
     return guessed
       .decode_without_bom_handling_and_without_replacement(bytes)
       .map(|text| text.into_owned())
-      .ok_or_else(|| "text cannot be decoded without replacement".to_string());
+      .ok_or_else(|| {
+        FileFailure::new(
+          FileErrorCode::InvalidContent,
+          "text cannot be decoded without replacement",
+        )
+      });
   }
   match encoding.to_ascii_lowercase().as_str() {
     "utf-16le" => decode_utf16(bytes.strip_prefix(&[0xff, 0xfe]).unwrap_or(bytes), true),
     "utf-16be" => decode_utf16(bytes.strip_prefix(&[0xfe, 0xff]).unwrap_or(bytes), false),
     name => {
       let encoding = Encoding::for_label(name.as_bytes())
-        .ok_or_else(|| "unsupported text encoding".to_string())?;
+        .ok_or_else(|| FileFailure::new(FileErrorCode::Unsupported, "unsupported text encoding"))?;
       encoding
         .decode_without_bom_handling_and_without_replacement(bytes)
         .map(|text| text.into_owned())
-        .ok_or_else(|| "text cannot be decoded without replacement".to_string())
+        .ok_or_else(|| {
+          FileFailure::new(
+            FileErrorCode::InvalidContent,
+            "text cannot be decoded without replacement",
+          )
+        })
     }
   }
 }
 
-fn encode_lua_text(text: &str, encoding: &str) -> Result<Vec<u8>, String> {
+fn encode_lua_text(text: &str, encoding: &str) -> Result<Vec<u8>, FileFailure> {
   match encoding.to_ascii_lowercase().as_str() {
     "utf-16le" => Ok(
       text
@@ -854,10 +963,13 @@ fn encode_lua_text(text: &str, encoding: &str) -> Result<Vec<u8>, String> {
     ),
     name => {
       let encoding = Encoding::for_label(name.as_bytes())
-        .ok_or_else(|| "unsupported text encoding".to_string())?;
+        .ok_or_else(|| FileFailure::new(FileErrorCode::Unsupported, "unsupported text encoding"))?;
       let (bytes, _, had_errors) = encoding.encode(text);
       if had_errors {
-        Err("text cannot be encoded without replacement".to_string())
+        Err(FileFailure::new(
+          FileErrorCode::InvalidContent,
+          "text cannot be encoded without replacement",
+        ))
       } else {
         Ok(bytes.into_owned())
       }
@@ -865,9 +977,12 @@ fn encode_lua_text(text: &str, encoding: &str) -> Result<Vec<u8>, String> {
   }
 }
 
-fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, String> {
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, FileFailure> {
   if !bytes.len().is_multiple_of(2) {
-    return Err("invalid UTF-16 text".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::InvalidContent,
+      "invalid UTF-16 text",
+    ));
   }
   let units = bytes.chunks_exact(2).map(|bytes| {
     let pair = [bytes[0], bytes[1]];
@@ -879,7 +994,7 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, String> {
   });
   std::char::decode_utf16(units)
     .collect::<Result<String, _>>()
-    .map_err(|_| "invalid UTF-16 text".to_string())
+    .map_err(|_| FileFailure::new(FileErrorCode::InvalidContent, "invalid UTF-16 text"))
 }
 
 fn detect_encoding_name(bytes: &[u8]) -> String {
@@ -900,16 +1015,22 @@ fn detect_encoding_name(bytes: &[u8]) -> String {
     .to_ascii_lowercase()
 }
 
-fn validate_lua_text(text: &str) -> Result<(), String> {
+fn validate_lua_text(text: &str) -> Result<(), FileFailure> {
   if text.contains('\0') {
-    return Err("NUL is not allowed in text files".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::InvalidContent,
+      "NUL is not allowed in text files",
+    ));
   }
   let suspicious = text
     .chars()
     .filter(|value| value.is_control() && !matches!(*value, '\n' | '\r' | '\t'))
     .count();
   if suspicious > text.chars().count().saturating_div(20).max(8) {
-    return Err("file appears to contain binary data".to_string());
+    return Err(FileFailure::new(
+      FileErrorCode::InvalidContent,
+      "file appears to contain binary data",
+    ));
   }
   Ok(())
 }
@@ -922,10 +1043,13 @@ fn list_lua_files(
   path: &Path,
   recursive: bool,
   file_type: Option<&str>,
-) -> Result<Vec<FileListEntry>, String> {
-  let root = path.canonicalize().map_err(|error| error.to_string())?;
-  if !root.is_dir() {
-    return Err("path is not a directory".to_string());
+) -> Result<Vec<FileListEntry>, FileFailure> {
+  let root = path.canonicalize()?;
+  if !root.metadata()?.is_dir() {
+    return Err(FileFailure::new(
+      FileErrorCode::Conflict,
+      "path is not a directory",
+    ));
   }
   let mut entries = Vec::new();
   collect_lua_files(&root, &root, recursive, file_type, 0, &mut entries)?;
@@ -940,20 +1064,23 @@ fn collect_lua_files(
   file_type: Option<&str>,
   depth: usize,
   output: &mut Vec<FileListEntry>,
-) -> Result<(), String> {
-  if depth > 32 {
-    return Err("directory recursion exceeds 32 levels".to_string());
+) -> Result<(), FileFailure> {
+  if depth > LUA_DIRECTORY_DEPTH_LIMIT {
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "directory recursion exceeds 32 levels",
+    ));
   }
-  for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
-    let entry = entry.map_err(|error| error.to_string())?;
-    let canonical = entry
-      .path()
-      .canonicalize()
-      .map_err(|error| error.to_string())?;
+  for entry in fs::read_dir(directory)? {
+    let entry = entry?;
+    let canonical = entry.path().canonicalize()?;
     if !canonical.starts_with(root) {
-      return Err("symbolic link escapes assets root".to_string());
+      return Err(FileFailure::new(
+        FileErrorCode::PermissionDenied,
+        "symbolic link escapes assets root",
+      ));
     }
-    let metadata = canonical.metadata().map_err(|error| error.to_string())?;
+    let metadata = canonical.metadata()?;
     if metadata.is_dir() {
       if recursive {
         collect_lua_files(root, &canonical, true, file_type, depth + 1, output)?;
@@ -971,11 +1098,14 @@ fn collect_lua_files(
       continue;
     }
     if output.len() >= LUA_DIRECTORY_LIMIT {
-      return Err("directory result exceeds 4096 files".to_string());
+      return Err(FileFailure::new(
+        FileErrorCode::TooLarge,
+        "directory result exceeds 4096 files",
+      ));
     }
     let relative = canonical
       .strip_prefix(root)
-      .map_err(|_| "invalid directory entry".to_string())?
+      .map_err(|_| FileFailure::new(FileErrorCode::PermissionDenied, "invalid directory entry"))?
       .to_string_lossy()
       .replace('\\', "/");
     output.push(FileListEntry {
@@ -990,16 +1120,18 @@ fn send_file_error<E: From<FileEvent>>(
   event_tx: &Sender<E>,
   task_id: TaskId,
   path: PathBuf,
-  error: String,
-) {
+  failure: FileFailure,
+) -> String {
   let _ = event_tx.send(
     FileEvent::Failed {
       task_id,
       path,
-      error,
+      code: failure.code,
+      error: failure.message.clone(),
     }
     .into(),
   );
+  failure.message
 }
 
 #[cfg(test)]
@@ -1029,6 +1161,57 @@ mod tests {
   }
 
   #[test]
+  fn lua_file_failures_keep_their_codes_in_service_events() {
+    let root = file_test_directory();
+    let invalid = root.join("invalid.txt");
+    fs::write(&invalid, b"a\0b").unwrap();
+    let (sender, receiver) = unbounded::<FileEvent>();
+    for (task, expected) in [
+      (
+        FileTask::LuaReadBytes {
+          path: root.join("missing"),
+        },
+        FileErrorCode::NotFound,
+      ),
+      (
+        FileTask::LuaReadBytes { path: root.clone() },
+        FileErrorCode::Conflict,
+      ),
+      (
+        FileTask::LuaReadText {
+          path: invalid,
+          encoding: "utf-8".into(),
+        },
+        FileErrorCode::InvalidContent,
+      ),
+      (
+        FileTask::LuaRemove {
+          root: root.clone(),
+          path: root.clone(),
+          virtual_path: ".".into(),
+          recursive: true,
+        },
+        FileErrorCode::PermissionDenied,
+      ),
+      (
+        FileTask::LuaWriteText {
+          path: root.join("text.txt"),
+          text: "text".into(),
+          encoding: "utf-8".into(),
+          end_of_line: "unsupported".into(),
+        },
+        FileErrorCode::Unsupported,
+      ),
+    ] {
+      assert!(run_file_task(TaskId(1), task, &sender).is_err());
+      assert!(
+        matches!(receiver.try_recv().unwrap(), FileEvent::Failed { code, .. } if code == expected)
+      );
+    }
+    fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
   fn lua_i18n_merges_fallback_keys_without_overwriting_primary_values() {
     let root = file_test_directory();
     let primary = root.join("language/zh_cn");
@@ -1047,8 +1230,7 @@ mod tests {
     .unwrap();
     fs::write(fallback.join("extra.json"), r#"{"value":"Extra"}"#).unwrap();
 
-    let (namespaces, warning) = load_lua_i18n(&root, "zh_cn", "en_us").unwrap();
-    assert_eq!(warning, None);
+    let namespaces = load_lua_i18n(&root, "zh_cn", "en_us").unwrap();
     assert_eq!(namespaces["menu"]["title"], "标题");
     assert_eq!(namespaces["menu"]["fallback"], "Fallback");
     assert_eq!(namespaces["extra"]["value"], "Extra");
@@ -1062,11 +1244,7 @@ mod tests {
     fs::create_dir_all(&fallback).unwrap();
     fs::write(fallback.join("menu.json"), r#"{"title":"Title"}"#).unwrap();
 
-    let (namespaces, warning) = load_lua_i18n(&root, "missing", "en_us").unwrap();
-    assert_eq!(
-      warning.as_deref(),
-      Some("primary language 'missing' has no language resources")
-    );
+    let namespaces = load_lua_i18n(&root, "missing", "en_us").unwrap();
     assert_eq!(namespaces["menu"]["title"], "Title");
     fs::remove_dir_all(root).unwrap();
   }
@@ -1079,16 +1257,14 @@ mod tests {
     fs::write(language.join("bad.json"), r#"{"nested":{"value":"no"}}"#).unwrap();
 
     assert!(
-      load_lua_i18n(&root, "en_us", "en_us")
-        .unwrap_err()
-        .contains("flat string object")
+      load_lua_i18n(&root, "en_us", "en_us").unwrap_err().code == FileErrorCode::InvalidContent
     );
     assert!(load_lua_i18n(&root, "../secret", "en_us").is_err());
     fs::remove_dir_all(root).unwrap();
   }
 
   #[test]
-  fn lua_i18n_missing_or_empty_language_resources_succeed_with_role_warnings() {
+  fn lua_i18n_missing_or_empty_language_resources_load_an_empty_map() {
     let root = file_test_directory();
     for primary_exists in [false, true] {
       for fallback_exists in [false, true] {
@@ -1103,42 +1279,31 @@ mod tests {
             fs::create_dir_all(root.join("language").join(code)).unwrap();
           }
         }
-        let (namespaces, warning) = load_lua_i18n(&root, "zh_cn", "en_us").unwrap();
+        let namespaces = load_lua_i18n(&root, "zh_cn", "en_us").unwrap();
         assert!(namespaces.is_empty());
-        let warning = warning.unwrap();
-        assert!(warning.contains("primary language 'zh_cn'"));
-        assert!(warning.contains("fallback language 'en_us'"));
       }
     }
-    let (namespaces, warning) =
-      load_lua_i18n(&root.join("absent_assets"), "zh_cn", "en_us").unwrap();
-    assert!(namespaces.is_empty() && warning.is_some());
+    assert_eq!(
+      load_lua_i18n(&root.join("absent_assets"), "zh_cn", "en_us")
+        .unwrap_err()
+        .code,
+      FileErrorCode::NotFound
+    );
     fs::remove_dir_all(root).unwrap();
   }
 
   #[test]
-  fn lua_i18n_warns_about_missing_fallback_and_loads_same_language_once() {
+  fn lua_i18n_preserves_primary_values_with_missing_or_empty_fallback() {
     let root = file_test_directory();
     fs::create_dir_all(root.join("language/zh_cn")).unwrap();
     fs::write(root.join("language/zh_cn/menu.json"), r#"{"title":"标题"}"#).unwrap();
-    let (namespaces, warning) = load_lua_i18n(&root, "zh_cn", "en_us").unwrap();
+    let namespaces = load_lua_i18n(&root, "zh_cn", "en_us").unwrap();
     assert_eq!(namespaces["menu"]["title"], "标题");
-    assert_eq!(
-      warning.as_deref(),
-      Some("fallback language 'en_us' has no language resources")
-    );
-    let (_, warning) = load_lua_i18n(&root, "zh_cn", "zh_cn").unwrap();
-    assert_eq!(warning, None);
-    let (_, warning) = load_lua_i18n(&root, "absent", "absent").unwrap();
-    let warning = warning.unwrap();
-    assert!(
-      warning.contains("primary language 'absent'")
-        && warning.contains("fallback language 'absent'")
-    );
+    assert_eq!(load_lua_i18n(&root, "zh_cn", "zh_cn").unwrap(), namespaces);
+    assert!(load_lua_i18n(&root, "absent", "absent").unwrap().is_empty());
     fs::create_dir_all(root.join("language/en_us")).unwrap();
     fs::write(root.join("language/en_us/menu.json"), "{}").unwrap();
-    let (_, warning) = load_lua_i18n(&root, "zh_cn", "en_us").unwrap();
-    assert_eq!(warning, None);
+    assert_eq!(load_lua_i18n(&root, "zh_cn", "en_us").unwrap(), namespaces);
     fs::write(root.join("language/en_us/menu.json"), "not json").unwrap();
     assert!(load_lua_i18n(&root, "zh_cn", "en_us").is_err());
     fs::remove_dir_all(root).unwrap();
@@ -1227,6 +1392,7 @@ mod tests {
       FileEvent::Failed {
         task_id: TaskId(3),
         path,
+        code: FileErrorCode::TooLarge,
         ..
       } if path == oversized_input
     ));
@@ -1248,6 +1414,7 @@ mod tests {
       FileEvent::Failed {
         task_id: TaskId(4),
         path,
+        code: FileErrorCode::TooLarge,
         ..
       } if path == protected_output
     ));
@@ -1302,8 +1469,8 @@ mod tests {
     fs::create_dir(&nested).unwrap();
     fs::write(nested.join("too-deep.txt"), "too deep").unwrap();
     assert_eq!(
-      list_lua_files(&directory, true, None).unwrap_err(),
-      "directory recursion exceeds 32 levels"
+      list_lua_files(&directory, true, None).unwrap_err().code,
+      FileErrorCode::TooLarge
     );
     fs::remove_dir_all(directory).unwrap();
   }
@@ -1351,7 +1518,7 @@ mod tests {
     assert!(created.is_dir());
     assert!(matches!(
       event_rx.recv().unwrap(),
-      FileEvent::Failed { task_id: TaskId(2), path, error }
+      FileEvent::Failed { task_id: TaskId(2), path, code: FileErrorCode::Conflict, error }
         if path == created && !error.is_empty()
     ));
 
@@ -1397,8 +1564,10 @@ mod tests {
     }
 
     assert_eq!(
-      create_lua_directory_tree(&directory, &target).unwrap_err(),
-      "directory creation exceeds 32 levels"
+      create_lua_directory_tree(&directory, &target)
+        .unwrap_err()
+        .code,
+      FileErrorCode::TooLarge
     );
     assert!(!directory.join("d").exists());
     fs::remove_dir_all(directory).unwrap();
@@ -1417,8 +1586,8 @@ mod tests {
     fs::write(nested.join("kept.txt"), "kept").unwrap();
 
     assert_eq!(
-      remove_lua_path(&target, true).unwrap_err(),
-      "directory recursion exceeds 32 levels"
+      remove_lua_path(&target, true).unwrap_err().code,
+      FileErrorCode::TooLarge
     );
     assert!(target.is_dir());
     assert!(nested.join("kept.txt").is_file());

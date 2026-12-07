@@ -1022,6 +1022,30 @@ impl CanvasService {
     regions
   }
 
+  /// Iterate hit slices from front to back with unclipped local coordinates and passthrough flags.
+  ///
+  /// * `x` and `y` describe the physical terminal position.
+  pub fn pointer_slices_at(
+    &self,
+    x: u16,
+    y: u16,
+  ) -> impl Iterator<Item = (SliceId, (i32, i32), bool)> + '_ {
+    self.surface_order.iter().rev().filter_map(move |surface| {
+      let SurfaceId::Slice(id) = *surface else {
+        return None;
+      };
+      let slice = self.slices.get(&id).filter(|slice| slice.visible)?;
+      let rect = physical_rect(self.viewport, slice.rect);
+      rect.contains(x, y).then(|| {
+        let point = (
+          i32::from(x - rect.x) + i32::from(slice.source_x),
+          i32::from(y - rect.y) + i32::from(slice.source_y),
+        );
+        (id, point, slice.event_passthrough)
+      })
+    })
+  }
+
   /// Return the physical origin of an active slice's original, unclipped coordinates.
   pub fn slice_origin(&self, id: SliceId) -> Option<(i32, i32)> {
     let slice = self.slices.get(&id).filter(|slice| slice.visible)?;

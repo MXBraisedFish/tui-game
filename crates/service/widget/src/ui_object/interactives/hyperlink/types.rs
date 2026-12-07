@@ -77,8 +77,12 @@ pub enum HyperlinkEvent {
   Clicked {
     /// The identifier of the owned object.
     id: HyperlinkId,
-    /// The link.
+    /// The original link target.
     link: String,
+    /// The display text captured when the click was queued.
+    text: String,
+    /// Whether the click was triggered programmatically.
+    simulated: bool,
   },
 }
 

@@ -82,7 +82,7 @@ f%<reset><fg:#DCDFDA>This is a <reset><fg:#DCDFDA><bold>test Markdown document<r
 
 ### 额外说明
 
-- 该方法转换出来的富文本仅具有文本展示作用，内容无实用交互。
+- 该方法转换出来的富文本仅具有文本展示作用，内容无实际交互。
 
 ---
 

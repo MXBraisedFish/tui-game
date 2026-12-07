@@ -1,4 +1,4 @@
-//! Exercise asynchronous i18n loading, warnings, and custom missing-key text through public APIs.
+//! Exercise asynchronous i18n loading, fallback, and custom missing-key text through public APIs.
 //!
 //! Run `cargo run -p tg-service-lua --example lua_i18n_smoke --locked`.
 //! Temporary deployment roots supply test translations; no terminal device is required.
@@ -50,38 +50,40 @@ fn main() {
       kind.as_str()
     )));
     fs::create_dir_all(root.0.join("scripts")).expect("create deployment");
+    fs::create_dir(root.0.join("assets")).expect("create assets root");
     let entry = root.0.join("scripts/main.lua");
     fs::write(&entry, r#"
       function Init(ctx)
         completed = 0
         debug.assert(not debug.pcall(i18n.reload))
         request_id = i18n.create({language_code = "zh_cn", callback_language_code = "en_us"})
-        debug.assert(request_id == "1")
+        debug.assert(request_id == "i18n_001")
         debug.assert(not debug.pcall(i18n.create) and not debug.pcall(i18n.reload))
       end
       function HandleEvent(event)
-        debug.assert(event.type == "i18n" and event.data.request_id == request_id)
         completed = completed + 1
         local data = event.data
-        debug.assert(not debug.pcall(i18n.create))
-        debug.assert(data.language_code == "zh_cn" and data.callback_language_code == "en_us")
+        debug.assert(not debug.pcall(i18n.create) and data.ok == nil)
+        if completed == 4 then
+          debug.assert(event.type == "error" and data.type == "i18n" and data.id == request_id)
+          debug.assert(data.code == 422 and data.message == "resource content could not be decoded or parsed")
+        else
+          debug.assert(event.type == "i18n" and data.request_id == request_id)
+          debug.assert(data.warning == nil and data.message == nil)
+          debug.assert(data.language_code == "zh_cn" and data.callback_language_code == "en_us")
+        end
         if completed == 1 or completed == 5 then
-          debug.assert(data.ok and string.find(data.warning, "primary") and string.find(data.warning, "fallback"))
           debug.assert(i18n.get_value("menu", "title", {callback = "自定义"}) == "自定义")
           debug.assert(i18n.get_value("menu", "title") == "[Missing i18n Key: menu.title]")
         elseif completed == 2 then
-          debug.assert(data.ok and string.find(data.warning, "primary"))
           debug.assert(i18n.get_value("menu", "title", {callback = "自定义"}) == "Title")
           debug.assert(i18n.get_value("menu", "fallback") == "Fallback")
         elseif completed == 3 then
-          debug.assert(data.ok and string.find(data.warning, "fallback"))
           debug.assert(i18n.get_value("menu", "title", {callback = "自定义"}) == "标题")
           debug.assert(i18n.get_value("menu", "fallback", {callback = ""}) == "")
         elseif completed == 4 then
-          debug.assert(not data.ok and data.warning == nil)
           debug.assert(i18n.get_value("menu", "title") == "标题")
         elseif completed == 6 then
-          debug.assert(data.ok and data.warning == nil)
           debug.assert(i18n.get_value("menu", "title", {callback = "自定义"}) == "标题")
           debug.assert(i18n.get_value("menu", "fallback") == "Fallback")
         end
@@ -205,6 +207,6 @@ fn main() {
     session.stop();
   }
   println!(
-    "i18n Lua ok: warnings, fallback precedence, custom missing-key text, reload replacement and genuine failures in game/screensaver sessions"
+    "i18n Lua ok: empty resources, fallback precedence, custom missing-key text, reload replacement and genuine failures in game/screensaver sessions"
   );
 }

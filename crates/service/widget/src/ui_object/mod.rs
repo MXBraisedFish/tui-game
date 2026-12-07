@@ -108,15 +108,7 @@ impl UiComponentEvent {
   /// Return the current hit area id.
   pub(crate) fn hit_area_id(&self) -> Option<HitAreaId> {
     match self {
-      Self::HitArea(event) => Some(match event {
-        HitAreaEvent::HoverEnter { id, .. }
-        | HitAreaEvent::HoverMove { id, .. }
-        | HitAreaEvent::HoverLeave { id, .. }
-        | HitAreaEvent::Press { id, .. }
-        | HitAreaEvent::Release { id, .. }
-        | HitAreaEvent::Click { id, .. }
-        | HitAreaEvent::Drag { id, .. } => *id,
-      }),
+      Self::HitArea(event) => Some(event.id()),
       Self::Hyperlink(_) | Self::Markdown(_) | Self::TextInput(_) => None,
     }
   }
@@ -141,13 +133,13 @@ impl UiComponentEvent {
   pub(crate) fn text_input_id(&self) -> Option<interactives::text_input::TextInputId> {
     match self {
       Self::TextInput(event) => Some(match event {
-        TextInputEvent::Focused { id }
-        | TextInputEvent::Blurred { id }
+        TextInputEvent::Focused { id, .. }
+        | TextInputEvent::Blurred { id, .. }
         | TextInputEvent::Changed { id, .. }
         | TextInputEvent::Submit { id, .. }
         | TextInputEvent::Cancel { id, .. }
-        | TextInputEvent::Pressed { id }
-        | TextInputEvent::PressedOutside { id } => *id,
+        | TextInputEvent::Pressed { id, .. }
+        | TextInputEvent::PressedOutside { id, .. } => *id,
       }),
       Self::HitArea(_) | Self::Hyperlink(_) | Self::Markdown(_) => None,
     }

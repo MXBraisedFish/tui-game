@@ -33,9 +33,9 @@ use crate::host_engine::services::{
   LuaEnqueueError, LuaErrorStage, LuaEventBroker, LuaEventData, LuaEventRoute, LuaHostCommand,
   LuaSessionDiagnostics, LuaSessionError, LuaSessionKind, LuaSessionToken, LuaTaskOperation,
   PackageEvent, PackageListEntry, PopupDismissEvent, PopupRequest, RandomGeneratorId, RandomSeed,
-  RecordingState, Rect, ScreenshotAsyncEvent, ScreenshotDoubleAction, ScreenshotService,
-  ScreenshotTask, Size, SystemEvent, TaskId, TextColor, UiEvent, UiObjectPoolOwner,
-  VideoAsyncEvent, VideoExportStage, translate_action_map,
+  RecordingState, ScreenshotAsyncEvent, ScreenshotDoubleAction, ScreenshotService, ScreenshotTask,
+  Size, SystemEvent, TaskId, TextColor, UiEvent, UiObjectPoolOwner, VideoAsyncEvent,
+  VideoExportStage, translate_action_map,
 };
 use crate::host_engine::ui::{
   ClearWarningCommand, ClearWarningTarget, ClearWarningUi, CoverContinueCommand, CoverContinueUi,
@@ -1940,32 +1940,34 @@ fn route_frame_input(
         }
       }
     }
-    let allow_mouse = services.input.is_focused();
-    let base_rect = services.layout.developer_viewport_rect();
+    let allow_mouse = services.input.is_focused() && world.state.current_overlay_kind().is_none();
     for event in services.input.drain_system_events() {
-      if matches!(event, SystemEvent::Focus(_)) {
-        continue;
-      }
-      if let SystemEvent::Mouse(mouse) = &event
+      if let SystemEvent::Mouse(mouse) = event
         && allow_mouse
-        && world.state.current_overlay_kind().is_none()
         && let Some(token) = services.game.session_token()
       {
         let events = services
           .game
-          .with_objects_mut(|objects| objects.route_widget_mouse(&services.canvas, *mouse))
+          .with_objects_mut(|objects| {
+            let mut events = objects.route_widget_mouse(&services.canvas, mouse);
+            events.extend(objects.route_canvas_mouse(&services.canvas, mouse));
+            events
+          })
           .unwrap_or_default();
         for data in events {
-          if let Err(error) =
-            context
-              .lua_events
-              .push_owned(token, *frame, data, LuaEventRoute::HandleEvent)
-          {
+          let route = if matches!(data, LuaEventData::Mouse { .. }) {
+            let Some(generation) = services.game.input_generation(&data) else {
+              continue;
+            };
+            LuaEventRoute::Input { generation }
+          } else {
+            LuaEventRoute::HandleEvent
+          };
+          if let Err(error) = context.lua_events.push_owned(token, *frame, data, route) {
             log_lua_enqueue_error(services, error);
           }
         }
       }
-      queue_lua_system_event(context.lua_events, *frame, event, allow_mouse, base_rect);
     }
   } else if services.text_input.is_active() {
     services
@@ -1979,40 +1981,6 @@ fn route_frame_input(
     load_current_action_map(services, world);
     services.input.dispatch_action_events(&mut services.log);
     route_input_events(services, world, &mut context.page_context());
-  }
-}
-
-fn queue_lua_system_event(
-  router: &mut LuaEventBroker,
-  frame: u64,
-  event: SystemEvent,
-  allow_mouse: bool,
-  base_rect: Rect,
-) {
-  let data = match event {
-    SystemEvent::Mouse(mut event)
-      if allow_mouse
-        && event.x >= base_rect.x
-        && event.y >= base_rect.y
-        && event.x < base_rect.x.saturating_add(base_rect.width)
-        && event.y < base_rect.y.saturating_add(base_rect.height) =>
-    {
-      event.x = event.x.saturating_sub(base_rect.x);
-      event.y = event.y.saturating_sub(base_rect.y);
-      Some(LuaEventData::mouse(event))
-    }
-    SystemEvent::Resize(_)
-    | SystemEvent::Focus(_)
-    | SystemEvent::Mouse(_)
-    | SystemEvent::TerminalKey(_) => None,
-  };
-  if let Some(data) = data
-    && let Err(error) = router.push_system(frame, data)
-  {
-    // Dispatch isolates overflow as a session fault; other broker rejections do not terminate the
-    // host.
-
-    debug_assert!(matches!(error, LuaEnqueueError::QueueOverflow(_)));
   }
 }
 
@@ -2391,7 +2359,6 @@ fn apply_lua_host_commands(
         task,
         operation,
         virtual_path,
-        event_tip,
       } => {
         let token = match kind {
           LuaSessionKind::Game => services.game.session_token(),
@@ -2408,7 +2375,6 @@ fn apply_lua_host_commands(
             request_id,
             kind: operation,
             virtual_path,
-            event_tip,
           },
           LuaEventRoute::HandleEvent,
         ) {
@@ -3863,7 +3829,7 @@ mod tests {
 
   use super::{
     AutoRecordingRuntime, cursor_when_terminal_focused, defer_script_actions,
-    format_lua_fault_message, has_pressed_action, queue_lua_system_event, replace_lua_resize_size,
+    format_lua_fault_message, has_pressed_action, replace_lua_resize_size,
     sequential_screensaver_index,
   };
   use crate::host_engine::services::{
@@ -4277,38 +4243,33 @@ mod tests {
       }),
       None,
     );
-    let base = Rect {
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(40, 20);
+    layout.set_developer_viewport(Rect {
       x: 10,
       y: 3,
       width: 20,
       height: 10,
-    };
-    queue_lua_system_event(
-      &mut broker,
-      1,
-      SystemEvent::Mouse(MouseEvent {
-        kind: MouseEventKind::Move,
-        button: None,
-        scroll: None,
-        x: 12,
-        y: 7,
-      }),
-      true,
-      base,
-    );
-    queue_lua_system_event(
-      &mut broker,
-      1,
-      SystemEvent::Mouse(MouseEvent {
-        kind: MouseEventKind::Move,
-        button: None,
-        scroll: None,
-        x: 9,
-        y: 7,
-      }),
-      true,
-      base,
-    );
+    });
+    let mut canvas = tg_service_canvas::CanvasService::new();
+    canvas.begin_frame(&layout);
+    let mut objects = tg_service_lua::LuaObjectPool::new();
+    objects.ui().prepare_canvas(&mut canvas, &layout);
+    for x in [12, 9] {
+      let events = objects.route_canvas_mouse(
+        &canvas,
+        MouseEvent {
+          kind: MouseEventKind::Move,
+          button: None,
+          scroll: None,
+          x,
+          y: 7,
+        },
+      );
+      for event in events {
+        broker.push_system(1, event).unwrap();
+      }
+    }
 
     let events = broker.drain_frame(LuaSessionKind::Game);
     assert_eq!(events.len(), 1);

@@ -9,12 +9,12 @@ use std::{
   path::PathBuf,
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
+use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
 use tg_service_canvas::CanvasService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{
-  LuaDrawCommand, LuaEventBroker, LuaEventRoute, LuaService, LuaSessionKind, LuaSessionSpec,
-  LuaSessionToken,
+  LuaDrawCommand, LuaEventBroker, LuaEventData, LuaEventRoute, LuaService, LuaSessionKind,
+  LuaSessionSpec, LuaSessionToken,
 };
 
 struct Deployment(PathBuf);
@@ -40,7 +40,9 @@ fn main() {
       top = widget.hitbox.create(1, 1)
       surface = slice.create(3, 2, {event_passthrough = true})
       sliced = widget.hitbox.create(3, 2)
-      slice_clicks = 0
+      slice_releases = 0
+      slice_scrolls = 0
+      mouse_drags = 0
       events = {}
     end
     function Render()
@@ -50,12 +52,27 @@ fn main() {
       widget.hitbox.draw(top, 0, 0)
     end
     function HandleEvent(event)
-      debug.assert(event.type == "hitbox" and event.sequence > 0)
       local data = event.data
+      debug.assert(event.sequence > 0)
+      if event.type == "mouse" then
+        if data.kind == "dragged" then
+          debug.assert(data.slice_id == "base" and data.id == nil)
+          debug.assert(data.x == 2 and data.y == 1 and data.relative_x == 2 and data.relative_y == 1)
+          debug.assert(data.dx == 1 and data.dy == 0 and data.button == "left")
+          mouse_drags = mouse_drags + 1
+        end
+        return
+      end
+      debug.assert(event.type == "hitbox" and data.slice_id == nil and data.kind ~= "clicked")
       if data.id == sliced then
-        if data.kind == "clicked" then
+        if data.kind == "released" then
           debug.assert(data.x == 0 and data.y == 0 and data.relative_x == 1 and data.relative_y == 0)
-          slice_clicks = slice_clicks + 1
+          slice_releases = slice_releases + 1
+        end
+        if data.kind == "scrolled" then
+          debug.assert(data.scroll == "left" and data.button == nil and data.dx == nil and data.dy == nil)
+          debug.assert(data.x == 0 and data.y == 0 and data.relative_x == 1 and data.relative_y == 0)
+          slice_scrolls = slice_scrolls + 1
         end
         return
       end
@@ -69,14 +86,17 @@ fn main() {
         debug.assert(data.y == (data.x == 0 and 0 or 1))
       end
       if data.kind == "dragged" then debug.assert(data.id == first and data.dx == 1 and data.dy == 0) end
+      if data.kind == "held" then debug.assert(data.id == first and data.button == "left" and data.dx == nil) end
     end
     function Update(dt)
       local sequence = table.concat(events, {separator = ","})
-      debug.assert(sequence == "hover_entered,pressed,released,clicked,hover_left,hover_entered,pressed,dragged,hover_moved,released,clicked", {message = sequence})
+      debug.assert(sequence == "hover_entered,pressed,released,hover_left,hover_entered,pressed,held,dragged,hover_moved,released", {message = sequence})
       debug.assert(widget.hitbox.delete(first) and widget.hitbox.clear())
       debug.assert(widget.hitbox.count() == 0)
     end
-    function UpdateFrame(dt, alpha) debug.assert(#events == 11 and slice_clicks == 1) end
+    function UpdateFrame(dt, alpha)
+      debug.assert(#events == 10 and slice_releases == 1 and slice_scrolls == 1 and mouse_drags == 1)
+    end
   "#).unwrap();
   let mut session = LuaService::new()
     .create_session(LuaSessionSpec {
@@ -126,24 +146,26 @@ fn main() {
   for (kind, x, y) in [
     (MouseEventKind::Press, 4, 3),
     (MouseEventKind::Release, 4, 3),
+    (MouseEventKind::Scroll, 4, 3),
     (MouseEventKind::Press, 0, 2),
     (MouseEventKind::Release, 0, 2),
     (MouseEventKind::Press, 1, 3),
+    (MouseEventKind::Hold, 1, 3),
     (MouseEventKind::Drag, 2, 3),
     (MouseEventKind::Release, 2, 3),
   ] {
     let events = session
       .with_objects_mut(|objects| {
-        objects.route_hitbox_mouse(
-          &canvas,
-          MouseEvent {
-            kind,
-            button: Some(MouseButton::Left),
-            scroll: None,
-            x,
-            y,
-          },
-        )
+        let event = MouseEvent {
+          kind,
+          button: (kind != MouseEventKind::Scroll).then_some(MouseButton::Left),
+          scroll: (kind == MouseEventKind::Scroll).then_some(ScrollDirection::Left),
+          x,
+          y,
+        };
+        let mut events = objects.route_hitbox_mouse(&canvas, event);
+        events.extend(objects.route_canvas_mouse(&canvas, event));
+        events
       })
       .unwrap();
     for event in events {
@@ -157,7 +179,10 @@ fn main() {
     session.dispatch_event(delivery).unwrap();
   }
   session.update().unwrap();
-  for delivery in &deliveries {
+  for delivery in deliveries
+    .iter()
+    .filter(|delivery| matches!(delivery.event.data, LuaEventData::HitArea(_)))
+  {
     session.dispatch_event(delivery).unwrap();
   }
   session.update_frame(Duration::ZERO, 0.0).unwrap();
@@ -179,6 +204,6 @@ fn main() {
   session.stop();
   assert!(!session.has_objects());
   println!(
-    "hitbox ok: Lua API, topmost hits, viewport clipping, hover/drag/click, broker delivery and cleanup"
+    "hitbox ok: clipped coordinates, hover, held buttons, scroll, drag, release, and cleanup"
   );
 }

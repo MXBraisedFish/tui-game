@@ -1094,9 +1094,9 @@ debug.print(table.pretty(animation.list()))
     repeat = "inf",                  -- integer / const-math（循环次数）
     direction = "normal",            -- string（播放方向）
     fill_mode = "forwards",          -- string（播放结束后的取值位置）
-    state = "idle"                   -- string（当前计时器状态）
+    state = "idle",                  -- string（当前插值轨道引擎状态）
     elapsed = 0,                     -- integer（当轮计时已过时长）
-    executed_count = 0,              -- integer（当前计时器已循环次数）
+    executed_count = 0,              -- integer（当前插值轨道引擎已循环次数）
     remaining = 1,                   -- integer / float（距离下次触发还剩多久）
   },
   n = 1,                             -- integer（插值轨道引擎数量）
@@ -1166,7 +1166,7 @@ animation.sample
 
 ### 返回值
 
-I**若未填写选填参数 `key`**，返回一个值。
+**若未填写选填参数 `key`**，返回一个值。
 
 | 类型  | 说明                                   |
 | ----- | -------------------------------------- |
@@ -1567,9 +1567,9 @@ debug.print(table.pretty(animation.get_info(an)))
   repeat = "inf",                  -- integer / const-math（循环次数）
   direction = "normal",            -- string（播放方向）
   fill_mode = "forwards",          -- string（播放结束后的取值位置）
-  state = "idle"                   -- string（当前计时器状态）
+  state = "idle",                  -- string（当前插值轨道引擎状态）
   elapsed = 0,                     -- integer（当轮计时已过时长）
-  executed_count = 0,              -- integer（当前计时器已循环次数）
+  executed_count = 0,              -- integer（当前插值轨道引擎已循环次数）
   remaining = 1,                   -- integer / float（距离下次触发还剩多久）
 }
 ```

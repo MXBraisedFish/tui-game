@@ -46,6 +46,7 @@ mod keyboard;
 mod loader;
 mod math;
 mod measurement;
+mod mouse;
 mod random;
 mod serialization;
 mod slice;
@@ -137,6 +138,7 @@ pub fn install(lua: &Lua, environment: &Table, state: SharedApiState) -> mlua::R
   environment.set("i18n", i18n::i18n(lua, state.clone())?)?;
   environment.set("image", image::image(lua, state.clone())?)?;
   environment.set("keyboard", keyboard::keyboard(lua, state.clone())?)?;
+  environment.set("mouse", mouse::mouse(lua, state.clone())?)?;
   environment.set("ime", ime::ime(lua, state.clone())?)?;
   environment.set("events", events::events(lua, state.clone())?)?;
   environment.set("loader", loader::loader(lua, environment, state.clone())?)?;

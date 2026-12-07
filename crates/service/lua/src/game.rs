@@ -232,7 +232,7 @@ impl GameService {
     session.dispatch_event(delivery)
   }
 
-  /// Return the active keyboard subscription generation, or `None` when input is rejected.
+  /// Return the active input subscription generation, or `None` when input is rejected.
   pub fn input_generation(&self, data: &crate::LuaEventData) -> Option<u64> {
     self
       .session

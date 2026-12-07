@@ -1,4 +1,4 @@
-//! Session-owned keyboard subscriptions and balanced delivery tracking.
+//! Session-owned input subscriptions and balanced keyboard delivery tracking.
 
 use crate::{LuaActionState, LuaEventData};
 
@@ -6,12 +6,14 @@ use crate::{LuaActionState, LuaEventData};
 pub(crate) struct LuaInputState {
   pub actions: bool,
   pub keys: bool,
+  pub mouse: bool,
   pub focus_release: bool,
   pub text: bool,
   pub ime_locked: bool,
   text_generation: u64,
   action_generation: u64,
   key_generation: u64,
+  mouse_generation: u64,
   active_actions: Vec<String>,
   active_keys: Vec<String>,
   pending_releases: Vec<LuaEventData>,
@@ -25,9 +27,11 @@ impl Default for LuaInputState {
       text_generation: 0,
       actions: true,
       keys: false,
+      mouse: true,
       focus_release: true,
       action_generation: 0,
       key_generation: 0,
+      mouse_generation: 0,
       active_actions: Vec::new(),
       active_keys: Vec::new(),
       pending_releases: Vec::new(),
@@ -40,6 +44,7 @@ impl LuaInputState {
     match data {
       LuaEventData::Key { .. } => self.key_generation,
       LuaEventData::Input { .. } => self.text_generation,
+      LuaEventData::Mouse { .. } => self.mouse_generation,
       _ => self.action_generation,
     }
   }
@@ -51,7 +56,15 @@ impl LuaInputState {
   /// Forget game input on terminal focus loss or overlay takeover under its release policy.
   pub fn focus_lost(&mut self) {
     self.close_text();
+    self.mouse_generation = self.mouse_generation.wrapping_add(1);
     self.close_with_releases(true, true, self.focus_release);
+  }
+
+  pub fn set_mouse_enabled(&mut self, enabled: bool) {
+    if self.mouse && !enabled {
+      self.mouse_generation = self.mouse_generation.wrapping_add(1);
+    }
+    self.mouse = enabled;
   }
 
   pub fn close_text(&mut self) {
@@ -94,6 +107,7 @@ impl LuaInputState {
       }
       LuaEventData::Key { key, state } => (self.keys, &mut self.active_keys, key, state),
       LuaEventData::Input { .. } => return self.text,
+      LuaEventData::Mouse { .. } => return self.mouse,
       _ => return true,
     };
     if !enabled {

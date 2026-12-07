@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use tg_core_audio::{AudioAsyncEvent, AudioErrorCode, AudioId};
 use tg_service_async::TaskId;
-use tg_service_file::FileEvent;
-use tg_service_image::ImageEvent;
+use tg_service_file::{FileErrorCode, FileEvent};
+use tg_service_image::{ImageErrorCode, ImageEvent};
 use tg_service_network::{
   NetworkError, NetworkErrorCode, NetworkEvent, NetworkMethod, NetworkResponseBody,
   NetworkResponseMode,
@@ -15,10 +15,11 @@ use tg_service_time::TimeAsyncEvent;
 use super::super::LuaSessionKind;
 use super::super::path::SafeRelativePath;
 use super::{
-  LuaAudioEvent, LuaAudioEventKind, LuaEventData, LuaEventError, LuaEventErrorCode, LuaFileEntry,
-  LuaFileEvent, LuaFileOperation, LuaFileOutcome, LuaI18nEvent, LuaI18nEventKind, LuaImageEvent,
-  LuaImageOutcome, LuaNetworkBody, LuaNetworkEvent, LuaNetworkOutcome, LuaRuntimeEvent,
-  LuaTimerEvent, LuaTimerEventKind, LuaTimerKind, sanitize_io_error, sanitize_network_error,
+  LuaAsyncErrorCode, LuaAsyncErrorEvent, LuaAsyncErrorSource, LuaAudioEvent, LuaAudioEventKind,
+  LuaEventData, LuaEventError, LuaEventErrorCode, LuaFileEntry, LuaFileEvent, LuaFileOperation,
+  LuaFileOutcome, LuaI18nEvent, LuaI18nEventKind, LuaImageEvent, LuaImageOutcome, LuaNetworkBody,
+  LuaNetworkEvent, LuaNetworkOutcome, LuaRuntimeEvent, LuaTimerEvent, LuaTimerEventKind,
+  LuaTimerKind, sanitize_network_error,
 };
 
 /// A borrowed service event that can be routed without depending on the application aggregate
@@ -115,8 +116,6 @@ pub enum LuaTaskOperation {
     kind: LuaFileOperation,
     /// The filesystem path for virtual.
     virtual_path: String,
-    /// The event tip.
-    event_tip: Option<String>,
   },
   /// The i18n setting for Lua task operation.
   I18n {
@@ -871,10 +870,46 @@ fn service_event_task_id(event: LuaRoutableEvent<'_>) -> Option<TaskId> {
   }
 }
 
+fn map_file_error(code: FileErrorCode) -> LuaAsyncErrorCode {
+  match code {
+    FileErrorCode::PermissionDenied => LuaAsyncErrorCode::PermissionDenied,
+    FileErrorCode::NotFound => LuaAsyncErrorCode::NotFound,
+    FileErrorCode::Timeout => LuaAsyncErrorCode::Timeout,
+    FileErrorCode::Conflict => LuaAsyncErrorCode::Conflict,
+    FileErrorCode::TooLarge => LuaAsyncErrorCode::TooLarge,
+    FileErrorCode::Unsupported => LuaAsyncErrorCode::Unsupported,
+    FileErrorCode::InvalidContent => LuaAsyncErrorCode::UnprocessableContent,
+    FileErrorCode::Cancelled => LuaAsyncErrorCode::Cancelled,
+    FileErrorCode::Io => LuaAsyncErrorCode::Io,
+  }
+}
+
+fn map_image_error(code: ImageErrorCode) -> LuaAsyncErrorCode {
+  match code {
+    ImageErrorCode::PermissionDenied => LuaAsyncErrorCode::PermissionDenied,
+    ImageErrorCode::NotFound => LuaAsyncErrorCode::NotFound,
+    ImageErrorCode::Timeout => LuaAsyncErrorCode::Timeout,
+    ImageErrorCode::Conflict => LuaAsyncErrorCode::Conflict,
+    ImageErrorCode::TooLarge => LuaAsyncErrorCode::TooLarge,
+    ImageErrorCode::Unsupported => LuaAsyncErrorCode::Unsupported,
+    ImageErrorCode::DecodeFailed => LuaAsyncErrorCode::UnprocessableContent,
+    ImageErrorCode::Cancelled => LuaAsyncErrorCode::Cancelled,
+    ImageErrorCode::Io => LuaAsyncErrorCode::Io,
+  }
+}
+
 fn translate_task_event(
   operation: &LuaTaskOperation,
   event: LuaRoutableEvent<'_>,
 ) -> Option<LuaEventData> {
+  let failure = |request_id, source, code, i18n_kind| {
+    Some(LuaEventData::Error(LuaAsyncErrorEvent {
+      request_id,
+      source,
+      code,
+      i18n_kind,
+    }))
+  };
   match (operation, event) {
     (
       LuaTaskOperation::I18n {
@@ -886,52 +921,35 @@ fn translate_task_event(
       LuaRoutableEvent::File(FileEvent::LuaI18nFinished {
         language_code: actual_language_code,
         callback_language_code: actual_callback_language_code,
-        warning,
         namespaces,
         ..
       }),
     ) => Some(LuaEventData::I18n(LuaI18nEvent {
       request_id: *request_id,
       kind: *kind,
-      ok: true,
-      message: match kind {
-        LuaI18nEventKind::Created => "i18n instance created",
-        LuaI18nEventKind::Reloaded => "i18n instance reloaded",
-      }
-      .to_string(),
       language_code: actual_language_code.clone(),
       callback_language_code: actual_callback_language_code.clone(),
-      warning: warning.clone(),
       namespaces: Some(namespaces.clone()),
     })),
     (
       LuaTaskOperation::I18n {
-        request_id,
-        kind,
-        language_code,
-        callback_language_code,
+        request_id, kind, ..
       },
-      LuaRoutableEvent::File(FileEvent::Failed { .. }),
-    ) => Some(LuaEventData::I18n(LuaI18nEvent {
-      request_id: *request_id,
-      kind: *kind,
-      ok: false,
-      message: match kind {
-        LuaI18nEventKind::Created => "failed to create i18n instance",
-        LuaI18nEventKind::Reloaded => "failed to reload i18n instance",
-      }
-      .to_string(),
-      language_code: language_code.clone(),
-      callback_language_code: callback_language_code.clone(),
-      namespaces: None,
-      warning: None,
-    })),
+      event,
+    ) => failure(
+      *request_id,
+      LuaAsyncErrorSource::I18n,
+      match event {
+        LuaRoutableEvent::File(FileEvent::Failed { code, .. }) => map_file_error(*code),
+        _ => LuaAsyncErrorCode::Internal,
+      },
+      Some(*kind),
+    ),
     (
       LuaTaskOperation::File {
         request_id,
         kind,
         virtual_path,
-        event_tip,
       },
       LuaRoutableEvent::File(event),
     ) => {
@@ -967,14 +985,27 @@ fn translate_task_event(
           LuaFileOutcome::DirectoryCreated
         }
         (LuaFileOperation::Remove, FileEvent::LuaRemoveFinished { .. }) => LuaFileOutcome::Removed,
-        (_, FileEvent::Failed { error, .. }) => LuaFileOutcome::Failed(sanitize_io_error(error)),
-        _ => LuaFileOutcome::Failed(LuaEventError::sanitized(LuaEventErrorCode::Internal)),
+        (_, FileEvent::Failed { code, .. }) => {
+          return failure(
+            *request_id,
+            LuaAsyncErrorSource::File,
+            map_file_error(*code),
+            None,
+          );
+        }
+        _ => {
+          return failure(
+            *request_id,
+            LuaAsyncErrorSource::File,
+            LuaAsyncErrorCode::Internal,
+            None,
+          );
+        }
       };
       Some(LuaEventData::File(LuaFileEvent {
         request_id: *request_id,
         kind: *kind,
         path: virtual_path.clone(),
-        tip: event_tip.clone(),
         outcome,
       }))
     }
@@ -985,13 +1016,21 @@ fn translate_task_event(
       request_id: *request_id,
       outcome: LuaImageOutcome::Converted(output.clone()),
     })),
-    (
-      LuaTaskOperation::ImageConvert { request_id },
-      LuaRoutableEvent::Image(ImageEvent::Failed { error, .. }),
-    ) => Some(LuaEventData::Image(LuaImageEvent {
-      request_id: *request_id,
-      outcome: LuaImageOutcome::Failed(sanitize_io_error(error)),
-    })),
+    (LuaTaskOperation::File { request_id, .. }, _) => failure(
+      *request_id,
+      LuaAsyncErrorSource::File,
+      LuaAsyncErrorCode::Internal,
+      None,
+    ),
+    (LuaTaskOperation::ImageConvert { request_id }, event) => failure(
+      *request_id,
+      LuaAsyncErrorSource::Image,
+      match event {
+        LuaRoutableEvent::Image(ImageEvent::Failed { code, .. }) => map_image_error(*code),
+        _ => LuaAsyncErrorCode::Internal,
+      },
+      None,
+    ),
     (
       LuaTaskOperation::Network {
         request_id,
@@ -1068,7 +1107,6 @@ fn translate_task_event(
       kind: LuaTimerEventKind::Finished,
       executed_count: None,
       object_id: None,
-      tip: None,
       revision: None,
     })),
     _ => None,
@@ -1321,7 +1359,6 @@ mod tests {
           request_id: 1,
           kind: LuaFileOperation::WriteText,
           path: "storage/save.txt".to_string(),
-          tip: None,
           outcome: LuaFileOutcome::Written,
         }),
         LuaEventRoute::HandleEvent,
@@ -1340,7 +1377,6 @@ mod tests {
           request_id: 2,
           kind: LuaFileOperation::ReadText,
           path: "assets/story.txt".to_string(),
-          tip: None,
           outcome: LuaFileOutcome::Text("safe".to_string()),
         }),
         LuaEventRoute::HandleEvent,
@@ -1405,13 +1441,13 @@ mod tests {
       broker
         .push_system(
           1,
-          LuaEventData::Mouse {
-            kind: "moved",
+          LuaEventData::mouse(MouseEvent {
+            kind: MouseEventKind::Move,
             button: None,
             scroll: None,
             x,
             y: 0,
-          },
+          }),
         )
         .unwrap();
     }
@@ -1463,7 +1499,6 @@ mod tests {
           request_id: 3,
           kind: LuaFileOperation::ReadText,
           virtual_path: "assets/story.txt".to_string(),
-          event_tip: None,
         },
         LuaEventRoute::HandleEvent,
       )
@@ -1492,6 +1527,147 @@ mod tests {
         ..
       }) if path == "assets/story.txt" && text == "hello"
     ));
+  }
+
+  #[test]
+  fn async_failures_use_typed_codes_and_only_reach_the_owning_session() {
+    let game = token(LuaSessionKind::Game, 1);
+    let screen = token(LuaSessionKind::Screensaver, 1);
+    let mut broker = LuaEventBroker::new();
+    broker.synchronize_sessions(Some(game), Some(screen));
+    let path = PathBuf::from(r"C:\private\assets\secret");
+    let diagnostic = format!("internal task 99: {}", path.display());
+    let file_operation = || LuaTaskOperation::File {
+      request_id: 1,
+      kind: LuaFileOperation::ReadText,
+      virtual_path: "secret".into(),
+    };
+    let i18n_operation = LuaTaskOperation::I18n {
+      request_id: 1,
+      kind: LuaI18nEventKind::Reloaded,
+      language_code: "zh_cn".into(),
+      callback_language_code: "en_us".into(),
+    };
+
+    let mut cases = [
+      (FileErrorCode::PermissionDenied, 403),
+      (FileErrorCode::NotFound, 404),
+      (FileErrorCode::Timeout, 408),
+      (FileErrorCode::Conflict, 409),
+      (FileErrorCode::TooLarge, 413),
+      (FileErrorCode::Unsupported, 415),
+      (FileErrorCode::InvalidContent, 422),
+      (FileErrorCode::Cancelled, 499),
+      (FileErrorCode::Io, 503),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (code, expected))| {
+      let task_id = TaskId(index as u64 + 1);
+      (
+        task_id,
+        file_operation(),
+        FileEvent::Failed {
+          task_id,
+          path: path.clone(),
+          code,
+          error: diagnostic.clone(),
+        },
+        "file",
+        expected,
+      )
+    })
+    .collect::<Vec<_>>();
+    cases.push((
+      TaskId(10),
+      i18n_operation,
+      FileEvent::Failed {
+        task_id: TaskId(10),
+        path: path.clone(),
+        code: FileErrorCode::InvalidContent,
+        error: diagnostic.clone(),
+      },
+      "i18n",
+      422,
+    ));
+    cases.push((
+      TaskId(11),
+      file_operation(),
+      FileEvent::LuaRemoveFinished {
+        task_id: TaskId(11),
+        path,
+      },
+      "file",
+      500,
+    ));
+
+    fn verify(
+      broker: &mut LuaEventBroker,
+      screen: LuaSessionToken,
+      task_id: TaskId,
+      operation: LuaTaskOperation,
+      result: LuaRoutableEvent<'_>,
+      source: &str,
+      code: u16,
+    ) {
+      let lua = mlua::Lua::new();
+      broker
+        .register_task(task_id, screen, operation, LuaEventRoute::HandleEvent)
+        .unwrap();
+      assert!(broker.route_service_event(12, result).unwrap().is_some());
+      assert!(broker.route_service_event(12, result).unwrap().is_none());
+      assert!(broker.drain_frame(LuaSessionKind::Game).is_empty());
+      let deliveries = broker.drain_frame(LuaSessionKind::Screensaver);
+      assert_eq!(deliveries.len(), 1);
+      let event = &deliveries[0].event.data;
+      assert_eq!(event.event_type(), "error");
+      let data = event.to_lua_table(&lua).unwrap();
+      assert_eq!(data.get::<String>("type").unwrap(), source);
+      assert_eq!(data.get::<String>("id").unwrap(), format!("{source}_001"));
+      assert_eq!(data.get::<u16>("code").unwrap(), code);
+      let message = data.get::<String>("message").unwrap();
+      assert!(!message.contains("secret") && !message.contains("99"));
+      if source == "i18n" {
+        assert!(matches!(
+          event,
+          LuaEventData::Error(LuaAsyncErrorEvent {
+            i18n_kind: Some(LuaI18nEventKind::Reloaded),
+            ..
+          })
+        ));
+      }
+    }
+    for (task_id, operation, event, source, code) in &cases {
+      verify(
+        &mut broker,
+        screen,
+        *task_id,
+        operation.clone(),
+        LuaRoutableEvent::File(event),
+        *source,
+        *code,
+      );
+    }
+    for (code, expected) in [
+      (ImageErrorCode::NotFound, 404),
+      (ImageErrorCode::TooLarge, 413),
+      (ImageErrorCode::DecodeFailed, 422),
+    ] {
+      let event = ImageEvent::Failed {
+        task_id: TaskId(12),
+        code,
+        error: diagnostic.clone(),
+      };
+      verify(
+        &mut broker,
+        screen,
+        TaskId(12),
+        LuaTaskOperation::ImageConvert { request_id: 1 },
+        LuaRoutableEvent::Image(&event),
+        "image",
+        expected,
+      );
+    }
   }
 
   #[test]
@@ -1525,6 +1701,7 @@ mod tests {
         FileEvent::Failed {
           task_id: TaskId(91),
           path: PathBuf::from(r"C:\private\non-empty"),
+          code: FileErrorCode::Conflict,
           error: "directory is not empty".to_string(),
         },
       ),
@@ -1542,7 +1719,6 @@ mod tests {
             request_id,
             kind,
             virtual_path: format!("directory-{request_id}"),
-            event_tip: Some(format!("tip-{request_id}")),
           },
           route,
         )
@@ -1559,9 +1735,8 @@ mod tests {
         request_id: 4,
         kind: LuaFileOperation::CreateDir,
         path,
-        tip: Some(tip),
         outcome: LuaFileOutcome::DirectoryCreated,
-      }) if path == "directory-4" && tip == "tip-4"
+      }) if path == "directory-4"
     ));
     assert!(matches!(
       &events[1].event.data,
@@ -1569,22 +1744,17 @@ mod tests {
         request_id: 5,
         kind: LuaFileOperation::Remove,
         path,
-        tip: Some(tip),
         outcome: LuaFileOutcome::Removed,
-      }) if path == "directory-5" && tip == "tip-5"
+      }) if path == "directory-5"
     ));
     assert!(matches!(
       &events[2].event.data,
-      LuaEventData::File(LuaFileEvent {
+      LuaEventData::Error(LuaAsyncErrorEvent {
         request_id: 6,
-        kind: LuaFileOperation::Remove,
-        path,
-        tip: Some(tip),
-        outcome: LuaFileOutcome::Failed(LuaEventError {
-          code: LuaEventErrorCode::Io,
-          message,
-        }),
-      }) if path == "directory-6" && tip == "tip-6" && message == "I/O operation failed"
+        source: LuaAsyncErrorSource::File,
+        code: LuaAsyncErrorCode::Conflict,
+        i18n_kind: None,
+      })
     ));
     assert_eq!(
       events[2].route,
@@ -1608,7 +1778,6 @@ mod tests {
             request_id: 1,
             kind: LuaFileOperation::ReadText,
             virtual_path: path.to_string(),
-            event_tip: None,
           },
           LuaEventRoute::HandleEvent,
         ),
@@ -1623,7 +1792,6 @@ mod tests {
           request_id: 2,
           kind: LuaFileOperation::WriteText,
           virtual_path: "storage/save.txt".to_string(),
-          event_tip: None,
         },
         LuaEventRoute::HandleEvent,
       ),
@@ -1641,7 +1809,6 @@ mod tests {
             request_id: 3,
             kind,
             virtual_path: "storage/directory".to_string(),
-            event_tip: None,
           },
           LuaEventRoute::HandleEvent,
         ),
@@ -2116,7 +2283,6 @@ mod tests {
             "menu".to_string(),
             HashMap::from([("title".to_string(), "标题".to_string())]),
           )]),
-          warning: Some("fallback language 'en_us' has no language resources".to_string()),
         }),
       )
       .unwrap();
@@ -2126,20 +2292,15 @@ mod tests {
     let LuaEventData::I18n(event) = &events[0].event.data else {
       panic!("expected i18n event");
     };
-    assert!(event.ok);
     assert_eq!(event.request_id, 57);
     assert_eq!(event.kind, LuaI18nEventKind::Created);
     assert_eq!(event.language_code, "zh_cn");
-    assert_eq!(
-      event.warning.as_deref(),
-      Some("fallback language 'en_us' has no language resources")
-    );
     let lua = mlua::Lua::new();
     let data = events[0].event.data.to_lua_table(&lua).unwrap();
-    assert_eq!(
-      data.get::<String>("warning").unwrap(),
-      event.warning.as_ref().unwrap().as_str()
-    );
+    assert_eq!(data.pairs::<String, mlua::Value>().count(), 4);
+    for field in ["message", "warning", "namespaces"] {
+      assert_eq!(data.get::<mlua::Value>(field).unwrap(), mlua::Value::Nil);
+    }
     assert_eq!(event.namespaces.as_ref().unwrap()["menu"]["title"], "标题");
   }
 }

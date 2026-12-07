@@ -44,6 +44,7 @@ Lua 基础语法保持不变，但脚本运行环境不会直接提供完整的�
 | `encoding`      | 提供基础的编码与解码转换   | [ENCODING](./api/encoding.md)           | 方法        |
 | `events`         | 事件队列控制               | [EVENTS](./api/events.md)                 | 方法        |
 | `keyboard`      | 接收动作和原始按键事件     | [KEYBOARD](./api/keyboard.md)           | 方法        |
+| `mouse`         | 控制原生鼠标事件接收       | [MOUSE](./api/mouse.md)                 | 方法        |
 | `ime`           | 控制输入法、接收文字和写入剪贴板 | [IME](./api/ime.md)                | 方法        |
 | `file`          | 异步文件读写与目录枚举     | [FILE](./api/file.md)                   | 方法 / 常量 |
 | `game`          | 游戏独立的生命周期控制     | [GAME](./api/game.md)                   | 方法        |

@@ -107,6 +107,7 @@ impl LuaObjectPool {
 
   /// Clear stale pointer geometry and drag selection on focus loss or overlay takeover.
   pub fn deactivate_inputs(&mut self) {
+    self.mouse_drag_positions.clear();
     self.text_input.deactivate_pool(&mut self.ui);
     tg_service_widget::MarkdownService::new().deactivate(&mut self.ui);
     for binding in self.scrollboxes.values_mut() {
@@ -141,13 +142,13 @@ impl LuaObjectPool {
 
   pub(crate) fn translate_input_event(&self, event: TextInputEvent) -> Option<LuaEventData> {
     let (id, kind, value) = match event {
-      TextInputEvent::Pressed { id } => (id, "focus_requested", None),
-      TextInputEvent::PressedOutside { id } => (id, "blur_requested", None),
-      TextInputEvent::Focused { id } => (id, "focused", None),
-      TextInputEvent::Blurred { id } => (id, "blurred", None),
-      TextInputEvent::Changed { id, value } => (id, "changed", Some(value)),
-      TextInputEvent::Submit { id, value } => (id, "submitted", Some(value)),
-      TextInputEvent::Cancel { id, value } => (id, "cancelled", Some(value)),
+      TextInputEvent::Pressed { id, value } => (id, "focus_requested", value),
+      TextInputEvent::PressedOutside { id, value } => (id, "blur_requested", value),
+      TextInputEvent::Focused { id, value } => (id, "focused", value),
+      TextInputEvent::Blurred { id, value } => (id, "blurred", value),
+      TextInputEvent::Changed { id, value } => (id, "changed", value),
+      TextInputEvent::Submit { id, value } => (id, "submitted", value),
+      TextInputEvent::Cancel { id, value } => (id, "cancelled", value),
     };
     self
       .inputs

@@ -43,7 +43,8 @@ impl UiObjectPool {
     }
     consumed |= crate::MarkdownService::new().route_mouse_event(self, text_input, event);
     consumed |= crate::HyperlinkService::new().route_mouse_event(self, text_input, event);
-    consumed |= crate::HitAreaService::new().route_mouse_event(self, text_input, canvas, event);
+    consumed |=
+      crate::HitAreaService::new().route_widget_mouse_event(self, text_input, canvas, event);
     let mut generated = self
       .events
       .split_off(pending)

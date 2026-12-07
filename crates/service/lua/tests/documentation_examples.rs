@@ -65,6 +65,7 @@ fn api_examples_execute_with_fixture_assets() {
     "loader",
     "math",
     "measurement",
+    "mouse",
     "random",
     "serialization",
     "slice",
@@ -199,6 +200,7 @@ fn documented_members_match_registered_libraries() {
     "loader",
     "math",
     "measurement",
+    "mouse",
     "random",
     "serialization",
     "slice",
@@ -227,6 +229,7 @@ fn session_object_libraries_match_documented_members() {
   let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../dev_docs/zh_cn/api");
   for library in [
     "keyboard",
+    "mouse",
     "ime",
     "random",
     "slice",

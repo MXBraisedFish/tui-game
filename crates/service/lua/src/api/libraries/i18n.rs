@@ -73,7 +73,9 @@ pub(super) fn i18n(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
           callback_language_code,
         },
       );
-      Ok(Value::String(lua.create_string(request_id.to_string())?))
+      Ok(Value::String(lua.create_string(
+        crate::LuaAsyncErrorSource::I18n.format_request_id(request_id),
+      )?))
     })?,
   )?;
 
@@ -182,7 +184,9 @@ pub(super) fn i18n(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
           callback_language_code,
         },
       );
-      Ok(Value::String(lua.create_string(request_id.to_string())?))
+      Ok(Value::String(lua.create_string(
+        crate::LuaAsyncErrorSource::I18n.format_request_id(request_id),
+      )?))
     })?,
   )?;
 

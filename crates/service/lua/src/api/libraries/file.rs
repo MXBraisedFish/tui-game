@@ -414,8 +414,7 @@ fn enqueue_file_request(
       task,
       operation,
       virtual_path,
-      event_tip: Some(String::new()),
     },
   );
-  Ok(request_id.to_string())
+  Ok(crate::LuaAsyncErrorSource::File.format_request_id(request_id))
 }

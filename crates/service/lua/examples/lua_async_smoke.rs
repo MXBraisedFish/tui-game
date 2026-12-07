@@ -63,7 +63,7 @@ fn main() {
   fs::write(assets.join("input.txt"), "hello").unwrap();
   fs::write(assets.join("broken.txt"), [0xff]).unwrap();
   fs::write(assets.join("remove.txt"), "remove").unwrap();
-  fs::write(assets.join("broken.png"), "invalid image").unwrap();
+  fs::write(assets.join("broken.png"), b"\x89PNG\r\n\x1a\n").unwrap();
   image::RgbImage::new(2, 2)
     .save(assets.join("sample.png"))
     .unwrap();
@@ -75,16 +75,21 @@ fn main() {
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("ui.json"), r#"{"title":"ready"}"#).unwrap();
   }
+  let primary = assets.join("language/zh_cn/ui.json");
+  fs::write(&primary, "{").unwrap();
   let entry = scripts.join("main.lua");
   fs::write(
     &entry,
     r#"
     local pending = {file={}, image={}, i18n={}}
     local files, images, languages = 0, 0, 0
-    local failed_files, failed_images = 0, 0
+    local failed_files, failed_images, failed_languages = 0, 0, 0
+    local expected_image_codes = {}
     local filtered_request
+    local submitted = {file=0, image=0, i18n=0}
     local function remember(kind, id)
-      debug.assert(type(id) == "string" and not pending[kind][id])
+      submitted[kind] = submitted[kind] + 1
+      debug.assert(id == string.format("%s_%03d", kind, submitted[kind]) and not pending[kind][id])
       pending[kind][id] = true
     end
     function Init(ctx)
@@ -109,49 +114,82 @@ fn main() {
       remember("file", file.read("broken.txt", {encoding="utf-8"}))
       debug.assert(not debug.pcall(function() return file.read("input.txt") end))
       debug.assert(not debug.pcall(function() return file.write("rejected.txt", "must not exist") end))
+      local broken = image.load("broken.png")
+      remember("image", broken)
+      expected_image_codes[broken] = 422
       for i = 1, 3 do remember("image", image.load("sample.png")) end
-      remember("image", image.load("broken.png"))
       debug.assert(not debug.pcall(function() return image.load("sample.png") end))
       remember("i18n", i18n.create({language_code="zh_cn", callback_language_code="en_us"}))
       debug.assert(not debug.pcall(i18n.create) and not debug.pcall(i18n.reload))
     end
     function HandleEvent(e)
-      debug.assert(type(e.data.request_id) == "string")
-      debug.assert(pending[e.type][e.data.request_id])
-      pending[e.type][e.data.request_id] = nil
-      if e.type == "file" then
-        debug.assert(e.data.tip == "")
-        if e.data.request_id == filtered_request then
-          debug.assert(e.data.ok and #e.data.entries > 0)
+      local source = e.type == "error" and e.data.type or e.type
+      local id = e.type == "error" and e.data.id or e.data.request_id
+      debug.assert(type(id) == "string" and pending[source][id])
+      pending[source][id] = nil
+      debug.assert(e.data.ok == nil and e.data.error == nil)
+      if e.type == "error" then
+        local fields = 0
+        for _ in pairs(e.data) do fields = fields + 1 end
+        debug.assert(fields == 4 and type(e.data.code) == "number")
+        if source == "file" then
+          debug.assert(e.data.code == 422)
+          debug.assert(e.data.message == "resource content could not be decoded or parsed")
+          failed_files = failed_files + 1
+        elseif source == "image" then
+          debug.assert(e.data.code == expected_image_codes[id])
+          failed_images = failed_images + 1
+        elseif source == "i18n" then
+          debug.assert(e.data.code == 422)
+          failed_languages = failed_languages + 1
+          if failed_languages == 1 then
+            remember("i18n", i18n.create({language_code="zh_cn", callback_language_code="en_us"}))
+          else
+            debug.assert(i18n.get_value("ui", "title") == "ready")
+            remember("i18n", i18n.reload({language_code="zh_cn", callback_language_code="en_us"}))
+          end
+        end
+      end
+      if source == "file" then
+        if e.type == "file" then debug.assert(e.data.tip == nil) end
+        if id == filtered_request then
+          debug.assert(e.type == "file" and e.data.kind == "list_dir" and #e.data.entries > 0)
           for _, entry in ipairs(e.data.entries) do
             debug.assert(entry.file_type == "txt" and entry.extension == nil)
           end
         end
         files = files + 1
-        if not e.data.ok then failed_files = failed_files + 1 end
         if files == 1 then
           filtered_request = file.list_dir(".", {extension="TXT"})
           remember("file", filtered_request)
           debug.assert(not debug.pcall(function() return file.read("input.txt") end))
         end
-      elseif e.type == "image" then
+      elseif source == "image" then
+        if e.type == "image" then
+          debug.assert(e.data.kind == nil and type(e.data.output) == "string")
+        end
         images = images + 1
-        if not e.data.ok then failed_images = failed_images + 1 end
+        local added, code
         if images == 1 then
-          remember("image", image.load("sample.png", {crop_x=2}))
+          added, code = image.load("sample.png", {crop_x=2}), 422
         elseif images == 2 then
-          remember("image", image.load("sample.png", {scale=10000}))
+          added, code = image.load("sample.png", {scale=10000}), 413
         elseif images == 3 then
-          remember("image", image.load("vanishing.png"))
+          added, code = image.load("vanishing.png"), 404
+        end
+        if added then
+          remember("image", added)
+          expected_image_codes[added] = code
         end
       elseif e.type == "i18n" then
-        debug.assert(e.data.ok and i18n.get_value("ui", "title") == "ready")
+        debug.assert(i18n.get_value("ui", "title") == "ready")
         languages = languages + 1
+        if e.data.kind == "created" then remember("i18n", i18n.reload({language_code="zh_cn", callback_language_code="en_us"})) end
       end
     end
     function SaveGame()
       return {files=files, images=images, languages=languages,
-        failed_files=failed_files, failed_images=failed_images}
+        failed_files=failed_files, failed_images=failed_images, failed_languages=failed_languages}
     end
     function Update(dt) end
     function UpdateFrame(dt, alpha) end
@@ -185,7 +223,8 @@ fn main() {
   broker.synchronize_sessions(Some(token), None);
   let deadline = Instant::now() + Duration::from_secs(10);
   let mut completed = 0;
-  while completed < 17 && Instant::now() < deadline {
+  let expected_completions = 20;
+  while completed < expected_completions && Instant::now() < deadline {
     for command in session.take_host_commands() {
       let (task_id, operation) = match command {
         LuaHostCommand::FileRequest {
@@ -193,14 +232,12 @@ fn main() {
           task,
           operation,
           virtual_path,
-          event_tip,
         } => (
           runtime.submit(task),
           LuaTaskOperation::File {
             request_id,
             kind: operation,
             virtual_path,
-            event_tip,
           },
         ),
         LuaHostCommand::I18nRequest {
@@ -209,15 +246,23 @@ fn main() {
           kind,
           language_code,
           callback_language_code,
-        } => (
-          runtime.submit(task),
-          LuaTaskOperation::I18n {
-            request_id,
-            kind,
-            language_code,
-            callback_language_code,
-          },
-        ),
+        } => {
+          let content = if matches!(request_id, 1 | 3) {
+            "{"
+          } else {
+            r#"{"title":"ready"}"#
+          };
+          fs::write(&primary, content).unwrap();
+          (
+            runtime.submit(task),
+            LuaTaskOperation::I18n {
+              request_id,
+              kind,
+              language_code,
+              callback_language_code,
+            },
+          )
+        }
         LuaHostCommand::ImageRequest { request_id, params } => {
           if std::path::Path::new(&params.image_path).ends_with("vanishing.png") {
             fs::remove_file(&params.image_path).unwrap();
@@ -245,18 +290,19 @@ fn main() {
       session.dispatch_event(&delivery).unwrap();
       completed += 1;
     }
-    if completed < 17 {
+    if completed < expected_completions {
       std::thread::sleep(Duration::from_millis(5));
     }
   }
   assert_eq!(
-    completed, 17,
+    completed, expected_completions,
     "every admitted request must receive a terminal event"
   );
   let saved = session.save_game().unwrap().unwrap();
   assert_eq!(saved["files"], 9);
   assert_eq!(saved["images"], 7);
-  assert_eq!(saved["languages"], 1);
+  assert_eq!(saved["languages"], 2);
+  assert_eq!(saved["failed_languages"], 2);
   assert_eq!(saved["failed_files"], 1);
   assert_eq!(saved["failed_images"], 4);
   assert_eq!(

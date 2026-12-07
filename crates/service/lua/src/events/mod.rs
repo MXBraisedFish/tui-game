@@ -97,7 +97,6 @@ impl LuaTimerEventKind {
 /// * `kind` - The Lua timer event kind carried by this Lua timer event.
 /// * `executed_count` - The executed count.
 /// * `object_id` - The script timer handle, when available.
-/// * `tip` - The custom text attached to the event.
 /// * `revision` - The internal revision rejecting stale deliveries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LuaTimerEvent {
@@ -111,8 +110,6 @@ pub struct LuaTimerEvent {
   pub executed_count: Option<u32>,
   /// The script object handle, when the event comes from the timer library.
   pub object_id: Option<String>,
-  /// The custom text supplied when creating or configuring the timer.
-  pub tip: Option<String>,
   /// The internal schedule revision used to discard invalidated deliveries.
   pub revision: Option<u64>,
 }
@@ -298,6 +295,112 @@ impl LuaEventError {
   }
 }
 
+/// The library that owns an asynchronous failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuaAsyncErrorSource {
+  /// A file operation failed.
+  File,
+  /// An image conversion failed.
+  Image,
+  /// A language resource load failed.
+  I18n,
+}
+
+impl LuaAsyncErrorSource {
+  /// Return the script-visible request source.
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::File => "file",
+      Self::Image => "image",
+      Self::I18n => "i18n",
+    }
+  }
+
+  /// Format the session-local sequence as a script-visible request ID.
+  pub(crate) fn format_request_id(self, sequence: u64) -> String {
+    format!("{}_{sequence:03}", self.as_str())
+  }
+}
+
+/// The stable error categories for asynchronous Lua requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LuaAsyncErrorCode {
+  /// Access was denied.
+  PermissionDenied,
+  /// A required resource was missing.
+  NotFound,
+  /// The operation timed out.
+  Timeout,
+  /// The resource state conflicted with the operation.
+  Conflict,
+  /// A resource limit was exceeded.
+  TooLarge,
+  /// The format or mode is unsupported.
+  Unsupported,
+  /// The resource content could not be processed.
+  UnprocessableContent,
+  /// The operation was cancelled.
+  Cancelled,
+  /// The engine received an unexpected result.
+  Internal,
+  /// A system I/O operation failed.
+  Io,
+}
+
+impl LuaAsyncErrorCode {
+  /// Return the integer exposed in the Lua error event.
+  pub fn code_number(self) -> u16 {
+    match self {
+      Self::PermissionDenied => 403,
+      Self::NotFound => 404,
+      Self::Timeout => 408,
+      Self::Conflict => 409,
+      Self::TooLarge => 413,
+      Self::Unsupported => 415,
+      Self::UnprocessableContent => 422,
+      Self::Cancelled => 499,
+      Self::Internal => 500,
+      Self::Io => 503,
+    }
+  }
+
+  /// Return a fixed diagnostic without host paths, request data, or task IDs.
+  pub fn message(self) -> &'static str {
+    match self {
+      Self::PermissionDenied => "permission denied",
+      Self::NotFound => "resource not found",
+      Self::Timeout => "request timed out",
+      Self::Conflict => "resource state conflict",
+      Self::TooLarge => "resource exceeds size or count limit",
+      Self::Unsupported => "unsupported format or mode",
+      Self::UnprocessableContent => "resource content could not be decoded or parsed",
+      Self::Cancelled => "request was cancelled",
+      Self::Internal => "internal operation failed",
+      Self::Io => "I/O operation failed",
+    }
+  }
+}
+
+/// The terminal failure of a request owned by a Lua session.
+///
+/// # Fields
+///
+/// * `request_id` - The request identifier returned to Lua on submission.
+/// * `source` - The library that submitted the request.
+/// * `code` - The stable failure category.
+/// * `i18n_kind` - The language operation to settle, when applicable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LuaAsyncErrorEvent {
+  /// The request identifier returned to Lua on submission.
+  pub request_id: u64,
+  /// The library that submitted the request.
+  pub source: LuaAsyncErrorSource,
+  /// The stable failure category.
+  pub code: LuaAsyncErrorCode,
+  /// The language operation to settle, when applicable.
+  pub i18n_kind: Option<LuaI18nEventKind>,
+}
+
 /// The Lua file outcome representation used by this module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LuaFileOutcome {
@@ -313,8 +416,6 @@ pub enum LuaFileOutcome {
   Removed,
   /// The entries setting for Lua file outcome.
   Entries(Vec<LuaFileEntry>),
-  /// The failed setting for Lua file outcome.
-  Failed(LuaEventError),
 }
 
 /// The Lua file entry representation used by this module.
@@ -338,7 +439,6 @@ pub struct LuaFileEntry {
 /// * `request_id` - The identifier of the request.
 /// * `kind` - The Lua file operation carried by this Lua file event.
 /// * `path` - The filesystem path to read, write, or resolve.
-/// * `tip` - The tip.
 /// * `outcome` - The outcome.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LuaFileEvent {
@@ -348,8 +448,6 @@ pub struct LuaFileEvent {
   pub kind: LuaFileOperation,
   /// The filesystem path to read, write, or resolve.
   pub path: String,
-  /// The tip.
-  pub tip: Option<String>,
   /// The outcome.
   pub outcome: LuaFileOutcome,
 }
@@ -379,11 +477,8 @@ impl LuaI18nEventKind {
 ///
 /// * `request_id` - The identifier of the request.
 /// * `kind` - The Lua i18n event kind carried by this Lua i18n event.
-/// * `ok` - The ok.
-/// * `message` - The diagnostic or display message.
 /// * `language_code` - The registered language code.
 /// * `callback_language_code` - The callback language code.
-/// * `warning` - Missing-language warnings accompanying successful loading.
 /// * `namespaces` - The namespaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LuaI18nEvent {
@@ -391,12 +486,6 @@ pub struct LuaI18nEvent {
   pub request_id: u64,
   /// The Lua i18n event kind carried by this Lua i18n event.
   pub kind: LuaI18nEventKind,
-  /// The ok.
-  pub ok: bool,
-  /// The diagnostic or display message.
-  pub message: String,
-  /// Missing primary or fallback resources, or `None` when no warning was reported.
-  pub warning: Option<String>,
   /// The registered language code.
   pub language_code: String,
   /// The callback language code.
@@ -411,8 +500,6 @@ pub struct LuaI18nEvent {
 pub enum LuaImageOutcome {
   /// The converted setting for Lua image outcome.
   Converted(String),
-  /// The failed setting for Lua image outcome.
-  Failed(LuaEventError),
 }
 
 /// A Lua image event payload queued for its owning consumer.
@@ -485,6 +572,7 @@ pub struct LuaNetworkEvent {
 /// * `x` - The horizontal coordinate in the original target surface.
 /// * `y` - The vertical coordinate in the original target surface.
 /// * `button` - The mouse button to query.
+/// * `scroll` - The wheel direction for a scroll event.
 /// * `dx` - The horizontal motion since the previous drag event.
 /// * `dy` - The vertical motion since the previous drag event.
 /// * `relative_x` - The coordinate relative to the original hitbox left edge.
@@ -501,6 +589,8 @@ pub struct LuaHitAreaEvent {
   pub y: i32,
   /// The mouse button to query.
   pub button: Option<&'static str>,
+  /// The wheel direction for a scroll event.
+  pub scroll: Option<&'static str>,
   /// The horizontal motion since the previous drag event.
   pub dx: Option<i32>,
   /// The vertical motion since the previous drag event.
@@ -516,13 +606,19 @@ pub struct LuaHitAreaEvent {
 /// # Fields
 ///
 /// * `id` - The identifier of the owned object.
-/// * `link` - The link.
+/// * `link` - The original link target.
+/// * `text` - The display text captured when the click was queued.
+/// * `simulated` - Whether the click came from a script call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LuaHyperlinkEvent {
   /// The identifier of the owned object.
   pub id: u64,
-  /// The link.
+  /// The original link target.
   pub link: String,
+  /// The display text captured when the click was queued.
+  pub text: String,
+  /// Whether the click came from a script call.
+  pub simulated: bool,
 }
 
 /// A Lua markdown event payload queued for its owning consumer.
@@ -550,15 +646,15 @@ pub struct LuaMarkdownEvent {
 ///
 /// * `id` - The identifier of the owned object.
 /// * `kind` - The &'static str carried by this Lua text input event.
-/// * `value` - The value to store or convert.
+/// * `value` - The input text when the event was queued.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LuaTextInputEvent {
   /// The identifier of the owned object.
   pub id: u64,
   /// The &'static str carried by this Lua text input event.
   pub kind: &'static str,
-  /// The value to store or convert.
-  pub value: Option<String>,
+  /// The input text when the event was queued.
+  pub value: String,
 }
 
 /// A Lua scroll box event payload queued for its owning consumer.
@@ -657,7 +753,7 @@ pub enum LuaEventData {
     /// The submitted text without preedit or candidate information.
     text: String,
   },
-  /// The mouse setting for Lua event data.
+  /// A physical pointer transition delivered to one canvas.
   Mouse {
     /// The &'static str carried by this Lua event data.
     kind: &'static str,
@@ -665,10 +761,20 @@ pub enum LuaEventData {
     button: Option<&'static str>,
     /// The scroll.
     scroll: Option<&'static str>,
-    /// The horizontal coordinate in terminal cells.
-    x: u16,
-    /// The vertical coordinate in terminal cells.
-    y: u16,
+    /// The horizontal coordinate in the original target canvas.
+    x: i32,
+    /// The vertical coordinate in the original target canvas.
+    y: i32,
+    /// The horizontal coordinate in the base canvas.
+    relative_x: u16,
+    /// The vertical coordinate in the base canvas.
+    relative_y: u16,
+    /// The script-visible identity of the target canvas.
+    slice_id: String,
+    /// The horizontal movement since the preceding drag or press.
+    dx: Option<i32>,
+    /// The vertical movement since the preceding drag or press.
+    dy: Option<i32>,
   },
   /// The resize setting for Lua event data.
   Resize {
@@ -690,6 +796,8 @@ pub enum LuaEventData {
   Timer(LuaTimerEvent),
   /// The animation setting for Lua event data.
   Animation(LuaAnimationEvent),
+  /// The terminal failure of an asynchronous request.
+  Error(LuaAsyncErrorEvent),
   /// The file setting for Lua event data.
   File(LuaFileEvent),
   /// The i18n setting for Lua event data.
@@ -726,6 +834,7 @@ impl LuaEventData {
       Self::OverlayStopped => "overlay_stopped",
       Self::Timer(_) => "timer",
       Self::Animation(_) => "animation",
+      Self::Error(_) => "error",
       Self::File(_) => "file",
       Self::I18n(_) => "i18n",
       Self::Image(_) => "image",
@@ -734,26 +843,40 @@ impl LuaEventData {
       Self::HitArea(_) => "hitbox",
       Self::Hyperlink(_) => "link",
       Self::Markdown(_) => "markdown",
-      Self::TextInput(_) => "input",
+      Self::TextInput(_) => "widget_input",
       Self::ScrollBox(_) => "scrollbox",
     }
   }
 
-  /// Convert a terminal pointer event into a script-visible mouse event payload.
+  /// Convert a pointer event already expressed in base canvas coordinates.
   pub fn mouse(event: MouseEvent) -> Self {
+    Self::mouse_on_slice(
+      event,
+      "base".into(),
+      (i32::from(event.x), i32::from(event.y)),
+      (event.x, event.y),
+      (event.kind == MouseEventKind::Drag).then_some((0, 0)),
+    )
+  }
+
+  pub(crate) fn mouse_on_slice(
+    event: MouseEvent,
+    slice_id: String,
+    point: (i32, i32),
+    base_point: (u16, u16),
+    delta: Option<(i32, i32)>,
+  ) -> Self {
     Self::Mouse {
-      kind: match event.kind {
-        MouseEventKind::Press => "pressed",
-        MouseEventKind::Release => "released",
-        MouseEventKind::Move => "moved",
-        MouseEventKind::Drag => "dragged",
-        MouseEventKind::Hold => "held",
-        MouseEventKind::Scroll => "scrolled",
-      },
+      kind: mouse_kind(event.kind),
       button: event.button.map(mouse_button),
       scroll: event.scroll.map(scroll_direction),
-      x: event.x,
-      y: event.y,
+      x: point.0,
+      y: point.1,
+      relative_x: base_point.0,
+      relative_y: base_point.1,
+      slice_id,
+      dx: delta.map(|(dx, _)| dx),
+      dy: delta.map(|(_, dy)| dy),
     }
   }
 
@@ -765,7 +888,7 @@ impl LuaEventData {
         event.kind,
         LuaAnimationEventKind::Finished | LuaAnimationEventKind::Cancelled
       ),
-      Self::File(_) | Self::I18n(_) | Self::Image(_) | Self::Network(_) => true,
+      Self::Error(_) | Self::File(_) | Self::I18n(_) | Self::Image(_) | Self::Network(_) => true,
       _ => false,
     }
   }
@@ -793,20 +916,26 @@ impl LuaEventData {
         Self::Mouse {
           kind: left_kind,
           button: left_button,
+          slice_id: left_slice,
           ..
         },
         Self::Mouse {
           kind: right_kind,
           button: right_button,
+          slice_id: right_slice,
           ..
         },
       ) => {
         left_kind == right_kind
           && left_button == right_button
+          && left_slice == right_slice
           && matches!(*left_kind, "moved" | "held")
       }
       (Self::HitArea(left), Self::HitArea(right)) => {
-        left.id == right.id && left.kind == "hover_moved" && right.kind == "hover_moved"
+        left.id == right.id
+          && left.kind == right.kind
+          && left.button == right.button
+          && matches!(left.kind, "hover_moved" | "moved" | "held")
       }
       (Self::ScrollBox(left), Self::ScrollBox(right)) => left.id == right.id,
       (Self::Markdown(left), Self::Markdown(right)) => {
@@ -837,6 +966,7 @@ impl LuaEventData {
         | Self::Focus { .. }
         | Self::Timer(_)
         | Self::Animation(_)
+        | Self::Error(_)
         | Self::I18n(_)
         | Self::Image(_)
         | Self::Network(_) => true,
@@ -869,12 +999,22 @@ impl LuaEventData {
         scroll,
         x,
         y,
+        relative_x,
+        relative_y,
+        slice_id,
+        dx,
+        dy,
       } => {
         data.set("kind", *kind)?;
         data.set("button", *button)?;
         data.set("scroll", *scroll)?;
         data.set("x", *x)?;
         data.set("y", *y)?;
+        data.set("relative_x", *relative_x)?;
+        data.set("relative_y", *relative_y)?;
+        data.set("slice_id", slice_id.as_str())?;
+        data.set("dx", *dx)?;
+        data.set("dy", *dy)?;
       }
       Self::Resize { width, height } => {
         data.set("width", *width)?;
@@ -891,8 +1031,6 @@ impl LuaEventData {
         data.set("timer_kind", event.timer_kind.as_str())?;
         data.set("kind", event.kind.as_str())?;
         data.set("executed_count", event.executed_count)?;
-        data.set("tip", "")?;
-        data.set("callback", "")?;
       }
       Self::Animation(event) => {
         data.set("id", event.id.to_string())?;
@@ -903,25 +1041,28 @@ impl LuaEventData {
           _ => {}
         }
       }
+      Self::Error(event) => {
+        data.set("code", event.code.code_number())?;
+        data.set("type", event.source.as_str())?;
+        data.set("id", event.source.format_request_id(event.request_id))?;
+        data.set("message", event.code.message())?;
+      }
       Self::File(event) => {
-        data.set("request_id", event.request_id.to_string())?;
-        data.set("kind", format!("{}_completed", event.kind.as_str()))?;
+        data.set(
+          "request_id",
+          LuaAsyncErrorSource::File.format_request_id(event.request_id),
+        )?;
+        data.set("kind", event.kind.as_str())?;
         data.set("path", event.path.as_str())?;
-        data.set("tip", event.tip.as_deref())?;
         match &event.outcome {
           LuaFileOutcome::Text(text) => {
-            data.set("ok", true)?;
             data.set("text", text.as_str())?;
           }
           LuaFileOutcome::Bytes(bytes) => {
-            data.set("ok", true)?;
             data.set("bytes", lua.create_string(bytes)?)?;
           }
-          LuaFileOutcome::Written | LuaFileOutcome::DirectoryCreated | LuaFileOutcome::Removed => {
-            data.set("ok", true)?
-          }
+          LuaFileOutcome::Written | LuaFileOutcome::DirectoryCreated | LuaFileOutcome::Removed => {}
           LuaFileOutcome::Entries(entries) => {
-            data.set("ok", true)?;
             let values = lua.create_table()?;
             for (index, entry) in entries.iter().enumerate() {
               let value = lua.create_table()?;
@@ -931,18 +1072,14 @@ impl LuaEventData {
             }
             data.set("entries", values)?;
           }
-          LuaFileOutcome::Failed(error) => {
-            data.set("ok", false)?;
-            data.set("error", error_table(lua, error)?)?;
-          }
         }
       }
       Self::I18n(event) => {
-        data.set("request_id", event.request_id.to_string())?;
+        data.set(
+          "request_id",
+          LuaAsyncErrorSource::I18n.format_request_id(event.request_id),
+        )?;
         data.set("kind", event.kind.as_str())?;
-        data.set("ok", event.ok)?;
-        data.set("message", event.message.as_str())?;
-        data.set("warning", event.warning.as_deref())?;
         data.set("language_code", event.language_code.as_str())?;
         data.set(
           "callback_language_code",
@@ -950,16 +1087,13 @@ impl LuaEventData {
         )?;
       }
       Self::Image(event) => {
-        data.set("request_id", event.request_id.to_string())?;
-        data.set("kind", "conversion_completed")?;
+        data.set(
+          "request_id",
+          LuaAsyncErrorSource::Image.format_request_id(event.request_id),
+        )?;
         match &event.outcome {
           LuaImageOutcome::Converted(output) => {
-            data.set("ok", true)?;
             data.set("output", output.as_str())?;
-          }
-          LuaImageOutcome::Failed(error) => {
-            data.set("ok", false)?;
-            data.set("error", error_table(lua, error)?)?;
           }
         }
       }
@@ -1012,13 +1146,20 @@ impl LuaEventData {
         data.set("x", event.x)?;
         data.set("y", event.y)?;
         data.set("button", event.button)?;
+        data.set("scroll", event.scroll)?;
         data.set("dx", event.dx)?;
         data.set("dy", event.dy)?;
       }
       Self::Hyperlink(event) => {
         data.set("id", format!("link_{:03}", event.id))?;
-        data.set("kind", "clicked")?;
+        let kind = if event.simulated {
+          "simulated_click"
+        } else {
+          "clicked"
+        };
+        data.set("kind", kind)?;
         data.set("link", event.link.as_str())?;
+        data.set("text", event.text.as_str())?;
       }
       Self::Markdown(event) => {
         data.set("id", format!("markdown_{:03}", event.id))?;
@@ -1035,11 +1176,10 @@ impl LuaEventData {
       Self::TextInput(event) => {
         data.set("id", format!("input_{:03}", event.id))?;
         data.set("kind", event.kind)?;
-        data.set("text", event.value.as_deref())?;
+        data.set("text", event.value.as_str())?;
       }
       Self::ScrollBox(event) => {
         data.set("id", format!("scrollbox_{:03}", event.id))?;
-        data.set("kind", "scrolled")?;
         data.set("scroll_offset_horizontal", event.x)?;
         data.set("scroll_offset_vertical", event.y)?;
       }
@@ -1072,35 +1212,6 @@ fn error_table(lua: &Lua, error: &LuaEventError) -> mlua::Result<Table> {
   Ok(table)
 }
 
-/// Map filesystem failures to script-visible errors without revealing host paths.
-pub(super) fn sanitize_io_error(message: &str) -> LuaEventError {
-  let lower = message.to_ascii_lowercase();
-  let code = if lower.contains("not found") || lower.contains("cannot find") {
-    LuaEventErrorCode::NotFound
-  } else if lower.contains("permission") || lower.contains("access is denied") {
-    LuaEventErrorCode::PermissionDenied
-  } else if lower.contains("utf-8")
-    || lower.contains("utf8")
-    || lower.contains("utf-16")
-    || lower.contains("decode")
-    || lower.contains("replacement")
-    || lower.contains("binary data")
-    || lower.contains("nul")
-  {
-    LuaEventErrorCode::InvalidUtf8
-  } else if lower.contains("too large") || lower.contains("size limit") || lower.contains("exceeds")
-  {
-    LuaEventErrorCode::TooLarge
-  } else if lower.contains("cancel") {
-    LuaEventErrorCode::Cancelled
-  } else if lower.contains("timeout") || lower.contains("timed out") {
-    LuaEventErrorCode::Timeout
-  } else {
-    LuaEventErrorCode::Io
-  };
-  LuaEventError::sanitized(code)
-}
-
 /// Map network failures to script-visible errors without leaking destination details.
 pub(super) fn sanitize_network_error(error: &NetworkError) -> LuaEventError {
   let code = match error.code {
@@ -1115,6 +1226,17 @@ pub(super) fn sanitize_network_error(error: &NetworkError) -> LuaEventError {
     NetworkErrorCode::Internal => LuaEventErrorCode::Internal,
   };
   LuaEventError::sanitized(code)
+}
+
+fn mouse_kind(kind: MouseEventKind) -> &'static str {
+  match kind {
+    MouseEventKind::Press => "pressed",
+    MouseEventKind::Release => "released",
+    MouseEventKind::Move => "moved",
+    MouseEventKind::Drag => "dragged",
+    MouseEventKind::Hold => "held",
+    MouseEventKind::Scroll => "scrolled",
+  }
 }
 
 fn mouse_button(button: MouseButton) -> &'static str {
@@ -1140,19 +1262,28 @@ mod tests {
   use mlua::Value;
 
   #[test]
-  fn service_errors_never_echo_raw_host_details() {
-    let raw = r#"Access is denied: C:\Users\secret\save.json"#;
-    let error = sanitize_io_error(raw);
-    assert_eq!(error.code, LuaEventErrorCode::PermissionDenied);
-    assert!(!error.message.contains("C:\\"));
-    assert!(!error.message.contains("secret"));
+  fn async_error_data_exposes_only_the_four_protocol_fields() {
+    let lua = Lua::new();
+    let event = LuaEventData::Error(LuaAsyncErrorEvent {
+      request_id: u64::MAX,
+      source: LuaAsyncErrorSource::I18n,
+      code: LuaAsyncErrorCode::UnprocessableContent,
+      i18n_kind: Some(LuaI18nEventKind::Created),
+    });
+    assert_eq!(event.event_type(), "error");
+    assert!(event.callback_is_terminal());
+    assert!(!event.is_interactive() && !event.is_coalescible_with(&event));
+    let table = event.to_lua_table(&lua).unwrap();
+    assert_eq!(table.pairs::<String, Value>().count(), 4);
+    assert_eq!(table.get::<Value>("code").unwrap(), Value::Integer(422));
+    assert_eq!(table.get::<String>("type").unwrap(), "i18n");
     assert_eq!(
-      sanitize_io_error("file exceeds 1 MiB").code,
-      LuaEventErrorCode::TooLarge
+      table.get::<String>("id").unwrap(),
+      format!("i18n_{}", u64::MAX)
     );
     assert_eq!(
-      sanitize_io_error("text cannot be decoded without replacement").code,
-      LuaEventErrorCode::InvalidUtf8
+      table.get::<String>("message").unwrap(),
+      "resource content could not be decoded or parsed"
     );
   }
 
@@ -1163,12 +1294,11 @@ mod tests {
       request_id: 7,
       kind: LuaFileOperation::ReadBytes,
       path: "assets/data.bin".to_string(),
-      tip: None,
       outcome: LuaFileOutcome::Bytes(vec![0, 1, 255]),
     })
     .to_lua_table(&lua)
     .unwrap();
-    assert!(data.get::<bool>("ok").unwrap());
+    assert_eq!(data.get::<Value>("ok").unwrap(), Value::Nil);
     assert_eq!(
       data
         .get::<mlua::LuaString>("bytes")
@@ -1180,7 +1310,7 @@ mod tests {
   }
 
   #[test]
-  fn event_kinds_describe_completed_actions_without_changing_operation_names() {
+  fn event_kinds_use_operation_names_for_file_results() {
     let lua = Lua::new();
     let assert_kind = |event: LuaEventData, expected: &str| {
       assert_eq!(
@@ -1193,45 +1323,35 @@ mod tests {
       );
     };
     for (operation, expected) in [
-      (LuaFileOperation::ReadText, "read_text_completed"),
-      (LuaFileOperation::ReadBytes, "read_bytes_completed"),
-      (LuaFileOperation::WriteText, "write_text_completed"),
-      (LuaFileOperation::WriteBytes, "write_bytes_completed"),
-      (LuaFileOperation::ListDir, "list_dir_completed"),
-      (LuaFileOperation::CreateDir, "create_dir_completed"),
-      (LuaFileOperation::Remove, "remove_completed"),
+      (LuaFileOperation::ReadText, "read_text"),
+      (LuaFileOperation::ReadBytes, "read_bytes"),
+      (LuaFileOperation::WriteText, "write_text"),
+      (LuaFileOperation::WriteBytes, "write_bytes"),
+      (LuaFileOperation::ListDir, "list_dir"),
+      (LuaFileOperation::CreateDir, "create_dir"),
+      (LuaFileOperation::Remove, "remove"),
     ] {
       assert_kind(
         LuaEventData::File(LuaFileEvent {
           request_id: 1,
           kind: operation,
           path: "file.txt".into(),
-          tip: None,
-          outcome: LuaFileOutcome::Failed(LuaEventError::sanitized(LuaEventErrorCode::NotFound)),
+          outcome: LuaFileOutcome::Written,
         }),
         expected,
       );
-      assert_eq!(expected, format!("{}_completed", operation.as_str()));
     }
-    for outcome in [
-      LuaImageOutcome::Converted("image_001".into()),
-      LuaImageOutcome::Failed(LuaEventError::sanitized(LuaEventErrorCode::InvalidRequest)),
-    ] {
+    for (simulated, expected) in [(false, "clicked"), (true, "simulated_click")] {
       assert_kind(
-        LuaEventData::Image(LuaImageEvent {
-          request_id: 2,
-          outcome,
+        LuaEventData::Hyperlink(LuaHyperlinkEvent {
+          id: 1,
+          link: "https://example.com".into(),
+          text: "Example".into(),
+          simulated,
         }),
-        "conversion_completed",
+        expected,
       );
     }
-    assert_kind(
-      LuaEventData::Hyperlink(LuaHyperlinkEvent {
-        id: 1,
-        link: "https://example.com".into(),
-      }),
-      "clicked",
-    );
     for (offset, expected) in [(None, "clicked"), (Some((2, 3)), "scrolled")] {
       assert_kind(
         LuaEventData::Markdown(LuaMarkdownEvent {
@@ -1243,10 +1363,6 @@ mod tests {
         expected,
       );
     }
-    assert_kind(
-      LuaEventData::ScrollBox(LuaScrollBoxEvent { id: 1, x: 2, y: 3 }),
-      "scrolled",
-    );
     assert_kind(
       LuaEventData::Audio(LuaAudioEvent {
         id: 1,
@@ -1278,7 +1394,6 @@ mod tests {
         kind: LuaTimerEventKind::Tick,
         executed_count: Some(1),
         object_id: None,
-        tip: None,
         revision: None,
       }),
       "ticked",
@@ -1292,28 +1407,22 @@ mod tests {
       (
         LuaFileOperation::CreateDir,
         LuaFileOutcome::DirectoryCreated,
-        "create_dir_completed",
+        "create_dir",
       ),
-      (
-        LuaFileOperation::Remove,
-        LuaFileOutcome::Removed,
-        "remove_completed",
-      ),
+      (LuaFileOperation::Remove, LuaFileOutcome::Removed, "remove"),
     ] {
       let data = LuaEventData::File(LuaFileEvent {
         request_id: 8,
         kind,
         path: "save/slot-a".to_string(),
-        tip: Some("operation".to_string()),
         outcome,
       })
       .to_lua_table(&lua)
       .unwrap();
       assert_eq!(data.get::<String>("kind").unwrap(), expected_kind);
       assert_eq!(data.get::<String>("path").unwrap(), "save/slot-a");
-      assert_eq!(data.get::<String>("tip").unwrap(), "operation");
-      assert!(data.get::<bool>("ok").unwrap());
-      for field in ["text", "bytes", "entries", "error"] {
+      assert_eq!(data.get::<Value>("ok").unwrap(), Value::Nil);
+      for field in ["text", "bytes", "entries", "error", "tip"] {
         assert!(matches!(data.get::<Value>(field).unwrap(), Value::Nil));
       }
     }
@@ -1415,13 +1524,13 @@ mod tests {
         "action",
       ),
       (
-        LuaEventData::Mouse {
-          kind: "scrolled",
+        LuaEventData::mouse(MouseEvent {
+          kind: MouseEventKind::Scroll,
           button: None,
-          scroll: Some("down"),
+          scroll: Some(ScrollDirection::Down),
           x: 4,
           y: 5,
-        },
+        }),
         "mouse",
       ),
       (
@@ -1441,7 +1550,6 @@ mod tests {
           kind: LuaTimerEventKind::Tick,
           executed_count: Some(2),
           object_id: None,
-          tip: None,
           revision: None,
         }),
         "timer",
@@ -1460,7 +1568,6 @@ mod tests {
           request_id: 3,
           kind: LuaFileOperation::ReadText,
           path: "assets/file.txt".to_string(),
-          tip: None,
           outcome: LuaFileOutcome::Text("text".to_string()),
         }),
         "file",
@@ -1508,6 +1615,7 @@ mod tests {
           x: 7,
           y: 8,
           button: Some("left"),
+          scroll: None,
           dx: Some(-1),
           dy: Some(2),
         }),
@@ -1517,6 +1625,8 @@ mod tests {
         LuaEventData::Hyperlink(LuaHyperlinkEvent {
           id: 7,
           link: "target".to_string(),
+          text: "Example".to_string(),
+          simulated: false,
         }),
         "link",
       ),
@@ -1533,9 +1643,9 @@ mod tests {
         LuaEventData::TextInput(LuaTextInputEvent {
           id: 9,
           kind: "changed",
-          value: Some("value".to_string()),
+          value: "value".to_string(),
         }),
-        "input",
+        "widget_input",
       ),
       (
         LuaEventData::ScrollBox(LuaScrollBoxEvent { id: 10, x: 2, y: 3 }),
@@ -1566,21 +1676,17 @@ mod tests {
           request_id,
           kind: LuaFileOperation::ReadText,
           path: "missing.txt".into(),
-          tip: None,
-          outcome: LuaFileOutcome::Failed(error.clone()),
+          outcome: LuaFileOutcome::Text("text".into()),
         }),
         LuaEventData::Image(LuaImageEvent {
           request_id,
-          outcome: LuaImageOutcome::Failed(error.clone()),
+          outcome: LuaImageOutcome::Converted("output".into()),
         }),
         LuaEventData::I18n(LuaI18nEvent {
           request_id,
           kind: LuaI18nEventKind::Created,
-          ok: false,
-          message: "load failed".into(),
           language_code: "zh_cn".into(),
           callback_language_code: "en_us".into(),
-          warning: None,
           namespaces: None,
         }),
         LuaEventData::Network(LuaNetworkEvent {
@@ -1595,7 +1701,14 @@ mod tests {
         let Value::String(id) = data.get::<Value>("request_id").unwrap() else {
           panic!("string request ID")
         };
-        assert_eq!(id.to_str().unwrap().as_ref(), request_id.to_string());
+        let expected = match event {
+          LuaEventData::File(_) => format!("file_{request_id:03}"),
+          LuaEventData::Image(_) => format!("image_{request_id:03}"),
+          LuaEventData::I18n(_) => format!("i18n_{request_id:03}"),
+          LuaEventData::Network(_) => request_id.to_string(),
+          _ => unreachable!(),
+        };
+        assert_eq!(id.to_str().unwrap().as_ref(), expected);
       }
     }
   }
@@ -1603,13 +1716,13 @@ mod tests {
   #[test]
   fn optional_protocol_fields_are_nil_when_not_applicable() {
     let lua = Lua::new();
-    let mouse = LuaEventData::Mouse {
-      kind: "moved",
+    let mouse = LuaEventData::mouse(MouseEvent {
+      kind: MouseEventKind::Move,
       button: None,
       scroll: None,
       x: 0,
       y: 0,
-    }
+    })
     .to_lua_table(&lua)
     .unwrap();
     assert_eq!(mouse.get::<Value>("button").unwrap(), Value::Nil);
@@ -1621,14 +1734,13 @@ mod tests {
       kind: LuaTimerEventKind::Finished,
       executed_count: None,
       object_id: None,
-      tip: None,
       revision: None,
     })
     .to_lua_table(&lua)
     .unwrap();
     assert_eq!(timer.get::<Value>("executed_count").unwrap(), Value::Nil);
-    assert_eq!(timer.get::<String>("tip").unwrap(), "");
-    assert_eq!(timer.get::<String>("callback").unwrap(), "");
+    assert_eq!(timer.get::<Value>("tip").unwrap(), Value::Nil);
+    assert_eq!(timer.get::<Value>("callback").unwrap(), Value::Nil);
 
     let audio = LuaEventData::Audio(LuaAudioEvent {
       id: 9,

@@ -379,10 +379,10 @@ impl ScreensaverPackageUi {
         self.handle_hover(*id);
         None
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.search_input => {
         Some(ScreensaverPackageCommand::FocusSearch)
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.search_input => {
         Some(ScreensaverPackageCommand::BlurSearch)
       }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {
@@ -395,10 +395,10 @@ impl ScreensaverPackageUi {
         self.needs_rebuild_areas = true;
         None
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.jump_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.jump_input => {
         Some(ScreensaverPackageCommand::FocusJump)
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { id }) if *id == self.jump_input => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.jump_input => {
         Some(ScreensaverPackageCommand::BlurJump)
       }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.jump_input => {

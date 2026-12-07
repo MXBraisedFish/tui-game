@@ -21,6 +21,7 @@ pub(crate) use link::LuaLinkBinding;
 pub(crate) use scrollbox::{LuaScrollboxBinding, SurfacePlacement};
 
 use crate::{LuaEventData, LuaTimerEvent, LuaTimerEventKind, LuaTimerKind};
+use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_service_time::{ScheduledTimerId, TimeService};
 
 /// Script-facing configuration owned by one timer.
@@ -126,6 +127,7 @@ pub struct LuaObjectPool {
   pub(crate) slice_scopes: HashMap<tg_service_widget::SliceId, tg_service_widget::PointerScopeId>,
   /// The editing focus and pointer capture owned by this session.
   pub(crate) text_input: tg_service_widget::TextInputService,
+  mouse_drag_positions: HashMap<MouseButton, (u16, u16)>,
 }
 
 impl LuaObjectPool {
@@ -154,6 +156,7 @@ impl LuaObjectPool {
       surface_sequence: 0,
       slice_scopes: HashMap::new(),
       text_input: tg_service_widget::TextInputService::new(),
+      mouse_drag_positions: HashMap::new(),
     }
   }
 
@@ -238,6 +241,71 @@ impl LuaObjectPool {
     self.route_widget_mouse(canvas, event)
   }
 
+  /// Route a physical pointer event through the visible slices and the base canvas.
+  ///
+  /// Walk from front to back, including the first slice that stops propagation. Retain physical
+  /// drag positions even outside the viewport so every target reports the same movement.
+  pub fn route_canvas_mouse(
+    &mut self,
+    canvas: &tg_service_canvas::CanvasService,
+    event: MouseEvent,
+  ) -> Vec<LuaEventData> {
+    let point = (event.x, event.y);
+    let delta = match event.kind {
+      MouseEventKind::Drag => {
+        let previous = event
+          .button
+          .and_then(|button| self.mouse_drag_positions.insert(button, point))
+          .unwrap_or(point);
+        Some((
+          i32::from(point.0) - i32::from(previous.0),
+          i32::from(point.1) - i32::from(previous.1),
+        ))
+      }
+      MouseEventKind::Press => {
+        if let Some(button) = event.button {
+          self.mouse_drag_positions.insert(button, point);
+        }
+        None
+      }
+      MouseEventKind::Release => {
+        if let Some(button) = event.button {
+          self.mouse_drag_positions.remove(&button);
+        }
+        None
+      }
+      _ => None,
+    };
+    let Some(base) = canvas.viewport_point(event.x, event.y) else {
+      return Vec::new();
+    };
+    let slices = SliceService::new();
+    let mut events = Vec::new();
+    for (id, local, passthrough) in canvas.pointer_slices_at(event.x, event.y) {
+      if !slices.exists(&self.ui, id) {
+        continue;
+      }
+      events.push(LuaEventData::mouse_on_slice(
+        event,
+        format!("slice_{:03}", id.0),
+        local,
+        base,
+        delta,
+      ));
+      if !passthrough {
+        return events;
+      }
+    }
+    events.push(LuaEventData::mouse_on_slice(
+      event,
+      "base".into(),
+      (i32::from(base.0), i32::from(base.1)),
+      base,
+      delta,
+    ));
+    events
+  }
+
   /// Route a physical pointer event through this session's submitted hitboxes and inputs.
   pub fn route_widget_mouse(
     &mut self,
@@ -270,26 +338,19 @@ impl LuaObjectPool {
       {
         events.push(translated);
       }
-      if let tg_service_widget::UiEvent::HitArea(event) = event {
-        let id = match &event {
-          tg_service_widget::HitAreaEvent::HoverEnter { id, .. }
-          | tg_service_widget::HitAreaEvent::HoverMove { id, .. }
-          | tg_service_widget::HitAreaEvent::HoverLeave { id, .. }
-          | tg_service_widget::HitAreaEvent::Press { id, .. }
-          | tg_service_widget::HitAreaEvent::Release { id, .. }
-          | tg_service_widget::HitAreaEvent::Click { id, .. }
-          | tg_service_widget::HitAreaEvent::Drag { id, .. } => id.0,
-        };
-        if let Some(placement) = self.hitboxes.get(&id).and_then(|binding| binding.placement) {
-          let mut translated = crate::events::translate::translate_hit_area_event(id, &event);
-          if let LuaEventData::HitArea(data) = &mut translated {
-            data.x = i32::from(event_point.0) - placement.surface_origin.0;
-            data.y = i32::from(event_point.1) - placement.surface_origin.1;
-            data.relative_x = i64::from(data.x) - i64::from(placement.position.0);
-            data.relative_y = i64::from(data.y) - i64::from(placement.position.1);
-          }
-          events.push(translated);
-        }
+      if let tg_service_widget::UiEvent::HitArea(event) = event
+        && let Some(placement) = self
+          .hitboxes
+          .get(&event.id().0)
+          .and_then(|binding| binding.placement)
+        && let Some(LuaEventData::HitArea(mut data)) =
+          crate::events::translate::translate_hit_area_event(event.id().0, &event)
+      {
+        data.x = i32::from(event_point.0) - placement.surface_origin.0;
+        data.y = i32::from(event_point.1) - placement.surface_origin.1;
+        data.relative_x = i64::from(data.x) - i64::from(placement.position.0);
+        data.relative_y = i64::from(data.y) - i64::from(placement.position.1);
+        events.push(LuaEventData::HitArea(data));
       }
     }
     events.extend(self.take_scrollbox_events());
@@ -317,7 +378,6 @@ impl LuaObjectPool {
           },
           executed_count: Some(event.executed_count),
           object_id: Some(format!("timer_{:03}", event.id.0)),
-          tip: None,
           revision: Some(event.revision),
         }))
       })

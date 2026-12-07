@@ -149,11 +149,15 @@ pub enum TextInputEvent {
   Focused {
     /// The identifier of the owned object.
     id: TextInputId,
+    /// The input text when focus was gained.
+    value: String,
   },
   /// A blurred notification delivered to the owning consumer.
   Blurred {
     /// The identifier of the owned object.
     id: TextInputId,
+    /// The input text when focus was lost.
+    value: String,
   },
   /// A changed notification delivered to the owning consumer.
   Changed {
@@ -180,11 +184,15 @@ pub enum TextInputEvent {
   Pressed {
     /// The identifier of the owned object.
     id: TextInputId,
+    /// The input text when the pointer pressed the widget.
+    value: String,
   },
   /// A pressed outside notification delivered to the owning consumer.
   PressedOutside {
     /// The identifier of the owned object.
     id: TextInputId,
+    /// The input text when the pointer pressed outside the widget.
+    value: String,
   },
 }
 

@@ -131,7 +131,7 @@ pub(super) fn image(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
         &mut api,
         LuaHostCommand::ImageRequest { request_id, params },
       );
-      Ok(request_id.to_string())
+      Ok(crate::LuaAsyncErrorSource::Image.format_request_id(request_id))
     })?,
   )?;
   readonly::proxy(lua, source)

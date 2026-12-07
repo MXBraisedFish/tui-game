@@ -241,16 +241,16 @@ fn passing_controls_respond_in_paint_order() {
     assert!(dragged.iter().any(|event| matches!(event,LuaEventData::HitArea(data) if data.id==id && data.kind=="dragged" && data.dx==Some(1))));
   }
   let released = harness.mouse(3, 2, MouseEventKind::Release, None);
-  let clicks = released
+  let release_events = released
     .iter()
     .filter_map(|event| match event {
-      LuaEventData::HitArea(data) if data.kind == "clicked" => Some(format!("hitbox{}", data.id)),
+      LuaEventData::HitArea(data) if data.kind == "released" => Some(format!("hitbox{}", data.id)),
       LuaEventData::Markdown(_) => Some("markdown".into()),
       LuaEventData::Hyperlink(_) => Some("link".into()),
       _ => None,
     })
     .collect::<Vec<_>>();
-  assert_eq!(clicks, ["hitbox2", "markdown", "link", "hitbox1"]);
+  assert_eq!(release_events, ["hitbox2", "markdown", "link", "hitbox1"]);
   harness.update();
   harness.render();
   let pressed = harness.mouse(2, 2, MouseEventKind::Press, None);
@@ -440,7 +440,7 @@ pub(crate) fn lifecycle_and_order() {
     end
     function HandleEvent(event)
       if event.type=="scrollbox" then
-        debug.assert(event.data.id==box and event.data.kind=="scrolled")
+        debug.assert(event.data.id==box and event.data.kind==nil)
         debug.assert(event.data.scroll_offset_horizontal~=nil and event.data.scroll_offset_vertical~=nil)
         debug.assert(event.data.x==nil and event.data.y==nil)
         changed=changed+1

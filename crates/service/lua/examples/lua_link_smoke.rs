@@ -76,10 +76,16 @@ pub(crate) fn main() {
     end
     function HandleEvent(event)
       if event.type=="link" then
-        debug.assert(event.data.id==first and event.data.kind=="clicked")
-        debug.assert(event.data.link=="./manual.txt" or event.data.link=="./folder")
+        debug.assert(event.data.id==first)
+        if clicks==0 then
+          debug.assert(event.data.kind=="clicked" and event.data.link=="./manual.txt")
+          debug.assert(event.data.text=="abcd")
+        else
+          debug.assert(event.data.kind=="simulated_click" and event.data.link=="./folder")
+          debug.assert(event.data.text=="new")
+        end
         clicks=clicks+1
-      elseif event.type=="input" then
+      elseif event.type=="widget_input" then
         debug.assert(event.data.id==input)
         if event.data.kind=="focus_requested" then debug.assert(widget.input.focus(input)) end
         if event.data.kind=="focused" then input_focused=true end
@@ -96,6 +102,7 @@ pub(crate) fn main() {
         local info=widget.link.get_info(first)
         debug.assert(info.hover_fg==color.RED and info.fg==color.GREEN and info.underline and info.bold and info.mouse==false)
         debug.assert(widget.link.click(first))
+        debug.assert(widget.link.set(first,{text="updated after click"}))
       elseif phase==3 then
         debug.assert(clicks==2)
         debug.assert(widget.link.click(first))
@@ -196,6 +203,8 @@ pub(crate) fn main() {
   let stale = LuaEventData::Hyperlink(tg_service_lua::LuaHyperlinkEvent {
     id: 1,
     link: "https://example.com".into(),
+    text: "Example".into(),
+    simulated: true,
   });
   deliver(&mut session, &mut broker, token, vec![stale]);
   assert!(take_requests(&mut session).is_empty());

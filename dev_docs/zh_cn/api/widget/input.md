@@ -61,7 +61,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -111,7 +111,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -161,7 +161,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -212,7 +212,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -262,7 +262,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -312,7 +312,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -404,7 +404,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -426,7 +426,7 @@ end
 
 ### 额外说明
 
-- 选填参数 `enter_submit` 作用为是否将 `Enter` 作为提交，`true` 表示使用单键 `[Enter]`、组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为换行；`false` 表示表示使用单键 `[Enter]` 作为换行，组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为提交。
+- 选填参数 `enter_submit` 作用为是否将 `Enter` 作为提交，`true` 表示使用单键 `[Enter]` 作为提交，组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为换行；`false` 表示使用单键 `[Enter]` 作为换行，组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为提交。
 
 ---
 
@@ -599,7 +599,7 @@ debug.print(table.pretty(widget.input.list()))
     text = "",                          -- string（已输入的文本）
     max_chars = "inf",                  -- integer / const-math（最大字符数）
     input_mode = "singleline",          -- const-input（输入模式）
-    mouse = true                        -- boolean（是否允许鼠标操作）
+    mouse = true,                       -- boolean（是否允许鼠标操作）
     enter_submit = true,                -- boolean（提交按键模式）
     placeholder = "",                   -- string（空内容提示文本）
     placeholder_fg = "none",            -- string（空内容提示文本前景色）
@@ -694,7 +694,7 @@ function Init(ctx)
 end
 
 function HandleEvent(event)
-  if event.type == "input" then
+  if event.type == "widget_input" then
     debug.print(table.pretty(event))
     if event.data.kind == "submitted" then
       widget.input.blur()
@@ -984,7 +984,7 @@ debug.print(table.pretty(widget.input.get_info(input)))
   text = "",                          -- string（已输入的文本）
   max_chars = "inf",                  -- integer / const-math（最大字符数）
   input_mode = "singleline",          -- const-input（输入模式）
-  mouse = true                        -- boolean（是否允许鼠标操作）
+  mouse = true,                       -- boolean（是否允许鼠标操作）
   enter_submit = true,                -- boolean（提交按键模式）
   placeholder = "",                   -- string（空内容提示文本）
   placeholder_fg = "none",            -- string（空内容提示文本前景色）

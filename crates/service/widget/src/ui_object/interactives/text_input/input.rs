@@ -148,7 +148,10 @@ impl TextInputService {
             state.pending_cursor = Some((cursor, line));
             pool
               .events
-              .push_back(UiComponentEvent::TextInput(TextInputEvent::Pressed { id }));
+              .push_back(UiComponentEvent::TextInput(TextInputEvent::Pressed {
+                id,
+                value: state.buffer.text().to_owned(),
+              }));
             if focused {
               state.buffer.move_to(cursor, false);
               state.visual_line = Some(line);
@@ -178,6 +181,7 @@ impl TextInputService {
             pool.events.push_back(UiComponentEvent::TextInput(
               TextInputEvent::PressedOutside {
                 id: active.input_id,
+                value: state.buffer.text().to_owned(),
               },
             ));
             consumes

@@ -221,12 +221,21 @@ impl HyperlinkService {
     true
   }
 
-  /// Queue a click notification independently of the link's mouse option.
+  /// Queue a simulated click notification independently of the link's mouse option.
   pub fn click(&self, pool: &mut UiObjectPool, id: HyperlinkId) -> bool {
-    let Some(link) = self.link(pool, id).map(str::to_owned) else {
+    self.queue_click(pool, id, true)
+  }
+
+  fn queue_click(&self, pool: &mut UiObjectPool, id: HyperlinkId, simulated: bool) -> bool {
+    let Some(state) = pool.hyperlinks.links.get(&id) else {
       return false;
     };
-    pool.push_hyperlink_event(HyperlinkEvent::Clicked { id, link });
+    pool.push_hyperlink_event(HyperlinkEvent::Clicked {
+      id,
+      link: state.options.link.clone(),
+      text: state.options.text.clone(),
+      simulated,
+    });
     true
   }
 
@@ -317,7 +326,7 @@ impl HyperlinkService {
       let previous = std::mem::take(&mut pool.hyperlinks.pressed);
       for id in ids {
         if previous.contains(&id) {
-          self.click(pool, id);
+          self.queue_click(pool, id, false);
         }
       }
     }
@@ -415,6 +424,8 @@ mod tests {
       Some(crate::UiEvent::Hyperlink(HyperlinkEvent::Clicked {
         id,
         link: "https://example.com".to_string(),
+        text: "Example".to_string(),
+        simulated: false,
       },)),
     );
   }

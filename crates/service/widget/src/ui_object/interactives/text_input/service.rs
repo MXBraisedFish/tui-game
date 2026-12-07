@@ -390,7 +390,8 @@ impl TextInputService {
       state.visual_line = Some(line);
     }
     self.cursor_blink_started = Instant::now();
-    pool.push_text_event(TextInputEvent::Focused { id });
+    let value = state.buffer.text().to_owned();
+    pool.push_text_event(TextInputEvent::Focused { id, value });
     true
   }
 
@@ -399,13 +400,17 @@ impl TextInputService {
     let TextInputActive::Focused(active) = self.active else {
       return false;
     };
-    if active.pool_id != pool.id() || !self.exists(pool, active.input_id) {
+    if active.pool_id != pool.id() {
       return false;
     }
+    let Some(value) = self.get_text(pool, active.input_id).map(str::to_owned) else {
+      return false;
+    };
     self.active = TextInputActive::Inactive;
     self.drag = None;
     pool.push_text_event(TextInputEvent::Blurred {
       id: active.input_id,
+      value,
     });
     true
   }

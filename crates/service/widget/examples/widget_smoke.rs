@@ -301,7 +301,7 @@ fn pointer_passthrough() {
     }
     let clicked = std::iter::from_fn(|| pool.pop_event())
       .filter_map(|event| match event {
-        UiEvent::HitArea(HitAreaEvent::Click { id, .. }) => Some(id),
+        UiEvent::HitArea(HitAreaEvent::Release { id, .. }) => Some(id),
         _ => None,
       })
       .collect::<Vec<_>>();

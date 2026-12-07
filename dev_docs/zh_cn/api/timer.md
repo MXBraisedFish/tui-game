@@ -232,7 +232,7 @@ debug.print(table.pretty(timers))
     delay = 0,                       -- integer / float（首次启动延迟时长）
     loop = false,                    -- boolean（是否循环）
     interval = 0,                    -- integer / float（循环之间间隔时长）
-    state = "idle"                   -- string（当前计时器状态）
+    state = "idle",                  -- string（当前计时器状态）
     elapsed = 0,                     -- integer（当轮计时已过时长）
     executed_count = 0,              -- integer（当前计时器已循环次数）
     remaining = 1,                   -- integer / float（距离下次触发还剩多久）
@@ -327,15 +327,17 @@ end
 
 **输出：**
 
+> X 为占位符
+
 ```lua
 true
 running
 {
   type = "timer",
-  frame = X,    -- 占位符
-  sequence = X, -- 占位符
+  frame = X,
+  sequence = X,
   data = {
-    id = X,     -- 占位符
+    id = "timer_001",
     kind = "finished",
     timer_kind = "timer",
     executed_count = 1,
@@ -618,7 +620,7 @@ debug.print(table.pretty(timer.get_info(id)))
   delay = 0,                       -- integer / float（首次启动延迟时长）
   loop = false,                    -- boolean（是否循环）
   interval = 0,                    -- integer / float（循环之间间隔时长）
-  state = "idle"                   -- string（当前计时器状态）
+  state = "idle",                  -- string（当前计时器状态）
   elapsed = 0,                     -- integer（当轮计时已过时长）
   executed_count = 0,              -- integer（当前计时器已循环次数）
   remaining = 1,                   -- integer / float（距离下次触发还剩多久）

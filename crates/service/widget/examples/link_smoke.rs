@@ -133,8 +133,14 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
   for kind in [MouseEventKind::Press, MouseEventKind::Release] {
     service.route_mouse_event(&mut pool, &input, mouse(kind, Some(MouseButton::Left)));
   }
-  assert!(
-    matches!(pool.pop_event(),Some(UiEvent::Hyperlink(HyperlinkEvent::Clicked{id:clicked,link})) if clicked==id&&link=="./folder")
+  assert_eq!(
+    pool.pop_event(),
+    Some(UiEvent::Hyperlink(HyperlinkEvent::Clicked {
+      id,
+      link: "./folder".into(),
+      text: "abcd".into(),
+      simulated: false,
+    })),
   );
   service.route_mouse_event(
     &mut pool,
@@ -158,7 +164,13 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
   }
   assert!(pool.pop_event().is_none());
   assert!(service.click(&mut pool, id));
-  assert!(matches!(pool.pop_event(), Some(UiEvent::Hyperlink(_))));
+  assert!(matches!(
+    pool.pop_event(),
+    Some(UiEvent::Hyperlink(HyperlinkEvent::Clicked {
+      simulated: true,
+      ..
+    }))
+  ));
   options.mouse = true;
   assert!(service.set_options(&mut pool, id, options.clone()));
   service.render_at(&mut pool, id, None, (-1, 0), &mut canvas);

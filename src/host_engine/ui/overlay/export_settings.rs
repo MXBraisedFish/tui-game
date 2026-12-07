@@ -267,11 +267,11 @@ impl ExportSettingsUi {
     let path_id = self.path_input_id;
 
     match event {
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == name_id => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == name_id => {
         self.focus = ExportSettingsFocus::Name;
         Some(ExportSettingsCommand::FocusInput)
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == path_id => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == path_id => {
         self.focus = ExportSettingsFocus::Path;
         Some(ExportSettingsCommand::FocusInput)
       }

@@ -156,7 +156,7 @@ keyboard.disable_key_event
 
 ```lua
 keyboard.enable_key_event()
-debug.assert(keyboard.disable_key_event())
+debug.print(keyboard.disable_key_event())
 ```
 
 **输出：**

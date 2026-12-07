@@ -194,6 +194,68 @@ pub enum ImageTask {
   },
 }
 
+/// Classify a failed image conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageErrorCode {
+  /// The source image was not found.
+  NotFound,
+  /// The operating system denied access to the source image.
+  PermissionDenied,
+  /// Reading the source image timed out.
+  Timeout,
+  /// The source path refers to a resource other than a file.
+  Conflict,
+  /// A file size, pixel count, or output size limit was exceeded.
+  TooLarge,
+  /// The image format is unsupported or could not be identified.
+  Unsupported,
+  /// The image data, dimensions, or crop could not be processed.
+  DecodeFailed,
+  /// The operation reported explicit cancellation.
+  Cancelled,
+  /// Reading the image failed without a more specific classification.
+  Io,
+}
+
+#[derive(Debug)]
+struct ImageFailure {
+  code: ImageErrorCode,
+  message: String,
+}
+
+impl ImageFailure {
+  fn new(code: ImageErrorCode, message: impl Into<String>) -> Self {
+    Self {
+      code,
+      message: message.into(),
+    }
+  }
+
+  fn source_io(path: &Path, error: std::io::Error) -> Self {
+    use std::io::ErrorKind;
+    let code = match error.kind() {
+      ErrorKind::NotFound => ImageErrorCode::NotFound,
+      ErrorKind::PermissionDenied => ImageErrorCode::PermissionDenied,
+      ErrorKind::TimedOut => ImageErrorCode::Timeout,
+      ErrorKind::NotADirectory | ErrorKind::IsADirectory => ImageErrorCode::Conflict,
+      _ => ImageErrorCode::Io,
+    };
+    Self::new(code, format!("无法读取图片 {}: {error}", path.display()))
+  }
+
+  fn decoder(path: &Path, error: image::ImageError) -> Self {
+    let code = match error {
+      image::ImageError::Unsupported(_) => ImageErrorCode::Unsupported,
+      image::ImageError::Limits(ref limit) => match limit.kind() {
+        image::error::LimitErrorKind::Unsupported { .. } => ImageErrorCode::Unsupported,
+        _ => ImageErrorCode::TooLarge,
+      },
+      _ => ImageErrorCode::DecodeFailed,
+    };
+    Self::new(code, format!("无法解码图片 {}: {error}", path.display()))
+  }
+}
+
 /// A image event payload queued for its owning consumer.
 #[derive(Clone, Debug)]
 pub enum ImageEvent {
@@ -208,7 +270,9 @@ pub enum ImageEvent {
   Failed {
     /// The identifier of the asynchronous task.
     task_id: TaskId,
-    /// The error.
+    /// The category of the conversion failure.
+    code: ImageErrorCode,
+    /// Diagnostic details for the host.
     error: String,
   },
 }
@@ -222,6 +286,7 @@ impl<E: From<ImageEvent> + Send + 'static> AsyncJob<E> for ImageTask {
   ) -> Result<(), String> {
     match *self {
       ImageTask::Convert { params, cache_dir } => {
+        // Cancellation discards the conversion and does not send a completion event.
         let mut service = ImageService::new(cache_dir);
         match service.convert_cancellable(params, Some(cancellation)) {
           Ok(Some(output)) if !cancellation.is_cancelled() => {
@@ -236,11 +301,12 @@ impl<E: From<ImageEvent> + Send + 'static> AsyncJob<E> for ImageTask {
             let _ = events.send(
               ImageEvent::Failed {
                 task_id,
-                error: error.clone(),
+                code: error.code,
+                error: error.message.clone(),
               }
               .into(),
             );
-            Err(error)
+            Err(error.message)
           }
         }
       }
@@ -294,7 +360,8 @@ impl ImageService {
   /// successful conversion.
   pub fn convert(&mut self, params: ImageConvertParams) -> Result<String, String> {
     self
-      .convert_cancellable(params, None)?
+      .convert_cancellable(params, None)
+      .map_err(|error| error.message)?
       .ok_or_else(|| "image conversion was cancelled".to_string())
   }
 
@@ -302,11 +369,11 @@ impl ImageService {
     &mut self,
     params: ImageConvertParams,
     cancellation: Option<&TaskCancellation>,
-  ) -> Result<Option<String>, String> {
+  ) -> Result<Option<String>, ImageFailure> {
     if is_cancelled(cancellation) {
       return Ok(None);
     }
-    validate_request(&params)?;
+    validate_conversion_params(&params)?;
 
     let resolved = resolve_path(&params.image_path)?;
     if is_cancelled(cancellation) {
@@ -456,76 +523,113 @@ struct Rgb(u8, u8, u8);
 /// }).is_err());
 /// ```
 pub fn validate_request(params: &ImageConvertParams) -> Result<(), String> {
+  validate_conversion_params(params).map_err(|error| error.message)
+}
+
+fn validate_conversion_params(params: &ImageConvertParams) -> Result<(), ImageFailure> {
   if params.image_path.is_empty() {
-    return Err("image_path 不能为空".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "image_path 不能为空",
+    ));
   }
   if params.output_width == Some(0) {
-    return Err("output_width 必须 > 0".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "output_width 必须 > 0",
+    ));
   }
   if params.output_height == Some(0) {
-    return Err("output_height 必须 > 0".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "output_height 必须 > 0",
+    ));
   }
   if params
     .output_width
     .is_some_and(|width| width > MAX_OUTPUT_DIMENSION)
   {
-    return Err(format!("output_width 不得超过 {MAX_OUTPUT_DIMENSION}"));
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      format!("output_width 不得超过 {MAX_OUTPUT_DIMENSION}"),
+    ));
   }
   if params
     .output_height
     .is_some_and(|height| height > MAX_OUTPUT_DIMENSION)
   {
-    return Err(format!("output_height 不得超过 {MAX_OUTPUT_DIMENSION}"));
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      format!("output_height 不得超过 {MAX_OUTPUT_DIMENSION}"),
+    ));
   }
   if let (Some(width), Some(height)) = (params.output_width, params.output_height) {
     output_dimensions(width, height, params)?;
   }
   if !params.scale.is_finite() || params.scale <= 0.0 {
-    return Err("scale 必须是有限正数".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "scale 必须是有限正数",
+    ));
   }
   if !params.anti_alias.is_finite() || !(0.0..=MAX_ANTI_ALIAS_RADIUS).contains(&params.anti_alias) {
-    return Err(format!(
-      "anti_alias 必须是 0 到 {MAX_ANTI_ALIAS_RADIUS} 之间的有限数值"
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      format!("anti_alias 必须是 0 到 {MAX_ANTI_ALIAS_RADIUS} 之间的有限数值"),
     ));
   }
   if params.crop_x < 0 {
-    return Err("crop_x 不得小于 0".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "crop_x 不得小于 0",
+    ));
   }
   if params.crop_y < 0 {
-    return Err("crop_y 不得小于 0".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "crop_y 不得小于 0",
+    ));
   }
   if let Some(0) = params.crop_width {
-    return Err("crop_width 必须 > 0".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "crop_width 必须 > 0",
+    ));
   }
   if let Some(0) = params.crop_height {
-    return Err("crop_height 必须 > 0".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "crop_height 必须 > 0",
+    ));
   }
   Ok(())
 }
 
-fn read_source(path: &Path) -> Result<Vec<u8>, String> {
-  let file =
-    File::open(path).map_err(|error| format!("无法读取图片 {}: {error}", path.display()))?;
+fn read_source(path: &Path) -> Result<Vec<u8>, ImageFailure> {
+  let file = File::open(path).map_err(|error| ImageFailure::source_io(path, error))?;
   let mut bytes = Vec::new();
   file
     .take(MAX_SOURCE_FILE_BYTES + 1)
     .read_to_end(&mut bytes)
-    .map_err(|error| format!("读取图片 {} 失败: {error}", path.display()))?;
+    .map_err(|error| ImageFailure::source_io(path, error))?;
   if bytes.len() as u64 > MAX_SOURCE_FILE_BYTES {
-    return Err(format!(
-      "图片文件 {} 超过 {} MiB 限制",
-      path.display(),
-      MAX_SOURCE_FILE_BYTES / (1024 * 1024)
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      format!(
+        "图片文件 {} 超过 {} MiB 限制",
+        path.display(),
+        MAX_SOURCE_FILE_BYTES / (1024 * 1024)
+      ),
     ));
   }
   Ok(bytes)
 }
 
-fn decode_image(bytes: &[u8], path: &Path) -> Result<image::DynamicImage, String> {
+fn decode_image(bytes: &[u8], path: &Path) -> Result<image::DynamicImage, ImageFailure> {
   let dimensions_reader = image_reader(bytes, path)?;
   let (width, height) = dimensions_reader
     .into_dimensions()
-    .map_err(|error| format!("读取图片尺寸 {} 失败: {error}", path.display()))?;
+    .map_err(|error| ImageFailure::decoder(path, error))?;
   validate_source_dimensions(width, height, path)?;
 
   let mut reader = image_reader(bytes, path)?;
@@ -536,32 +640,51 @@ fn decode_image(bytes: &[u8], path: &Path) -> Result<image::DynamicImage, String
   reader.limits(limits);
   reader
     .decode()
-    .map_err(|error| format!("无法解码图片 {}: {error}", path.display()))
+    .map_err(|error| ImageFailure::decoder(path, error))
 }
 
-fn image_reader<'a>(bytes: &'a [u8], path: &Path) -> Result<ImageReader<Cursor<&'a [u8]>>, String> {
-  ImageReader::new(Cursor::new(bytes))
+fn image_reader<'a>(
+  bytes: &'a [u8],
+  path: &Path,
+) -> Result<ImageReader<Cursor<&'a [u8]>>, ImageFailure> {
+  let reader = ImageReader::new(Cursor::new(bytes))
     .with_guessed_format()
-    .map_err(|error| format!("无法识别图片格式 {}: {error}", path.display()))
+    .map_err(|error| ImageFailure::new(ImageErrorCode::Unsupported, error.to_string()))?;
+  if reader.format().is_none() {
+    return Err(ImageFailure::new(
+      ImageErrorCode::Unsupported,
+      format!("无法识别图片格式 {}", path.display()),
+    ));
+  }
+  Ok(reader)
 }
 
-fn validate_source_dimensions(width: u32, height: u32, path: &Path) -> Result<(), String> {
+fn validate_source_dimensions(width: u32, height: u32, path: &Path) -> Result<(), ImageFailure> {
   if width == 0 || height == 0 {
-    return Err(format!("图片尺寸无效 {}: {width}×{height}", path.display()));
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      format!("图片尺寸无效 {}: {width}×{height}", path.display()),
+    ));
   }
   if width > MAX_SOURCE_DIMENSION || height > MAX_SOURCE_DIMENSION {
-    return Err(format!(
-      "图片尺寸 {} 超过单边 {} 像素限制: {width}×{height}",
-      path.display(),
-      MAX_SOURCE_DIMENSION
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      format!(
+        "图片尺寸 {} 超过单边 {} 像素限制: {width}×{height}",
+        path.display(),
+        MAX_SOURCE_DIMENSION
+      ),
     ));
   }
   let pixels = u64::from(width) * u64::from(height);
   if pixels > MAX_SOURCE_PIXELS {
-    return Err(format!(
-      "图片像素数 {} 超过 {} 限制: {pixels}",
-      path.display(),
-      MAX_SOURCE_PIXELS
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      format!(
+        "图片像素数 {} 超过 {} 限制: {pixels}",
+        path.display(),
+        MAX_SOURCE_PIXELS
+      ),
     ));
   }
   Ok(())
@@ -569,16 +692,25 @@ fn validate_source_dimensions(width: u32, height: u32, path: &Path) -> Result<()
 
 const VALID_EXTS: &[&str] = &["png", "jpg", "jpeg"];
 
-fn resolve_path(raw: &str) -> Result<PathBuf, String> {
+fn resolve_path(raw: &str) -> Result<PathBuf, ImageFailure> {
   let path = Path::new(raw);
 
   if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
     let ext = ext.to_ascii_lowercase();
     if !VALID_EXTS.contains(&ext.as_str()) {
-      return Err(format!("不支持的图片后缀 '{}'，仅支持 png/jpg/jpeg", ext));
+      return Err(ImageFailure::new(
+        ImageErrorCode::Unsupported,
+        format!("不支持的图片后缀 '{}'，仅支持 png/jpg/jpeg", ext),
+      ));
     }
-    if !path.is_file() {
-      return Err(format!("图片文件不存在: {}", path.display()));
+    let metadata = path
+      .metadata()
+      .map_err(|error| ImageFailure::source_io(path, error))?;
+    if !metadata.is_file() {
+      return Err(ImageFailure::new(
+        ImageErrorCode::Conflict,
+        format!("图片路径不是文件: {}", path.display()),
+      ));
     }
     return Ok(path.to_path_buf());
   }
@@ -586,18 +718,28 @@ fn resolve_path(raw: &str) -> Result<PathBuf, String> {
   let parent = path.parent().unwrap_or(Path::new("."));
   let stem = path
     .file_stem()
-    .ok_or_else(|| "无效的图片路径".to_string())?;
+    .ok_or_else(|| ImageFailure::new(ImageErrorCode::DecodeFailed, "无效的图片路径"))?;
 
+  let mut candidate_failure = None;
   for ext in VALID_EXTS {
     let candidate = parent.join(format!("{}.{}", stem.to_string_lossy(), ext));
-    if candidate.is_file() {
-      return Ok(candidate);
-    }
+    let failure = match candidate.metadata() {
+      Ok(metadata) if metadata.is_file() => return Ok(candidate),
+      Ok(_) => ImageFailure::new(
+        ImageErrorCode::Conflict,
+        format!("图片路径不是文件: {}", candidate.display()),
+      ),
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+      Err(error) => ImageFailure::source_io(&candidate, error),
+    };
+    candidate_failure.get_or_insert(failure);
   }
-  Err(format!(
-    "未找到与 '{}' 匹配的 png/jpg/jpeg 文件",
-    path.display()
-  ))
+  Err(candidate_failure.unwrap_or_else(|| {
+    ImageFailure::new(
+      ImageErrorCode::NotFound,
+      format!("未找到与 '{}' 匹配的 png/jpg/jpeg 文件", path.display()),
+    )
+  }))
 }
 
 fn compute_cache_key(source_bytes: &[u8], p: &ImageConvertParams) -> [u8; 32] {
@@ -646,7 +788,9 @@ fn digest_hex(digest: &[u8; 32]) -> String {
 
 #[cfg(test)]
 fn process(img: &image::DynamicImage, p: &ImageConvertParams) -> Result<String, String> {
-  process_cancellable(img, p, None)?.ok_or_else(|| "image conversion was cancelled".to_string())
+  process_cancellable(img, p, None)
+    .map_err(|error| error.message)?
+    .ok_or_else(|| "image conversion was cancelled".to_string())
 }
 
 fn is_cancelled(cancellation: Option<&TaskCancellation>) -> bool {
@@ -657,7 +801,7 @@ fn process_cancellable(
   img: &image::DynamicImage,
   p: &ImageConvertParams,
   cancellation: Option<&TaskCancellation>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ImageFailure> {
   if is_cancelled(cancellation) {
     return Ok(None);
   }
@@ -697,10 +841,10 @@ fn process_cancellable(
   };
   let pixel_width = output_width
     .checked_mul(samples_per_cell_x)
-    .ok_or_else(|| "输出图片宽度超出支持范围".to_string())?;
+    .ok_or_else(|| ImageFailure::new(ImageErrorCode::TooLarge, "输出图片宽度超出支持范围"))?;
   let pixel_height = output_height
     .checked_mul(samples_per_cell_y)
-    .ok_or_else(|| "输出图片高度超出支持范围".to_string())?;
+    .ok_or_else(|| ImageFailure::new(ImageErrorCode::TooLarge, "输出图片高度超出支持范围"))?;
   let resized = image::imageops::resize(
     &scaled,
     pixel_width,
@@ -760,7 +904,7 @@ fn crop_area(
   source_width: u32,
   source_height: u32,
   params: &ImageConvertParams,
-) -> Result<(u32, u32, u32, u32), String> {
+) -> Result<(u32, u32, u32, u32), ImageFailure> {
   if params.square_crop {
     let side = source_width.min(source_height);
     return Ok((
@@ -771,11 +915,14 @@ fn crop_area(
     ));
   }
 
-  let x = u32::try_from(params.crop_x).map_err(|_| "crop_x 不得小于 0".to_string())?;
-  let y = u32::try_from(params.crop_y).map_err(|_| "crop_y 不得小于 0".to_string())?;
+  let x = u32::try_from(params.crop_x)
+    .map_err(|_| ImageFailure::new(ImageErrorCode::DecodeFailed, "crop_x 不得小于 0"))?;
+  let y = u32::try_from(params.crop_y)
+    .map_err(|_| ImageFailure::new(ImageErrorCode::DecodeFailed, "crop_y 不得小于 0"))?;
   if x >= source_width || y >= source_height {
-    return Err(format!(
-      "裁剪起点 ({x}, {y}) 超出图片范围 {source_width}×{source_height}"
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      format!("裁剪起点 ({x}, {y}) 超出图片范围 {source_width}×{source_height}"),
     ));
   }
 
@@ -788,12 +935,16 @@ fn crop_area(
       .checked_add(height)
       .is_none_or(|bottom| bottom > source_height)
   {
-    return Err(format!(
-      "裁剪矩形 ({x}, {y}, {width}, {height}) 超出图片范围 {source_width}×{source_height}"
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      format!("裁剪矩形 ({x}, {y}, {width}, {height}) 超出图片范围 {source_width}×{source_height}"),
     ));
   }
   if width == 0 || height == 0 {
-    return Err("裁剪区域为空".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "裁剪区域为空",
+    ));
   }
   Ok((x, y, width, height))
 }
@@ -802,25 +953,32 @@ fn output_dimensions(
   source_width: u32,
   source_height: u32,
   params: &ImageConvertParams,
-) -> Result<(u32, u32), String> {
+) -> Result<(u32, u32), ImageFailure> {
   let width = params.output_width.unwrap_or((source_width / 100).max(1));
   let height = params.output_height.unwrap_or((source_height / 200).max(1));
   if width == 0 || height == 0 {
-    return Err("输出宽高必须 > 0".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::DecodeFailed,
+      "输出宽高必须 > 0",
+    ));
   }
   if width > MAX_OUTPUT_DIMENSION || height > MAX_OUTPUT_DIMENSION {
-    return Err(format!(
-      "输出尺寸不得超过单边 {MAX_OUTPUT_DIMENSION} 格: {width}×{height}"
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      format!("输出尺寸不得超过单边 {MAX_OUTPUT_DIMENSION} 格: {width}×{height}"),
     ));
   }
   let cells = u64::from(width) * u64::from(height);
   if cells > MAX_OUTPUT_CELLS {
-    return Err(format!("输出单元数 {cells} 超过 {MAX_OUTPUT_CELLS} 限制"));
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      format!("输出单元数 {cells} 超过 {MAX_OUTPUT_CELLS} 限制"),
+    ));
   }
   Ok((width, height))
 }
 
-fn scaled_dimensions(width: u32, height: u32, scale: f64) -> Result<(u32, u32), String> {
+fn scaled_dimensions(width: u32, height: u32, scale: f64) -> Result<(u32, u32), ImageFailure> {
   let scaled_width = (f64::from(width) * scale).round().max(1.0);
   let scaled_height = (f64::from(height) * scale).round().max(1.0);
   if !scaled_width.is_finite()
@@ -828,12 +986,18 @@ fn scaled_dimensions(width: u32, height: u32, scale: f64) -> Result<(u32, u32), 
     || scaled_width > f64::from(MAX_SOURCE_DIMENSION)
     || scaled_height > f64::from(MAX_SOURCE_DIMENSION)
   {
-    return Err("缩放后的图片单边超过像素限制".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      "缩放后的图片单边超过像素限制",
+    ));
   }
   let scaled_width = scaled_width as u32;
   let scaled_height = scaled_height as u32;
   if u64::from(scaled_width) * u64::from(scaled_height) > MAX_SCALED_PIXELS {
-    return Err("缩放后的图片像素数超过限制".into());
+    return Err(ImageFailure::new(
+      ImageErrorCode::TooLarge,
+      "缩放后的图片像素数超过限制",
+    ));
   }
   Ok((scaled_width, scaled_height))
 }
@@ -1532,8 +1696,8 @@ mod tests {
       output_height: None,
       ..Default::default()
     };
-    assert_eq!(output_dimensions(250, 400, &params), Ok((2, 2)));
-    assert_eq!(output_dimensions(1, 1, &params), Ok((1, 1)));
+    assert_eq!(output_dimensions(250, 400, &params).unwrap(), (2, 2));
+    assert_eq!(output_dimensions(1, 1, &params).unwrap(), (1, 1));
   }
 
   #[test]
@@ -1545,7 +1709,7 @@ mod tests {
       crop_height: None,
       ..Default::default()
     };
-    assert_eq!(crop_area(10, 8, &params), Ok((2, 1, 8, 7)));
+    assert_eq!(crop_area(10, 8, &params).unwrap(), (2, 1, 8, 7));
   }
 
   #[test]
@@ -1587,6 +1751,20 @@ mod tests {
     assert!(validate_source_dimensions(4_001, 4_000, path).is_err());
     assert!(validate_source_dimensions(MAX_SOURCE_DIMENSION + 1, 1, path).is_err());
     assert!(validate_source_dimensions(0, 1, path).is_err());
+  }
+
+  #[test]
+  fn extensionless_path_searches_supported_suffixes_after_a_conflict() {
+    let source = TestImage::new();
+    let stem = source.root.join("lookup");
+    fs::create_dir(stem.with_extension("png")).unwrap();
+    assert_eq!(
+      resolve_path(stem.to_str().unwrap()).unwrap_err().code,
+      ImageErrorCode::Conflict
+    );
+    let jpeg = stem.with_extension("jpg");
+    image::RgbImage::new(1, 1).save(&jpeg).unwrap();
+    assert_eq!(resolve_path(stem.to_str().unwrap()).unwrap(), jpeg);
   }
 
   #[test]
@@ -2058,6 +2236,44 @@ mod tests {
   }
 
   #[test]
+  fn convert_async_distinguishes_missing_corrupt_unsupported_and_oversized_images() {
+    let source = TestImage::new();
+    let corrupt = source.path.with_extension("corrupt.png");
+    let unsupported = source.path.with_extension("unknown.png");
+    std::fs::write(&corrupt, b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(&unsupported, b"not an image").unwrap();
+    let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+
+    for (path, scale, expected) in [
+      (
+        source.path.with_extension("missing.png"),
+        1.0,
+        ImageErrorCode::NotFound,
+      ),
+      (corrupt.clone(), 1.0, ImageErrorCode::DecodeFailed),
+      (unsupported.clone(), 1.0, ImageErrorCode::Unsupported),
+      (source.path.clone(), 100_000.0, ImageErrorCode::TooLarge),
+    ] {
+      let params = ImageConvertParams {
+        image_path: path.to_string_lossy().into(),
+        scale,
+        ..Default::default()
+      };
+      let id = ImageService::new(None).convert_async(&runtime, params);
+      let events = wait_for_events(&runtime, 2);
+      assert!(
+        matches!(&events[..], [
+        TestEvent::Image(ImageEvent::Failed { task_id, code, .. }),
+        TestEvent::Status(TaskStatusEvent::Failed { .. }),
+      ] if *task_id == id && *code == expected),
+        "{events:?}"
+      );
+    }
+    std::fs::remove_file(corrupt).unwrap();
+    std::fs::remove_file(unsupported).unwrap();
+  }
+
+  #[test]
   fn convert_async_reports_invalid_params_as_image_and_task_failure() {
     let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
 
@@ -2068,7 +2284,7 @@ mod tests {
       matches!(
         &events[..],
         [
-          TestEvent::Image(ImageEvent::Failed { task_id, error }),
+          TestEvent::Image(ImageEvent::Failed { task_id, code: ImageErrorCode::DecodeFailed, error }),
           TestEvent::Status(TaskStatusEvent::Failed { id: failed, error: status_error }),
         ] if *task_id == id && *failed == id && error == status_error
       ),

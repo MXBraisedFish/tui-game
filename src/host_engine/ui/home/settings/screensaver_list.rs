@@ -238,7 +238,7 @@ impl ScreensaverListUi {
   /// Interpret a screensaver list UI event and return the requested application command.
   pub fn handle_event(&mut self, event: &UiEvent) -> Option<ScreensaverListCommand> {
     match event {
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.search_input => {
         Some(ScreensaverListCommand::FocusSearch)
       }
       UiEvent::TextInput(TextInputEvent::Changed { id, value }) if *id == self.search_input => {

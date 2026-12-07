@@ -40,7 +40,7 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
       overlay = slice.create(1, 1)
       lower = widget.hitbox.create(5, 3, {drag_event = true})
       upper = widget.hitbox.create(1, 1)
-      mode, clicks = 0, 0
+      mode, releases = 0, 0
     end
     function Render()
       if mode ~= 3 then slice.draw(owner, -1, 1) end
@@ -49,10 +49,22 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
       if mode == 2 then widget.hitbox.draw(upper, 0, 0, {slice_id = overlay}) end
     end
     function HandleEvent(event)
-      debug.assert(event.type == "hitbox")
       local data = event.data
-      if data.kind == "clicked" then
-        clicks = clicks + 1
+      if event.type == "mouse" then
+        debug.assert(mode ~= 4)
+        debug.assert(data.id == nil and data.relative_x == 1 and data.relative_y == 2)
+        if data.slice_id == overlay then
+          debug.assert(data.x == 0 and data.y == 0)
+        elseif data.slice_id == owner then
+          debug.assert(data.x == 2 and data.y == 1)
+        else
+          debug.assert(data.slice_id == "base" and data.x == 1 and data.y == 2)
+        end
+        return
+      end
+      debug.assert(event.type == "hitbox" and data.slice_id == nil and data.kind ~= "clicked")
+      if data.kind == "released" then
+        releases = releases + 1
         if mode == 2 then
           debug.assert(data.id == upper and data.x == 0 and data.y == 0)
           debug.assert(data.relative_x == 0 and data.relative_y == 0)
@@ -65,7 +77,7 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
       if mode == 5 then debug.assert(data.relative_x == 2147483650) end
     end
     function UpdateFrame(dt, alpha)
-      debug.assert(clicks == ({0, 1, 2, 2, 3, 3})[mode + 1])
+      debug.assert(releases == ({0, 1, 2, 2, 3, 3})[mode + 1])
     end
     function Update(dt)
       mode = mode + 1
@@ -73,7 +85,9 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
       if mode == 4 then
         slice.set(overlay, {event_passthrough = false})
         slice.set(owner, {layer = 2})
+        debug.assert(mouse.disable_mouse_event())
       end
+      if mode == 5 then debug.assert(mouse.enable_mouse_event()) end
     end
   "#,
   )
@@ -127,37 +141,68 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
         }
       })
       .unwrap();
-    let mut clicked = 0;
-    for kind in [MouseEventKind::Press, MouseEventKind::Release] {
+    let mut released = 0;
+    for kind in [
+      MouseEventKind::Move,
+      MouseEventKind::Move,
+      MouseEventKind::Press,
+      MouseEventKind::Release,
+    ] {
       let events = session
         .with_objects_mut(|objects| {
-          objects.route_hitbox_mouse(
-            &canvas,
-            MouseEvent {
-              kind,
-              button: Some(MouseButton::Left),
-              scroll: None,
-              x: 1,
-              y: 4,
-            },
-          )
+          let mouse = MouseEvent {
+            kind,
+            button: (kind != MouseEventKind::Move).then_some(MouseButton::Left),
+            scroll: None,
+            x: 1,
+            y: 4,
+          };
+          let mut events = objects.route_hitbox_mouse(&canvas, mouse);
+          events.extend(objects.route_canvas_mouse(&canvas, mouse));
+          events
         })
         .unwrap();
       for event in events {
-        if matches!(&event, LuaEventData::HitArea(data) if data.kind == "clicked") {
-          clicked += 1;
+        if matches!(&event, LuaEventData::HitArea(data) if data.kind == "released") {
+          released += 1;
         }
-        broker
-          .push_owned(token, mode + 1, event, LuaEventRoute::HandleEvent)
-          .unwrap();
+        let route = if matches!(event, LuaEventData::Mouse { .. }) {
+          let Some(generation) = session.input_generation(&event) else {
+            continue;
+          };
+          LuaEventRoute::Input { generation }
+        } else {
+          LuaEventRoute::HandleEvent
+        };
+        broker.push_owned(token, mode + 1, event, route).unwrap();
       }
     }
     assert_eq!(
-      clicked,
+      released,
       usize::from([1, 2, 4].contains(&mode)),
       "mode={mode}"
     );
-    for delivery in broker.drain_frame(LuaSessionKind::Game) {
+    let deliveries = broker.drain_frame(LuaSessionKind::Game);
+    let expected_slices: &[_] = match mode {
+      0 => &["slice_002"],
+      1 | 2 => &["slice_002", "slice_001"],
+      3 => &["slice_002", "base"],
+      4 => &[],
+      _ => &["slice_001"],
+    };
+    for expected_kind in ["moved", "pressed", "released"] {
+      let actual = deliveries
+        .iter()
+        .filter_map(|delivery| match &delivery.event.data {
+          LuaEventData::Mouse { kind, slice_id, .. } if *kind == expected_kind => {
+            Some(slice_id.as_str())
+          }
+          _ => None,
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(actual, expected_slices, "mode={mode}, kind={expected_kind}");
+    }
+    for delivery in deliveries {
       session.dispatch_event(&delivery).unwrap();
     }
     session.update_frame(Duration::ZERO, 0.0).unwrap();

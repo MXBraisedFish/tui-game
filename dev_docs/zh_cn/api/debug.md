@@ -10,7 +10,7 @@
 
 | 常量      | 说明                                 | 定位                |
 | --------- | ------------------------------------ | ------------------- |
-| `VERSION` | 返回运行时和 TUI GAME API 的版本标识 | [VERSION](#version) |
+| `VERSION` | 返回运行时的 Lua 和 TUI GAME API 的版本标识 | [VERSION](#version) |
 | `TRACE`   | 跟踪日志等级字符串                   | [TRACE](#trace)     |
 | `DEBUG`   | 调试日志等级字符串                   | [DEBUG](#debug)     |
 | `INFO`    | 信息日志等级字符串                   | [INFO](#info)       |
@@ -23,9 +23,9 @@
 | 方法     | 说明                                       | 定位              |
 | -------- | ------------------------------------------ | ----------------- |
 | `print`  | 向调试日志输出一条消息                     | [print](#print)   |
-| `info`   | 向调试日志输出一条信息                     | [info](#info)     |
-| `warn`   | 向调试日志输出一条警告                     | [warn](#warn)     |
-| `error`  | 向调试日志输出一条错误                     | [error](#error)   |
+| `info`   | 向调试日志输出一条信息                     | [info](#info-1)   |
+| `warn`   | 向调试日志输出一条警告                     | [warn](#warn-1)   |
+| `error`  | 向调试日志输出一条错误                     | [error](#error-1) |
 | `assert` | 断言值                                     | [assert](#assert) |
 | `pcall`  | 受保护地调用函数                           | [pcall](#pcall)   |
 | `xpcall` | 受保护地调用函数，出现错误执行回调函数处理 | [xpcall](#xpcall) |
@@ -563,7 +563,7 @@ debug.pcall
 ```lua
 local ok, error = debug.pcall(function(a, b)
   return a + b
-end, 10, "3")
+end, 10, "a")
 
 debug.print(ok)
 debug.print(error)

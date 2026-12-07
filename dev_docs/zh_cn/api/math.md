@@ -46,8 +46,8 @@
 | `acos`            | 计算反余弦（弧度制）            | [acos](#acos)                       |
 | `atan`            | 计算反正切（弧度制）            | [atan](#atan)                       |
 | `atan2`           | 计算 `y`/`x` 的反正切（弧度制） | [atan2](#atan2)                     |
-| `deg`             | 将弧度转换为角度                | [deg](#deg)                         |
-| `rad`             | 将角度转换为弧度                | [rad](#rad)                         |
+| `deg`             | 将弧度转换为角度                | [deg](#deg-1)                       |
+| `rad`             | 将角度转换为弧度                | [rad](#rad-1)                       |
 | `normalize_angle` | 将角度归一化到 `[0, 360)` 区间  | [normalize_angle](#normalize_angle) |
 | `max`             | 返回一组数中的最大值            | [max](#max)                         |
 | `min`             | 返回一组数中的最小值            | [min](#min)                         |
@@ -58,7 +58,7 @@
 | `approx_equal`    | 以指定误差比较两个数字是否相等  | [approx_equal](#approx_equal)       |
 | `ratio`         | 计算 $value / total$            | [ratio](#ratio)                 |
 | `factorial`       | 计算阶乘 $n!$                   | [factorial](#factorial)             |
-| `combination`     | 计算组合数 $C^n_k$              | [combination](#combination)         |
+| `combination`     | 计算组合数 $C_n^k$              | [combination](#combination)         |
 
 ---
 
@@ -1706,15 +1706,15 @@ math.type
 
 **属于数字类型**，返回一个值。
 
-| 类型   | 说明             |
-| ------ | ---------------- |
-| string | 精确转换后的整数 |
+| 类型   | 说明                                    |
+| ------ | --------------------------------------- |
+| string | 数值的类型名（`"integer"` 或 `"float"`） |
 
 **不属于数字类型**，返回一个值。
 
-| 类型 | 说明     |
-| ---- | -------- |
-| nil  | 转换失败 |
+| 类型 | 说明           |
+| ---- | -------------- |
+| nil  | 不属于数字类型 |
 
 ### 示例
 
@@ -1939,7 +1939,7 @@ debug.print(tostring(f))
 
 ## `combination`
 
-计算组合数 $C^n_k$。
+计算组合数 $C_n^k$。
 
 ### 调用
 

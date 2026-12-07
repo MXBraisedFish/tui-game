@@ -429,10 +429,10 @@ impl GameListUi {
         self.handle_hover(*id);
         None
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.search_input => {
         Some(GameListCommand::FocusSearch)
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.search_input => {
         Some(GameListCommand::BlurSearch)
       }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {
@@ -445,10 +445,10 @@ impl GameListUi {
         self.needs_rebuild_areas = true;
         None
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.jump_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.jump_input => {
         Some(GameListCommand::FocusJump)
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { id }) if *id == self.jump_input => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.jump_input => {
         Some(GameListCommand::BlurJump)
       }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.jump_input => {

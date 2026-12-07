@@ -1346,12 +1346,12 @@ impl<S: MediaListSpec> MediaListUi<S> {
       };
     }
     match event {
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.search_input => {
         self.active = ActivePanel::List;
         self.pause_player();
         return Some(MediaListCommand::FocusSearch);
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.search_input => {
         return Some(MediaListCommand::BlurSearch);
       }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {

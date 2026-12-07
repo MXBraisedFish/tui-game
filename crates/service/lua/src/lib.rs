@@ -25,14 +25,15 @@ mod session;
 pub use api::{LuaApiConfig, LuaApiContext, LuaDrawCommand, LuaDrawTarget, LuaHostCommand};
 pub use effects::{LuaCellEffect, LuaEffectRequest, LuaEffectScope};
 pub use events::{
-  LuaActionState, LuaAnimationEvent, LuaAnimationEventKind, LuaAudioEvent, LuaAudioEventKind,
-  LuaEnqueueError, LuaEventBroker, LuaEventCallbackId, LuaEventData, LuaEventDelivery,
-  LuaEventError, LuaEventErrorCode, LuaEventRoute, LuaFileEntry, LuaFileEvent, LuaFileOperation,
-  LuaFileOutcome, LuaHitAreaEvent, LuaHyperlinkEvent, LuaI18nEvent, LuaI18nEventKind,
-  LuaImageEvent, LuaImageOutcome, LuaMarkdownEvent, LuaNetworkBody, LuaNetworkEvent,
-  LuaNetworkOutcome, LuaRoutableEvent, LuaRuntimeEvent, LuaScrollBoxEvent, LuaSessionToken,
-  LuaTaskOperation, LuaTextInputEvent, LuaTimerEvent, LuaTimerEventKind, LuaTimerKind,
-  MAX_LUA_EVENTS_PER_FRAME, MAX_LUA_FILE_TASKS_PER_SESSION, MAX_LUA_IMAGE_TASKS_PER_SESSION,
+  LuaActionState, LuaAnimationEvent, LuaAnimationEventKind, LuaAsyncErrorCode, LuaAsyncErrorEvent,
+  LuaAsyncErrorSource, LuaAudioEvent, LuaAudioEventKind, LuaEnqueueError, LuaEventBroker,
+  LuaEventCallbackId, LuaEventData, LuaEventDelivery, LuaEventError, LuaEventErrorCode,
+  LuaEventRoute, LuaFileEntry, LuaFileEvent, LuaFileOperation, LuaFileOutcome, LuaHitAreaEvent,
+  LuaHyperlinkEvent, LuaI18nEvent, LuaI18nEventKind, LuaImageEvent, LuaImageOutcome,
+  LuaMarkdownEvent, LuaNetworkBody, LuaNetworkEvent, LuaNetworkOutcome, LuaRoutableEvent,
+  LuaRuntimeEvent, LuaScrollBoxEvent, LuaSessionToken, LuaTaskOperation, LuaTextInputEvent,
+  LuaTimerEvent, LuaTimerEventKind, LuaTimerKind, MAX_LUA_EVENTS_PER_FRAME,
+  MAX_LUA_FILE_TASKS_PER_SESSION, MAX_LUA_IMAGE_TASKS_PER_SESSION,
   MAX_LUA_NETWORK_TASKS_PER_SESSION, MAX_LUA_PENDING_EVENTS,
 };
 pub use game::{GameService, GameStartOptions, LuaSessionDiagnostics};

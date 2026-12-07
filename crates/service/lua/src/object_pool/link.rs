@@ -57,13 +57,20 @@ impl LuaObjectPool {
     HyperlinkService::new().render_at(&mut self.ui, HyperlinkId(id), slice, position, canvas);
   }
   pub(crate) fn translate_link_event(&self, event: HyperlinkEvent) -> Option<LuaEventData> {
-    let HyperlinkEvent::Clicked { id, link } = event;
+    let HyperlinkEvent::Clicked {
+      id,
+      link,
+      text,
+      simulated,
+    } = event;
     self
       .links
       .contains_key(&id.0)
       .then_some(LuaEventData::Hyperlink(crate::LuaHyperlinkEvent {
         id: id.0,
         link,
+        text,
+        simulated,
       }))
   }
 }

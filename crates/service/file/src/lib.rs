@@ -85,7 +85,7 @@ use std::path::PathBuf;
 
 use tg_service_async::{AsyncRuntime, TaskId, TaskStatusEvent};
 
-pub use task::{FileEvent, FileListEntry, FileTask};
+pub use task::{FileErrorCode, FileEvent, FileListEntry, FileTask};
 
 /// The public entry point for file operations.
 pub struct FileService;

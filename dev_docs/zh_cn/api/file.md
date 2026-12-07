@@ -1933,7 +1933,7 @@ file.read
 
 | 类型   | 说明    |
 | ------ | ------- |
-| string | 事件 ID |
+| string | 事件 ID，格式如 `"file_001"` |
 
 ### 示例
 
@@ -1951,17 +1951,18 @@ end
 
 **输出：**
 
+> X 为占位符
+
 ```lua
 {
   type = "file",
-  frame = X,        -- 占位符
-  sequence = X,     -- 占位符
+  frame = X,
+  sequence = X,
   data = {
-    request_id = X, -- 占位符
-    kind = "read_text_completed",
-    ok = true,
+    request_id = "file_001",
+    kind = "read_text",
     path = "file.txt",
-    text = "Hello Tui Game"
+    text = "Hello Tui Game",
   }
 }
 ```
@@ -2005,7 +2006,7 @@ file.write
 
 | 类型   | 说明    |
 | ------ | ------- |
-| string | 事件 ID |
+| string | 事件 ID，格式如 `"file_001"` |
 
 ### 示例
 
@@ -2021,15 +2022,16 @@ end
 
 **输出：**
 
+> X 为占位符
+
 ```lua
 {
   type = "file",
-  frame = X,        -- 占位符
-  sequence = X,     -- 占位符
+  frame = X,
+  sequence = X,
   data = {
-    request_id = X, -- 占位符
-    kind = "write_text_completed",
-    ok = true,
+    request_id = "file_001",
+    kind = "write_text",
     path = "file.txt",
   }
 }
@@ -2072,7 +2074,7 @@ file.list_dir
 
 | 类型   | 说明    |
 | ------ | ------- |
-| string | 事件 ID |
+| string | 事件 ID，格式如 `"file_001"` |
 
 ### 示例
 
@@ -2141,7 +2143,7 @@ file.create_dir
 
 | 类型   | 说明    |
 | ------ | ------- |
-| string | 事件 ID |
+| string | 事件 ID，格式如 `"file_001"` |
 
 ### 示例
 
@@ -2158,26 +2160,26 @@ end
 
 **输出：**
 
+> X 为占位符
+
 ```lua
 {
   type = "file",
-  frame = X,        -- 占位符
-  sequence = X,     -- 占位符
+  frame = X,
+  sequence = X,
   data = {
-    request_id = X, -- 占位符
-    kind = "create_dir_completed",
-    ok = true,
+    request_id = "file_001",
+    kind = "create_dir",
     path = "file",
   }
 }
 {
   type = "file",
-  frame = X,        -- 占位符
-  sequence = X,     -- 占位符
+  frame = X,
+  sequence = X,
   data = {
-    request_id = X, -- 占位符
-    kind = "create_dir_completed",
-    ok = true,
+    request_id = "file_002",
+    kind = "create_dir",
     path = "test1/test2",
   }
 }
@@ -2219,7 +2221,7 @@ file.remove
 
 | 类型   | 说明    |
 | ------ | ------- |
-| string | 事件 ID |
+| string | 事件 ID，格式如 `"file_001"` |
 
 ### 示例
 
@@ -2229,7 +2231,7 @@ file.remove
 file.remove("test", { recursive = false })
 
 function HandleEvent(event)
-  if event.type == "file" then
+  if event.type == "file" or event.type == "error" then
     debug.print(table.pretty(event))
   end
 end
@@ -2237,20 +2239,18 @@ end
 
 **输出：**
 
+> X 为占位符
+
 ```lua
 {
-  type = "file",
-  frame = X,        -- 占位符
-  sequence = X,     -- 占位符
+  type = "error",
+  frame = X,
+  sequence = X,
   data = {
-    request_id = X, -- 占位符
-    kind = "remove_completed",
-    ok = false,
-    error = {
-      code = "io",
-      message = "I/O operation failed"
-    },
-    path = "test1",
+    code = 409,
+    type = "file",
+    id = "file_001",
+    message = "resource state conflict",
   }
 }
 ```

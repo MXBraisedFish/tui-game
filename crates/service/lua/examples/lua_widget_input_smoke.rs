@@ -79,12 +79,17 @@ pub(crate) fn main() {
       widget.input.draw(first, -1, 0, {slice_id=owner})
     end
     function HandleEvent(event)
-      debug.assert(event.type == "input" and event.data.id == first)
+      debug.assert(event.type == "widget_input" and event.data.id == first)
       local data = event.data
+      debug.assert(type(data.text) == "string")
       seen[data.kind] = (seen[data.kind] or 0) + 1
       if data.kind == "focus_requested" then debug.assert(widget.input.focus(first)) end
+      if data.kind == "focus_requested" or data.kind == "focused" then debug.assert(data.text == "") end
+      if data.kind == "blur_requested" then debug.assert(data.text == "a\nb") end
+      if data.kind == "blurred" then debug.assert(data.text == "ab") end
       if data.kind == "changed" then table.insert(changes, data.text) end
       if data.kind == "submitted" then debug.assert(data.text == "a\nb" or data.text == "a\nb\n") end
+      if data.kind == "cancelled" then debug.assert(data.text == "a\nb") end
     end
     function Update(dt)
       phase = phase + 1
@@ -94,7 +99,7 @@ pub(crate) fn main() {
         debug.assert(seen.focus_requested == 1 and seen.focused == 1)
         debug.assert(changes[#changes] == "a\nb")
         debug.assert(widget.input.get_info(first).text == "a\nb")
-        debug.assert(seen.submitted == 1 and seen.cancelled == 1)
+        debug.assert(seen.submitted == 1 and seen.cancelled == 1 and seen.blur_requested == 1)
         debug.assert(widget.input.set(first, {enter_submit=true}))
       elseif phase == 3 then
         debug.assert(widget.input.get_info(first).text == "a\nb\n")
@@ -102,6 +107,7 @@ pub(crate) fn main() {
         debug.assert(widget.input.set(first, {input_mode=widget.input.SINGLELINE, max_chars=2}))
         debug.assert(widget.input.get_info(first).text == "ab")
         debug.assert(widget.input.blur())
+        debug.assert(widget.input.set(first, {text="xy"}))
       elseif phase == 4 then
         debug.assert(seen.blurred == 1)
         debug.assert(widget.input.focus(first))
@@ -218,7 +224,21 @@ pub(crate) fn main() {
       objects.route_input_key(&mut clipboard, key(TerminalKeyCode::Esc, false));
     })
     .unwrap();
-  flush(&mut session, &mut broker, token);
+  let events = session
+    .with_objects_mut(|objects| {
+      objects.route_widget_mouse(
+        &canvas,
+        MouseEvent {
+          kind: MouseEventKind::Press,
+          button: Some(MouseButton::Left),
+          scroll: None,
+          x: 9,
+          y: 3,
+        },
+      )
+    })
+    .unwrap();
+  deliver(&mut session, &mut broker, token, events);
   session.update().unwrap();
   session
     .with_objects_mut(|objects| {
@@ -233,7 +253,7 @@ pub(crate) fn main() {
   let stale = LuaEventData::TextInput(tg_service_lua::LuaTextInputEvent {
     id: 1,
     kind: "changed",
-    value: Some("stale".into()),
+    value: "stale".into(),
   });
   session.update().unwrap();
   deliver(&mut session, &mut broker, token, vec![stale]);

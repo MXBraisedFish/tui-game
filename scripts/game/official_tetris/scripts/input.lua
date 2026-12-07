@@ -19,8 +19,12 @@ function input.handle(session, event)
     return
   end
 
+  if event.type == "error" and data.type == "i18n" and data.id == session.i18n_request_id then
+    debug.assert(false, { message = data.message })
+    return
+  end
+
   if event.type == "i18n" and data.request_id == session.i18n_request_id then
-    if not data.ok then debug.assert(false, { message = data.message }) end
     session.i18n_ready = true
     return
   end

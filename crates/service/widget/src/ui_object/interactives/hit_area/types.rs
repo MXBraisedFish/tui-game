@@ -1,6 +1,6 @@
 //! Identifiers, configuration, states, and events shared by this module.
 
-use tg_core_input::MouseButton;
+use tg_core_input::{MouseButton, ScrollDirection};
 
 /// The identity of hit area within its owning pool or session.
 ///
@@ -81,6 +81,28 @@ pub enum HitAreaEvent {
     /// The vertical coordinate in terminal cells.
     y: u16,
   },
+  /// A button held over a hit area.
+  Hold {
+    /// The identifier of the owned object.
+    id: HitAreaId,
+    /// The held mouse button.
+    button: MouseButton,
+    /// The horizontal coordinate in terminal cells.
+    x: u16,
+    /// The vertical coordinate in terminal cells.
+    y: u16,
+  },
+  /// A wheel movement over a hit area.
+  Scroll {
+    /// The identifier of the owned object.
+    id: HitAreaId,
+    /// The wheel direction.
+    direction: ScrollDirection,
+    /// The horizontal coordinate in terminal cells.
+    x: u16,
+    /// The vertical coordinate in terminal cells.
+    y: u16,
+  },
   /// A click notification delivered to the owning consumer.
   Click {
     /// The identifier of the owned object.
@@ -107,4 +129,21 @@ pub enum HitAreaEvent {
     /// The dy.
     dy: i32,
   },
+}
+
+impl HitAreaEvent {
+  /// Return the hit area that received the event.
+  pub fn id(&self) -> HitAreaId {
+    match self {
+      Self::HoverEnter { id, .. }
+      | Self::HoverMove { id, .. }
+      | Self::HoverLeave { id, .. }
+      | Self::Press { id, .. }
+      | Self::Release { id, .. }
+      | Self::Hold { id, .. }
+      | Self::Scroll { id, .. }
+      | Self::Click { id, .. }
+      | Self::Drag { id, .. } => *id,
+    }
+  }
 }

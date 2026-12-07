@@ -501,26 +501,21 @@ impl LuaSession {
   /// Return a session error for invalid session state, callback failures, invalid script data, or
   /// execution/memory budget exhaustion.
   pub fn dispatch_event(&mut self, delivery: &LuaEventDelivery) -> Result<(), LuaSessionError> {
-    if self.session_kind != LuaSessionKind::Game
-      && matches!(
-        delivery.event.data,
-        super::LuaEventData::Action { .. }
-          | super::LuaEventData::Key { .. }
-          | super::LuaEventData::Input { .. }
-      )
-    {
-      return Ok(());
-    }
-    if matches!(
+    let is_mouse = matches!(delivery.event.data, super::LuaEventData::Mouse { .. });
+    let is_keyboard = matches!(
       delivery.event.data,
       super::LuaEventData::Action { .. }
         | super::LuaEventData::Key { .. }
         | super::LuaEventData::Input { .. }
-    ) && delivery.route != LuaEventRoute::InputRelease
-    {
-      if self
-        .with_objects(|objects| objects.input_is_focused())
-        .unwrap_or(false)
+    );
+    if self.session_kind != LuaSessionKind::Game && (is_mouse || is_keyboard) {
+      return Ok(());
+    }
+    if is_mouse || (is_keyboard && delivery.route != LuaEventRoute::InputRelease) {
+      if is_keyboard
+        && self
+          .with_objects(|objects| objects.input_is_focused())
+          .unwrap_or(false)
       {
         return Ok(());
       }
@@ -616,6 +611,9 @@ impl LuaSession {
         Ok(())
       };
     }
+    if let super::LuaEventData::Error(event) = &delivery.event.data {
+      api::apply_error_event(&self.api_state, event);
+    }
     if let super::LuaEventData::File(event) = &delivery.event.data {
       api::apply_file_event(&self.api_state, event);
     }
@@ -642,9 +640,10 @@ impl LuaSession {
       return None;
     }
     let api = self.api_state.borrow();
-    if self
-      .with_objects(|objects| objects.input_is_focused())
-      .unwrap_or(false)
+    if !matches!(data, super::LuaEventData::Mouse { .. })
+      && self
+        .with_objects(|objects| objects.input_is_focused())
+        .unwrap_or(false)
     {
       return None;
     }
@@ -652,6 +651,7 @@ impl LuaSession {
       super::LuaEventData::Action { .. } => api.input.actions,
       super::LuaEventData::Key { .. } => api.input.keys,
       super::LuaEventData::Input { .. } => api.input.text,
+      super::LuaEventData::Mouse { .. } => api.input.mouse,
       _ => false,
     };
     enabled.then(|| api.input.generation(data))
@@ -2760,11 +2760,10 @@ mod tests {
           if event.type == "i18n" then
             if event.data.kind == "created" then
               created_event_request_id = event.data.request_id
-              if event.data.ok then
-                translated = i18n.get_value("menu", "title")
-                missing = i18n.get_value("menu", "missing")
-                reload_request_id = i18n.reload()
-              end
+              debug.assert(event.data.ok == nil)
+              translated = i18n.get_value("menu", "title")
+              missing = i18n.get_value("menu", "missing")
+              reload_request_id = i18n.reload()
             elseif event.data.kind == "reloaded" then
               reload_completed_request_id = event.data.request_id
             end
@@ -2788,7 +2787,7 @@ mod tests {
     );
     assert_eq!(
       session.environment_value("create_request_id"),
-      Value::String(session.lua.create_string((1).to_string()).unwrap())
+      Value::String(session.lua.create_string("i18n_001").unwrap())
     );
     assert_eq!(
       session.environment_value("duplicate_create_result"),
@@ -2818,9 +2817,6 @@ mod tests {
         data: LuaEventData::I18n(super::super::LuaI18nEvent {
           request_id,
           kind: super::super::LuaI18nEventKind::Created,
-          ok: true,
-          message: "i18n instance created".to_string(),
-          warning: None,
           language_code: "zh_cn".to_string(),
           callback_language_code: "en_us".to_string(),
           namespaces: Some(HashMap::from([(
@@ -2842,11 +2838,11 @@ mod tests {
     );
     assert_eq!(
       session.environment_value("created_event_request_id"),
-      Value::String(session.lua.create_string((request_id).to_string()).unwrap())
+      Value::String(session.lua.create_string("i18n_001").unwrap())
     );
     assert_eq!(
       session.environment_value("reload_request_id"),
-      Value::String(session.lua.create_string((2).to_string()).unwrap())
+      Value::String(session.lua.create_string("i18n_002").unwrap())
     );
 
     let reload_commands = session.take_host_commands();
@@ -2866,9 +2862,6 @@ mod tests {
           data: LuaEventData::I18n(super::super::LuaI18nEvent {
             request_id: 2,
             kind: super::super::LuaI18nEventKind::Reloaded,
-            ok: true,
-            message: "i18n instance reloaded".to_string(),
-            warning: None,
             language_code: "zh_cn".to_string(),
             callback_language_code: "en_us".to_string(),
             namespaces: None,
@@ -2879,7 +2872,7 @@ mod tests {
       .unwrap();
     assert_eq!(
       session.environment_value("reload_completed_request_id"),
-      Value::String(session.lua.create_string((2).to_string()).unwrap())
+      Value::String(session.lua.create_string("i18n_002").unwrap())
     );
   }
 
@@ -2910,26 +2903,37 @@ mod tests {
         assert_eq!(state.next_i18n_request_id, 1);
       }
       session.take_host_commands();
-      assert_eq!(create.call::<String>(()).unwrap(), "1");
+      assert_eq!(create.call::<String>(()).unwrap(), "i18n_001");
       assert_rejected(&create, "already exists");
       assert_rejected(&reload, "in progress");
       assert_eq!(session.take_host_commands().len(), 1);
-      let mut event = crate::LuaI18nEvent {
-        request_id: 1,
-        kind: crate::LuaI18nEventKind::Created,
-        ok: false,
-        message: "failed to create i18n instance".into(),
-        warning: None,
-        language_code: "en_us".into(),
-        callback_language_code: "en_us".into(),
-        namespaces: None,
-      };
-      api::apply_i18n_event(&session.api_state, &event);
-      assert_eq!(create.call::<String>(()).unwrap(), "2");
+      session
+        .dispatch_event(&LuaEventDelivery {
+          event: LuaRuntimeEvent {
+            sequence: 1,
+            frame: 1,
+            data: LuaEventData::Error(crate::LuaAsyncErrorEvent {
+              request_id: 1,
+              source: crate::LuaAsyncErrorSource::I18n,
+              code: crate::LuaAsyncErrorCode::UnprocessableContent,
+              i18n_kind: Some(crate::LuaI18nEventKind::Created),
+            }),
+          },
+          route: LuaEventRoute::HandleEvent,
+        })
+        .unwrap();
+      assert_eq!(create.call::<String>(()).unwrap(), "i18n_002");
       assert_eq!(session.take_host_commands().len(), 1);
-      event.request_id = 2;
-      event.ok = true;
-      api::apply_i18n_event(&session.api_state, &event);
+      api::apply_i18n_event(
+        &session.api_state,
+        &crate::LuaI18nEvent {
+          request_id: 2,
+          kind: crate::LuaI18nEventKind::Created,
+          language_code: "en_us".into(),
+          callback_language_code: "en_us".into(),
+          namespaces: None,
+        },
+      );
       assert_rejected(&create, "already exists");
       session
         .api_state
@@ -2943,7 +2947,7 @@ mod tests {
         assert_eq!(state.next_i18n_request_id, 3);
       }
       session.take_host_commands();
-      assert_eq!(reload.call::<String>(()).unwrap(), "3");
+      assert_eq!(reload.call::<String>(()).unwrap(), "i18n_003");
       assert_rejected(&reload, "in progress");
       assert_eq!(session.take_host_commands().len(), 1);
     }
@@ -2961,7 +2965,7 @@ mod tests {
         request_id = i18n.create({language_code = "zh_cn", callback_language_code = "en_us"})
       end
       function HandleEvent(event)
-        debug.assert(event.data.ok and event.data.warning == "primary language 'zh_cn' has no language resources")
+        debug.assert(event.data.ok == nil and event.data.warning == nil and event.data.message == nil)
         debug.assert(event.data.language_code == "zh_cn")
         debug.assert(i18n.get_value("menu", "title", {callback = "备用文字"}) == "Title")
         debug.assert(i18n.get_value("menu", "empty", {callback = "备用文字"}) == "")
@@ -2987,9 +2991,6 @@ mod tests {
             data: LuaEventData::I18n(super::super::LuaI18nEvent {
               request_id: 1,
               kind: super::super::LuaI18nEventKind::Created,
-              ok: true,
-              message: "i18n instance created".into(),
-              warning: Some("primary language 'zh_cn' has no language resources".into()),
               language_code: "zh_cn".into(),
               callback_language_code: "en_us".into(),
               namespaces: Some(HashMap::from([(
@@ -3057,7 +3058,7 @@ mod tests {
           image.load("sample", {block_width=2048,block_height=8})
           image.load("sample", { anti_alias = 0.5 })
           local over_limit, over_limit_error = debug.pcall(image.load, "sample")
-          debug.assert(image_request_id == "1")
+          debug.assert(image_request_id == "image_001")
           debug.assert(not named_color_args)
           debug.assert(not extra_color_arg)
           debug.assert(not bad_color_channel)
@@ -3069,7 +3070,7 @@ mod tests {
           debug.assert(not over_limit and string.find(over_limit_error, "image request limit", {plain=true}) ~= nil)
         end
         function HandleEvent(event)
-          if event.type == "image" and event.data.request_id == image_request_id and event.data.ok then
+          if event.type == "image" and event.data.request_id == image_request_id then
             draw.text(2, 3, event.data.output)
             image_after_completion = image.load("sample")
           end
@@ -3092,7 +3093,7 @@ mod tests {
     let mut session = LuaSession::load(spec, LuaPolicy::default()).unwrap();
     assert_eq!(
       session.environment_value("image_request_id"),
-      Value::String(session.lua.create_string((1).to_string()).unwrap())
+      Value::String(session.lua.create_string("image_001").unwrap())
     );
     let commands = session.take_host_commands();
     assert_eq!(
@@ -3198,7 +3199,7 @@ mod tests {
     )));
     assert_eq!(
       session.environment_value("image_after_completion"),
-      Value::String(session.lua.create_string((5).to_string()).unwrap())
+      Value::String(session.lua.create_string("image_005").unwrap())
     );
     assert!(
       session
@@ -4176,7 +4177,7 @@ mod tests {
             debug.assert(timer.start(created) and timer.start(changed) and timer.start(single))
           end
           function HandleEvent(event)
-            debug.assert(event.type == "timer" and event.data.tip == "" and event.data.callback == "")
+            debug.assert(event.type == "timer" and event.data.tip == nil and event.data.callback == nil)
             if event.data.id == created then
               created_count = created_count + 1
               if event.data.kind == "finished" then finished_count = finished_count + 1 end
@@ -4285,7 +4286,7 @@ mod tests {
         timer.start(single)
       end
       function HandleEvent(event)
-        debug.assert(event.type == "timer" and event.data.tip == "" and event.data.callback == "")
+        debug.assert(event.type == "timer" and event.data.tip == nil and event.data.callback == nil)
         if event.data.id == repeating then
           debug.assert(event.data.executed_count == repeating_count + 1)
           repeating_count = repeating_count + 1
@@ -6041,7 +6042,10 @@ mod tests {
   #[test]
   fn asynchronous_admission_preserves_library_failure_rules_and_releases_capacity_before_callbacks()
   {
-    use crate::{LuaEventData as Data, LuaFileEvent, LuaFileOutcome, LuaRuntimeEvent};
+    use crate::{
+      LuaAsyncErrorCode, LuaAsyncErrorEvent, LuaAsyncErrorSource, LuaEventData as Data,
+      LuaRuntimeEvent,
+    };
     let source = valid_script(
       r#"
       local ids = {}
@@ -6068,8 +6072,8 @@ mod tests {
         debug.assert(not debug.pcall(i18n.reload))
       end
       function HandleEvent(e)
-        if e.type == "file" then
-          debug.assert(e.data.request_id == ids[1] and e.data.ok == false)
+        if e.type == "error" then
+          debug.assert(e.data.type == "file" and e.data.id == ids[1] and e.data.code == 503)
           replacement = file.read("input.txt")
           debug.assert(type(replacement) == "string" and replacement ~= ids[1])
           debug.assert(not debug.pcall(function() return file.read("input.txt") end))
@@ -6118,14 +6122,11 @@ mod tests {
         event: LuaRuntimeEvent {
           sequence: 1,
           frame: 1,
-          data: Data::File(LuaFileEvent {
+          data: Data::Error(LuaAsyncErrorEvent {
             request_id: 1,
-            kind: LuaFileOperation::ReadText,
-            path: "input.txt".into(),
-            tip: None,
-            outcome: LuaFileOutcome::Failed(crate::LuaEventError::sanitized(
-              crate::LuaEventErrorCode::Io,
-            )),
+            source: LuaAsyncErrorSource::File,
+            code: LuaAsyncErrorCode::Io,
+            i18n_kind: None,
           }),
         },
         route: LuaEventRoute::HandleEvent,
@@ -6222,8 +6223,8 @@ mod tests {
           end
 
           function HandleEvent(event)
-            if event.type == "file" and event.data.ok then
-              debug.assert(event.data.tip == "")
+            if event.type == "file" then
+              debug.assert(event.data.tip == nil)
               completed_request_id = event.data.request_id
             end
           end
@@ -6254,14 +6255,22 @@ mod tests {
     let expected_root = assets_root.canonicalize().unwrap();
     let requests = session.take_host_commands();
     assert_eq!(requests.len(), 8);
-    assert!(requests.iter().all(|command| matches!(command,
-      LuaHostCommand::FileRequest {event_tip: Some(tip), ..} if tip.is_empty()
-    )));
+    assert!(
+      requests
+        .iter()
+        .all(|command| matches!(command, LuaHostCommand::FileRequest { .. }))
+    );
     let lua_request_id = |name| {
       let Value::String(value) = session.environment_value(name) else {
         panic!("{name} should return a Lua string request id");
       };
-      value.to_str().unwrap().parse::<u64>().unwrap()
+      value
+        .to_str()
+        .unwrap()
+        .strip_prefix("file_")
+        .expect("file request ID prefix")
+        .parse::<u64>()
+        .unwrap()
     };
     let read_text_request_id = lua_request_id("read_text_request_id");
     let filtered_request_id = lua_request_id("filtered_request_id");
@@ -6298,11 +6307,9 @@ mod tests {
         task: tg_service_file::FileTask::LuaReadBytes { path },
         operation: LuaFileOperation::ReadBytes,
         virtual_path,
-        event_tip: Some(event_tip),
         ..
       } if path == &expected_root.join("input.bin")
         && virtual_path == "input.bin"
-        && event_tip.is_empty()
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
@@ -6318,12 +6325,10 @@ mod tests {
         task: tg_service_file::FileTask::LuaWriteBytes { path, bytes },
         operation: LuaFileOperation::WriteBytes,
         virtual_path,
-        event_tip: Some(event_tip),
         ..
       } if path == &expected_root.join("output.bin")
         && bytes == b"a\0\xffb"
         && virtual_path == "output.bin"
-        && event_tip.is_empty()
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
@@ -6331,11 +6336,9 @@ mod tests {
         task: tg_service_file::FileTask::LuaCreateDir { path, .. },
         operation: LuaFileOperation::CreateDir,
         virtual_path,
-        event_tip: Some(event_tip),
         ..
       } if path == &expected_root.join("created/nested/leaf")
         && virtual_path == "created/nested/leaf"
-        && event_tip.is_empty()
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
@@ -6343,11 +6346,9 @@ mod tests {
         task: tg_service_file::FileTask::LuaRemove { path, recursive: false, .. },
         operation: LuaFileOperation::Remove,
         virtual_path,
-        event_tip: Some(event_tip),
         ..
       } if path == &expected_root.join("input.txt")
         && virtual_path == "input.txt"
-        && event_tip.is_empty()
     )));
 
     session
@@ -6359,7 +6360,6 @@ mod tests {
             request_id: read_text_request_id,
             kind: LuaFileOperation::ReadText,
             path: "input.txt".to_string(),
-            tip: Some(String::new()),
             outcome: super::super::LuaFileOutcome::Text("input".to_string()),
           }),
         },
@@ -6371,7 +6371,7 @@ mod tests {
       Value::String(
         session
           .lua
-          .create_string((read_text_request_id).to_string())
+          .create_string(format!("file_{read_text_request_id:03}"))
           .unwrap()
       )
     );
@@ -6886,6 +6886,95 @@ mod tests {
         .push_owned(screensaver, 3, text("hidden"), LuaEventRoute::HandleEvent)
         .is_err()
     );
+  }
+
+  #[test]
+  fn mouse_subscription_discards_queued_events_without_changing_keyboard_subscriptions() {
+    use crate::{LuaEventData as Data, LuaRuntimeEvent};
+    use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
+
+    let source = valid_script(
+      r#"
+      local seen = 0
+      function Init(ctx)
+        debug.assert(keyboard.enable_key_event())
+        debug.assert(not debug.pcall(mouse.enable_mouse_event, true))
+        debug.assert(not debug.pcall(mouse.disable_mouse_event, true))
+      end
+      function HandleEvent(event)
+        if event.type == "mouse" then seen = seen + 1 end
+      end
+      function SaveGame() return {seen = seen} end
+    "#,
+    );
+    let mut session =
+      LuaSession::load(spec(&source, LuaSessionKind::Game), LuaPolicy::default()).unwrap();
+    let Value::Table(library) = session.environment_value("mouse") else {
+      panic!("mouse library is unavailable");
+    };
+    let enable = library.get::<Function>("enable_mouse_event").unwrap();
+    let disable = library.get::<Function>("disable_mouse_event").unwrap();
+    let mouse = Data::mouse(MouseEvent {
+      kind: MouseEventKind::Press,
+      button: Some(MouseButton::Left),
+      scroll: None,
+      x: 0,
+      y: 0,
+    });
+    let action = Data::Action {
+      action: "pause".into(),
+      state: crate::LuaActionState::Pressed,
+    };
+    let key = Data::Key {
+      key: "esc".into(),
+      state: crate::LuaActionState::Pressed,
+    };
+    let action_generation = session.input_generation(&action).unwrap();
+    let key_generation = session.input_generation(&key).unwrap();
+    let original = session.input_generation(&mouse).unwrap();
+    assert!(disable.call::<bool>(()).unwrap());
+    assert!(disable.call::<bool>(()).unwrap());
+    assert_eq!(session.input_generation(&mouse), None);
+    let send = |session: &mut LuaSession, generation| {
+      session
+        .dispatch_event(&LuaEventDelivery {
+          event: LuaRuntimeEvent {
+            sequence: 1,
+            frame: 1,
+            data: mouse.clone(),
+          },
+          route: LuaEventRoute::Input { generation },
+        })
+        .unwrap();
+    };
+    send(&mut session, original);
+    assert!(enable.call::<bool>(()).unwrap());
+    let current = session.input_generation(&mouse).unwrap();
+    assert_ne!(current, original);
+    assert_eq!(session.input_generation(&action), Some(action_generation));
+    assert_eq!(session.input_generation(&key), Some(key_generation));
+    send(&mut session, original);
+    send(&mut session, current);
+    assert_eq!(session.save_game().unwrap().unwrap()["seen"], 1);
+  }
+
+  #[test]
+  fn mouse_subscription_methods_require_a_game_session() {
+    let source = valid_script(
+      r#"
+      function Init(ctx)
+        for _, method in ipairs({mouse.enable_mouse_event, mouse.disable_mouse_event}) do
+          local ok, error = debug.pcall(method)
+          debug.assert(not ok and string.find(error, "requires a game session"))
+        end
+      end
+    "#,
+    );
+    LuaSession::load(
+      spec(&source, LuaSessionKind::Screensaver),
+      LuaPolicy::default(),
+    )
+    .unwrap();
   }
 
   #[test]

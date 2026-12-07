@@ -35,7 +35,7 @@ Session 创建成功后，正常 Runtime 帧中的 Lua 调用顺序为：
 ```text
 投递本帧事件
   ↓
-HandleEvent(event) 或计时器 callback(event) × 0..128
+HandleEvent(event) × 0..128
   ↓
 Update(1 / 60) × 0..8
   ↓

@@ -49,8 +49,8 @@ widget.hitbox.create
 
 | 参数         | 类型 | 默认值  | 含义                                          |
 | ------------ | ---- | ------- | --------------------------------------------- |
-| `hover_move_event` | boolean | `false` | 鼠标在区域内移动时，是否产生 `HoverMove` 事件 |
-| `drag_event`       | boolean | `false` | 按住鼠标拖动时，是否产生 `Drag` 事件          |
+| `hover_move_event` | boolean | `false` | 鼠标在区域内移动时，是否产生 `hover_moved` 事件 |
+| `drag_event`       | boolean | `false` | 按住鼠标拖动时，是否产生 `dragged` 事件          |
 | `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
 
 ### 返回值
@@ -81,17 +81,19 @@ end
 
 **输出：**
 
+> X 为占位符
+
 ```lua
 {
-  type = "hitbox"
-  frame = X,    -- 占位符
-  sequence = X, -- 占位符
+  type = "hitbox",
+  frame = X,
+  sequence = X,
   data = {
-    id = X,     -- 占位符
-    kind = "clicked",
+    id = "hitbox_001",
+    kind = "released",
     button = "left",
     x = 12,
-    y = 4
+    y = 4,
     relative_x = 7,
     relative_y = 2,
   }
@@ -347,17 +349,19 @@ end
 
 **输出：**
 
+> X 为占位符
+
 ```lua
 {
-  type = "hitbox"
-  frame = X,    -- 占位符
-  sequence = X, -- 占位符
+  type = "hitbox",
+  frame = X,
+  sequence = X,
   data = {
-    id = X,     -- 占位符
-    kind = "clicked",
+    id = "hitbox_001",
+    kind = "released",
     button = "left",
     x = 12,
-    y = 4
+    y = 4,
     relative_x = 7,
     relative_y = 2,
   }
@@ -390,8 +394,8 @@ widget.hitbox.set
 | ------------ | ------- | -------- | --------------------------------------------- |
 | `width`      | integer | 保持原值 | 鼠标响应区域宽度                              |
 | `height`     | integer | 保持原值 | 鼠标响应区域高度                              |
-| `hover_move_event` | boolean    | 保持原值 | 鼠标在区域内移动时，是否产生 `HoverMove` 事件 |
-| `drag_event`       | boolean    | 保持原值 | 按住鼠标拖动时，是否产生 `Drag` 事件          |
+| `hover_move_event` | boolean    | 保持原值 | 鼠标在区域内移动时，是否产生 `hover_moved` 事件 |
+| `drag_event`       | boolean    | 保持原值 | 按住鼠标拖动时，是否产生 `dragged` 事件          |
 | `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
 
 ### 返回值

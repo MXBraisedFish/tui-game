@@ -411,7 +411,7 @@ impl GameKeyBindingsUi {
       return None;
     }
     match event {
-      UiEvent::TextInput(TextInputEvent::Pressed { id }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.search_input => {
         Some(GameKeyBindingsCommand::FocusSearch)
       }
       UiEvent::TextInput(TextInputEvent::Changed { id, value }) if *id == self.search_input => {
