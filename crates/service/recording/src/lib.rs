@@ -25,7 +25,6 @@ use serde::{Deserialize, Serialize};
 use tg_core_atomic_fs::atomic_write;
 use tg_core_audio::{AudioAsyncEvent, AudioCaptureId};
 use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TerminalColor, TextColor};
-use tg_core_version::MEDIA_MANIFEST_VERSION;
 use tg_service_async::TaskId;
 use tg_service_storage::StorageService;
 
@@ -120,7 +119,6 @@ pub struct RecordingPlayback {
 
 #[derive(Clone, Debug, Deserialize)]
 struct PlaybackDocument {
-  schema_version: u32,
   started_at: String,
   frame_rate: u16,
   canvas: PlaybackCanvas,
@@ -134,7 +132,6 @@ struct PlaybackDocument {
 
 #[derive(Clone, Debug, Deserialize)]
 struct PlaybackHeader {
-  schema_version: u32,
   started_at: String,
   frame_rate: u16,
   canvas: PlaybackCanvas,
@@ -266,7 +263,6 @@ struct PendingRecordingDocument {
 
 #[derive(Clone, Debug, Serialize)]
 struct RecordingDocument {
-  schema_version: u32,
   started_at: String,
   finished_at: String,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -543,7 +539,6 @@ impl RecordingService {
       paused_duration: paused,
     };
     let document = RecordingDocument {
-      schema_version: MEDIA_MANIFEST_VERSION,
       started_at: session.started_at,
       finished_at: Local::now().to_rfc3339_opts(SecondsFormat::Millis, true),
       frame_rate: session.frame_rate,
@@ -732,7 +727,6 @@ pub fn load_recording_playback_metadata(path: &Path) -> Option<RecordingPlayback
   let header: PlaybackHeader = serde_json::from_slice(&bytes).ok()?;
   playback_metadata(
     path,
-    header.schema_version,
     header.started_at,
     header.frame_rate,
     header.canvas,
@@ -746,7 +740,6 @@ pub fn load_recording_playback(path: &Path) -> Option<RecordingPlayback> {
   let document: PlaybackDocument = serde_json::from_reader(fs::File::open(path).ok()?).ok()?;
   let metadata = playback_metadata(
     path,
-    document.schema_version,
     document.started_at.clone(),
     document.frame_rate,
     document.canvas,
@@ -817,19 +810,13 @@ impl RecordingPlayback {
 
 fn playback_metadata(
   document_path: &Path,
-  schema_version: u32,
   started_at: String,
   frame_rate: u16,
   canvas: PlaybackCanvas,
   duration_us: PlaybackDurations,
   audio: Option<PlaybackAudio>,
 ) -> Option<RecordingPlaybackMetadata> {
-  if schema_version != MEDIA_MANIFEST_VERSION
-    || started_at.is_empty()
-    || canvas.max_width == 0
-    || canvas.max_height == 0
-    || frame_rate == 0
-  {
+  if started_at.is_empty() || canvas.max_width == 0 || canvas.max_height == 0 || frame_rate == 0 {
     return None;
   }
   let audio = match audio {
@@ -1236,9 +1223,8 @@ mod tests {
     path
   }
 
-  fn playback_document(schema_version: u32, frame_rate: Option<u16>) -> serde_json::Value {
+  fn playback_document(frame_rate: Option<u16>) -> serde_json::Value {
     serde_json::json!({
-      "schema_version": schema_version,
       "started_at": "2026-07-21T20:20:32.895Z",
       "finished_at": "2026-07-21T20:20:34.895Z",
       "frame_rate": frame_rate,
@@ -1316,7 +1302,6 @@ mod tests {
   #[test]
   fn document_keeps_frame_rate_and_event_timing() {
     let document = RecordingDocument {
-      schema_version: MEDIA_MANIFEST_VERSION,
       started_at: "2026-07-21T20:20:32.895Z".to_string(),
       finished_at: "2026-07-21T20:20:34.895Z".to_string(),
       frame_rate: Some(60),
@@ -1344,7 +1329,7 @@ mod tests {
     };
 
     let value = serde_json::to_value(document).unwrap();
-    assert_eq!(value["schema_version"], MEDIA_MANIFEST_VERSION);
+    assert!(value.get("schema_version").is_none());
     assert_eq!(value["frame_rate"], 60);
     assert_eq!(value["duration_us"]["active"], 2_000_000);
     assert_eq!(value["events"][0]["time_us"], 16_667);
@@ -1352,7 +1337,7 @@ mod tests {
 
   #[test]
   fn playback_loads_header_first_and_applies_events_by_recorded_time() {
-    let path = playback_file(playback_document(MEDIA_MANIFEST_VERSION, Some(60)));
+    let path = playback_file(playback_document(Some(60)));
 
     let metadata = load_recording_playback_metadata(&path).unwrap();
     assert_eq!(metadata.frame_rate, 60);
@@ -1373,7 +1358,7 @@ mod tests {
 
   #[test]
   fn old_playback_without_frame_rate_is_rejected() {
-    let path = playback_file(playback_document(1, None));
+    let path = playback_file(playback_document(None));
 
     assert!(load_recording_playback_metadata(&path).is_none());
     assert!(load_recording_playback(&path).is_none());
@@ -1382,7 +1367,7 @@ mod tests {
 
   #[test]
   fn playback_resolves_only_safe_sibling_audio_metadata() {
-    let path = playback_file(playback_document(MEDIA_MANIFEST_VERSION, Some(60)));
+    let path = playback_file(playback_document(Some(60)));
     let document = fs::read_to_string(&path).unwrap().replacen(
       ",\"palette\"",
       ",\"audio\":{\"file\":\"recording.audio.wav\",\"codec\":\"pcm_s16le\",\"sample_rate\":48000,\"channels\":2,\"duration_us\":2000000},\"palette\"",
@@ -1395,7 +1380,7 @@ mod tests {
     assert_eq!(audio.sample_rate, 48_000);
     assert_eq!(audio.channels, 2);
 
-    let invalid_path = playback_file(playback_document(MEDIA_MANIFEST_VERSION, Some(60)));
+    let invalid_path = playback_file(playback_document(Some(60)));
     let invalid = fs::read_to_string(&invalid_path).unwrap().replacen(
       ",\"palette\"",
       ",\"audio\":{\"file\":\"../outside.wav\",\"codec\":\"pcm_s16le\",\"sample_rate\":48000,\"channels\":2,\"duration_us\":2000000},\"palette\"",
@@ -1410,7 +1395,7 @@ mod tests {
 
   #[test]
   fn structurally_invalid_recording_keeps_header_but_rejects_playback() {
-    let mut document = playback_document(MEDIA_MANIFEST_VERSION, Some(60));
+    let mut document = playback_document(Some(60));
     document["events"][0]["changes"] = serde_json::json!([[0, 2, [2]]]);
     let path = playback_file(document);
 

@@ -63,13 +63,13 @@ end
 | `base`          | table   | 基础图层切片状态信息 |
 | `base.width`    | integer | 基础图层切片宽度     |
 | `base.height`   | integer | 基础图层切片高度     |
-| `api_version`   | integer | API 版本             |
+| `api_version`   | float   | API 版本             |
 | `start_mode`    | string  | 游戏启动模式         |
 | `continue_data` | any     | 继续游戏数据         |
 | `best_data`     | table   | 最佳记录数据         |
 
 - 字段 `package_type` 为 "game" 或 "screensaver"。
-- 字段 `api_version` 当前为 1。
+- 字段 `api_version` 当前为 `1.0`。
 - 字段 `start_mode` 为 "new" 或 "continue"。
 - 字段 `continue_data` 仅在玩家"继续游戏"时提供，其内容来自此前 `SaveGame` 保存的数据。
 - 字段 `best_data` 的内容来自此前 `SaveBest` 保存的数据。

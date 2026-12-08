@@ -7776,6 +7776,7 @@ mod tests {
           has_fixed_delta = context.fixed_delta ~= nil,
           has_terminal = context.terminal ~= nil,
           api_version = context.api_version,
+          api_version_type = math.type(context.api_version),
           continue_level = context.continue_data.level,
           best_score = context.best_data.score,
           best_string = context.best_data.best_string,
@@ -7823,7 +7824,8 @@ mod tests {
     assert_eq!(save["start_mode"], "continue");
     assert_eq!(save["has_fixed_delta"], false);
     assert_eq!(save["has_terminal"], false);
-    assert_eq!(save["api_version"], 1);
+    assert_eq!(save["api_version"].as_f64(), Some(1.0));
+    assert_eq!(save["api_version_type"], "float");
     assert_eq!(save["continue_level"], 4);
     assert_eq!(save["best_score"], 12);
     assert_eq!(save["best_string"], "Best: 12");

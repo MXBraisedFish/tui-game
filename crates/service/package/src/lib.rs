@@ -1,4 +1,4 @@
-//! Schema-2 package discovery, validated launch snapshots, and background rescans.
+//! Package discovery, validated launch snapshots, and background rescans.
 //!
 //! # Examples
 //!
@@ -30,7 +30,7 @@ pub use tg_core_package_id::{PackageId, PackageSource, PackageType};
 
 use tg_core_input::canonical_key_token;
 use tg_core_log::{HostLogMessage, LogSource};
-use tg_core_version::{HOST_API_VERSION, PACKAGE_MANIFEST_VERSION};
+use tg_core_version::{HOST_API_RELEASE, PACKAGE_MANIFEST_VERSION};
 use tg_service_async::{ManagedThreadId, TaskId};
 use tg_service_log::LogService;
 use unicode_segmentation::UnicodeSegmentation;
@@ -68,8 +68,8 @@ pub enum PackageText {
 /// * `package_type` - Whether the package is a game or screensaver.
 /// * `version` - The version.
 /// * `version_code` - The version code.
-/// * `api_min` - The api min.
-/// * `api_max` - The api max.
+/// * `manifest_version` - The supported manifest validation versions.
+/// * `api_version` - The API compatibility expression.
 /// * `entry` - The entry.
 /// * `display` - The display.
 /// * `runtime` - The runtime.
@@ -92,10 +92,10 @@ pub struct PackageInfo {
   pub version: String,
   /// The version code.
   pub version_code: u32,
-  /// The api min.
-  pub api_min: u32,
-  /// The api max.
-  pub api_max: u32,
+  /// The supported manifest validation versions.
+  pub manifest_version: Vec<u32>,
+  /// The API compatibility expression.
+  pub api_version: String,
   /// The entry.
   pub entry: String,
   /// The display.
@@ -1909,15 +1909,9 @@ fn read_package(
   }
   let mut manifest_errors = Vec::new();
 
-  PackageReadError::push_if(
-    &mut manifest_errors,
-    raw.schema_version != PACKAGE_MANIFEST_VERSION,
-    "schema_version",
-    format!(
-      "schema_version {} is unsupported; this host requires schema {} with package.json, display.json and a type-specific config file",
-      raw.schema_version, PACKAGE_MANIFEST_VERSION
-    ),
-  );
+  if let Err(reason) = validate_manifest_version(&raw.manifest_version) {
+    manifest_errors.push(PackageReadError::at("manifest_version", reason));
+  }
   if raw
     .package
     .as_deref()
@@ -1962,30 +1956,9 @@ fn read_package(
     "version_code",
     "version_code must be > 0".to_string(),
   );
-  PackageReadError::push_if(
-    &mut manifest_errors,
-    raw.api.min > raw.api.max,
-    "api.min",
-    format!("api.min ({}) > api.max ({})", raw.api.min, raw.api.max),
-  );
-  PackageReadError::push_if(
-    &mut manifest_errors,
-    raw.api.min > HOST_API_VERSION,
-    "api.min",
-    format!(
-      "api.min ({}) > host API ({})",
-      raw.api.min, HOST_API_VERSION
-    ),
-  );
-  PackageReadError::push_if(
-    &mut manifest_errors,
-    raw.api.max < HOST_API_VERSION,
-    "api.max",
-    format!(
-      "api.max ({}) < host API ({})",
-      raw.api.max, HOST_API_VERSION
-    ),
-  );
+  if let Err(reason) = validate_api_version(&raw.api_version) {
+    manifest_errors.push(PackageReadError::at("api_version", reason));
+  }
   if !manifest_errors.is_empty() {
     return Err(PackageReadError::combine(manifest_errors));
   }
@@ -2242,8 +2215,8 @@ fn read_package(
     package_type: pkg_type,
     version,
     version_code: raw.version_code,
-    api_min: raw.api.min,
-    api_max: raw.api.max,
+    manifest_version: raw.manifest_version,
+    api_version: raw.api_version,
     entry,
     display: PackageDisplay {
       title,
@@ -2372,20 +2345,33 @@ fn read_manifest_package_id(dir: &Path, source: PackageSource) -> Option<Package
   PackageId::new(source, package_type, mod_id).ok()
 }
 
+fn validate_manifest_version(versions: &[u32]) -> Result<(), String> {
+  if versions.contains(&PACKAGE_MANIFEST_VERSION) {
+    Ok(())
+  } else {
+    Err(format!(
+      "manifest_version must include the host manifest version {PACKAGE_MANIFEST_VERSION}"
+    ))
+  }
+}
+
+fn validate_api_version(requirement: &str) -> Result<(), String> {
+  match HOST_API_RELEASE.matches(requirement) {
+    Ok(true) => Ok(()),
+    Ok(false) => Err(format!(
+      "api_version does not match host API {HOST_API_RELEASE}"
+    )),
+    Err(error) => Err(format!("invalid api_version: {error}")),
+  }
+}
+
 fn validate_loaded_package(package: &PackageInfo) -> Result<(), String> {
   let expected_id = PackageId::new(package.source, package.package_type, package.mod_id.clone())?;
   if expected_id != package.id {
     return Err("package identity does not match the loaded manifest".to_string());
   }
-  if package.api_min > package.api_max
-    || package.api_min > HOST_API_VERSION
-    || package.api_max < HOST_API_VERSION
-  {
-    return Err(format!(
-      "package API range {}..={} is incompatible with host API {}",
-      package.api_min, package.api_max, HOST_API_VERSION
-    ));
-  }
+  validate_manifest_version(&package.manifest_version)?;
+  validate_api_version(&package.api_version)?;
   match package.package_type {
     PackageType::Game => {
       let game = package
@@ -2512,12 +2498,12 @@ struct RawPackageHeader {
   #[serde(default, deserialize_with = "deserialize_package_marker")]
   package: Option<String>,
   mod_id: String,
-  schema_version: u32,
+  manifest_version: Vec<u32>,
   #[serde(rename = "type")]
   package_type: String,
   version: RawPackageText,
   version_code: u32,
-  api: RawApiRange,
+  api_version: String,
 }
 
 fn deserialize_package_marker<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -2525,13 +2511,6 @@ where
   D: serde::Deserializer<'de>,
 {
   String::deserialize(deserializer).map(Some)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawApiRange {
-  min: u32,
-  max: u32,
 }
 
 /// Validate the presentation fields in a best-score save without reading language resources.
@@ -3447,8 +3426,8 @@ mod tests {
   }
 
   #[test]
-  fn schema_two_requires_split_config_files_and_reports_the_file() {
-    let root = temp_root("schema2_file_diagnostics");
+  fn manifest_requires_split_config_files_and_reports_the_file() {
+    let root = temp_root("manifest_file_diagnostics");
     write_game(&root, "data/mod/game", "split_game", "Split Game");
     let dir = root.join("data/mod/game/split_game");
     let request = ScanRequest {
@@ -3549,8 +3528,8 @@ mod tests {
   }
 
   #[test]
-  fn schema_one_is_rejected_and_package_marker_is_exact() {
-    let root = temp_root("schema2_header");
+  fn manifest_version_membership_and_package_marker_are_validated() {
+    let root = temp_root("manifest_header");
     write_game(&root, "data/mod/game", "schema_game", "Schema Game");
     let dir = root.join("data/mod/game/schema_game");
     let request = ScanRequest {
@@ -3562,7 +3541,7 @@ mod tests {
 
     let mut header: serde_json::Value =
       serde_json::from_slice(&std::fs::read(dir.join("package.json")).unwrap()).unwrap();
-    header["schema_version"] = serde_json::json!(1);
+    header["manifest_version"] = serde_json::json!([2, 3]);
     std::fs::write(
       dir.join("package.json"),
       serde_json::to_vec(&header).unwrap(),
@@ -3577,9 +3556,10 @@ mod tests {
     )
     .unwrap_err()
     .into_diagnostics("data/mod/game/schema_game/package.json".to_string());
-    assert!(diagnostics[0].reason.contains("schema 2"));
+    assert_eq!(diagnostics[0].field_path, "manifest_version");
 
-    header["schema_version"] = serde_json::json!(2);
+    header["manifest_version"] = serde_json::json!([1, 3]);
+    header["api_version"] = serde_json::json!(">=1.0 (1.* || 3.1) <2.0");
     header["package"] = serde_json::json!("tui game");
     std::fs::write(
       dir.join("package.json"),
@@ -3594,6 +3574,21 @@ mod tests {
       &request,
     )
     .unwrap();
+    assert_eq!(package.manifest_version, [1, 3]);
+    assert!(validate_loaded_package(&package).is_ok());
+    let mut incompatible = package.clone();
+    incompatible.api_version = "1.0 || 3.0 >=3.0".into();
+    assert!(
+      validate_loaded_package(&incompatible)
+        .unwrap_err()
+        .contains("host API 1.0")
+    );
+    incompatible.api_version = "1.0 || bad".into();
+    assert!(
+      validate_loaded_package(&incompatible)
+        .unwrap_err()
+        .contains("invalid api_version")
+    );
     assert_eq!(package.game.unwrap().command, "schema_game");
 
     header["package"] = serde_json::json!("other");
@@ -3629,6 +3624,41 @@ mod tests {
     assert_eq!(error.field_path, "package");
 
     let _ = std::fs::remove_dir_all(root);
+  }
+
+  #[test]
+  fn manifest_requires_version_lists_and_string_api_requirements() {
+    let valid = serde_json::json!({
+      "mod_id": "version_test",
+      "type": "screensaver",
+      "version": "1.0.0",
+      "version_code": 1,
+      "manifest_version": [1, 3],
+      "api_version": "1.*",
+    });
+    assert!(serde_json::from_value::<RawPackageHeader>(valid.clone()).is_ok());
+    for (field, invalid) in [
+      ("manifest_version", serde_json::json!(1)),
+      ("manifest_version", serde_json::json!(["1"])),
+      ("manifest_version", serde_json::json!([1.0])),
+      ("manifest_version", serde_json::json!([-1])),
+      ("api_version", serde_json::json!(1.0)),
+      ("api_version", serde_json::json!({"min": 1, "max": 1})),
+    ] {
+      let mut header = valid.clone();
+      header[field] = invalid;
+      assert!(serde_json::from_value::<RawPackageHeader>(header).is_err());
+    }
+    for (field, obsolete) in [
+      ("manifest_version", "schema_version"),
+      ("api_version", "api"),
+    ] {
+      let mut header = valid.clone();
+      header.as_object_mut().unwrap().remove(field);
+      assert!(serde_json::from_value::<RawPackageHeader>(header.clone()).is_err());
+      header[obsolete] = valid[field].clone();
+      assert!(serde_json::from_value::<RawPackageHeader>(header).is_err());
+    }
   }
 
   #[test]
@@ -3901,11 +3931,11 @@ mod tests {
       dir.join("package.json"),
       r#"{
         "mod_id":"invalid/id",
-        "schema_version":99,
+        "manifest_version":[99],
         "type":"game",
         "version":"1.0.0",
         "version_code":0,
-        "api":{"min":2,"max":0}
+        "api_version":">=2.0 <1.0"
       }"#,
     )
     .unwrap();
@@ -3929,11 +3959,10 @@ mod tests {
       .iter()
       .map(|diagnostic| diagnostic.field_path.as_str())
       .collect::<Vec<_>>();
-    assert!(fields.contains(&"schema_version"));
+    assert!(fields.contains(&"manifest_version"));
     assert!(fields.contains(&"mod_id"));
     assert!(fields.contains(&"version_code"));
-    assert!(fields.contains(&"api.min"));
-    assert!(fields.contains(&"api.max"));
+    assert!(fields.contains(&"api_version"));
     let _ = std::fs::remove_dir_all(root);
   }
 
@@ -4160,11 +4189,11 @@ mod tests {
       format!(
         r#"{{
           "mod_id":"{id}",
-          "schema_version":2,
+          "manifest_version":[1],
           "type":"game",
           "version":"1.0.0",
           "version_code":1,
-          "api":{{"min":1,"max":1}}
+          "api_version":"1.0"
         }}"#
       ),
     )
@@ -4191,11 +4220,11 @@ mod tests {
       format!(
         r#"{{
           "mod_id":"{id}",
-          "schema_version":2,
+          "manifest_version":[1],
           "type":"game",
           "version":"1.0.0",
           "version_code":1,
-          "api":{{"min":1,"max":1}}
+          "api_version":"1.0"
         }}"#
       ),
     )
@@ -4222,11 +4251,11 @@ mod tests {
       format!(
         r#"{{
           "mod_id":"{id}",
-          "schema_version":2,
+          "manifest_version":[1],
           "type":"screensaver",
           "version":"1.0.0",
           "version_code":1,
-          "api":{{"min":1,"max":1}}
+          "api_version":"1.0"
         }}"#
       ),
     )
@@ -4255,7 +4284,7 @@ mod tests {
     std::fs::create_dir_all(&invalid_dir).unwrap();
     std::fs::write(
       invalid_dir.join("package.json"),
-      "{\n  \"mod_id\": \"invalid_game\",\n  \"schema_version\": ]\n}",
+      "{\n  \"mod_id\": \"invalid_game\",\n  \"manifest_version\": ]\n}",
     )
     .unwrap();
 
@@ -4858,11 +4887,11 @@ mod tests {
       dir.join("package.json"),
       r#"{
         "mod_id":"i18n_game",
-        "schema_version":2,
+        "manifest_version":[1],
         "type":"game",
         "version":{"type":"i18n","key":"shared","callback":"1.0.0"},
         "version_code":1,
-        "api":{"min":1,"max":1}
+        "api_version":"1.0"
       }"#,
     )
     .unwrap();

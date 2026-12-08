@@ -12,7 +12,7 @@ local session
 -- Create the game session and request its translations.
 function Init(ctx)
   session = Session.new(ctx)
-  -- The request number used to recognize the translation loading result.
+  -- The request ID used to recognize the translation loading result.
   session.i18n_request_id = i18n.create()
 end
 

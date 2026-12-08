@@ -53,7 +53,6 @@ fn main() {
   let source_path = directory.0.join("recording.json");
   let output_path = directory.0.join("recording.mp4");
   let document = serde_json::json!({
-    "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION,
     "started_at": "2026-07-21T20:20:32.895Z", "finished_at": "2026-07-21T20:20:32.929Z",
     "frame_rate": 30, "canvas": { "max_width": 2, "max_height": 1 },
     "duration_us": { "active": 33_334, "paused": 0, "wall": 33_334 },

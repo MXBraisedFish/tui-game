@@ -70,7 +70,7 @@
 
 # 模组配置文件
 
-The host uses the schema 2 split-file package format. The old single-file examples below have been retired. See the current [game package schema](../zh_cn/PACKAAGE_GAME.md) and [screensaver package schema](../zh_cn/PACKAAGE_SCREENSAVER.md).
+The host uses the manifest validation version 1 split-file package format. The old single-file examples below have been retired. See the current [game package schema](../zh_cn/PACKAAGE_GAME.md) and [screensaver package schema](../zh_cn/PACKAAGE_SCREENSAVER.md).
 
 ```text
 <package>/

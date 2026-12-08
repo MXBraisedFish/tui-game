@@ -24,7 +24,7 @@ function input.handle(session, event)
     return
   end
 
-  if event.type == "i18n" and data.request_id == session.i18n_request_id then
+  if event.type == "i18n" and data.kind == "created" and data.request_id == session.i18n_request_id then
     session.i18n_ready = true
     return
   end

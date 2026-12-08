@@ -18,7 +18,7 @@ fn main() {
   for (relative, content) in [
     (
       "package.json",
-      r#"{"mod_id":"i18n_smoke","schema_version":2,"type":"game","version":{"type":"i18n","key":"shared","callback":"1.0"},"version_code":1,"api":{"min":1,"max":1}}"#,
+      r#"{"mod_id":"i18n_smoke","manifest_version":[1],"type":"game","version":{"type":"i18n","key":"shared","callback":"1.0"},"version_code":1,"api_version": "1.0"}"#,
     ),
     (
       "display.json",

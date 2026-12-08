@@ -35,7 +35,7 @@ ctx = {
   start_mode = "new", -- 或 "continue"
   best_data = nil,
   continue_data = nil,
-  api_version = 1,
+  api_version = 1.0,
 }
 ```
 

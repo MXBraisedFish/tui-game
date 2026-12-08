@@ -86,7 +86,7 @@ local ctx = {
   start_mode = "new",
   best_data = nil,
   continue_data = nil,
-  api_version = 1,
+  api_version = 1.0,
 }
 ```
 
@@ -100,7 +100,7 @@ local ctx = {
 | `start_mode`    | `string`  | `"new"` 表示普通启动，`"continue"` 表示从继续游戏槽位启动。屏保恒为 `"new"`。            |
 | `best_data`     | `table`   | 当前游戏已有的最佳记录数据，即上一次 `SaveBest` 返回的完整表。不存在时不包含该字段。     |
 | `continue_data` | `any`     | 从“继续游戏”进入时，由该游戏上一次 `SaveGame` 返回的数据还原得到。不存在时不包含该字段。 |
-| `api_version`   | `integer` | 当前 TUI GAME Lua API 版本，当前为 `1`。                                                 |
+| `api_version`   | `float`   | 当前 TUI GAME Lua API 版本，当前为 `1.0`。                                                 |
 
 `continue_data` 和 `best_data` 只包含 JSON 兼容数据：`nil`、布尔值、有限数值、UTF-8 字符串、连续数组和字符串键对象。
 

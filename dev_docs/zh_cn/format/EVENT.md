@@ -8,27 +8,27 @@
 
 ## 目录
 
-| 章节                   | 说明                        | 索引                                            |
-| ---------------------- | --------------------------- | ----------------------------------------------- |
-| 通用结构               | 所有事件共用的外层结构      | [通用结构](#通用结构)                           |
-| `error` 事件           | 异步请求失败事件            | [`error` 事件](#error-事件)                     |
-| `action` 事件          | 游戏动作触发事件            | [`action` 事件](#action-事件)                   |
-| `key` 事件             | 原始物理按键状态变化事件    | [`key` 事件](#key-事件)                         |
-| `input` 事件           | 终端提交的文本输入事件      | [`input` 事件](#input-事件)                     |
-| `mouse` 事件           | 鼠标按键、移动与滚轮事件    | [`mouse` 事件](#mouse-事件)                     |
-| `resize` 事件          | Base 画布尺寸变化事件       | [`resize` 事件](#resize-事件)                   |
-| `focus` 事件           | 终端窗口焦点变化事件        | [`focus` 事件](#focus-事件)                     |
-| `overlay_started` 事件 | 覆盖屏开始接管交互事件      | [`overlay_started` 事件](#overlay_started-事件) |
-| `overlay_stopped` 事件 | 覆盖屏结束接管交互事件      | [`overlay_stopped` 事件](#overlay_stopped-事件) |
-| `timer` 事件           | 计时器触发与结束事件        | [`timer` 事件](#timer-事件)                     |
-| `file` 事件            | 异步文件操作成功事件        | [`file` 事件](#file-事件)                       |
-| `i18n` 事件            | 国际化语言加载成功事件      | [`i18n` 事件](#i18n-事件)                       |
-| `image` 事件           | 异步图片转换成功事件        | [`image` 事件](#image-事件)                     |
-| `hitbox` 事件          | 点击区域组件交互事件        | [`hitbox` 事件](#hitbox-事件)                   |
-| `link` 事件            | 链接组件点击事件            | [`link` 事件](#link-事件)                       |
-| `markdown` 事件        | Markdown 组件点击与滚动事件 | [`markdown` 事件](#markdown-事件)               |
-| `widget_input` 事件    | 输入框组件焦点与编辑事件    | [`widget_input` 事件](#widget_input-事件)       |
-| `scrollbox` 事件       | 滚动框组件滚动偏移变化事件  | [`scrollbox` 事件](#scrollbox-事件)             |
+| 章节                   | 说明            | 索引                                          |
+| -------------------- | ------------- | ------------------------------------------- |
+| 通用结构                 | 所有事件共用的外层结构   | [通用结构](#通用结构)                               |
+| `error` 事件           | 异步任务失败事件      | [`error` 事件](#error-事件)                     |
+| `action` 事件          | 游戏动作触发事件      | [`action` 事件](#action-事件)                   |
+| `key` 事件             | 物理按键触发事件      | [`key` 事件](#key-事件)                         |
+| `input` 事件           | 文本输入事件        | [`input` 事件](#input-事件)                     |
+| `mouse` 事件           | 鼠标事件          | [`mouse` 事件](#mouse-事件)                     |
+| `resize` 事件          | 终端尺寸变化事件      | [`resize` 事件](#resize-事件)                   |
+| `focus` 事件           | 终端窗口焦点变化事件    | [`focus` 事件](#focus-事件)                     |
+| `overlay_started` 事件 | 覆盖屏开始接管交互事件   | [`overlay_started` 事件](#overlay_started-事件) |
+| `overlay_stopped` 事件 | 覆盖屏结束接管交互事件   | [`overlay_stopped` 事件](#overlay_stopped-事件) |
+| `timer` 事件           | 计时器束事件        | [`timer` 事件](#timer-事件)                     |
+| `file` 事件            | 文件事件          | [`file` 事件](#file-事件)                       |
+| `i18n` 事件            | 国际化语言事件       | [`i18n` 事件](#i18n-事件)                       |
+| `image` 事件           | 图片事件          | [`image` 事件](#image-事件)                     |
+| `hitbox` 事件          | 鼠标响应区域事件      | [`hitbox` 事件](#hitbox-事件)                   |
+| `link` 事件            | 链接内容事件        | [`link` 事件](#link-事件)                       |
+| `markdown` 事件        | Markdown 文档事件 | [`markdown` 事件](#markdown-事件)               |
+| `widget_input` 事件    | 输入框事件         | [`widget_input` 事件](#widget_input-事件)       |
+| `scrollbox` 事件       | 滚动框事件         | [`scrollbox` 事件](#scrollbox-事件)             |
 
 ---
 

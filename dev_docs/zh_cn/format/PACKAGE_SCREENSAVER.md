@@ -1,0 +1,353 @@
+# 模组屏保包文件结构与配置文件规范
+
+## 前言
+
+为保证模组屏保制作的统一性，目录结构与配置文件内容须遵循严格的规范要求。本文档将对此进行详细说明。
+
+---
+
+## 目录
+
+## 目录与文件
+
+| 章节               | 说明                                       | 索引                                      |
+| ------------------ | ------------------------------------------ | ----------------------------------------- |
+| 目录结构           | 屏保包的目录结构规范             | [目录结构](#目录结构)                     |
+| `package.json`     | 声明模组包元信息             | [`package.json`](#packagejson)            |
+| `display.json`     | 声明模组包在模组列表的展示信息   | [`display.json`](#displayjson)            |
+| `screensaver.json` | 声明屏保的元信息与在屏保列表的展示信息 | [`screensaver.json`](#screensaverjson)    |
+
+## 附录
+
+| 章节             | 说明                                           | 索引                                  |
+| ---------------- | ---------------------------------------------- | ------------------------------------- |
+| 语言配置表       | 配置文件普通文本与 i18n 国际化文本的写法与规则 | [语言配置表](#语言配置表)             |
+| API 版本区间语法 | `api_version` 字段的版本区间表达与运算语法     | [API 版本区间语法](#api-版本区间语法) |
+
+---
+
+## 目录结构
+
+```text
+<screensaver_package>/
+├── package.json
+├── display.json
+├── screensaver.json
+├── scripts/
+└── assets/
+    └── language/
+        └── <语言代码>/
+            └── package/
+```
+
+| 文件 / 目录                           | 是否必须 | 说明                                                                         |
+| ------------------------------------- | -------- | ---------------------------------------------------------------------------- |
+| `package.json`                        | 必须     | 模组包元信息                          |
+| `display.json`                        | 必须     | 模组列表展示信息                       |
+| `screensaver.json`                    | 必须     | 屏保运行配置与展示信             |
+| `scripts/`                            | 必须     | Lua 脚本目录               |
+| `assets/`                             | 可选     | 资源目录                           |
+| `assets/language/<语言代码>/package/` | 可选     | 配置文件的专属翻译目录               |
+
+---
+
+## `package.json`
+
+声明模组包元信息。
+
+### 字段表
+
+| 字段               | 类型            | 限定值          | 是否必填 | 默认值 | 说明                                                             |
+| ------------------ | --------------- | --------------- | -------- | ------ | ---------------------------------------------------------------- |
+| `package`          | string          | `"tui game"`    | 否       | -      | 开发包标识              |
+| `mod_id`           | string          | -               | 是       | -      | 模组包唯一身份标识 |
+| `manifest_version` | array           | -               | 是       | -      | 支持的清单校验版本数组             |
+| `type`             | string          | `"screensaver"` | 是       | -      | 模组包类型                             |
+| `version`          | string / object | -               | 是       | -      | 展示版本号（支持语言配置表）           |
+| `version_code`     | integer         | -               | 是       | -      | 整数版本码                               |
+| `api_version`      | string          | -               | 是       | -      | API 版本兼容区间表达式            |
+
+**树形图**
+
+```text
+package.json
+├── package          (string, 可选)
+├── mod_id           (string, 必填)
+├── manifest_version (integer[], 必填)
+├── type             (string, 必填)
+├── version          (string | object, 必填)
+├── version_code     (integer, 必填)
+└── api_version      (string, 必填)
+```
+
+### 限定值含义
+
+**package**
+
+| 值           | 类型   | 说明                                       |
+| ------------ | ------ | ------------------------------------------ |
+| `"tui game"` | string | 声明该目录为 TUI GAME 模组包（供工具识别） |
+
+**type**
+
+| 值              | 类型   | 说明   |
+| --------------- | ------ | ------ |
+| `"screensaver"` | string | 屏保包 |
+
+### 示例
+
+```json
+{
+  "package": "tui game",
+  "mod_id": "example_screensaver",
+  "manifest_version": [1],
+  "type": "screensaver",
+  "version": "1.0.0",
+  "version_code": 1,
+  "api_version": "1.0"
+}
+```
+
+### 额外说明
+
+- `mod_id` 仅可包含英文字母、数字和 `_`。
+- `version` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
+- `api_version` 字段详细语法见[API 版本区间语法](#api-版本区间语法)。
+
+---
+
+## `display.json`
+
+声明模组包在模组列表的展示信息。
+
+### 字段表
+
+| 字段           | 类型            | 限定值                    | 是否必填 | 默认值             | 说明                                                                   |
+| -------------- | --------------- | ------------------------- | -------- | ------------------ | ---------------------------------------------------------------------- |
+| `title`        | string / object | -                         | 是       | -                  | 模组标题（支持语言配置表）                   |
+| `description`  | string / object | -                         | 是       | -                  | 模组简介（支持语言配置表）                                               |
+| `author`       | string / object | -                         | 是       | -                  | 模组作者（支持语言配置表）                                               |
+| `icon`         | object          | -                         | 否       | 程序内置默认图标   | 模组图标资源配置                                |
+| `icon.type`    | string          | `"image"` \| `"text"`     | 是       | -                  | 图标资源类型                                   |
+| `icon.path`    | string          | -                         | 是       | -                  | 相对 `assets/` 的图标文件路径                  |
+| `icon.block`   | string          | `"half_block"` \| `"mix_block"` | 否 | `"half_block"`     | 图片像素块渲染模式    |
+| `banner`       | object          | -                         | 否       | 程序内置默认横幅   | 模组横幅资源配置                              |
+| `banner.type`  | string          | `"image"` \| `"text"`     | 是       | -                  | 横幅资源类型                                 |
+| `banner.path`  | string          | -                         | 是       | -                  | 相对 `assets/` 的横幅文件路径                |
+| `banner.block` | string          | `"half_block"` \| `"mix_block"` | 否 | `"half_block"`     | 图片像素块渲染模式  |
+
+**树形图**
+
+```text
+display.json
+├── title            (string | object, 必填)
+├── description      (string | object, 必填)
+├── author           (string | object, 必填)
+├── icon             (object, 可选)
+│   ├── type         (string, 必填)
+│   ├── path         (string, 必填)
+│   └── block        (string, 可选)
+└── banner           (object, 可选)
+    ├── type         (string, 必填)
+    ├── path         (string, 必填)
+    └── block        (string, 可选)
+```
+
+### 限定值含义
+
+**icon.type / banner.type**
+
+| 值        | 类型   | 说明                                                       |
+| --------- | ------ | ---------------------------------------------------------- |
+| `"image"` | string | 图片资源 |
+| `"text"`  | string | 文本字符画资源            |
+
+**icon.block / banner.block**
+
+| 值             | 类型   | 说明             |
+| -------------- | ------ | ---------------- |
+| `"half_block"` | string | 半方块渲染模式   |
+| `"mix_block"`  | string | 混合方块渲染模式 |
+
+### 示例
+
+```json
+{
+  "title": {
+    "type": "i18n",
+    "key": "display.title",
+    "callback": "Example Screensaver"
+  },
+  "description": "An example terminal screensaver.",
+  "author": "Author",
+  "icon": {
+    "type": "text",
+    "path": "ui/icon.txt"
+  },
+  "banner": {
+    "type": "image",
+    "path": "ui/banner.png",
+    "block": "half_block"
+  }
+}
+```
+
+### 额外说明
+
+- 限定值 `"text"` 仅接受 `.txt` 类型文件。
+- 限定值 `"iamge"` 仅接受 `.png`、`.jpg`、`jpeg` 类型文件。
+- `icon` 字符单元格尺寸为 $8 \times 4$，图片尺寸比例为 $1:1$。
+- `banner` 字符单元格尺寸为 $60 \times 14$，图片尺寸比例为 $15:7$。
+- `title`、`description`、`author` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
+
+---
+
+## `screensaver.json`
+
+声明屏保的元信息与在屏保列表的展示信息。
+
+### 字段表
+
+| 字段         | 类型            | 限定值 | 是否必填 | 默认值  | 说明                                                               |
+| ------------ | --------------- | ------ | -------- | ------- | ------------------------------------------------------------------ |
+| `name`       | string / object | -      | 是       | -       | 屏保列表展示名称（支持语言配置表）      |
+| `command`    | string          | -      | 是       | -       | 屏保快捷启动命令                             |
+| `entry`      | string          | -      | 是       | -       | 相对 `scripts/` 的 Lua 入口脚本路径            |
+| `min_width`  | integer         | -      | 否       | `0`     | 最小屏保画面宽度 |
+| `min_height` | integer         | -      | 否       | `0`     | 最小屏保画面高度|
+| `truecolor`  | boolean         | -      | 否       | `false` | 声明是否需要 24 位真彩色终端支持             |
+
+**树形图**
+
+```text
+screensaver.json
+├── name             (string | object, 必填)
+├── entry            (string, 必填)
+├── command          (string, 必填)
+├── min_width        (integer, 可选)
+├── min_height       (integer, 可选)
+└── truecolor        (boolean, 可选)
+```
+
+### 示例
+
+```json
+{
+  "name": {
+    "type": "i18n",
+    "key": "screensaver.name",
+    "callback": "Example Screensaver"
+  },
+  "command": "example_screen",
+  "entry": "main",
+  "min_width": 60,
+  "min_height": 20,
+  "truecolor": false
+}
+```
+
+### 额外说明
+
+- `truecolor` 仅开关界面提示作用。
+- `name` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
+
+---
+
+## 附录
+
+### 语言配置表
+
+标记为可填写该内容的字段同时支持直接填写文本或 i18n 国际化支持。
+
+#### `text`
+
+> 直接填写文本等价于该对象表写法。
+
+| 字段     | 类型     | 限定值      | 是否必填 | 说明   |
+| ------ | ------ | -------- | ---- | ---- |
+| `type` | string | `"text"` | 是    | 文本类型 |
+| `text` | string | -        | 是    | 文本内容 |
+
+```json
+{
+  "type": "text",
+  "text": "Example Screensaver"
+}
+```
+
+#### `i18n`
+
+| 字段         | 类型     | 限定值      | 是否必填 | 说明      |
+| ---------- | ------ | -------- | ---- | ------- |
+| `type`     | string | `"i18n"` | 是    | i18n 类型 |
+| `key`      | string | -        | 是    | 翻译键名    |
+| `callback` | string | -        | 是    | 回退文本    |
+
+```json
+{
+  "type": "i18n",
+  "key": "display.title",
+  "callback": "Example Screensaver"
+}
+```
+
+**翻译文件映射与查找规则**
+
+- 每个配置文件固定读取 `assets/language/<语言代码>/package/` 下与其同名的 JSON 文件。
+- 查找优先级依次为：**当前界面语言** → **回退语言 `en_us`** → **`callback` 回退文本**。
+
+**屏保包支持语言配置表的字段总览**：
+
+| 配置文件           | 支持字段                        | 对应翻译文件                            |
+| ------------------ | ------------------------------- | ----------------------------------------------------- |
+| `package.json`     | `version`                       | `assets/language/<语言代码>/package/package.json`     |
+| `display.json`     | `title`、`description`、`author` | `assets/language/<语言代码>/package/display.json`     |
+| `screensaver.json` | `name`                          | `assets/language/<语言代码>/package/screensaver.json` |
+
+### API 版本区间语法
+
+`package.json` 中的 `api_version` 用于声明模组包兼容的 API 版本范围。
+
+#### 版本字面量与通配符
+
+| 格式            | 说明      | 示例          |
+| ------------- | ------- | ----------- |
+| `major.minor` | API 版本号 | `1.0`、`2.8` |
+| `*`           | 通配符     | `*.*`、`2.*` |
+
+#### 比较运算符
+
+| 运算符     | 含义       | 说明               | 示例              |
+| ------- | -------- | ---------------- | --------------- |
+| 无 / `=` | 精确匹配     | 匹配指定版本（支持通配符）    | `1.0`、`=1.*`    |
+| `!=`    | 不等于      | 排除指定版本（支持通配符）    | `!=1.0`、`!=2.*` |
+| `>`     | 大于       | 严格高于指定版本         | `>1.0`          |
+| `>=`    | 大于等于     | 高于或等于指定版本        | `>=1.0`         |
+| `<`     | 小于       | 严格低于指定版本         | `<2.0`          |
+| `<=`    | 小于等于     | 低于或等于指定版本        | `<=1.5`         |
+| `^`     | 同主版本向上兼容 | 主版本相同且次版本不小于给定值  | `^1.0`          |
+| `~`     | 同主版本向下兼容 | 主版本相同且次版本不大于给定值 | `~1.2`          |
+
+> 书写格式：<运算符><版本号>。
+
+#### 逻辑运算与分组
+
+| 运算符    | 含义  | 说明         | 示例             |
+| ------ | --- | ---------- | -------------- |
+| `空格`   | 逻辑与 | 两侧条件需同时满足  | `1.0 2.0`      |
+| `\|\|` | 逻辑或 | 两侧条件满足其一即可 | `1.0 \|\| 2.0` |
+| `()`   | 分组  | 改变分组优先级    | `(~2.2 ^2.5)`  |
+
+#### 合法与非法示例
+
+| 表达式                      | 是否合法 | 说明                           |
+| ------------------------ | ---- | ---------------------------- |
+| `1.0`                    | 合法   | 仅匹配 `1.0`                    |
+| `>=1.0 <2.0`             | 合法   | 匹配 $[1.0, 2.0)$ 区间内的任意版本     |
+| `^1.0 \|\| >=2.0 <2.5`   | 合法   | 等价于 `(^1.0 \|\| >=2.0) <2.5` |
+| `^1.0 \|\| (>=2.0 <2.5)` | 合法   | 匹配 `^1.0` 或 $[2.0, 2.5)$ 区间  |
+| `1.* !=1.2`              | 合法   | 匹配除 `1.2` 外的全部 `1.x` 版本      |
+| `>= 1.0`                 | 非法   | 运算符与版本号之间不能有空格               |
+| `1.0.0` / `1`            | 非法   | 必须为 `major.minor` 两段格式       |
+| `>1.*` / `^1.*`          | 非法   | 通配符仅支持无运算符、`=` 或 `!=`        |
+| `==1.0` / `1.0 \| 2.0`   | 非法   | 无效运算符                        |

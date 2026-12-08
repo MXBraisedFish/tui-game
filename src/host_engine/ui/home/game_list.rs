@@ -1968,7 +1968,7 @@ mod tests {
         .collect::<Vec<_>>()
         .join("\n");
       for (relative, content) in [
-        ("package.json", serde_json::json!({"mod_id":name,"schema_version":2,"type":"game","version":"1.0","version_code":1,"api":{"min":1,"max":1}}).to_string()),
+        ("package.json", serde_json::json!({"mod_id":name,"manifest_version":[1],"type":"game","version":"1.0","version_code":1,"api_version": "1.0"}).to_string()),
         ("display.json", serde_json::json!({"title":name,"description":"Description","author":"Author"}).to_string()),
         ("game.json", serde_json::json!({"name":name,"detail":detail,"command":name,"entry":"main","language":["en_us"]}).to_string()),
         ("scripts/main.lua", "function Render() end".to_string()),
@@ -2259,7 +2259,7 @@ mod tests {
     for (relative, content) in [
       (
         "package.json",
-        r#"{"mod_id":"score_ui","schema_version":2,"type":"game","version":"1.0","version_code":1,"api":{"min":1,"max":1}}"#,
+        r#"{"mod_id":"score_ui","manifest_version":[1],"type":"game","version":"1.0","version_code":1,"api_version": "1.0"}"#,
       ),
       (
         "display.json",

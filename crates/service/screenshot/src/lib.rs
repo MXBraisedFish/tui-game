@@ -34,7 +34,6 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use tg_core_atomic_fs::{atomic_replace_with, atomic_write};
 use tg_core_log::LogSource;
 use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TerminalColor, TextColor, TextStyle};
-use tg_core_version::MEDIA_MANIFEST_VERSION;
 use tg_service_async::TaskCancellation;
 use tg_service_async::TaskId;
 use tg_service_log::LogService;
@@ -427,7 +426,6 @@ impl ScreenshotService {
       .screenshot_cache_dir_path()
       .join(format!("{timestamp}.json"));
     let document = json!({
-      "schema_version": MEDIA_MANIFEST_VERSION,
       "timestamp": timestamp,
       "frame": { "width": frame.width(), "height": frame.height() },
       "selection": rect,
@@ -3312,7 +3310,7 @@ mod tests {
   }
 
   #[test]
-  fn screenshot_record_uses_the_shared_media_manifest_version() {
+  fn screenshot_record_stores_preview_content_without_a_schema_version() {
     let root = std::env::temp_dir().join(format!(
       "tg_screenshot_manifest_{}_{}",
       std::process::id(),
@@ -3339,7 +3337,8 @@ mod tests {
 
     let document: serde_json::Value =
       serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(document["schema_version"], MEDIA_MANIFEST_VERSION);
+    assert!(document.get("schema_version").is_none());
+    assert_eq!(document["plain_text"], "x");
     let _ = std::fs::remove_dir_all(root);
   }
 }

@@ -87,7 +87,7 @@ pub use tg_service_rich_text::{
 pub use tg_service_terminal::TerminalService;
 pub use tg_service_text_layout::{DrawTextParams, TextAlign};
 pub use time::{TimeAsyncEvent, TimeService, TimerId};
-pub use version::{HOST_VERSION, MEDIA_MANIFEST_VERSION};
+pub use version::HOST_VERSION;
 pub use video::{VideoAsyncEvent, VideoExportStage, VideoService};
 pub use widget::{
   HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService, Overflow, ProgressBarFillOrigin,

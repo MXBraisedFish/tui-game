@@ -25,6 +25,16 @@ fn main() {
     )
     .expect("export data directory");
   assert!(archive.is_file());
+  {
+    let file = std::fs::File::open(&archive).expect("open exported archive");
+    let mut zip = zip::ZipArchive::new(file).expect("read ZIP directory");
+    let entry = zip.by_name("manifest.json").expect("find export manifest");
+    let manifest: serde_json::Value = serde_json::from_reader(entry).expect("read export versions");
+    assert_eq!(manifest["version"], "2.0.0");
+    assert_eq!(manifest["manifest_version"], 1);
+    assert!(manifest["api_version"].is_f64());
+    assert_eq!(manifest["api_version"].as_f64(), Some(1.0));
+  }
 
   std::fs::remove_dir_all(&root).expect("clean up temporary directory");
   println!("export ok: wrote {}", archive.display());

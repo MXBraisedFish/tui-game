@@ -3600,7 +3600,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tg-core-atomic-fs",
- "tg-core-version",
  "tg-service-async",
 ]
 
@@ -3744,7 +3743,6 @@ dependencies = [
  "tg-core-atomic-fs",
  "tg-core-audio",
  "tg-core-style",
- "tg-core-version",
  "tg-service-async",
  "tg-service-storage",
 ]
@@ -3796,7 +3794,6 @@ dependencies = [
  "tg-core-atomic-fs",
  "tg-core-log",
  "tg-core-style",
- "tg-core-version",
  "tg-service-async",
  "tg-service-log",
  "tg-service-storage",
@@ -3855,7 +3852,6 @@ dependencies = [
  "openh264",
  "serde_json",
  "tg-core-style",
- "tg-core-version",
  "tg-service-async",
  "tg-service-ffmpeg",
  "tg-service-recording",

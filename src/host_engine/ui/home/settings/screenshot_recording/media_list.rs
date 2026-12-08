@@ -377,11 +377,6 @@ impl ScreenshotPreview {
 /// Read supported structured screenshot metadata and reconstruct its selected terminal cells.
 pub(super) fn load_screenshot_preview(path: &Path) -> Option<ScreenshotPreview> {
   let document: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-  if document.get("schema_version")?.as_u64()?
-    != u64::from(crate::host_engine::services::MEDIA_MANIFEST_VERSION)
-  {
-    return None;
-  }
   let selection = document.get("selection")?;
   let width = json_u16(selection.get("width")?)?;
   let height = json_u16(selection.get("height")?)?;
@@ -2981,7 +2976,6 @@ mod tests {
       std::process::id()
     ));
     let document = serde_json::json!({
-      "schema_version": crate::host_engine::services::MEDIA_MANIFEST_VERSION,
       "started_at": "2026-07-21T20:20:32.895Z",
       "finished_at": "2026-07-21T20:20:34.895Z",
       "frame_rate": 60,

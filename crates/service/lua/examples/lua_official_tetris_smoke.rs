@@ -50,8 +50,14 @@ pub fn main() {
     local initialize = Init
     function Init(ctx)
       initialize(ctx)
-      -- Supply the asynchronous completion explicitly without starting the host runtime.
-      HandleEvent({type="i18n", data={request_id=session.i18n_request_id, kind="created", ok=true}})
+      -- Supply the current event payload without starting the host runtime.
+      debug.assert(session.i18n_request_id == "i18n_001")
+      HandleEvent({type="i18n", data={request_id="i18n_002", kind="created"}})
+      HandleEvent({type="i18n", data={request_id="i18n_001", kind="reloaded"}})
+      debug.assert(not session.i18n_ready)
+      HandleEvent({type="i18n", data={
+        request_id="i18n_001", kind="created", language_code="en_us", callback_language_code="en_us",
+      }})
       debug.assert(session.i18n_ready and session.phase == "stop")
       local function action(name, state)
         HandleEvent({type="action", data={action=name, state=state}})
