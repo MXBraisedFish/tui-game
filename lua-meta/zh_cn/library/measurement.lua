@@ -1,0 +1,199 @@
+---@meta tui_game.measurement
+-- Auto-generated from dev_docs/zh_cn/api/measurement.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+---@class (exact) tg.MeasurementGetTextSizeOptions
+---@field horizontal_align? tg.const.align 各行相对于最长显示行的水平对齐方式（默认: `align.LEFT`）
+---@field auto_wrap? boolean 是否自动换行（默认: `true`）
+---@field word_wrap? boolean 是否按完整单词换行（默认: `true`）
+---@field max_height? integer|tg.const.math 最大绘制高度（默认: `math.POSITIVE_INFINITE`）
+---@field max_width? integer|tg.const.math 最大绘制宽度（默认: `math.POSITIVE_INFINITE`）
+---@field overflow_marker? string 文本溢出时使用的省略标记（默认: `"..."`）
+---@field rich_params? table 富文本参数对象表（默认: `{}`）
+---@field parse_mode? tg.const.string 文本解析模式（默认: `string.AUTO`）
+---@class (exact) tg.MeasurementGetTextWidthOptions
+---@field horizontal_align? tg.const.align 各行相对于最长显示行的水平对齐方式（默认: `align.LEFT`）
+---@field auto_wrap? boolean 是否自动换行（默认: `true`）
+---@field word_wrap? boolean 是否按完整单词换行（默认: `true`）
+---@field max_height? integer|tg.const.math 最大绘制高度（默认: `math.POSITIVE_INFINITE`）
+---@field max_width? integer|tg.const.math 最大绘制宽度（默认: `math.POSITIVE_INFINITE`）
+---@field overflow_marker? string 文本溢出时使用的省略标记（默认: `"..."`）
+---@field rich_params? table 富文本参数对象表（默认: `{}`）
+---@field parse_mode? tg.const.string 文本解析模式（默认: `string.AUTO`）
+---@class (exact) tg.MeasurementGetTextHeightOptions
+---@field horizontal_align? tg.const.align 各行相对于最长显示行的水平对齐方式（默认: `align.LEFT`）
+---@field auto_wrap? boolean 是否自动换行（默认: `true`）
+---@field word_wrap? boolean 是否按完整单词换行（默认: `true`）
+---@field max_height? integer|tg.const.math 最大绘制高度（默认: `math.POSITIVE_INFINITE`）
+---@field max_width? integer|tg.const.math 最大绘制宽度（默认: `math.POSITIVE_INFINITE`）
+---@field overflow_marker? string 文本溢出时使用的省略标记（默认: `"..."`）
+---@field rich_params? table 富文本参数对象表（默认: `{}`）
+---@field parse_mode? tg.const.string 文本解析模式（默认: `string.AUTO`）
+
+---`measurement` 用于测量文本占用的终端显示列数与行数。
+---@class tg.MeasurementLib
+measurement = {}
+
+--- 测量给定文本占用的终端显示列数与行数。
+---
+--- ### 调用
+---
+--- ```lua
+--- measurement.get_text_size
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明         |
+--- | ------ | ------ | ------------ |
+--- | `text` | string | 要测量的文本 |
+---
+--- #### 选填参数
+---
+--- | 参数名             | 类型                 | 默认值                   | 说明                               |
+--- | ------------------ | -------------------- | ------------------------ | ---------------------------------- |
+--- | `horizontal_align` | const-align          | `align.LEFT`             | 各行相对于最长显示行的水平对齐方式 |
+--- | `auto_wrap`        | boolean              | `true`                   | 是否自动换行                       |
+--- | `word_wrap`        | boolean              | `true`                   | 是否按完整单词换行                 |
+--- | `max_height`       | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制高度                       |
+--- | `max_width`        | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制宽度                       |
+--- | `overflow_marker`  | string               | `"..."`                  | 文本溢出时使用的省略标记           |
+--- | `rich_params`      | table                | `{}`                     | 富文本参数对象表                   |
+--- | `parse_mode`       | const-string         | `string.AUTO`            | 文本解析模式                       |
+---
+--- ### 返回值
+---
+--- 返回两个值。
+---
+--- | 值名     | 类型    | 说明                   |
+--- | -------- | ------- | ---------------------- |
+--- | `width`  | integer | 文本占用的终端显示列数 |
+--- | `height` | integer | 文本占用的终端显示行数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local width, height = measurement.get_text_size("Hello\nTUI", { max_width = 10 })
+--- debug.print("width: " .. tostring(width) .. ", height: " .. tostring(height))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- width: 5, height: 2
+--- ```
+---@param text string
+---@param options? tg.MeasurementGetTextSizeOptions
+---@return integer width
+---@return integer height
+function measurement.get_text_size(text, options) end
+
+--- 测量给定文本占用的终端显示列数。
+---
+--- ### 调用
+---
+--- ```lua
+--- measurement.get_text_width
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明         |
+--- | ------ | ------ | ------------ |
+--- | `text` | string | 要测量的文本 |
+---
+--- #### 选填参数
+---
+--- | 参数名             | 类型                 | 默认值                   | 说明                               |
+--- | ------------------ | -------------------- | ------------------------ | ---------------------------------- |
+--- | `horizontal_align` | const-align          | `align.LEFT`             | 各行相对于最长显示行的水平对齐方式 |
+--- | `auto_wrap`        | boolean              | `true`                   | 是否自动换行                       |
+--- | `word_wrap`        | boolean              | `true`                   | 是否按完整单词换行                 |
+--- | `max_height`       | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制高度                       |
+--- | `max_width`        | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制宽度                       |
+--- | `overflow_marker`  | string               | `"..."`                  | 文本溢出时使用的省略标记           |
+--- | `rich_params`      | table                | `{}`                     | 富文本参数对象表                   |
+--- | `parse_mode`       | const-string         | `string.AUTO`            | 文本解析模式                       |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明                   |
+--- | ------- | ---------------------- |
+--- | integer | 文本占用的终端显示列数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local width = measurement.get_text_width("Hello TUI", { max_width = 10 })
+--- debug.print("width: " .. tostring(width))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- width: 9
+--- ```
+---@param text string
+---@param options? tg.MeasurementGetTextWidthOptions
+---@return integer
+function measurement.get_text_width(text, options) end
+
+--- 测量给定文本占用的终端显示行数。
+---
+--- ### 调用
+---
+--- ```lua
+--- measurement.get_text_height
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明         |
+--- | ------ | ------ | ------------ |
+--- | `text` | string | 要测量的文本 |
+---
+--- #### 选填参数
+---
+--- | 参数名             | 类型                 | 默认值                   | 说明                               |
+--- | ------------------ | -------------------- | ------------------------ | ---------------------------------- |
+--- | `horizontal_align` | const-align          | `align.LEFT`             | 各行相对于最长显示行的水平对齐方式 |
+--- | `auto_wrap`        | boolean              | `true`                   | 是否自动换行                       |
+--- | `word_wrap`        | boolean              | `true`                   | 是否按完整单词换行                 |
+--- | `max_height`       | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制高度                       |
+--- | `max_width`        | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制宽度                       |
+--- | `overflow_marker`  | string               | `"..."`                  | 文本溢出时使用的省略标记           |
+--- | `rich_params`      | table                | `{}`                     | 富文本参数对象表                   |
+--- | `parse_mode`       | const-string         | `string.AUTO`            | 文本解析模式                       |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明                   |
+--- | ------- | ---------------------- |
+--- | integer | 文本占用的终端显示行数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local height = measurement.get_text_height("Line 1\nLine 2\nLine 3", { max_width = 10 })
+--- debug.print("height: " .. tostring(height))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- height: 3
+--- ```
+---@param text string
+---@param options? tg.MeasurementGetTextHeightOptions
+---@return integer
+function measurement.get_text_height(text, options) end

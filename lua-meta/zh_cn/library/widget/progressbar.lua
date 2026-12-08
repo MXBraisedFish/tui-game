@@ -1,0 +1,510 @@
+---@meta tui_game.widget.progressbar
+-- Auto-generated from dev_docs/zh_cn/api/widget/progressbar.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+---@class (exact) tg.WidgetProgressbarCreateOptions
+---@field completed_ratio? integer|number 已完成部分占比（默认: `0`）
+---@field completed_shape? string 已完成部分进度条形状（默认: `"█"`）
+---@field completed_fg? string|tg.const.color 已完成部分进度条颜色（默认: `color.GREEN`）
+---@field preview_ratio? integer|number 预完成部分占比（默认: `0`）
+---@field preview_shape? string 预完成部分进度条形状（默认: `"█"`）
+---@field preview_fg? string|tg.const.color 预完成部分进度条颜色（默认: `color.BRIGHT_BLUE`）
+---@field remaining_shape? string 未完成部分进度条形状（默认: `"─"`）
+---@field remaining_fg? string|tg.const.color 未完成部分进度条颜色（默认: `color.WHITE`）
+---@field fill_direction? tg.const.align 填充方向（默认: `align.LEFT`）
+---@class (exact) tg.WidgetProgressbarDrawOptions
+---@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@class (exact) tg.WidgetProgressbarSetOptions
+---@field width? integer 进度条宽度（默认: 保持原值）
+---@field completed_ratio? integer|number 已完成部分占比（默认: 保持原值）
+---@field completed_shape? string 已完成部分进度条形状（默认: 保持原值）
+---@field completed_fg? string|tg.const.color 已完成部分进度条颜色（默认: 保持原值）
+---@field preview_ratio? integer|number 预完成部分占比（默认: 保持原值）
+---@field preview_shape? string 预完成部分进度条形状（默认: 保持原值）
+---@field preview_fg? string|tg.const.color 预完成部分进度条颜色（默认: 保持原值）
+---@field remaining_shape? string 未完成部分进度条形状（默认: 保持原值）
+---@field remaining_fg? string|tg.const.color 未完成部分进度条颜色（默认: 保持原值）
+---@field fill_direction? tg.const.align 填充方向（默认: 保持原值）
+
+---`widget.progressbar` 用于设置进度条。
+---@class tg.WidgetProgressbarLib
+widget.progressbar = {}
+
+--- 创建一个进度条对象。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.create
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型    | 说明       |
+--- | ------- | ------- | ---------- |
+--- | `width` | integer | 进度条宽度 |
+---
+--- #### 选填参数
+---
+--- | 参数              | 类型                 | 默认值              | 含义                 |
+--- | ----------------- | -------------------- | ------------------- | -------------------- |
+--- | `completed_ratio` | integer / float      | `0`                 | 已完成部分占比       |
+--- | `completed_shape` | string               | `"█"`               | 已完成部分进度条形状 |
+--- | `completed_fg`    | string / const-color | `color.GREEN`       | 已完成部分进度条颜色 |
+--- | `preview_ratio`   | integer / float      | `0`                 | 预完成部分占比       |
+--- | `preview_shape`   | string               | `"█"`               | 预完成部分进度条形状 |
+--- | `preview_fg`      | string / const-color | `color.BRIGHT_BLUE` | 预完成部分进度条颜色 |
+--- | `remaining_shape` | string               | `"─"`               | 未完成部分进度条形状 |
+--- | `remaining_fg`    | string / const-color | `color.WHITE`       | 未完成部分进度条颜色 |
+--- | `fill_direction`  | const-align          | `align.LEFT`        | 填充方向             |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明      |
+--- | ------ | --------- |
+--- | string | 进度条 ID |
+---
+--- ### 示例
+---
+--- ```lua
+--- function Init(ctx)
+---   progressbar = widget.progressbar.create(20, { completed_ratio = 0.3, preview_ratio = 0.5 })
+--- end
+---
+--- function Render()
+---   widget.progressbar.draw(progressbar, 5, 2)
+--- end
+--- ```
+---@param width integer
+---@param options? tg.WidgetProgressbarCreateOptions
+---@return string
+function widget.progressbar.create(width, options) end
+
+--- 删除指定进度条。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.delete
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明      |
+--- | ------ | ------ | --------- |
+--- | `id`   | string | 进度条 ID |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明         |
+--- | ------- | ------------ |
+--- | boolean | 删除是否成功 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local progressbar = widget.progressbar.create(20)
+--- debug.print(progressbar)
+---
+--- debug.print(widget.progressbar.delete(progressbar))
+---
+--- debug.print(table.pretty(widget.progressbar.list()))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- progressbar_001
+--- true
+--- {
+---   n = 0
+--- }
+--- ```
+---@param id string
+---@return boolean
+function widget.progressbar.delete(id) end
+
+--- 删除所有进度条。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.clear
+--- ```
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明         |
+--- | ------- | ------------ |
+--- | boolean | 删除是否成功 |
+---
+--- ### 示例
+---
+--- ```lua
+--- widget.progressbar.create(20)
+--- widget.progressbar.create(30)
+--- widget.progressbar.create(40)
+--- widget.progressbar.create(50)
+---
+--- debug.print(widget.progressbar.clear())
+---
+--- debug.print(table.pretty(widget.progressbar.list()))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- true
+--- {
+---   n = 0
+--- }
+--- ```
+---@return boolean
+function widget.progressbar.clear() end
+
+--- 获取所有进度条信息。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.list
+--- ```
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明                   |
+--- | ----- | ---------------------- |
+--- | table | 所有进度条信息的混合表 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local progressbar = widget.progressbar.create(20)
+---
+--- debug.print(table.pretty(widget.progressbar.list()))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- {
+---   [1] = {
+---     id = "progressbar_001",
+---     width = 20,
+---     completed_ratio = 0,
+---     completed_shape = "█",
+---     completed_fg = "green",
+---     preview_ratio = 0,
+---     preview_shape = "█",
+---     preview_fg = "bright_blue",
+---     remaining_shape = "─",
+---     remaining_fg = "white",
+---     fill_direction = "left"
+---   },
+---   n = 1
+--- }
+--- ```
+---
+--- ### 额外说明
+---
+--- - 返回值混合表结构如下：
+---
+--- ```lua
+--- {
+---   {
+---     id = "progressbar_001",     -- string（进度条 ID）
+---     width = 20,                 -- integer（进度条宽度）
+---     completed_ratio = 0,        -- integer / float（已完成部分占比）
+---     completed_shape = "█",      -- string（已完成部分进度条形状）
+---     completed_fg = "green",     -- string（已完成部分进度条颜色）
+---     preview_ratio = 0,          -- integer / float（预完成部分占比）
+---     preview_shape = "█",        -- string（预完成部分进度条形状）
+---     preview_fg = "bright_blue", -- string（预完成部分进度条颜色）
+---     remaining_shape = "─",      -- string（未完成部分进度条形状）
+---     remaining_fg = "white",     -- string（未完成部分进度条颜色）
+---     fill_direction = "left"     -- string（填充方向）
+---   },
+---   n = 1,                        -- integer（进度条数量）
+--- }
+--- ```
+---@return table
+function widget.progressbar.list() end
+
+--- 返回当前进度条的总数。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.count
+--- ```
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明       |
+--- | ------- | ---------- |
+--- | integer | 进度条总数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- widget.progressbar.create(20)
+--- widget.progressbar.create(30)
+---
+--- debug.print(widget.progressbar.count())
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 2
+--- ```
+---@return integer
+function widget.progressbar.count() end
+
+--- 绘制进度条。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.draw
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型    | 说明                      |
+--- | ------ | ------- | ------------------------- |
+--- | `id`   | string  | 进度条 ID                 |
+--- | `x`    | integer | 进度条左上角位置的 x 坐标 |
+--- | `y`    | integer | 进度条左上角位置的 y 坐标 |
+---
+--- #### 选填参数
+---
+--- | 参数名        | 类型   | 默认值   | 说明             |
+--- | ------------- | ------ | -------- | ---------------- |
+--- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- function Init(ctx)
+---   progressbar = widget.progressbar.create(20, { completed_ratio = 0.3, preview_ratio = 0.5 })
+--- end
+---
+--- function Render()
+---   widget.progressbar.draw(progressbar, 5, 2)
+--- end
+--- ```
+---@param id string
+---@param x integer
+---@param y integer
+---@param options? tg.WidgetProgressbarDrawOptions
+function widget.progressbar.draw(id, x, y, options) end
+
+--- 修改进度条的参数。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.set
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明      |
+--- | ------ | ------ | --------- |
+--- | `id`   | string | 进度条 ID |
+---
+--- #### 选填参数
+---
+--- | 参数              | 类型                 | 默认值   | 含义                 |
+--- | ----------------- | -------------------- | -------- | -------------------- |
+--- | `width`           | integer              | 保持原值 | 进度条宽度           |
+--- | `completed_ratio` | integer / float      | 保持原值 | 已完成部分占比       |
+--- | `completed_shape` | string               | 保持原值 | 已完成部分进度条形状 |
+--- | `completed_fg`    | string / const-color | 保持原值 | 已完成部分进度条颜色 |
+--- | `preview_ratio`   | integer / float      | 保持原值 | 预完成部分占比       |
+--- | `preview_shape`   | string               | 保持原值 | 预完成部分进度条形状 |
+--- | `preview_fg`      | string / const-color | 保持原值 | 预完成部分进度条颜色 |
+--- | `remaining_shape` | string               | 保持原值 | 未完成部分进度条形状 |
+--- | `remaining_fg`    | string / const-color | 保持原值 | 未完成部分进度条颜色 |
+--- | `fill_direction`  | const-align          | 保持原值 | 填充方向             |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明         |
+--- | ------- | ------------ |
+--- | boolean | 修改是否成功 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local progressbar = widget.progressbar.create(20)
+---
+--- debug.print(widget.progressbar.set(progressbar, { width = 25, completed_ratio = 0.3 }))
+---
+--- debug.print(table.pretty(widget.progressbar.get_info(progressbar)))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- true
+--- {
+---   id = "progressbar_001",
+---   width = 25,
+---   completed_ratio = 0.3,
+---   completed_shape = "█",
+---   completed_fg = "green",
+---   preview_ratio = 0,
+---   preview_shape = "█",
+---   preview_fg = "bright_blue",
+---   remaining_shape = "─",
+---   remaining_fg = "white",
+---   fill_direction = "left"
+--- }
+--- ```
+---@param id string
+---@param options? tg.WidgetProgressbarSetOptions
+---@return boolean
+function widget.progressbar.set(id, options) end
+
+--- 获取进度条的完整信息表。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.get_info
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明      |
+--- | ------ | ------ | --------- |
+--- | `id`   | string | 进度条 ID |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明               |
+--- | ----- | ------------------ |
+--- | table | 该进度条信息对象表 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local progressbar = widget.progressbar.create(20)
+---
+--- debug.print(table.pretty(widget.progressbar.get_info(progressbar)))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- {
+---   id = "progressbar_001",
+---   width = 20,
+---   completed_ratio = 0,
+---   completed_shape = "█",
+---   completed_fg = "green",
+---   preview_ratio = 0,
+---   preview_shape = "█",
+---   preview_fg = "bright_blue",
+---   remaining_shape = "─",
+---   remaining_fg = "white",
+---   fill_direction = "left"
+--- }
+--- ```
+---
+--- ### 额外说明
+---
+--- - 返回对象表包含以下字段：
+---
+--- ```lua
+--- {
+---   id = "progressbar_001",     -- string（进度条 ID）
+---   width = 20,                 -- integer（进度条宽度）
+---   completed_ratio = 0,        -- integer / float（已完成部分占比）
+---   completed_shape = "█",      -- string（已完成部分进度条形状）
+---   completed_fg = "green",     -- string（已完成部分进度条颜色）
+---   preview_ratio = 0,          -- integer / float（预完成部分占比）
+---   preview_shape = "█",        -- string（预完成部分进度条形状）
+---   preview_fg = "bright_blue", -- string（预完成部分进度条颜色）
+---   remaining_shape = "─",      -- string（未完成部分进度条形状）
+---   remaining_fg = "white",     -- string（未完成部分进度条颜色）
+---   fill_direction = "left"     -- string（填充方向）
+--- }
+--- ```
+---@param id string
+---@return table
+function widget.progressbar.get_info(id) end
+
+--- 检查进度条是否存在。
+---
+--- ### 调用
+---
+--- ```lua
+--- widget.progressbar.exists
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明      |
+--- | ------ | ------ | --------- |
+--- | `id`   | string | 进度条 ID |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明             |
+--- | ------- | ---------------- |
+--- | boolean | 该进度条是否存在 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local progressbar = widget.progressbar.create(20)
+--- debug.print(widget.progressbar.exists(progressbar))
+---
+--- widget.progressbar.delete(progressbar)
+--- debug.print(widget.progressbar.exists(progressbar))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- true
+--- false
+--- ```
+---@param id string
+---@return boolean
+function widget.progressbar.exists(id) end

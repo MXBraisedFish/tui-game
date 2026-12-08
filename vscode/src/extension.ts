@@ -1,20 +1,57 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { applyLuaBridge, revertLuaBridge } from "./luaBridge";
+import {
+  TuiGamePackageType,
+  inspectTuiGameFolder,
+  normalizeFolderKey,
+} from "./core/projectDetector";
+import { SupportedLocale, formatMessage, resolveLocale } from "./i18n";
+import { applyLuaBridge, revertLuaBridge } from "./lua/luaBridge";
 import {
   TUI_GAME_SEMANTIC_LEGEND,
   TuiGameLuaSemanticTokensProvider,
-} from "./luaSemanticTokens";
-import { TUI_GAME_PACKAGE_LANGUAGE_ID } from "./npmConfig";
+} from "./lua/luaSemanticTokens";
+import {
+  ActiveFolderState,
+  ManifestDiagnosticsProvider,
+} from "./manifest/diagnosticsProvider";
+import { TUI_GAME_PACKAGE_LANGUAGE_ID } from "./npm/npmConfig";
 import {
   applyNpmSuppression,
   applyWorkspaceNpmSuppression,
   revertNpmSuppression,
   syncPackageDocumentLanguage,
-} from "./npmSuppressor";
-import { isTuiGameFolder, normalizeFolderKey } from "./projectDetector";
+} from "./npm/npmSuppressor";
 
 const CONTEXT_IS_TUI_GAME = "tuiGame.isTuiGameWorkspace";
+const WATCHED_MANIFEST_FILES = new Set([
+  "package.json",
+  "display.json",
+  "game.json",
+  "screensaver.json",
+  "actions.json",
+]);
+
+function resolveFolderLocale(folder?: vscode.WorkspaceFolder): SupportedLocale {
+  const pref = vscode.workspace
+    .getConfiguration("tuiGame", folder?.uri)
+    .get<string>("language", "auto");
+  return resolveLocale(pref, vscode.env.language);
+}
+
+function statusTooltipForTypes(
+  types: readonly (TuiGamePackageType | undefined)[],
+  locale: SupportedLocale
+): string {
+  const unique = new Set(types.filter((t): t is TuiGamePackageType => t !== undefined));
+  if (unique.size === 1 && unique.has("game")) {
+    return formatMessage(locale, "statusBarTooltipGame");
+  }
+  if (unique.size === 1 && unique.has("screensaver")) {
+    return formatMessage(locale, "statusBarTooltipScreensaver");
+  }
+  return formatMessage(locale, "statusBarTooltipUnknown");
+}
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const output = vscode.window.createOutputChannel("TUI GAME");
@@ -22,11 +59,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   output.appendLine("[info] TUI GAME extension activating...");
 
   const activeFolderKeys = new Set<string>();
+  const manifestDiagnostics = new ManifestDiagnosticsProvider();
+  context.subscriptions.push(manifestDiagnostics);
 
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-  statusBarItem.text = "$(game) TUI GAME";
-  statusBarItem.tooltip =
-    "TUI GAME package detected (Lua 5.4 sandbox active, npm scanning suppressed)";
   statusBarItem.command = "tuiGame.refreshWorkspace";
   context.subscriptions.push(statusBarItem);
 
@@ -65,22 +101,34 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const refreshWorkspace = async (): Promise<void> => {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const nextActiveKeys = new Set<string>();
+    const activeStates: ActiveFolderState[] = [];
 
     for (const folder of folders) {
       const folderKey = normalizeFolderKey(folder.uri.fsPath);
-      const matched = await isTuiGameFolder(folder.uri.fsPath);
+      const info = await inspectTuiGameFolder(folder.uri.fsPath);
       const cfg = vscode.workspace.getConfiguration("tuiGame", folder.uri);
+      const locale = resolveFolderLocale(folder);
       const enableNpmSuppression = cfg.get<boolean>("enableNpmSuppression", true);
       const enableLuaBridge = cfg.get<boolean>("enableLuaBridge", true);
+      const enableManifestValidation = cfg.get<boolean>("enableManifestValidation", true);
 
-      if (matched) {
-        output.appendLine(`[info] Detected TUI GAME package at ${folder.uri.fsPath}`);
+      if (info.isTuiGame) {
+        output.appendLine(
+          `[info] Detected TUI GAME package at ${folder.uri.fsPath} (type=${info.packageType ?? "unknown"}, locale=${locale})`
+        );
         nextActiveKeys.add(folderKey);
+        activeStates.push({
+          folder,
+          packageType: info.packageType,
+          locale,
+          enableValidation: enableManifestValidation,
+        });
+
         if (enableNpmSuppression) {
           await applyNpmSuppression(folder, output);
         }
         if (enableLuaBridge) {
-          await applyLuaBridge(context, folder, output);
+          await applyLuaBridge(context, folder, locale, output);
         }
       } else if (activeFolderKeys.has(folderKey)) {
         output.appendLine(`[info] Reverted TUI GAME environment for ${folder.uri.fsPath}`);
@@ -102,7 +150,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await syncPackageDocumentLanguage(doc, activeFolderKeys, output);
     }
 
+    await manifestDiagnostics.refreshAll(activeStates);
+
+    const uiLocale = resolveFolderLocale(folders[0]);
     if (hasAny) {
+      statusBarItem.text = formatMessage(uiLocale, "statusBarText");
+      statusBarItem.tooltip = statusTooltipForTypes(
+        activeStates.map((s) => s.packageType),
+        uiLocale
+      );
       statusBarItem.show();
     } else {
       statusBarItem.hide();
@@ -119,50 +175,80 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     return refreshInFlight;
   };
 
-  // Watch root `package.json` across workspace folders.
-  const packageWatcher = vscode.workspace.createFileSystemWatcher("**/package.json");
-  const isWorkspaceRootPackage = (uri: vscode.Uri): boolean => {
+  const isRootManifestFile = (uri: vscode.Uri): boolean => {
     const folder = vscode.workspace.getWorkspaceFolder(uri);
     if (!folder) {
+      return false;
+    }
+    const fileName = path.basename(uri.fsPath).toLowerCase();
+    if (!WATCHED_MANIFEST_FILES.has(fileName)) {
       return false;
     }
     return normalizeFolderKey(path.dirname(uri.fsPath)) === normalizeFolderKey(folder.uri.fsPath);
   };
 
+  // Watch all root JSON config files across workspace folders.
+  const manifestWatcher = vscode.workspace.createFileSystemWatcher(
+    "**/{package,display,game,screensaver,actions}.json"
+  );
+
+  const handleManifestFsEvent = (uri: vscode.Uri, deleted: boolean): void => {
+    if (!isRootManifestFile(uri)) {
+      return;
+    }
+    if (path.basename(uri.fsPath).toLowerCase() === "package.json") {
+      // `package.json` may change `"package"` or `"type"`, so refresh the full folder state.
+      void scheduleRefresh();
+      return;
+    }
+    if (deleted) {
+      manifestDiagnostics.clearUri(uri);
+    } else {
+      void manifestDiagnostics.validateFileUri(uri);
+    }
+  };
+
   context.subscriptions.push(
-    packageWatcher,
-    packageWatcher.onDidCreate((uri) => {
-      if (isWorkspaceRootPackage(uri)) {
-        void scheduleRefresh();
-      }
-    }),
-    packageWatcher.onDidChange((uri) => {
-      if (isWorkspaceRootPackage(uri)) {
-        void scheduleRefresh();
-      }
-    }),
-    packageWatcher.onDidDelete((uri) => {
-      if (isWorkspaceRootPackage(uri)) {
-        void scheduleRefresh();
-      }
-    }),
+    manifestWatcher,
+    manifestWatcher.onDidCreate((uri) => handleManifestFsEvent(uri, false)),
+    manifestWatcher.onDidChange((uri) => handleManifestFsEvent(uri, false)),
+    manifestWatcher.onDidDelete((uri) => handleManifestFsEvent(uri, true)),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void scheduleRefresh();
     }),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("tuiGame")) {
+        void scheduleRefresh();
+      }
+    }),
     vscode.workspace.onDidOpenTextDocument((doc) => {
       void syncPackageDocumentLanguage(doc, activeFolderKeys, output);
+      manifestDiagnostics.validateOpenDocument(doc);
+    }),
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (isRootManifestFile(event.document.uri)) {
+        manifestDiagnostics.validateOpenDocument(event.document);
+      }
+    }),
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (isRootManifestFile(doc.uri)) {
+        if (path.basename(doc.uri.fsPath).toLowerCase() === "package.json") {
+          void scheduleRefresh();
+        } else {
+          manifestDiagnostics.validateOpenDocument(doc);
+        }
+      }
     }),
     vscode.commands.registerCommand("tuiGame.refreshWorkspace", async () => {
       await scheduleRefresh();
+      const uiLocale = resolveFolderLocale(vscode.workspace.workspaceFolders?.[0]);
       const count = activeFolderKeys.size;
       if (count > 0) {
         vscode.window.showInformationMessage(
-          `TUI GAME environment active for ${count} workspace folder(s).`
+          formatMessage(uiLocale, "refreshActiveNotice", { count })
         );
       } else {
-        vscode.window.showInformationMessage(
-          'No root package.json with "package": "tui game" found in this workspace.'
-        );
+        vscode.window.showInformationMessage(formatMessage(uiLocale, "refreshEmptyNotice"));
       }
     })
   );

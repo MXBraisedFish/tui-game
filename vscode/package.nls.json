@@ -1,0 +1,15 @@
+{
+  "displayName": "TUI GAME",
+  "description": "TUI GAME 模组开发辅助插件（基于 Lua Language Server 提供 API 补全、高亮与配置文件校验）。",
+  "language.tuiGamePackage": "TUI GAME 配置文件 JSON",
+  "command.refreshWorkspace": "TUI GAME：刷新工作区环境与配置校验",
+  "config.title": "TUI GAME",
+  "config.language.description": "插件界面提示与 Lua API 文档语言（auto 跟随 VS Code 语言；目标语言文档缺失时自动回退至简体中文）。",
+  "config.language.auto": "跟随 VS Code 当前界面语言",
+  "config.language.zhCn": "简体中文",
+  "config.language.enUs": "English（英文文档完善前自动回退简体中文）",
+  "config.enableNpmSuppression.description": "当工作区根目录 package.json 声明 \"package\": \"tui game\" 时，自动屏蔽 VS Code 内置 npm/Node 扫描与 npm Schema 校验。",
+  "config.enableManifestValidation.description": "根据根目录 package.json 的 type 字段（game / screensaver），自动校验 package.json、display.json、game.json、screensaver.json 与 actions.json 的字段与值。",
+  "config.enableLuaBridge.description": "自动为 TUI GAME 工作区配置 Lua Language Server（sumneko.lua），禁用不兼容的原生 Lua 标准库并挂载 TUI GAME API 定义。",
+  "config.enableSemanticHighlighting.description": "在 TUI GAME 工作区内启用 Lua 语义高亮修正，区分 TUI GAME 库/常量/生命周期回调与被移除的原生 Lua API。"
+}

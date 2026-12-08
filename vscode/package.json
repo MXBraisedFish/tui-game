@@ -1,8 +1,8 @@
 {
   "name": "tui-game-vscode",
-  "displayName": "TUI GAME",
-  "description": "VS Code glue extension for TUI GAME Lua game & screensaver packages (powered by Lua Language Server).",
-  "version": "0.1.2",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.2.0",
   "publisher": "tui-game",
   "license": "MIT",
   "engines": {
@@ -35,7 +35,7 @@
       {
         "id": "tui-game-package",
         "aliases": [
-          "TUI GAME Package JSON"
+          "%language.tuiGamePackage%"
         ],
         "configuration": "./language-configuration/tui-game-package.json"
       }
@@ -50,29 +50,51 @@
     "commands": [
       {
         "command": "tuiGame.refreshWorkspace",
-        "title": "TUI GAME: Refresh Workspace Environment"
+        "title": "%command.refreshWorkspace%"
       }
     ],
     "configuration": {
-      "title": "TUI GAME",
+      "title": "%config.title%",
       "properties": {
+        "tuiGame.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "zh_cn",
+            "en_us"
+          ],
+          "enumDescriptions": [
+            "%config.language.auto%",
+            "%config.language.zhCn%",
+            "%config.language.enUs%"
+          ],
+          "default": "auto",
+          "scope": "resource",
+          "description": "%config.language.description%"
+        },
         "tuiGame.enableNpmSuppression": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "Automatically suppress VS Code npm/Node scanning and npm package.json schema when workspace root package.json declares \"package\": \"tui game\"."
+          "description": "%config.enableNpmSuppression.description%"
+        },
+        "tuiGame.enableManifestValidation": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%config.enableManifestValidation.description%"
         },
         "tuiGame.enableLuaBridge": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "Automatically configure Lua Language Server (sumneko.lua) with TUI GAME Lua 5.4 sandbox API definitions and disabled native stdlibs."
+          "description": "%config.enableLuaBridge.description%"
         },
         "tuiGame.enableSemanticHighlighting": {
           "type": "boolean",
           "default": true,
           "scope": "resource",
-          "description": "Enhance Lua semantic highlighting inside TUI GAME workspaces for redirected APIs, libraries, constants, and lifecycle callbacks."
+          "description": "%config.enableSemanticHighlighting.description%"
         }
       }
     }

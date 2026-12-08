@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Generate LuaLS (LuaCATS) meta library files for TUI GAME from dev_docs/zh_cn/api/*.md."""
+"""Generate locale-organized LuaLS (LuaCATS) meta library files for TUI GAME.
+
+Each constant and method embeds its corresponding Markdown section from
+`dev_docs/<locale>/api/*.md` directly as LuaLS doc comments so VS Code / Neovim
+completion and hover popups display the full formatted documentation while
+preserving LuaLS's native function/type header.
+"""
 
 from __future__ import annotations
 
 import argparse
-import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,7 +27,6 @@ SKIP_FILES = {
     "lifecycle.md",
 }
 
-# Constants that exist in Rust bindings as aliases or with special Lua value types
 CONST_TYPE_OVERRIDES: dict[str, str] = {
     "align": "string",
     "animation": "string",
@@ -37,20 +41,20 @@ CONST_TYPE_OVERRIDES: dict[str, str] = {
     "math": "number",
     "random": "string",
     "scrollbox": "string",
+    "serialization": "any",
     "string": "string",
 }
 
 EXTRA_CONSTANTS: dict[str, list[tuple[str, str, str, str]]] = {
     "color": [
-        ("GREY", "灰色（`color.GRAY` 别名）。", '"gray"', "tg.const.color"),
-        ("BRIGHT_GREY", "亮灰（`color.BRIGHT_GRAY` 别名）。", '"bright_gray"', "tg.const.color"),
+        ("GREY", "灰色（`color.GRAY` 别名）。\n\n### 调用\n\n```lua\ncolor.GREY\n```\n\n### 等值\n\n```text\n\"gray\"\n```", '"gray"', "tg.const.color"),
+        ("BRIGHT_GREY", "亮灰（`color.BRIGHT_GRAY` 别名）。\n\n### 调用\n\n```lua\ncolor.BRIGHT_GREY\n```\n\n### 等值\n\n```text\n\"bright_gray\"\n```", '"bright_gray"', "tg.const.color"),
     ],
     "math": [
-        ("INFINITE", "正无穷（`math.POSITIVE_INFINITE` 别名）。", "inf", "tg.const.math"),
+        ("INFINITE", "正无穷（`math.POSITIVE_INFINITE` 别名）。\n\n### 调用\n\n```lua\nmath.INFINITE\n```\n\n### 等值\n\n```text\ninf\n```", "math.huge", "tg.const.math"),
     ],
 }
 
-# Libraries whose global functions also exist as top-level globals
 GLOBAL_BASE_METHODS = [
     "ipairs", "pairs", "next", "select",
     "rawequal", "rawget", "rawset", "rawlen",
@@ -84,19 +88,18 @@ class ReturnBranch:
 class ConstantSpec:
     name: str
     summary: str
+    markdown_body: str
     value: str | None = None
-    usable_in: list[str] = field(default_factory=list)
 
 
 @dataclass
 class MethodSpec:
     name: str
     summary: str
+    markdown_body: str
     required: list[ParamSpec] = field(default_factory=list)
     optional: list[ParamSpec] = field(default_factory=list)
     returns: list[ReturnBranch] = field(default_factory=list)
-    redirect: str | None = None
-    restrictions: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -134,7 +137,6 @@ def map_type_token(token: str) -> str:
         return "any"
     if t.endswith("..."):
         t = t[:-3].strip()
-    # Exact string literal in backticks e.g. `"#"` or `"integer"`
     m = re.fullmatch(r'`("[^"]*"|\'[^\']*\')`', t)
     if m:
         return m.group(1)
@@ -165,7 +167,6 @@ def map_type_expr(raw_type: str) -> tuple[str, bool]:
     if not mapped:
         return "any", is_vararg
     if "any" in mapped and len(mapped) > 1:
-        # Preserve explicit nil if present alongside any
         if "nil" in mapped:
             return "any|nil", is_vararg
         return "any", is_vararg
@@ -216,6 +217,74 @@ def extract_code_block(body: str) -> str | None:
     if m:
         return m.group(1).strip()
     return None
+
+
+def clean_markdown_section(raw_body: str) -> str:
+    """Clean a doc section's Markdown so it renders neatly inside VS Code hover/completion popups."""
+    # Remove trailing horizontal rule separators (`---`)
+    body = re.sub(r"\n?---\s*$", "", raw_body.strip())
+
+    # Replace Obsidian/local guide links `⌊[label](path)⌉` and relative `.md` links
+    body = re.sub(r"⌊\[([^\]]+)\]\([^)]+\)⌉", r"`\1`", body)
+    body = re.sub(r"(?<!!)\[([^\]]+)\]\((?!https?://)[^)]+\)", r"`\1`", body)
+
+    # Remove relative image embeds (cannot resolve inside VS Code completion markdown)
+    lines = body.splitlines()
+    filtered: list[str] = []
+    for line in lines:
+        if re.match(r"^\s*!\[[^\]]*\]\([^)]*\)\s*$", line):
+            continue
+        filtered.append(line)
+
+    # Remove orphaned `**输出：**` headers that were only followed by a stripped image
+    pruned: list[str] = []
+    i = 0
+    while i < len(filtered):
+        line = filtered[i]
+        if line.strip() in ("**输出：**", "**输出:**"):
+            # Look ahead past blank lines
+            j = i + 1
+            while j < len(filtered) and not filtered[j].strip():
+                j += 1
+            if j >= len(filtered) or filtered[j].strip().startswith("#"):
+                i = j
+                continue
+        pruned.append(line)
+        i += 1
+
+    # Collapse consecutive blank lines to at most one
+    result: list[str] = []
+    prev_blank = False
+    for line in pruned:
+        is_blank = not line.strip()
+        if is_blank:
+            if not prev_blank and result:
+                result.append("")
+            prev_blank = True
+        else:
+            result.append(line.rstrip())
+            prev_blank = False
+
+    while result and not result[-1]:
+        result.pop()
+    return "\n".join(result)
+
+
+def emit_markdown_doc_comments(markdown: str) -> list[str]:
+    """Convert Markdown text into LuaLS `---` doc comment lines.
+
+    Always separate `---` and content with a single space so Markdown list items
+    (`- item`) never become `----` (which LuaLS treats as a non-doc comment).
+    """
+    if not markdown.strip():
+        return []
+    lines: list[str] = []
+    for line in markdown.splitlines():
+        if line:
+            lines.append(f"--- {line}")
+        else:
+            lines.append("---")
+    return lines
 
 
 def parse_return_section(body: str) -> list[ReturnBranch]:
@@ -269,8 +338,6 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
     rel = path.relative_to(api_root).as_posix()
     text = path.read_text(encoding="utf-8")
 
-    # Determine library name from H1 or path
-    h1_match = re.search(r"^#\s+([^\n]+)$", text, re.MULTILINE)
     if rel.startswith("widget/"):
         lib_name = f"widget.{path.stem}"
     else:
@@ -290,30 +357,17 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
                 summary = extract_first_paragraph(h2_body)
                 subsecs = dict(split_sections(h2_body, "###"))
                 val = extract_code_block(subsecs.get("等值", "")) if "等值" in subsecs else None
-                usable: list[str] = []
-                if "可用于" in subsecs:
-                    for line in subsecs["可用于"].splitlines():
-                        s = line.strip()
-                        if s.startswith("- "):
-                            usable.append(s[2:].strip())
                 doc.constants.append(ConstantSpec(
                     name=cname,
                     summary=summary,
+                    markdown_body=clean_markdown_section(h2_body),
                     value=val,
-                    usable_in=usable,
                 ))
         elif sec_title == "方法":
             for h2_title, h2_body in split_sections(sec_body, "##"):
                 mname = strip_md_ticks(h2_title)
                 summary = extract_first_paragraph(h2_body)
                 subsecs = dict(split_sections(h2_body, "###"))
-
-                restrictions: list[str] = []
-                if "限制" in subsecs:
-                    for line in subsecs["限制"].splitlines():
-                        s = line.strip()
-                        if s.startswith("- "):
-                            restrictions.append(s[2:].strip())
 
                 req_params: list[ParamSpec] = []
                 opt_params: list[ParamSpec] = []
@@ -341,57 +395,49 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
                                 ))
 
                 returns = parse_return_section(subsecs.get("返回值", ""))
-                redirect = extract_code_block(subsecs.get("重定向", "")) if "重定向" in subsecs else None
 
                 doc.methods.append(MethodSpec(
                     name=mname,
                     summary=summary,
+                    markdown_body=clean_markdown_section(h2_body),
                     required=req_params,
                     optional=opt_params,
                     returns=returns,
-                    redirect=redirect,
-                    restrictions=restrictions,
                 ))
 
     return doc
 
 
-def merge_return_branches(branches: list[ReturnBranch]) -> list[tuple[str | None, str, str]]:
+def merge_return_branches(branches: list[ReturnBranch]) -> list[tuple[str | None, str]]:
     """Combine multiple conditional return branches into unified LuaCATS @return slots."""
     if not branches:
         return []
-    # Filter out iteration-function sub-tables in base.ipairs / base.pairs
     usable = [b for b in branches if not (b.condition and "每次调用迭代函数" in b.condition)]
     if not usable:
         usable = branches
     max_len = max(len(b.values) for b in usable)
-    slots: list[tuple[str | None, str, str]] = []
+    slots: list[tuple[str | None, str]] = []
     for idx in range(max_len):
         types: list[str] = []
         name: str | None = None
-        descs: list[str] = []
         missing_in_some = False
         for b in usable:
             if idx < len(b.values):
                 rv = b.values[idx]
-                mapped, is_va = map_type_expr(rv.raw_type)
+                mapped, _ = map_type_expr(rv.raw_type)
                 for part in mapped.split("|"):
                     if part not in types:
                         types.append(part)
                 if name is None and rv.name:
                     name = rv.name
-                desc_piece = f"{b.condition}: {rv.description}" if (b.condition and len(usable) > 1) else rv.description
-                if desc_piece and desc_piece not in descs:
-                    descs.append(desc_piece)
             else:
                 missing_in_some = True
         if missing_in_some and "nil" not in types:
             types.append("nil")
         type_str = "|".join(types) if types else "any"
-        # Clean invalid identifiers for @return name
         if name and (name in LUA_KEYWORDS or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)):
             name = None
-        slots.append((name, type_str, "; ".join(descs)))
+        slots.append((name, type_str))
     return slots
 
 
@@ -400,6 +446,14 @@ def const_alias_for_lib(lib_name: str) -> str:
     if short in CONST_TYPE_OVERRIDES:
         return f"tg.const.{short}"
     return "any"
+
+
+def const_placeholder_value(const_type: str) -> str:
+    if const_type == "tg.const.math":
+        return "0"
+    if const_type in ("tg.const.char", "tg.const.serialization"):
+        return "{}"
+    return '""'
 
 
 def render_method(
@@ -421,16 +475,10 @@ def render_method(
             cls_lines.append(f"---@field {fkey}? {opt_type} {opt.description}{default_info}")
         option_classes.append("\n".join(cls_lines))
 
-    # Doc comments
-    if method.summary:
-        lines.append(f"---{method.summary}")
-    if method.restrictions:
-        for r in method.restrictions:
-            lines.append(f"---限制: {r}")
-    if method.redirect:
-        lines.append(f"---重定向自原版 Lua: `{method.redirect}`")
+    # Full cleaned Markdown section from dev_docs
+    lines.extend(emit_markdown_doc_comments(method.markdown_body))
 
-    # Parameters
+    # Concise type-only @param / @return annotations (avoid duplicating Markdown tables)
     sig_params: list[str] = []
     has_vararg = False
     for p in method.required:
@@ -438,38 +486,35 @@ def render_method(
         if p.name == "..." or is_va:
             has_vararg = True
             sig_params.append("...")
-            lines.append(f"---@param ... {ptype} {p.description}")
+            lines.append(f"---@param ... {ptype}")
         else:
             pname = p.name if (p.name not in LUA_KEYWORDS) else f"{p.name}_"
             sig_params.append(pname)
-            lines.append(f"---@param {pname} {ptype} {p.description}")
+            lines.append(f"---@param {pname} {ptype}")
 
     if opt_class_name and not has_vararg:
         sig_params.append("options")
-        lines.append(f"---@param options? {opt_class_name} 可选配置表（可省略或传入空表 `{{}}`）")
+        lines.append(f"---@param options? {opt_class_name}")
 
-    # Returns
-    ret_slots = merge_return_branches(method.returns)
-    for rname, rtype, rdesc in ret_slots:
+    for rname, rtype in merge_return_branches(method.returns):
         if rname:
-            lines.append(f"---@return {rtype} {rname} {rdesc}")
+            lines.append(f"---@return {rtype} {rname}")
         else:
-            lines.append(f"---@return {rtype} # {rdesc}")
+            lines.append(f"---@return {rtype}")
 
     func_name = f"{prefix}{method.name}" if prefix else method.name
     lines.append(f"function {func_name}({', '.join(sig_params)}) end")
     return lines
 
 
-def render_library_lua(doc: LibraryDoc) -> str:
+def render_library_lua(doc: LibraryDoc, locale: str) -> str:
     lib_name = doc.lib_name
     class_name = f"tg.{pascal_case(lib_name)}Lib"
-    is_widget = lib_name.startswith("widget.")
     meta_name = f"tui_game.{lib_name}"
 
     out: list[str] = [
         f"---@meta {meta_name}",
-        "-- Auto-generated from dev_docs/zh_cn/api/" + doc.rel_path,
+        f"-- Auto-generated from dev_docs/{locale}/api/{doc.rel_path}",
         "-- Do not edit manually; regenerate with tools/generate_lua_meta.py.",
         "",
     ]
@@ -483,23 +528,27 @@ def render_library_lua(doc: LibraryDoc) -> str:
         out.extend(option_classes)
         out.append("")
 
-    # Library table declaration
+    # Library table declaration (keep library summary concise; constants get full Markdown below)
     if doc.summary:
         out.append(f"---{doc.summary}")
     out.append(f"---@class {class_name}")
-
-    const_type = const_alias_for_lib(lib_name)
-    for c in doc.constants:
-        val_hint = f" 等值: `{c.value}`" if c.value and "\n" not in c.value else ""
-        out.append(f"---@field {c.name} {const_type} {c.summary}{val_hint}")
-    for extra_name, extra_summary, extra_val, extra_type in EXTRA_CONSTANTS.get(lib_name, []):
-        out.append(f"---@field {extra_name} {extra_type} {extra_summary} 等值: `{extra_val}`")
-
-    if is_widget:
-        out.append(f"{lib_name} = {{}}")
-    else:
-        out.append(f"{lib_name} = {{}}")
+    out.append(f"{lib_name} = {{}}")
     out.append("")
+
+    # Constants declared as annotated fields with full Markdown sections
+    const_type = const_alias_for_lib(lib_name)
+    placeholder = const_placeholder_value(const_type)
+    for c in doc.constants:
+        out.extend(emit_markdown_doc_comments(c.markdown_body))
+        out.append(f"---@type {const_type}")
+        out.append(f"{lib_name}.{c.name} = {placeholder}")
+        out.append("")
+
+    for extra_name, extra_md, _extra_val, extra_type in EXTRA_CONSTANTS.get(lib_name, []):
+        out.extend(emit_markdown_doc_comments(extra_md))
+        out.append(f"---@type {extra_type}")
+        out.append(f"{lib_name}.{extra_name} = {const_placeholder_value(extra_type)}")
+        out.append("")
 
     for block in method_blocks:
         out.extend(block)
@@ -511,24 +560,22 @@ def render_library_lua(doc: LibraryDoc) -> str:
         out.append("")
         method_map = {m.name: m for m in doc.methods}
         for gname in GLOBAL_BASE_METHODS:
-            if gname == "ipairs":
+            if gname == "ipairs" and gname in method_map:
+                out.extend(emit_markdown_doc_comments(method_map[gname].markdown_body))
                 out.extend([
-                    "---按从 1 开始的连续整数索引遍历表，遇到第一个 `nil` 值时结束。",
-                    "---重定向自原版 Lua: `ipairs`",
                     "---@generic T: table, V",
-                    "---@param target T 要遍历的表",
+                    "---@param target T",
                     "---@return fun(table: V[], i?: integer): integer, V",
                     "---@return T",
                     "---@return integer",
                     "function ipairs(target) end",
                     "",
                 ])
-            elif gname == "pairs":
+            elif gname == "pairs" and gname in method_map:
+                out.extend(emit_markdown_doc_comments(method_map[gname].markdown_body))
                 out.extend([
-                    "---遍历表中的键值对。",
-                    "---重定向自原版 Lua: `pairs`",
                     "---@generic T: table, K, V",
-                    "---@param target T 要遍历的表",
+                    "---@param target T",
                     "---@return fun(table: table<K, V>, index?: K): K, V",
                     "---@return T",
                     "function pairs(target) end",
@@ -570,8 +617,21 @@ def render_widget_init_lua(widget_subs: list[str]) -> str:
     return "\n".join(lines)
 
 
-def render_lifecycle_lua() -> str:
-    return '''---@meta tui_game.lifecycle
+def render_lifecycle_lua(api_dir: Path) -> str:
+    lifecycle_md = api_dir / "lifecycle.md"
+    sections: dict[str, str] = {}
+    if lifecycle_md.exists():
+        text = lifecycle_md.read_text(encoding="utf-8")
+        for sec_title, sec_body in split_sections(text, "#"):
+            if sec_title == "方法":
+                for h2_title, h2_body in split_sections(sec_body, "##"):
+                    sections[strip_md_ticks(h2_title)] = clean_markdown_section(h2_body)
+
+    def doc_for(name: str, fallback: str) -> str:
+        md = sections.get(name, fallback)
+        return "\n".join(emit_markdown_doc_comments(md))
+
+    return f'''---@meta tui_game.lifecycle
 -- TUI GAME script lifecycle callbacks and runtime context / event structures.
 
 ---@class tg.BaseSurfaceInfo
@@ -616,31 +676,31 @@ def render_lifecycle_lua() -> str:
 ---@field best_string string|table 用于游戏列表展示的最佳记录文本（字符串或 text/i18n 文本对象表）
 ---@field [string] any 其余需要保存的 JSON 兼容字段
 
----初始化游戏或屏保（必需生命周期回调）。
+{doc_for("Init", "初始化游戏或屏保。")}
 ---@type nil|fun(ctx: tg.InitContext)
 Init = nil
 
----事件处理（必需生命周期回调）。
+{doc_for("HandleEvent", "事件处理。")}
 ---@type nil|fun(event: tg.Event)
 HandleEvent = nil
 
----物理帧更新，固定步长 1/60 秒调用（必需生命周期回调）。
+{doc_for("Update", "物理帧更新。")}
 ---@type nil|fun(dt: number)
 Update = nil
 
----帧更新，随系统渲染帧调用（必需生命周期回调）。
+{doc_for("UpdateFrame", "帧更新。")}
 ---@type nil|fun(dt: number, alpha: number)
 UpdateFrame = nil
 
----绘制当前画面（必需生命周期回调）。
+{doc_for("Render", "绘制当前画面。")}
 ---@type nil|fun()
 Render = nil
 
----保存游戏数据，仅当 `game.json` 中 `save_game` 为 `true` 时使用。
+{doc_for("SaveGame", "保存游戏数据。")}
 ---@type nil|fun(): any
 SaveGame = nil
 
----保存最佳记录数据，仅当 `game.json` 中 `best_score.enable` 为 `true` 时使用。
+{doc_for("SaveBest", "保存最佳记录数据。")}
 ---@type nil|fun(): tg.SaveBestResult|nil
 SaveBest = nil
 '''
@@ -649,27 +709,34 @@ SaveBest = nil
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate TUI GAME LuaLS meta library.")
     parser.add_argument(
+        "--locale",
+        default="zh_cn",
+        help="Target locale directory under lua-meta/ (e.g. zh_cn, en_us)",
+    )
+    parser.add_argument(
         "--api-dir",
         type=Path,
-        default=Path(r"e:\Code\tui-game\dev_docs\zh_cn\api"),
-        help="Path to dev_docs/zh_cn/api",
+        default=None,
+        help="Path to dev_docs/<locale>/api",
     )
     parser.add_argument(
         "--out-dir",
         type=Path,
-        default=Path(__file__).resolve().parent.parent / "lua-meta" / "library",
-        help="Output directory for generated lua-meta/library files",
+        default=None,
+        help="Output directory for generated lua-meta/<locale>/library files",
     )
     args = parser.parse_args()
 
-    api_dir: Path = args.api_dir
-    out_dir: Path = args.out_dir
+    locale: str = args.locale
+    api_dir: Path = args.api_dir or Path(rf"e:\Code\tui-game\dev_docs\{locale}\api")
+    out_dir: Path = args.out_dir or (
+        Path(__file__).resolve().parent.parent / "lua-meta" / locale / "library"
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "widget").mkdir(parents=True, exist_ok=True)
 
-    # Write shared types & lifecycle
     (out_dir / "_types.lua").write_text(render_types_lua(), encoding="utf-8")
-    (out_dir / "lifecycle.lua").write_text(render_lifecycle_lua(), encoding="utf-8")
+    (out_dir / "lifecycle.lua").write_text(render_lifecycle_lua(api_dir), encoding="utf-8")
 
     widget_subs: list[str] = []
     generated_count = 2
@@ -679,7 +746,7 @@ def main() -> None:
         if rel in SKIP_FILES:
             continue
         doc = parse_library_doc(md_path, api_dir)
-        lua_code = render_library_lua(doc)
+        lua_code = render_library_lua(doc, locale)
         if rel.startswith("widget/"):
             sub = md_path.stem
             widget_subs.append(sub)
@@ -694,7 +761,7 @@ def main() -> None:
     )
     generated_count += 1
 
-    print(f"Generated {generated_count} LuaLS meta files in {out_dir}")
+    print(f"Generated {generated_count} LuaLS meta files ({locale}) in {out_dir}")
 
 
 if __name__ == "__main__":

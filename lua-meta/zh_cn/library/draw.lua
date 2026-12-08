@@ -1,0 +1,258 @@
+---@meta tui_game.draw
+-- Auto-generated from dev_docs/zh_cn/api/draw.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+---@class (exact) tg.DrawTextOptions
+---@field fg? string|tg.const.color 前景色（默认: `color.NONE`）
+---@field bg? string|tg.const.color 背景色（默认: `color.NONE`）
+---@field horizontal_align? tg.const.align 各行相对于最长显示行的水平对齐方式（默认: `align.LEFT`）
+---@field auto_wrap? boolean 是否自动换行（默认: `true`）
+---@field word_wrap? boolean 是否按完整单词换行（默认: `true`）
+---@field max_width? integer|tg.const.math 最大绘制宽度（默认: `math.POSITIVE_INFINITE`）
+---@field max_height? integer|tg.const.math 最大绘制高度（默认: `math.POSITIVE_INFINITE`）
+---@field overflow_marker? string 文本溢出时使用的省略标记（默认: `"..."`）
+---@field parse_mode? tg.const.string 文本解析模式（默认: `string.AUTO`）
+---@field rich_params? table 富文本参数对象表（默认: `{}`）
+---@field bold? boolean 粗体（默认: `false`）
+---@field italic? boolean 斜体（默认: `false`）
+---@field underline? boolean 下划线（默认: `false`）
+---@field strike? boolean 删除线（默认: `false`）
+---@field blink? boolean 闪烁（默认: `false`）
+---@field reverse? boolean 反显（默认: `false`）
+---@field hidden? boolean 隐藏（默认: `false`）
+---@field dim? boolean 暗淡（默认: `false`）
+---@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@class (exact) tg.DrawFillRectOptions
+---@field char? string 填充字符（默认: `" "`）
+---@field fg? string|tg.const.color 前景色（默认: `color.NONE`）
+---@field bg? string|tg.const.color 背景色（默认: `color.NONE`）
+---@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@class (exact) tg.DrawStrokeRectOptions
+---@field fg? string|tg.const.color 边框前景色（默认: `color.NONE`）
+---@field bg? string|tg.const.color 边框背景色（默认: `color.NONE`）
+---@field border_chars? table|tg.const.char 边框字符对象表（默认: `char.LINE`）
+---@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@class (exact) tg.DrawEraseRectOptions
+---@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+
+---`draw` 提供终端画布绘制指令。
+---@class tg.DrawLib
+draw = {}
+
+--- 在指定位置绘制文本。
+---
+--- ### 调用
+---
+--- ```lua
+--- draw.text
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型    | 说明                  |
+--- | ------ | ------- | --------------------- |
+--- | `x`    | integer | 文本块左上角的 x 坐标 |
+--- | `y`    | integer | 文本块左上角的 y 坐标 |
+--- | `text` | string  | 要绘制的文本          |
+---
+--- #### 选填参数
+---
+--- | 参数名             | 类型                 | 默认值                   | 说明                               |
+--- | ------------------ | -------------------- | ------------------------ | ---------------------------------- |
+--- | `fg`               | string / const-color | `color.NONE`             | 前景色                             |
+--- | `bg`               | string / const-color | `color.NONE`             | 背景色                             |
+--- | `horizontal_align` | const-align          | `align.LEFT`             | 各行相对于最长显示行的水平对齐方式 |
+--- | `auto_wrap`        | boolean              | `true`                   | 是否自动换行                       |
+--- | `word_wrap`        | boolean              | `true`                   | 是否按完整单词换行                 |
+--- | `max_width`        | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制宽度                       |
+--- | `max_height`       | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制高度                       |
+--- | `overflow_marker`  | string               | `"..."`                  | 文本溢出时使用的省略标记           |
+--- | `parse_mode`       | const-string         | `string.AUTO`            | 文本解析模式                       |
+--- | `rich_params`      | table                | `{}`                     | 富文本参数对象表                   |
+--- | `bold`             | boolean              | `false`                  | 粗体                               |
+--- | `italic`           | boolean              | `false`                  | 斜体                               |
+--- | `underline`        | boolean              | `false`                  | 下划线                             |
+--- | `strike`           | boolean              | `false`                  | 删除线                             |
+--- | `blink`            | boolean              | `false`                  | 闪烁                               |
+--- | `reverse`          | boolean              | `false`                  | 反显                               |
+--- | `hidden`           | boolean              | `false`                  | 隐藏                               |
+--- | `dim`              | boolean              | `false`                  | 暗淡                               |
+--- | `slice_id`      | string               | `"base"`                 | 绘制目标图层切片                   |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- draw.text(2, 1, "Hello TUI GAME", { fg = color.BRIGHT_RED })
+--- draw.text(2, 2, "Hello TUI GAME", { fg = color.WHITE, italic = true })
+--- ```
+---@param x integer
+---@param y integer
+---@param text string
+---@param options? tg.DrawTextOptions
+function draw.text(x, y, text, options) end
+
+--- 填充一个矩形区域。
+---
+--- ### 调用
+---
+--- ```lua
+--- draw.fill_rect
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名   | 类型    | 说明                |
+--- | -------- | ------- | ------------------- |
+--- | `x`      | integer | 矩形左上角的 x 坐标 |
+--- | `y`      | integer | 矩形左上角的 y 坐标 |
+--- | `width`  | integer | 矩形宽度            |
+--- | `height` | integer | 矩形高度            |
+---
+--- #### 选填参数
+---
+--- | 参数名        | 类型                 | 默认值       | 说明             |
+--- | ------------- | -------------------- | ------------ | ---------------- |
+--- | `char`        | string               | `" "`         | 填充字符         |
+--- | `fg`          | string / const-color | `color.NONE` | 前景色           |
+--- | `bg`          | string / const-color | `color.NONE` | 背景色           |
+--- | `slice_id` | string               | `"base"`     | 绘制目标图层切片 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- draw.fill_rect(2, 1, 10, 4, { bg = color.BLUE })
+--- draw.fill_rect(13, 1, 10, 4, { char = "-", fg = color.GREEN })
+--- ```
+---@param x integer
+---@param y integer
+---@param width integer
+---@param height integer
+---@param options? tg.DrawFillRectOptions
+function draw.fill_rect(x, y, width, height, options) end
+
+--- 绘制一个矩形边框。
+---
+--- ### 调用
+---
+--- ```lua
+--- draw.stroke_rect
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名   | 类型    | 说明                |
+--- | -------- | ------- | ------------------- |
+--- | `x`      | integer | 矩形左上角的 x 坐标 |
+--- | `y`      | integer | 矩形左上角的 y 坐标 |
+--- | `width`  | integer | 矩形宽度            |
+--- | `height` | integer | 矩形高度            |
+---
+--- #### 选填参数
+---
+--- | 参数名        | 类型                 | 默认值       | 说明             |
+--- | ------------- | -------------------- | ------------ | ---------------- |
+--- | `fg`          | string / const-color | `color.NONE` | 边框前景色       |
+--- | `bg`          | string / const-color | `color.NONE` | 边框背景色       |
+--- | `border_chars` | table / const-char   | `char.LINE`  | 边框字符对象表   |
+--- | `slice_id` | string               | `"base"`     | 绘制目标图层切片 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- local custom_border = {
+---   top = "-",
+---   top_left = "+",
+---   left = "|",
+---   bottom_left = "+",
+---   bottom = "-",
+---   bottom_right = "+",
+---   right = "|",
+---   top_right = "+",
+--- }
+---
+--- draw.stroke_rect(2, 1, 12, 5, { fg = color.WHITE, border_chars = char.ROUNDED_LINE })
+--- draw.stroke_rect(15, 1, 12, 5, { fg = color.YELLOW, border_chars = custom_border })
+--- ```
+---
+--- ### 额外说明
+---
+--- - 选填参数 `border_chars` 对象表结构：
+---
+--- ```lua
+--- {
+---   top = "─",          -- string / const-char（上边框字符）
+---   top_left = "┌",     -- string / const-char（左上角字符）
+---   left = "│",         -- string / const-char（左边框字符）
+---   bottom_left = "└",  -- string / const-char（左下角字符）
+---   bottom = "─",       -- string / const-char（下边框字符）
+---   bottom_right = "┘", -- string / const-char（右下角字符）
+---   right = "│",        -- string / const-char（右边框字符）
+---   top_right = "┐",    -- string / const-char（右上角字符）
+--- }
+--- ```
+---@param x integer
+---@param y integer
+---@param width integer
+---@param height integer
+---@param options? tg.DrawStrokeRectOptions
+function draw.stroke_rect(x, y, width, height, options) end
+
+--- 擦除指定矩形区域。
+---
+--- ### 调用
+---
+--- ```lua
+--- draw.erase_rect
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名   | 类型    | 说明                |
+--- | -------- | ------- | ------------------- |
+--- | `x`      | integer | 矩形左上角的 x 坐标 |
+--- | `y`      | integer | 矩形左上角的 y 坐标 |
+--- | `width`  | integer | 矩形宽度            |
+--- | `height` | integer | 矩形高度            |
+---
+--- #### 选填参数
+---
+--- | 参数名        | 类型   | 默认值   | 说明             |
+--- | ------------- | ------ | -------- | ---------------- |
+--- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- draw.fill_rect(2, 1, 10, 4, { bg = color.BLUE })
+--- draw.erase_rect(3, 2, 8, 2)
+--- ```
+---@param x integer
+---@param y integer
+---@param width integer
+---@param height integer
+---@param options? tg.DrawEraseRectOptions
+function draw.erase_rect(x, y, width, height, options) end

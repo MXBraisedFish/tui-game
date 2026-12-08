@@ -1,0 +1,215 @@
+---@meta tui_game.i18n
+-- Auto-generated from dev_docs/zh_cn/api/i18n.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+---@class (exact) tg.I18nCreateOptions
+---@field language_code? string 首选语言代码（默认: 程序当前语言代码）
+---@field callback_language_code? string 回退语言代码（默认: `"en_us"`）
+---@class (exact) tg.I18nGetValueOptions
+---@field callback? string 查询失败后的回退文本（默认: 程序的缺失键提示）
+---@class (exact) tg.I18nReloadOptions
+---@field language_code? string 首选语言代码（默认: 程序当前语言代码）
+---@field callback_language_code? string 回退语言代码（默认: `"en_us"`）
+
+---`i18n` 用来异步加载语言资源，并按命名空间和键名读取翻译文本。
+---@class tg.I18nLib
+i18n = {}
+
+--- 请求创建语言实例。
+---
+--- ### 调用
+---
+--- ```lua
+--- i18n.create
+--- ```
+---
+--- ### 参数
+---
+--- #### 选填参数
+---
+--- | 参数名                   | 类型   | 默认值           | 说明         |
+--- | ------------------------ | ------ | ---------------- | ------------ |
+--- | `language_code`          | string | 程序当前语言代码 | 首选语言代码 |
+--- | `callback_language_code` | string | `"en_us"`        | 回退语言代码 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明    |
+--- | ------ | ------- |
+--- | string | 事件 ID，格式如 `"i18n_001"` |
+---
+--- ### 示例
+---
+--- ```lua
+--- local request_id = i18n.create()
+---
+--- function HandleEvent(event)
+---   if event.type == "i18n" then
+---     debug.print(table.pretty(event))
+---   end
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- > X 为占位符
+---
+--- ```lua
+--- {
+---   type = "i18n",
+---   frame = X,
+---   sequence = X,
+---   data = {
+---     request_id = "i18n_001",
+---     kind = "created",
+---     language_code = "zh_cn",
+---     callback_language_code = "en_us",
+---   }
+--- }
+--- ```
+---@param options? tg.I18nCreateOptions
+---@return string
+function i18n.create(options) end
+
+--- 按命名空间和键名查询翻译文本。
+---
+--- ### 调用
+---
+--- ```lua
+--- i18n.get_value
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名      | 类型   | 说明             |
+--- | ----------- | ------ | ---------------- |
+--- | `namespace` | string | 语言资源命名空间 |
+--- | `key`       | string | 要查询的键名     |
+---
+--- #### 选填参数
+---
+--- | 参数名     | 类型   | 默认值           | 说明                 |
+--- | ---------- | ------ | ---------------- | -------------------- |
+--- | `callback` | string | 程序的缺失键提示 | 查询失败后的回退文本 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明               |
+--- | ------ | ------------------ |
+--- | string | 查询到或回退的文本 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local title = i18n.get_value("menu", "title", { callback = "Menu" })
+--- debug.print(title)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- Menu
+--- ```
+---@param namespace string
+---@param key string
+---@param options? tg.I18nGetValueOptions
+---@return string
+function i18n.get_value(namespace, key, options) end
+
+--- 获取程序当前使用的语言代码。
+---
+--- ### 调用
+---
+--- ```lua
+--- i18n.get_language_code
+--- ```
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明             |
+--- | ------ | ---------------- |
+--- | string | 程序当前语言代码 |
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(i18n.get_language_code())
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- zh_cn
+--- ```
+---@return string
+function i18n.get_language_code() end
+
+--- 请求重新加载现有语言实例。
+---
+--- ### 调用
+---
+--- ```lua
+--- i18n.reload
+--- ```
+---
+--- ### 参数
+---
+--- #### 选填参数
+---
+--- | 参数名                   | 类型   | 默认值           | 说明         |
+--- | ------------------------ | ------ | ---------------- | ------------ |
+--- | `language_code`          | string | 程序当前语言代码 | 首选语言代码 |
+--- | `callback_language_code` | string | `"en_us"`        | 回退语言代码 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明    |
+--- | ------ | ------- |
+--- | string | 事件 ID，格式如 `"i18n_001"` |
+---
+--- ### 示例
+---
+--- ```lua
+--- local request_id = i18n.create()
+---
+--- function HandleEvent(event)
+---   if event.type == "i18n" then
+---     if event.data.kind == "reloaded" then
+---       debug.print(table.pretty(event))
+---     else
+---       request_id = i18n.reload()
+---     end
+---   end
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- > X 为占位符
+---
+--- ```lua
+--- {
+---   type = "i18n",
+---   frame = X,
+---   sequence = X,
+---   data = {
+---     request_id = "i18n_002",
+---     kind = "reloaded",
+---     language_code = "zh_cn",
+---     callback_language_code = "en_us",
+---   }
+--- }
+--- ```
+---@param options? tg.I18nReloadOptions
+---@return string
+function i18n.reload(options) end

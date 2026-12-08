@@ -1,0 +1,1905 @@
+---@meta tui_game.math
+-- Auto-generated from dev_docs/zh_cn/api/math.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+---@class (exact) tg.MathApproxEqualOptions
+---@field epsilon? integer|number 误差范围（默认: `1e-10`）
+---@class (exact) tg.MathRatioOptions
+---@field as_percent? boolean 百分比输出（默认: `false`）
+
+---`math` 提供数学常量和计算方法。
+---@class tg.MathLib
+math = {}
+
+--- 圆周率 π。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.PI
+--- ```
+---
+--- ### 可用于
+---
+--- - 任意
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.PI))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 3.141592653589793
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- 3.141592653589793
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.pi
+--- ```
+---@type tg.const.math
+math.PI = 0
+
+--- 自然常数 e。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.E
+--- ```
+---
+--- ### 可用于
+---
+--- - 任意
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.E))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 2.718281828459045
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- 2.718281828459045
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.e
+--- ```
+---@type tg.const.math
+math.E = 0
+
+--- 弧度转角度系数，`180 / π`。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.DEG
+--- ```
+---
+--- ### 可用于
+---
+--- - 任意
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.DEG))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 57.29577951308232
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- 57.29577951308232
+--- ```
+---@type tg.const.math
+math.DEG = 0
+
+--- 角度转弧度系数，`π / 180`。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.RAD
+--- ```
+---
+--- ### 可用于
+---
+--- - 任意
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.RAD))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.017453292519943295
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- 0.017453292519943295
+--- ```
+---@type tg.const.math
+math.RAD = 0
+
+--- 最大可表示的整数 `2^63-1`。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.MAX_INTEGER
+--- ```
+---
+--- ### 可用于
+---
+--- - 任意
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.MAX_INTEGER))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 9223372036854775807
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- 9223372036854775807
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.maxinteger
+--- ```
+---@type tg.const.math
+math.MAX_INTEGER = 0
+
+--- 最小可表示的整数 `-2^63`。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.MIN_INTEGER
+--- ```
+---
+--- ### 可用于
+---
+--- - 任意
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.MIN_INTEGER))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- -9223372036854775808
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- -9223372036854775808
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.mininteger
+--- ```
+---@type tg.const.math
+math.MIN_INTEGER = 0
+
+--- 正无穷。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.POSITIVE_INFINITE
+--- ```
+---
+--- ### 可用于
+---
+--- - 参数 `repeat`
+--- - 参数 `max_width`
+--- - 参数 `max_height`
+--- - 参数 `max_chars`
+--- - 数学比较
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.POSITIVE_INFINITE > math.MAX_INTEGER))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- true
+--- ```
+---
+--- ### 等值
+---
+--- **表达式**
+---
+--- $1 / 0$
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.huge
+--- ```
+---
+--- ### 额外说明
+---
+--- - 别名 `INFINITE`。
+---@type tg.const.math
+math.POSITIVE_INFINITE = 0
+
+--- 负无穷。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.NEGATIVE_INFINITE
+--- ```
+---
+--- ### 可用于
+---
+--- - 数学比较
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(tostring(math.NEGATIVE_INFINITE < math.MIN_INTEGER))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- true
+--- ```
+---
+--- ### 等值
+---
+--- **表达式**
+---
+--- $-1 / 0$
+---@type tg.const.math
+math.NEGATIVE_INFINITE = 0
+
+--- 正无穷（`math.POSITIVE_INFINITE` 别名）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.INFINITE
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- inf
+--- ```
+---@type tg.const.math
+math.INFINITE = 0
+
+--- 计算绝对值。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.abs
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明             |
+--- | ------- | ----- | ---------------- |
+--- | `value` | integer / float | 要取绝对值的数值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 绝对值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local n = math.abs(-5.20)
+--- debug.print(tostring(n))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 5.2
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.abs
+--- ```
+---@param value integer|number
+---@return number
+function math.abs(value) end
+
+--- 向上取整。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.ceil
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明         |
+--- | ------- | ----- | ------------ |
+--- | `value` | integer / float | 要取整的数值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明                      |
+--- | ------- | ------------------------- |
+--- | integer | 不小于 `value` 的最小整数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local n = math.ceil(3.14)
+--- debug.print(tostring(n))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 4
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.ceil
+--- ```
+---@param value integer|number
+---@return integer
+function math.ceil(value) end
+
+--- 向下取整。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.floor
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明         |
+--- | ------- | ----- | ------------ |
+--- | `value` | integer / float | 要取整的数值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明                      |
+--- | ------- | ------------------------- |
+--- | integer | 不大于 `value` 的最大整数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local n = math.floor(3.14)
+--- debug.print(tostring(n))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 3
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.floor
+--- ```
+---@param value integer|number
+---@return integer
+function math.floor(value) end
+
+--- 四舍五入到最近的整数。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.round
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明         |
+--- | ------- | ----- | ------------ |
+--- | `value` | integer / float | 要取整的数值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明             |
+--- | ------- | ---------------- |
+--- | integer | 四舍五入后的整数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local n1 = math.round(3.5)
+--- local n2 = math.round(-3.5)
+--- debug.print(tostring(n1) .. ", " .. tostring(n2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 4, -4
+--- ```
+---@param value integer|number
+---@return integer
+function math.round(value) end
+
+--- 按指定位数四舍五入。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.round_to
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名   | 类型            | 说明         |
+--- | -------- | --------------- | ------------ |
+--- | `value`  | integer / float | 要取整的数值 |
+--- | `precision` | integer         | 小数位数     |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明               |
+--- | ----- | ------------------ |
+--- | float | 保留指定位数的结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local r1 = math.round_to(3.14159, 2)
+--- local r2 = math.round_to(12345, -2)
+--- debug.print(tostring(r1) .. ", " .. tostring(r2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 3.14, 12300
+--- ```
+---@param value integer|number
+---@param precision integer
+---@return number
+function math.round_to(value, precision) end
+
+--- 计算取模（余数）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.fmod
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型    | 说明   |
+--- | ------ | ------- | ------ |
+--- | `x`    | integer | 被除数 |
+--- | `y`    | integer | 除数   |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明 |
+--- | ------- | ---- |
+--- | integer | 余数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local r = math.fmod(7, 3)
+--- debug.print(tostring(r))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 1
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.fmod
+--- ```
+---
+--- ### 额外说明
+---
+--- - 结果符号与被除数一致。
+---@param x integer
+---@param y integer
+---@return integer
+function math.fmod(x, y) end
+
+--- 计算幂运算 $x^y$。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.pow
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型  | 说明 |
+--- | ------ | ----- | ---- |
+--- | `x`    | integer / float | 底数 |
+--- | `y`    | integer / float | 指数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明       |
+--- | ----- | ---------- |
+--- | float | 幂运算结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local p = math.pow(2, 10)
+--- debug.print(tostring(p))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 1024
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.pow
+--- ```
+---@param x integer|number
+---@param y integer|number
+---@return number
+function math.pow(x, y) end
+
+--- 计算 $e^{value}$。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.exp
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 指数值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明                 |
+--- | ----- | -------------------- |
+--- | float | $e^{value}$ 的计算值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local e2 = math.exp(2)
+--- debug.print(tostring(e2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 7.38905609893065
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.exp
+--- ```
+---@param value integer|number
+---@return number
+function math.exp(value) end
+
+--- 计算指定底数的对数。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.log
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明 |
+--- | ------- | ----- | ---- |
+--- | `value` | integer / float | 真数 |
+--- | `base`  | integer / float | 底数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 对数值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local log = math.log(8, 2)
+--- debug.print(tostring(log))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 3
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.log
+--- ```
+---@param value integer|number
+---@param base integer|number
+---@return number
+function math.log(value, base) end
+
+--- 计算以 10 为底的对数。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.lg
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明 |
+--- | ------- | ----- | ---- |
+--- | `value` | integer / float | 真数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明       |
+--- | ----- | ---------- |
+--- | float | 常用对数值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local lg = math.lg(100)
+--- debug.print(tostring(lg))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 2
+--- ```
+---@param value integer|number
+---@return number
+function math.lg(value) end
+
+--- 计算以 e 为底的对数。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.ln
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明 |
+--- | ------- | ----- | ---- |
+--- | `value` | integer / float | 真数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明       |
+--- | ----- | ---------- |
+--- | float | 自然对数值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local ln = math.ln(math.E)
+--- debug.print(tostring(ln))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 1
+--- ```
+---@param value integer|number
+---@return number
+function math.ln(value) end
+
+--- 计算平方根。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.sqrt
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明     |
+--- | ------- | ----- | -------- |
+--- | `value` | integer / float | 被开方数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明     |
+--- | ----- | -------- |
+--- | float | 平方根值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local r = math.sqrt(16)
+--- debug.print(tostring(r))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 4
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.sqrt
+--- ```
+---@param value integer|number
+---@return number
+function math.sqrt(value) end
+
+--- 计算 $x \times 2^{exp}$。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.ldexp
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型    | 说明 |
+--- | ------ | ------- | ---- |
+--- | `x`    | integer / float   | 尾数 |
+--- | `exp`  | integer | 指数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明     |
+--- | ----- | -------- |
+--- | float | 计算结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local v = math.ldexp(3, 2)
+--- debug.print(tostring(v))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 12
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.ldexp
+--- ```
+---@param x integer|number
+---@param exp integer
+---@return number
+function math.ldexp(x, exp) end
+
+--- 将数值分解为尾数与二进制指数。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.frexp
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明         |
+--- | ------- | ----- | ------------ |
+--- | `value` | integer / float | 要分解的数值 |
+---
+--- ### 返回值
+---
+--- 返回两个值。
+---
+--- | 值名       | 类型    | 说明 |
+--- | ---------- | ------- | ---- |
+--- | `mantissa` | float   | 尾数 |
+--- | `exponent` | integer | 指数 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local mantissa, exponent = math.frexp(12.8)
+--- debug.print(tostring(mantissa) .. ", " .. tostring(exponent))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.8, 4
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.frexp
+--- ```
+---@param value integer|number
+---@return number mantissa
+---@return integer exponent
+function math.frexp(value) end
+
+--- 计算正弦（弧度制）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.sin
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 弧度值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 正弦值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local s = math.sin(math.PI / 2)
+--- debug.print(tostring(s))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 1
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.sin
+--- ```
+---@param value integer|number
+---@return number
+function math.sin(value) end
+
+--- 计算余弦（弧度制）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.cos
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 弧度值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 余弦值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local c = math.cos(math.PI)
+--- debug.print(tostring(c))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- -1
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.cos
+--- ```
+---@param value integer|number
+---@return number
+function math.cos(value) end
+
+--- 计算正切（弧度制）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.tan
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 弧度值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 正切值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local t = math.tan(math.PI / 4)
+--- debug.print(tostring(t))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.9999999999999999 -- 存在精度问题
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.tan
+--- ```
+---@param value integer|number
+---@return number
+function math.tan(value) end
+
+--- 计算反正弦（弧度制）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.asin
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 正弦值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 弧度值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local r = math.asin(0.5)
+--- debug.print(tostring(r))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.5235987755982989
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.asin
+--- ```
+---@param value integer|number
+---@return number
+function math.asin(value) end
+
+--- 计算反余弦（弧度制）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.acos
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 余弦值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 弧度值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local r = math.acos(0.5)
+--- debug.print(tostring(r))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 1.0471975511965979
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.acos
+--- ```
+---@param value integer|number
+---@return number
+function math.acos(value) end
+
+--- 计算反正切（弧度制）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.atan
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 正切值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 弧度值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local r = math.atan(1)
+--- debug.print(tostring(r))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.7853981633974483
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.atan
+--- ```
+---@param value integer|number
+---@return number
+function math.atan(value) end
+
+--- 计算 `y`/`x` 的反正切（弧度制）。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.atan2
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型  | 说明   |
+--- | ------ | ----- | ------ |
+--- | `y`    | integer / float | 纵坐标 |
+--- | `x`    | integer / float | 横坐标 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 弧度值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local a = math.atan2(1, 1)
+--- debug.print(tostring(a))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.7853981633974483
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.atan2
+--- ```
+---@param y integer|number
+---@param x integer|number
+---@return number
+function math.atan2(y, x) end
+
+--- 将弧度转换为角度。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.deg
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 弧度值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 角度值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local d = math.deg(math.PI)
+--- debug.print(tostring(d))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 180
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.deg
+--- ```
+---@param value integer|number
+---@return number
+function math.deg(value) end
+
+--- 将角度转换为弧度。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.rad
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明   |
+--- | ------- | ----- | ------ |
+--- | `value` | integer / float | 角度值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 弧度值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local r = math.rad(180)
+--- debug.print(tostring(r))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 3.141592653589793
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.rad
+--- ```
+---@param value integer|number
+---@return number
+function math.rad(value) end
+
+--- 将角度归一化到 `[0, 360)` 区间。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.normalize_angle
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型            | 说明   |
+--- | ------- | --------------- | ------ |
+--- | `value` | integer / float | 角度值 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明           |
+--- | ----- | -------------- |
+--- | float | 归一化后的角度 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local a1 = math.normalize_angle(450)
+--- local a2 = math.normalize_angle(-90)
+--- debug.print(tostring(a1) .. ", " .. tostring(a2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 90, 270
+--- ```
+---@param value integer|number
+---@return number
+function math.normalize_angle(value) end
+
+--- 返回一组数中的最大值。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.max
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名   | 类型  | 说明       |
+--- | -------- | ----- | ---------- |
+--- | `values` | table | 数值数组表 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 最大值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local m = math.max({ 1, 5, 3, 9, 2 })
+--- debug.print(tostring(m))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 9
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.max
+--- ```
+---@param values table
+---@return number
+function math.max(values) end
+
+--- 返回一组数中的最小值。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.min
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名   | 类型  | 说明       |
+--- | -------- | ----- | ---------- |
+--- | `values` | table | 数值数组表 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明   |
+--- | ----- | ------ |
+--- | float | 最小值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local m = math.min({ 1, 5, 3, 9, 2 })
+--- debug.print(tostring(m))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 1
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.min
+--- ```
+---@param values table
+---@return number
+function math.min(values) end
+
+--- 分离数值的整数部分与小数部分。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.modf
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明         |
+--- | ------- | ----- | ------------ |
+--- | `value` | integer / float | 要分解的数值 |
+---
+--- ### 返回值
+---
+--- 返回两个值。
+---
+--- | 值名              | 类型    | 说明     |
+--- | ----------------- | ------- | -------- |
+--- | `integer_part`    | integer | 整数部分 |
+--- | `fractional_part` | float   | 小数部分 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local integer_part, fractional_part = math.modf(2.5)
+--- debug.print(tostring(integer_part) .. ", " .. tostring(fractional_part))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 2, 0.5
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.modf
+--- ```
+---@param value integer|number
+---@return integer integer_part
+---@return number fractional_part
+function math.modf(value) end
+
+--- 将数值精确转换为整数。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.tointeger
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型 | 说明         |
+--- | ------- | ---- | ------------ |
+--- | `value` | any  | 要转换的数值 |
+---
+--- ### 返回值
+---
+--- **转换成功**，返回一个值。
+---
+--- | 类型    | 说明             |
+--- | ------- | ---------------- |
+--- | integer | 精确转换后的整数 |
+---
+--- **转换失败**，返回一个值。
+---
+--- | 类型 | 说明     |
+--- | ---- | -------- |
+--- | nil  | 转换失败 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local i1 = math.tointeger(3.0)
+--- local i2 = math.tointeger(3.14)
+--- debug.print(tostring(i1) .. ", " .. tostring(i2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 3, nil
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.tointeger
+--- ```
+---@param value any
+---@return integer|nil
+function math.tointeger(value) end
+
+--- 返回数值的类型名。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.type
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型 | 说明       |
+--- | ------- | ---- | ---------- |
+--- | `value` | any  | 要判断的值 |
+---
+--- ### 返回值
+---
+--- **属于数字类型**，返回一个值。
+---
+--- | 类型   | 说明                                    |
+--- | ------ | --------------------------------------- |
+--- | string | 数值的类型名（`"integer"` 或 `"float"`） |
+---
+--- **不属于数字类型**，返回一个值。
+---
+--- | 类型 | 说明           |
+--- | ---- | -------------- |
+--- | nil  | 不属于数字类型 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local t1 = math.type(3)
+--- local t2 = math.type(3.14)
+--- local t3 = math.type("3")
+--- debug.print(tostring(t1) .. ", " .. tostring(t2) .. ", " .. tostring(t3))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- integer, float, nil
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.type
+--- ```
+---@param value any
+---@return string|nil
+function math.type(value) end
+
+--- 以无符号整数比较两个整数。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.ult
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型    | 说明       |
+--- | ------- | ------- | ---------- |
+--- | `left`  | integer | 左侧操作数 |
+--- | `right` | integer | 右侧操作数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明     |
+--- | ------- | -------- |
+--- | boolean | 比较结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local b1 = math.ult(-1, 1)
+--- local b2 = math.ult(1, -1)
+--- debug.print(tostring(b1) .. ", " .. tostring(b2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- false, true
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- math.ult
+--- ```
+---
+--- ### 额外说明
+---
+--- - 负数会直接以二进制码进行比较，而非取绝对值。
+---@param left integer
+---@param right integer
+---@return boolean
+function math.ult(left, right) end
+
+--- 以指定误差比较两个数字是否相等。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.approx_equal
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明       |
+--- | ------- | ----- | ---------- |
+--- | `left`  | integer / float | 左侧操作数 |
+--- | `right` | integer / float | 右侧操作数 |
+---
+--- #### 选填参数
+---
+--- | 参数名    | 类型  | 默认值  | 说明     |
+--- | --------- | ----- | ------- | -------- |
+--- | `epsilon` | integer / float | `1e-10` | 误差范围 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明     |
+--- | ------- | -------- |
+--- | boolean | 比较结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local ae1 = math.approx_equal(0.1 + 0.2, 0.3)
+--- local ae2 = math.approx_equal(1000000.0, 1000000.0000001, { epsilon = 1e-10 })
+---
+--- debug.print(tostring(ae1))
+--- debug.print(tostring(ae2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- true
+--- false
+--- ```
+---@param left integer|number
+---@param right integer|number
+---@param options? tg.MathApproxEqualOptions
+---@return boolean
+function math.approx_equal(left, right, options) end
+
+--- 计算 $value / total$。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.ratio
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型  | 说明 |
+--- | ------- | ----- | ---- |
+--- | `value` | integer / float | 分子 |
+--- | `total` | integer / float | 分母 |
+---
+--- #### 选填参数
+---
+--- | 参数名       | 类型    | 默认值  | 说明       |
+--- | ------------ | ------- | ------- | ---------- |
+--- | `as_percent` | boolean | `false` | 百分比输出 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明 |
+--- | ----- | ---- |
+--- | float | 比例 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local p1 = math.ratio(25, 80)
+--- debug.print(tostring(p1))
+---
+--- local p2 = math.ratio(25, 80, { as_percent = true })
+--- debug.print(tostring(p2))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.3125
+--- 31.25
+--- ```
+---@param value integer|number
+---@param total integer|number
+---@param options? tg.MathRatioOptions
+---@return number
+function math.ratio(value, total, options) end
+
+--- 计算阶乘 $n!$。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.factorial
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型    | 说明   |
+--- | ------ | ------- | ------ |
+--- | `n`    | integer | 阶乘数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型  | 说明     |
+--- | ----- | -------- |
+--- | float | 阶乘结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local f = math.factorial(5)
+--- debug.print(tostring(f))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 120
+--- ```
+---@param n integer
+---@return number
+function math.factorial(n) end
+
+--- 计算组合数 $C_n^k$。
+---
+--- ### 调用
+---
+--- ```lua
+--- math.combination
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型    | 说明   |
+--- | ------ | ------- | ------ |
+--- | `n`    | integer | 总数   |
+--- | `k`    | integer | 选取数 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型    | 说明     |
+--- | ------- | -------- |
+--- | integer | 组合数值 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local c = math.combination(5, 2)
+--- debug.print(tostring(c))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 10
+--- ```
+---@param n integer
+---@param k integer
+---@return integer
+function math.combination(n, k) end

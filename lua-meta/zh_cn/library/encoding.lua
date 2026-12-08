@@ -1,0 +1,247 @@
+---@meta tui_game.encoding
+-- Auto-generated from dev_docs/zh_cn/api/encoding.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+---`encoding` 用于在原始字符串与编码之间相互转换。
+---@class tg.EncodingLib
+encoding = {}
+
+--- 将字符串编码为 Base64 字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- encoding.base64_encode
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明           |
+--- | ------ | ------ | -------------- |
+--- | `text` | string | 要编码的字符串 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明     |
+--- | ------ | -------- |
+--- | string | 编码结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local encoded = encoding.base64_encode("Hello Tui Game")
+--- debug.print(encoded)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- SGVsbG8gVHVpIEdhbWU=
+--- ```
+---@param text string
+---@return string
+function encoding.base64_encode(text) end
+
+--- 将 Base64 字符串解码为原始字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- encoding.base64_decode
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明                   |
+--- | ------ | ------ | ---------------------- |
+--- | `data` | string | 要解码的 Base64 字符串 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明     |
+--- | ------ | -------- |
+--- | string | 解码结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local decoded = encoding.base64_decode("SGVsbG8gVHVpIEdhbWU=")
+--- debug.print(decoded)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- Hello Tui Game
+--- ```
+---@param data string
+---@return string
+function encoding.base64_decode(data) end
+
+--- 将字符串中的非 URL 安全字节转换为百分号编码。
+---
+--- ### 调用
+---
+--- ```lua
+--- encoding.url_encode
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明           |
+--- | ------ | ------ | -------------- |
+--- | `text` | string | 要编码的字符串 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明     |
+--- | ------ | -------- |
+--- | string | 编码结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local encoded = encoding.url_encode("name=Hello Tui Game")
+--- debug.print(encoded)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- name%3DHello%20Tui%20Game
+--- ```
+---@param text string
+---@return string
+function encoding.url_encode(text) end
+
+--- 将 URL 百分号编码字符串还原为原始字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- encoding.url_decode
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明                     |
+--- | ------ | ------ | ------------------------ |
+--- | `data` | string | 要解码的百分号编码字符串 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明     |
+--- | ------ | -------- |
+--- | string | 解码结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local decoded = encoding.url_decode("name%3DHello%20Tui%20Game")
+--- debug.print(decoded)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- name=Hello Tui Game
+--- ```
+---@param data string
+---@return string
+function encoding.url_decode(data) end
+
+--- 将字符串的每个字节编码为两位十六进制数字。
+---
+--- ### 调用
+---
+--- ```lua
+--- encoding.hex_encode
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明           |
+--- | ------ | ------ | -------------- |
+--- | `text` | string | 要编码的字符串 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明     |
+--- | ------ | -------- |
+--- | string | 编码结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local encoded = encoding.hex_encode("Hello")
+--- debug.print(encoded)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 48656c6c6f
+--- ```
+---@param text string
+---@return string
+function encoding.hex_encode(text) end
+
+--- 将偶数长度的十六进制字符串解码为原始字节。
+---
+--- ### 调用
+---
+--- ```lua
+--- encoding.hex_decode
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型   | 说明                   |
+--- | ------ | ------ | ---------------------- |
+--- | `data` | string | 要解码的十六进制字符串 |
+---
+--- ### 返回值
+---
+--- 返回一个值。
+---
+--- | 类型   | 说明     |
+--- | ------ | -------- |
+--- | string | 解码结果 |
+---
+--- ### 示例
+---
+--- ```lua
+--- local decoded = encoding.hex_decode("48656c6c6f")
+--- debug.print(decoded)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- Hello
+--- ```
+---@param data string
+---@return string
+function encoding.hex_decode(data) end

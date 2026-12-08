@@ -1,0 +1,633 @@
+---@meta tui_game.debug
+-- Auto-generated from dev_docs/zh_cn/api/debug.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+---@class (exact) tg.DebugPrintOptions
+---@field title? string 日志标题（默认: 无）
+---@field level? tg.const.debug 日志等级（默认: 无）
+---@field show_time? boolean 是否显示时间（默认: `false`）
+---@field show_session_type? boolean 是否显示会话类型（默认: `false`）
+---@class (exact) tg.DebugAssertOptions
+---@field message? string|integer|number 断言失败时输出的信息（默认: `"assertion failed"`）
+
+---`debug` 提供调试日志、断言和受保护调用。
+---@class tg.DebugLib
+debug = {}
+
+--- 返回运行时的 Lua 和 TUI GAME API 的版本标识。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.VERSION
+--- ```
+---
+--- ### 可用于
+---
+--- - 任意
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print(debug.VERSION)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- Lua 5.4 / TUI GAME API 1
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- "Lua 5.4 / TUI GAME API 1"
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- _VERSION
+--- ```
+---@type tg.const.debug
+debug.VERSION = ""
+
+--- 跟踪日志等级字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.TRACE
+--- ```
+---
+--- ### 可用于
+---
+--- - 参数 `level`
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print("trace message", { level = debug.TRACE })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [跟踪] trace message
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- "trace"
+--- ```
+---@type tg.const.debug
+debug.TRACE = ""
+
+--- 调试日志等级字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.DEBUG
+--- ```
+---
+--- ### 可用于
+---
+--- - 参数 `level`
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print("debug message", { level = debug.DEBUG })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [调试] debug message
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- "debug"
+--- ```
+---@type tg.const.debug
+debug.DEBUG = ""
+
+--- 信息日志等级字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.INFO
+--- ```
+---
+--- ### 可用于
+---
+--- - 参数 `level`
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print("info message", { level = debug.INFO })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [信息] info message
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- "info"
+--- ```
+---@type tg.const.debug
+debug.INFO = ""
+
+--- 警告日志等级字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.WARN
+--- ```
+---
+--- ### 可用于
+---
+--- - 参数 `level`
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print("warning message", { level = debug.WARN })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [警告] warning message
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- "warn"
+--- ```
+---@type tg.const.debug
+debug.WARN = ""
+
+--- 错误日志等级字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.ERROR
+--- ```
+---
+--- ### 可用于
+---
+--- - 参数 `level`
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print("error message", { level = debug.ERROR })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [错误] error message
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- "error"
+--- ```
+---@type tg.const.debug
+debug.ERROR = ""
+
+--- 致命日志等级字符串。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.FATAL
+--- ```
+---
+--- ### 可用于
+---
+--- - 参数 `level`
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print("fatal message", { level = debug.FATAL })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [致命] fatal message
+--- ```
+---
+--- ### 等值
+---
+--- ```text
+--- "fatal"
+--- ```
+---@type tg.const.debug
+debug.FATAL = ""
+
+--- 向调试日志输出一条消息。
+---
+--- ### 限制
+---
+--- - 需开启调试模式。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.print
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名    | 类型                     | 说明     |
+--- | --------- | ------------------------ | -------- |
+--- | `message` | string / integer / float | 输出信息 |
+---
+--- #### 选填参数
+---
+--- | 参数名      | 类型        | 默认值  | 说明             |
+--- | ----------- | ----------- | ------- | ---------------- |
+--- | `title`     | string      | 无      | 日志标题         |
+--- | `level`     | const-debug | 无      | 日志等级         |
+--- | `show_time`      | boolean     | `false` | 是否显示时间     |
+--- | `show_session_type` | boolean     | `false` | 是否显示会话类型 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.print("A message")
+--- debug.print("A warning", { level = debug.WARN })
+--- debug.print("A titled message", { title = "Game", show_time = true, show_session_type = true })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- A message
+--- [警告] A warning
+--- [游戏][2026-10-05 00:54:12.209][Game] A titled message
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- print
+--- ```
+---@param message string|integer|number
+---@param options? tg.DebugPrintOptions
+function debug.print(message, options) end
+
+--- 向调试日志输出一条信息。
+---
+--- ### 限制
+---
+--- - 需开启调试模式。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.info
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名    | 类型                     | 说明     |
+--- | --------- | ------------------------ | -------- |
+--- | `message` | string / integer / float | 输出信息 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.info("Saved")
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [游戏][2026-10-05 01:03:05.690][信息] Saved
+--- ```
+---@param message string|integer|number
+function debug.info(message) end
+
+--- 向调试日志输出一条警告。
+---
+--- ### 限制
+---
+--- - 需开启调试模式。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.warn
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名    | 类型                     | 说明     |
+--- | --------- | ------------------------ | -------- |
+--- | `message` | string / integer / float | 输出信息 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.warn("Low health")
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [游戏][2026-10-05 01:03:25.573][警告] Low health
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- warn
+--- ```
+---@param message string|integer|number
+function debug.warn(message) end
+
+--- 向调试日志输出一条错误。
+---
+--- ### 限制
+---
+--- - 需开启调试模式。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.error
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名    | 类型                     | 说明     |
+--- | --------- | ------------------------ | -------- |
+--- | `message` | string / integer / float | 输出信息 |
+---
+--- ### 返回值
+---
+--- 无返回值。
+---
+--- ### 示例
+---
+--- ```lua
+--- debug.error("Could not load save")
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- [游戏][2026-10-05 01:03:41.814][错误] Could not load save
+--- ```
+---@param message string|integer|number
+function debug.error(message) end
+
+--- 断言值。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.assert
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名  | 类型 | 说明     |
+--- | ------- | ---- | -------- |
+--- | `value` | any  | 断言的值 |
+---
+--- #### 选填参数
+---
+--- | 参数名    | 类型                     | 默认值               | 说明                 |
+--- | --------- | ------------------------ | -------------------- | -------------------- |
+--- | `message` | string / integer / float | `"assertion failed"` | 断言失败时输出的信息 |
+---
+--- ### 返回值
+---
+--- **断言成功时**，返回一个值。
+---
+--- | 类型 | 说明         |
+--- | ---- | ------------ |
+--- | any  | 断言成功的值 |
+---
+--- **断言失败时**，抛出错误。
+---
+--- ### 示例
+---
+--- ```lua
+--- local score = debug.assert(100, { message = "score is required" })
+--- debug.print(score)
+---
+--- debug.assert(nil, { message = "score is required" })
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 100
+--- [脚本终止运行，抛出错误信息]
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- assert
+--- ```
+---@param value any
+---@param options? tg.DebugAssertOptions
+---@return any
+function debug.assert(value, options) end
+
+--- 受保护地调用函数。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.pcall
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名 | 类型     | 说明             |
+--- | ------ | -------- | ---------------- |
+--- | `func` | function | 要调用的函数     |
+--- | `...`  | any...   | 传递给函数的变参 |
+---
+--- ### 返回值
+---
+--- **函数成功时**，返回任意数量值。
+---
+--- | 值名  | 类型    | 说明                        |
+--- | ----- | ------- | --------------------------- |
+--- | `ok`  | boolean | 调用是否成功（必为 `true`） |
+--- | `...` | any...  | 函数返回值                  |
+---
+--- **函数失败时**，返回两个值。
+---
+--- | 值名    | 类型    | 说明                         |
+--- | ------- | ------- | ---------------------------- |
+--- | `ok`    | boolean | 调用是否成功（必为 `false`） |
+--- | `error` | string  | 错误信息                     |
+---
+--- ### 示例
+---
+--- ```lua
+--- local ok, error = debug.pcall(function(a, b)
+---   return a + b
+--- end, 10, "a")
+---
+--- debug.print(ok)
+--- debug.print(error)
+---
+--- local ok, sum, label = debug.pcall(function(a, b)
+---   return a + b, "sum"
+--- end, 10, "3")
+---
+--- debug.print(ok)
+--- debug.print(sum)
+--- debug.print(label)
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- false
+--- [打印错误信息，脚本继续运行]
+--- true
+--- 13
+--- sum
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- pcall
+--- ```
+---@param func function
+---@param ... any
+---@return boolean ok
+---@return any|string
+function debug.pcall(func, ...) end
+
+--- 受保护地调用函数，出现错误执行回调函数处理。
+---
+--- ### 调用
+---
+--- ```lua
+--- debug.xpcall
+--- ```
+---
+--- ### 参数
+---
+--- #### 必填参数
+---
+--- | 参数名           | 类型     | 说明                 |
+--- | ---------------- | -------- | -------------------- |
+--- | `func`           | function | 要调用的函数         |
+--- | `error_callback` | function | 处理错误值的函数     |
+--- | `...`            | any...   | 传递给调用函数的变参 |
+---
+--- ### 返回值
+---
+--- **函数成功时**，返回任意数量值。
+---
+--- | 值名  | 类型    | 说明                        |
+--- | ----- | ------- | --------------------------- |
+--- | `ok`  | boolean | 调用是否成功（必为 `true`） |
+--- | `...` | any...  | 调用函数返回值              |
+---
+--- **函数失败时**，返回两个值。
+---
+--- | 值名    | 类型    | 说明                         |
+--- | ------- | ------- | ---------------------------- |
+--- | `ok`    | boolean | 调用是否成功（必为 `false`） |
+--- | `error` | any     | 处理函数返回值               |
+---
+--- ### 示例
+---
+--- ```lua
+--- local ok, value = debug.xpcall(function(text)
+---   return string.upper(text)
+--- end, function(err)
+---   return "failed: " .. tostring(err)
+--- end, "hello")
+---
+--- debug.print(ok)
+--- debug.print(value)
+---
+--- local ok, error, code = debug.xpcall(function(text)
+---   return string.upper(text)
+--- end, function(err)
+---   return "failed: " .. tostring(err), 123
+--- end, nil)
+---
+--- debug.print(ok)
+--- debug.print(error)
+--- debug.print(type(code))
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- true
+--- HELLO
+--- false
+--- [打印处理后的错误信息，脚本继续运行]
+--- nil
+--- ```
+---
+--- ### 重定向
+---
+--- ```lua
+--- xpcall
+--- ```
+---@param func function
+---@param error_callback function
+---@param ... any
+---@return boolean ok
+---@return any
+function debug.xpcall(func, error_callback, ...) end
