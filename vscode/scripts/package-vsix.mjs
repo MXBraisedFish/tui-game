@@ -32,4 +32,15 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 
+// Remove older VSIX builds for this package only after the new package succeeds.
+const currentFileName = path.basename(outFile);
+const prefix = `${pkg.name}-`;
+for (const entry of fs.readdirSync(outDir)) {
+  if (entry.startsWith(prefix) && entry.endsWith(".vsix") && entry !== currentFileName) {
+    const stalePath = path.join(outDir, entry);
+    fs.rmSync(stalePath, { force: true });
+    console.log(`[package-vsix] Removed old build: ${stalePath}`);
+  }
+}
+
 console.log(`[package-vsix] Output: ${outFile}`);

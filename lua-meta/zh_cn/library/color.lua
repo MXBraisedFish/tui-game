@@ -2,30 +2,23 @@
 -- Auto-generated from dev_docs/zh_cn/api/color.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
----`color` 提供基础颜色与标准颜色字符串构造。
----@class tg.ColorLib
+--- `color` 提供基础颜色与标准颜色字符串构造。
+---@class color
 color = {}
 
 --- 灰色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.GRAY
---- ```
+--- ▌ **等值**：`"gray"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -35,13 +28,9 @@ color = {}
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "gray"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 别名 `GREY`。
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
@@ -54,24 +43,17 @@ color.GRAY = ""
 
 --- 亮灰。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_GRAY
---- ```
+--- ▌ **等值**：`"bright_gray"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -81,13 +63,9 @@ color.GRAY = ""
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "bright_gray"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 别名 `BRIGHT_GREY`。
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
@@ -100,24 +78,17 @@ color.BRIGHT_GRAY = ""
 
 --- 黑色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BLACK
---- ```
+--- ▌ **等值**：`"black"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.WHITE})
@@ -127,13 +98,9 @@ color.BRIGHT_GRAY = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "black"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -145,24 +112,17 @@ color.BLACK = ""
 
 --- 红色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.RED
---- ```
+--- ▌ **等值**：`"red"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -172,13 +132,9 @@ color.BLACK = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "red"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -190,24 +146,17 @@ color.RED = ""
 
 --- 绿色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.GREEN
---- ```
+--- ▌ **等值**：`"green"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -217,13 +166,9 @@ color.RED = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "green"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -235,24 +180,17 @@ color.GREEN = ""
 
 --- 黄色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.YELLOW
---- ```
+--- ▌ **等值**：`"yellow"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -262,13 +200,9 @@ color.GREEN = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "yellow"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -280,24 +214,17 @@ color.YELLOW = ""
 
 --- 蓝色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BLUE
---- ```
+--- ▌ **等值**：`"blue"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -307,13 +234,9 @@ color.YELLOW = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "blue"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -325,24 +248,17 @@ color.BLUE = ""
 
 --- 品红。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.MAGENTA
---- ```
+--- ▌ **等值**：`"magenta"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -352,13 +268,9 @@ color.BLUE = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "magenta"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -370,24 +282,17 @@ color.MAGENTA = ""
 
 --- 青色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.CYAN
---- ```
+--- ▌ **等值**：`"cyan"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -397,13 +302,9 @@ color.MAGENTA = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "cyan"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -415,24 +316,17 @@ color.CYAN = ""
 
 --- 亮红。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_RED
---- ```
+--- ▌ **等值**：`"bright_red"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -442,13 +336,9 @@ color.CYAN = ""
 --- draw.text(3, 4, "BG", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "bright_red"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -460,24 +350,17 @@ color.BRIGHT_RED = ""
 
 --- 亮绿。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_GREEN
---- ```
+--- ▌ **等值**：`"bright_green"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -487,13 +370,9 @@ color.BRIGHT_RED = ""
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "bright_green"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -505,24 +384,17 @@ color.BRIGHT_GREEN = ""
 
 --- 亮黄。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_YELLOW
---- ```
+--- ▌ **等值**：`"bright_yellow"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -532,13 +404,9 @@ color.BRIGHT_GREEN = ""
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "bright_yellow"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -550,24 +418,17 @@ color.BRIGHT_YELLOW = ""
 
 --- 亮蓝。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_BLUE
---- ```
+--- ▌ **等值**：`"bright_blue"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -577,13 +438,9 @@ color.BRIGHT_YELLOW = ""
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "bright_blue"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -595,24 +452,17 @@ color.BRIGHT_BLUE = ""
 
 --- 亮品红。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_MAGENTA
---- ```
+--- ▌ **等值**：`"bright_magenta"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -622,13 +472,9 @@ color.BRIGHT_BLUE = ""
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "bright_magenta"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -640,24 +486,17 @@ color.BRIGHT_MAGENTA = ""
 
 --- 亮青。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_CYAN
---- ```
+--- ▌ **等值**：`"bright_cyan"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -667,13 +506,9 @@ color.BRIGHT_MAGENTA = ""
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "bright_cyan"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -685,24 +520,17 @@ color.BRIGHT_CYAN = ""
 
 --- 白色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.WHITE
---- ```
+--- ▌ **等值**：`"white"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
---- - 富文本标签
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`、富文本标签
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 3, {bg = color.NONE})
@@ -712,13 +540,9 @@ color.BRIGHT_CYAN = ""
 --- draw.text(3, 4, "BG", {fg = color.BLACK, bg = color.TRANSPARENT})
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "white"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该常量为相对颜色，实际显示根据玩家的终端设置而不同。
 --- - 该常量不可参与颜色数值插值计算。
@@ -730,49 +554,37 @@ color.WHITE = ""
 
 --- 默认颜色。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.NONE
---- ```
+--- ▌ **等值**：`"none"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fg`
---- - 参数 `bg`
---- - 参数 `completed_fg`
---- - 参数 `hover_fg`
---- - 参数 `placeholder_fg`
---- - 参数 `preview_fg`
---- - 参数 `remaining_fg`
+--- **可用于**：参数 `fg`、参数 `bg`、参数 `completed_fg`、参数 `hover_fg`、参数 `placeholder_fg`、参数 `preview_fg`、参数 `remaining_fg`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.text(3, 1, "NONE", {fg = color.NONE, bg = color.NONE})
---- ```
----
---- ### 等值
----
---- ```text
---- "none"
 --- ```
 ---@type tg.const.color
 color.NONE = ""
 
 --- 透明背景。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.TRANSPARENT
---- ```
+--- ▌ **等值**：`"transparent"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `bg`
+--- **可用于**：参数 `bg`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- draw.fill_rect(0, 0, 8, 6, {bg = color.RED})
@@ -781,74 +593,42 @@ color.NONE = ""
 ---
 --- draw.text(2, 4, "TRAN", {fg = color.WHITE, bg = color.TRANSPARENT})
 --- ```
----
---- ### 等值
----
---- ```text
---- "transparent"
---- ```
 ---@type tg.const.color
 color.TRANSPARENT = ""
 
 --- 灰色（`color.GRAY` 别名）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.GREY
---- ```
----
---- ### 等值
----
---- ```text
---- "gray"
---- ```
+--- ▌ **等值**：`"gray"`
 ---@type tg.const.color
 color.GREY = ""
 
 --- 亮灰（`color.BRIGHT_GRAY` 别名）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.BRIGHT_GREY
---- ```
----
---- ### 等值
----
---- ```text
---- "bright_gray"
---- ```
+--- ▌ **等值**：`"bright_gray"`
 ---@type tg.const.color
 color.BRIGHT_GREY = ""
 
 --- 根据 RGB 分量构造颜色字符串 `rgb(r,g,b)`。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.rgb
---- ```
+--- **必填参数**
+--- - `red` (`integer`) — 红色分量
+--- - `green` (`integer`) — 绿色分量
+--- - `blue` (`integer`) — 蓝色分量
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`string`) — 格式化后的 rgb 字符串
 ---
---- | 参数名 | 类型 | 说明 |
---- | --- | --- | --- |
---- | `red` | integer | 红色分量 |
---- | `green` | integer | 绿色分量 |
---- | `blue` | integer | 蓝色分量 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明                  |
---- | ------ | --------------------- |
---- | string | 格式化后的 rgb 字符串 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local rgb = color.rgb(123, 128, 200)
@@ -862,31 +642,21 @@ function color.rgb(red, green, blue) end
 
 --- 根据 RGB 分量构造十六进制颜色字符串 `#rrggbb`。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- color.hex
---- ```
+--- **必填参数**
+--- - `red` (`integer`) — 红色分量
+--- - `green` (`integer`) — 绿色分量
+--- - `blue` (`integer`) — 蓝色分量
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`string`) — 格式化后的 hex 字符串
 ---
---- | 参数名 | 类型 | 说明 |
---- | --- | --- | --- |
---- | `red` | integer | 红色分量 |
---- | `green` | integer | 绿色分量 |
---- | `blue` | integer | 蓝色分量 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明                  |
---- | ------ | --------------------- |
---- | string | 格式化后的 hex 字符串 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local hex = color.hex(176, 238, 222)

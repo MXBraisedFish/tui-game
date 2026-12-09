@@ -53,23 +53,23 @@
 ---@field dim? boolean 暗淡（默认: 保持原值）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: 保持原值）
 
----`widget.input` 用于设置输入框。
----@class tg.WidgetInputLib
+--- `widget.input` 用于设置输入框。
+---@class widget.input
 widget.input = {}
 
 --- 单行输入模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.SINGLELINE
---- ```
+--- ▌ **等值**：`"singleline"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `input_mode`
+--- **可用于**：参数 `input_mode`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -92,28 +92,22 @@ widget.input = {}
 ---   widget.input.draw(input, 5, 2)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "singleline"
---- ```
 ---@type tg.const.input
 widget.input.SINGLELINE = ""
 
 --- 多行输入模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.MULTILINE
---- ```
+--- ▌ **等值**：`"multiline"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `input_mode`
+--- **可用于**：参数 `input_mode`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -136,28 +130,22 @@ widget.input.SINGLELINE = ""
 ---   widget.input.draw(input, 5, 2)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "multiline"
---- ```
 ---@type tg.const.input
 widget.input.MULTILINE = ""
 
 --- 无光标样式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.EMPTY
---- ```
+--- ▌ **等值**：`" "`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `cursor_shape`
+--- **可用于**：参数 `cursor_shape`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -180,28 +168,22 @@ widget.input.MULTILINE = ""
 ---   widget.input.draw(input, 5, 2)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- " "
---- ```
 ---@type tg.const.input
 widget.input.EMPTY = ""
 
 --- 方形光标样式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.BLOCK
---- ```
+--- ▌ **等值**：`"█"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `cursor_shape`
+--- **可用于**：参数 `cursor_shape`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -224,28 +206,22 @@ widget.input.EMPTY = ""
 ---   widget.input.draw(input, 5, 2)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "█"
---- ```
 ---@type tg.const.input
 widget.input.BLOCK = ""
 
 --- 下划线光标样式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.UNDERLINE
---- ```
+--- ▌ **等值**：`"_"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `cursor_shape`
+--- **可用于**：参数 `cursor_shape`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -268,28 +244,22 @@ widget.input.BLOCK = ""
 ---   widget.input.draw(input, 5, 2)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "_"
---- ```
 ---@type tg.const.input
 widget.input.UNDERLINE = ""
 
 --- 竖线光标样式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.LINE
---- ```
+--- ▌ **等值**：`"▏"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `cursor_shape`
+--- **可用于**：参数 `cursor_shape`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -312,68 +282,51 @@ widget.input.UNDERLINE = ""
 ---   widget.input.draw(input, 5, 2)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "▏"
---- ```
 ---@type tg.const.input
 widget.input.LINE = ""
 
 --- 创建一个输入框对象。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.create
---- ```
+--- **必填参数**
+--- - `width` (`integer`) — 输入框宽度
+--- - `height` (`integer`) — 输入框高度
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `fg` (`string / const-color`，默认 `color.NONE`) — 前景色
+--- - `bg` (`string / const-color`，默认 `color.NONE`) — 背景色
+--- - `vertical_align` (`const-align`，默认 `align.AUTO`) — 文本内容垂直对齐方式
+--- - `horizontal_align` (`const-align`，默认 `align.AUTO`) — 各行相对于最长显示行的水平对齐方式
+--- - `text` (`string`，默认 `""`) — 已输入的文本
+--- - `max_chars` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 最大字符数
+--- - `input_mode` (`const-input`，默认 `widget.input.SINGLELINE`) — 输入模式
+--- - `mouse` (`boolean`，默认 `true`) — 是否允许鼠标操作
+--- - `enter_submit` (`boolean`，默认 跟随选填参数 `input_mode`) — \[Enter] 提交
+--- - `placeholder` (`string`，默认 `""`) — 空内容提示文本
+--- - `placeholder_fg` (`string / const-color`，默认 `color.NONE`) — 空内容提示文本前景色
+--- - `cursor_shape` (`string / const-input`，默认 `widget.input.BLOCK`) — 光标样式
+--- - `cursor_blink` (`boolean`，默认 `true`) — 光标是否闪烁
+--- - `bold` (`boolean`，默认 `false`) — 粗体
+--- - `italic` (`boolean`，默认 `false`) — 斜体
+--- - `underline` (`boolean`，默认 `false`) — 下划线
+--- - `strike` (`boolean`，默认 `false`) — 删除线
+--- - `blink` (`boolean`，默认 `false`) — 闪烁
+--- - `reverse` (`boolean`，默认 `false`) — 反显
+--- - `hidden` (`boolean`，默认 `false`) — 隐藏
+--- - `dim` (`boolean`，默认 `false`) — 暗淡
+--- - `event_passthrough` (`boolean`，默认 `false`) — 事件是否穿透到下方
 ---
---- | 参数名   | 类型    | 说明       |
---- | -------- | ------- | ---------- |
---- | `width`  | integer | 输入框宽度 |
---- | `height` | integer | 输入框高度 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 输入框 ID
 ---
---- | 参数               | 类型                 | 默认值                    | 含义                               |
---- | ------------------ | -------------------- | ------------------------- | ---------------------------------- |
---- | `fg`               | string / const-color | `color.NONE`              | 前景色                             |
---- | `bg`               | string / const-color | `color.NONE`              | 背景色                             |
---- | `vertical_align`   | const-align          | `align.AUTO`              | 文本内容垂直对齐方式               |
---- | `horizontal_align` | const-align          | `align.AUTO`              | 各行相对于最长显示行的水平对齐方式 |
---- | `text`             | string               | `""`                      | 已输入的文本                       |
---- | `max_chars`        | integer / const-math | `math.POSITIVE_INFINITE`  | 最大字符数                         |
---- | `input_mode`        | const-input          | `widget.input.SINGLELINE` | 输入模式                           |
---- | `mouse`            | boolean              | `true`                    | 是否允许鼠标操作                   |
---- | `enter_submit`     | boolean              | 跟随选填参数 `input_mode`  | \[Enter] 提交                      |
---- | `placeholder`      | string               | `""`                      | 空内容提示文本                     |
---- | `placeholder_fg`   | string / const-color | `color.NONE`              | 空内容提示文本前景色               |
---- | `cursor_shape`     | string / const-input | `widget.input.BLOCK`      | 光标样式                           |
---- | `cursor_blink`     | boolean              | `true`                    | 光标是否闪烁                       |
---- | `bold`             | boolean              | `false`                   | 粗体                               |
---- | `italic`           | boolean              | `false`                   | 斜体                               |
---- | `underline`        | boolean              | `false`                   | 下划线                             |
---- | `strike`           | boolean              | `false`                   | 删除线                             |
---- | `blink`            | boolean              | `false`                   | 闪烁                               |
---- | `reverse`          | boolean              | `false`                   | 反显                               |
---- | `hidden`           | boolean              | `false`                   | 隐藏                               |
---- | `dim`              | boolean              | `false`                   | 暗淡                               |
---- | `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明      |
---- | ------ | --------- |
---- | string | 输入框 ID |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -397,7 +350,9 @@ widget.input.LINE = ""
 --- end
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 选填参数 `enter_submit` 作用为是否将 `Enter` 作为提交，`true` 表示使用单键 `[Enter]` 作为提交，组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为换行；`false` 表示使用单键 `[Enter]` 作为换行，组合键 `[LCtrl + Enter]` / `[RCtrl + Enter]` 作为提交。
 ---@param width integer
@@ -408,29 +363,19 @@ function widget.input.create(width, height, options) end
 
 --- 删除指定输入框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.delete
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 输入框 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 输入框 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local input = widget.input.create(20, 10)
@@ -456,21 +401,14 @@ function widget.input.delete(id) end
 
 --- 删除所有输入框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.clear
---- ```
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.input.create(20, 10)
@@ -496,21 +434,14 @@ function widget.input.clear() end
 
 --- 获取所有输入框信息。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.list
---- ```
+--- **返回值**
+--- - (`table`) — 所有输入框信息的混合表
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型  | 说明                   |
---- | ----- | ---------------------- |
---- | table | 所有输入框信息的混合表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local input = widget.input.create(20, 10)
@@ -553,7 +484,9 @@ function widget.input.clear() end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回值混合表结构如下：
 ---
@@ -594,21 +527,14 @@ function widget.input.list() end
 
 --- 返回当前输入框的总数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.count
---- ```
+--- **返回值**
+--- - (`integer`) — 输入框总数
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明       |
---- | ------- | ---------- |
---- | integer | 输入框总数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.input.create(20, 10)
@@ -627,33 +553,25 @@ function widget.input.count() end
 
 --- 绘制输入框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.draw
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 输入框 ID
+--- - `x` (`integer`) — 输入框左上角位置的 x 坐标
+--- - `y` (`integer`) — 输入框左上角位置的 y 坐标
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
 ---
---- | 参数名 | 类型    | 说明                      |
---- | ------ | ------- | ------------------------- |
---- | `id`   | string  | 输入框 ID                 |
---- | `x`    | integer | 输入框左上角位置的 x 坐标 |
---- | `y`    | integer | 输入框左上角位置的 y 坐标 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**：无
 ---
---- | 参数名     | 类型   | 默认值   | 说明             |
---- | ---------- | ------ | -------- | ---------------- |
---- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+--- ---
 ---
---- ### 返回值
----
---- 无返回值。
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -684,29 +602,19 @@ function widget.input.draw(id, x, y, options) end
 
 --- 聚焦于指定输入框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.focus
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 输入框 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 聚焦是否成功
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 输入框 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 聚焦是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local input = widget.input.create(20, 10)
@@ -724,25 +632,14 @@ function widget.input.focus(id) end
 
 --- 所有输入框失焦。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.blur
---- ```
+--- **返回值**
+--- - (`boolean`) — 失焦是否成功
 ---
---- ### 参数
+--- ---
 ---
---- 无参数。
----
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 失焦是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 ---
@@ -761,58 +658,47 @@ function widget.input.blur() end
 
 --- 修改输入框的参数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.set
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 输入框 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `width` (`integer`，默认 保持原值) — 输入框宽度
+--- - `height` (`integer`，默认 保持原值) — 输入框高度
+--- - `fg` (`string / const-color`，默认 保持原值) — 前景色
+--- - `bg` (`string / const-color`，默认 保持原值) — 背景色
+--- - `vertical_align` (`const-align`，默认 保持原值) — 文本内容垂直对齐方式
+--- - `horizontal_align` (`const-align`，默认 保持原值) — 各行相对于最长显示行的水平对齐方式
+--- - `text` (`string`，默认 保持原值) — 已输入的文本
+--- - `max_chars` (`integer / const-math`，默认 保持原值) — 最大字符数
+--- - `input_mode` (`const-input`，默认 保持原值) — 输入模式
+--- - `mouse` (`boolean`，默认 保持原值) — 是否允许鼠标操作
+--- - `enter_submit` (`boolean`，默认 保持原值) — \[Enter] 提交
+--- - `placeholder` (`string`，默认 保持原值) — 空内容提示文本
+--- - `placeholder_fg` (`string / const-color`，默认 保持原值) — 空内容提示文本前景色
+--- - `cursor_shape` (`string / const-input`，默认 保持原值) — 光标样式
+--- - `cursor_blink` (`boolean`，默认 保持原值) — 光标是否闪烁
+--- - `bold` (`boolean`，默认 保持原值) — 粗体
+--- - `italic` (`boolean`，默认 保持原值) — 斜体
+--- - `underline` (`boolean`，默认 保持原值) — 下划线
+--- - `strike` (`boolean`，默认 保持原值) — 删除线
+--- - `blink` (`boolean`，默认 保持原值) — 闪烁
+--- - `reverse` (`boolean`，默认 保持原值) — 反显
+--- - `hidden` (`boolean`，默认 保持原值) — 隐藏
+--- - `dim` (`boolean`，默认 保持原值) — 暗淡
+--- - `event_passthrough` (`boolean`，默认 保持原值) — 事件是否穿透到下方
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 输入框 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 修改是否成功
 ---
---- | 参数               | 类型                                 | 默认值   | 含义                               |
---- | ------------------ | ------------------------------------ | -------- | ---------------------------------- |
---- | `width`            | integer                              | 保持原值 | 输入框宽度                         |
---- | `height`           | integer                              | 保持原值 | 输入框高度                         |
---- | `fg`               | string / const-color                 | 保持原值 | 前景色                             |
---- | `bg`               | string / const-color                 | 保持原值 | 背景色                             |
---- | `vertical_align`   | const-align                          | 保持原值 | 文本内容垂直对齐方式               |
---- | `horizontal_align` | const-align                          | 保持原值 | 各行相对于最长显示行的水平对齐方式 |
---- | `text`             | string                               | 保持原值 | 已输入的文本                       |
---- | `max_chars`        | integer / const-math | 保持原值 | 最大字符数                         |
---- | `input_mode`        | const-input                          | 保持原值 | 输入模式                           |
---- | `mouse`            | boolean                              | 保持原值 | 是否允许鼠标操作                   |
---- | `enter_submit`     | boolean                              | 保持原值 | \[Enter] 提交                      |
---- | `placeholder`      | string                               | 保持原值 | 空内容提示文本                     |
---- | `placeholder_fg`   | string / const-color                 | 保持原值 | 空内容提示文本前景色               |
---- | `cursor_shape`     | string / const-input | 保持原值 | 光标样式                           |
---- | `cursor_blink`     | boolean                              | 保持原值 | 光标是否闪烁                       |
---- | `bold`             | boolean                              | 保持原值 | 粗体                               |
---- | `italic`           | boolean                              | 保持原值 | 斜体                               |
---- | `underline`        | boolean                              | 保持原值 | 下划线                             |
---- | `strike`           | boolean                              | 保持原值 | 删除线                             |
---- | `blink`            | boolean                              | 保持原值 | 闪烁                               |
---- | `reverse`          | boolean                              | 保持原值 | 反显                               |
---- | `hidden`           | boolean                              | 保持原值 | 隐藏                               |
---- | `dim`              | boolean                              | 保持原值 | 暗淡                               |
---- | `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 修改是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local input = widget.input.create(20, 10)
@@ -861,35 +747,22 @@ function widget.input.set(id, options) end
 
 --- 获取输入框的完整信息表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.get_info
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 输入框 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- *该输入框存在时*：
+--- - (`table`) — 该输入框信息对象表
+--- *该输入框不存在时*：
+--- - (`nil`) — 不存在该输入框
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 输入框 ID |
+--- ---
 ---
---- ### 返回值
----
---- **该输入框存在时**，返回一个值。
----
---- | 类型  | 说明               |
---- | ----- | ------------------ |
---- | table | 该输入框信息对象表 |
----
---- **该输入框不存在时**，返回一个值。
----
---- | 类型 | 说明           |
---- | ---- | -------------- |
---- | nil  | 不存在该输入框 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local input = widget.input.create(20, 10)
@@ -929,7 +802,9 @@ function widget.input.set(id, options) end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回对象表包含以下字段：
 ---
@@ -968,29 +843,19 @@ function widget.input.get_info(id) end
 
 --- 检查输入框是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.input.exists
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 输入框 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 该输入框是否存在
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 输入框 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明             |
---- | ------- | ---------------- |
---- | boolean | 该输入框是否存在 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local input = widget.input.create(20, 10)

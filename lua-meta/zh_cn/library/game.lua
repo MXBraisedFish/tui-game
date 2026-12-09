@@ -2,27 +2,23 @@
 -- Auto-generated from dev_docs/zh_cn/api/game.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
----`game` 提供退出游戏、保存继续游戏数据和保存最佳记录的控制。
----@class tg.GameLib
+--- `game` 提供退出游戏、保存继续游戏数据和保存最佳记录的控制。
+---@class game
 game = {}
 
 --- 请求结束当前游戏脚本。
 ---
---- ### 限制
+--- ---
 ---
---- - 仅游戏脚本可用。
+--- ▌ **限制**：仅游戏脚本可用。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- game.exit_game
---- ```
+--- **返回值**：无
 ---
---- ### 返回值
+--- ---
 ---
---- 无返回值。
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- game.exit_game()
@@ -34,29 +30,28 @@ game = {}
 --- [脚本终止运行]
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 不可在 `Init`、`SaveGame` 或 `SaveBest` 回调中调用。
 function game.exit_game() end
 
 --- 请求执行一次 `SaveGame` 回调。
 ---
---- ### 限制
+--- ---
 ---
---- - 仅游戏脚本可用。
---- - 游戏包 `game.json` 配置文件字段 `save_game` 为 `true`。
+--- ▌ **限制**：仅游戏脚本可用。
 ---
---- ### 调用
+--- ▌ **限制**：游戏包 `game.json` 配置文件字段 `save_game` 为 `true`。
 ---
---- ```lua
---- game.save_game
---- ```
+--- ---
 ---
---- ### 返回值
+--- **返回值**：无
 ---
---- 无返回值。
+--- ---
 ---
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- game.save_game()
@@ -67,29 +62,28 @@ function game.exit_game() end
 --- ```lua
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 不可在 `SaveGame` 回调中调用。
 function game.save_game() end
 
 --- 请求执行一次 `SaveBest` 回调。
 ---
---- ### 限制
+--- ---
 ---
---- - 仅游戏脚本可用。
---- - 游戏包 `game.json` 配置文件字段 `best_score.enable` 为 `true`。
+--- ▌ **限制**：仅游戏脚本可用。
 ---
---- ### 调用
+--- ▌ **限制**：游戏包 `game.json` 配置文件字段 `best_score.enable` 为 `true`。
 ---
---- ```lua
---- game.save_best
---- ```
+--- ---
 ---
---- ### 返回值
+--- **返回值**：无
 ---
---- 无返回值。
+--- ---
 ---
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- game.save_best()
@@ -100,7 +94,9 @@ function game.save_game() end
 --- ```lua
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 不可在 `SaveBest` 回调中调用。
 function game.save_best() end

@@ -17,38 +17,32 @@
 ---@field anchor_y? integer 自定义垂直锚点（默认: 图层切片锚点）
 ---@field slice_id? string 目标图层切片（默认: `"base"`）
 
----`align` 用于计算绘制坐标。
----@class tg.AlignLib
+--- `align` 用于计算绘制坐标。
+---@class align
 align = {}
 
 --- 自动对齐模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.AUTO
---- ```
+--- ▌ **等值**：`"auto"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `horizontal_align`
---- - 参数 `vertical_align`
---- - 参数 `fill_direction`
+--- **可用于**：参数 `horizontal_align`、参数 `vertical_align`、参数 `fill_direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local x, y = align.resolve_rect(4, 1, align.AUTO, align.AUTO, { offset_x = 0, offset_y = 0 })
 --- draw.text(x, y, "AUTO", { fg = color.BRIGHT_RED })
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "auto"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - `align` 库中用于水平对齐时等价于常量 `align.HORIZONTAL_CENTER`。
 --- - `align` 库中用于垂直对齐时等价于常量 `align.VERTICAL_CENTER`。
@@ -61,196 +55,152 @@ align.AUTO = ""
 
 --- 左对齐模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.LEFT
---- ```
+--- ▌ **等值**：`"left"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `horizontal_align`
---- - 参数 `fill_direction`
+--- **可用于**：参数 `horizontal_align`、参数 `fill_direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local x = align.resolve_x(4, align.LEFT)
 --- draw.text(x, 3, "LEFT", { fg = color.BRIGHT_RED })
---- ```
----
---- ### 等值
----
---- ```text
---- "left"
 --- ```
 ---@type tg.const.align
 align.LEFT = ""
 
 --- 水平居中模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.HORIZONTAL_CENTER
---- ```
+--- ▌ **等值**：`"horizontal_center"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `horizontal_align`
---- - 参数 `fill_direction`
+--- **可用于**：参数 `horizontal_align`、参数 `fill_direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local x = align.resolve_x(8, align.HORIZONTAL_CENTER)
 --- draw.text(x, 3, "H_CENTER", { fg = color.BRIGHT_RED })
---- ```
----
---- ### 等值
----
---- ```text
---- "horizontal_center"
 --- ```
 ---@type tg.const.align
 align.HORIZONTAL_CENTER = ""
 
 --- 右对齐模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.RIGHT
---- ```
+--- ▌ **等值**：`"right"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `horizontal_align`
---- - 参数 `fill_direction`
+--- **可用于**：参数 `horizontal_align`、参数 `fill_direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local x = align.resolve_x(5, align.RIGHT)
 --- draw.text(x, 3, "RIGHT", { fg = color.BRIGHT_RED })
---- ```
----
---- ### 等值
----
---- ```text
---- "right"
 --- ```
 ---@type tg.const.align
 align.RIGHT = ""
 
 --- 顶部对齐模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.TOP
---- ```
+--- ▌ **等值**：`"top"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `vertical_align`
+--- **可用于**：参数 `vertical_align`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local y = align.resolve_y(3, align.TOP)
 --- draw.text(4, y, "TOP", { fg = color.BRIGHT_RED, max_width = 1 })
---- ```
----
---- ### 等值
----
---- ```text
---- "top"
 --- ```
 ---@type tg.const.align
 align.TOP = ""
 
 --- 垂直居中模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.VERTICAL_CENTER
---- ```
+--- ▌ **等值**：`"vertical_center"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `vertical_align`
+--- **可用于**：参数 `vertical_align`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local y = align.resolve_y(8, align.VERTICAL_CENTER)
 --- draw.text(4, y, "V|CENTER", { fg = color.BRIGHT_RED, max_width = 1 })
---- ```
----
---- ### 等值
----
---- ```text
---- "vertical_center"
 --- ```
 ---@type tg.const.align
 align.VERTICAL_CENTER = ""
 
 --- 底部对齐模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.BOTTOM
---- ```
+--- ▌ **等值**：`"bottom"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `vertical_align`
+--- **可用于**：参数 `vertical_align`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local y = align.resolve_y(7, align.BOTTOM)
 --- draw.text(4, y, "BOTTOM", { fg = color.BRIGHT_RED, max_width = 1 })
---- ```
----
---- ### 等值
----
---- ```text
---- "bottom"
 --- ```
 ---@type tg.const.align
 align.BOTTOM = ""
 
 --- 双向居中模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.CENTER
---- ```
+--- ▌ **等值**：`"center"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `horizontal_align`
---- - 参数 `vertical_align`
+--- **可用于**：参数 `horizontal_align`、参数 `vertical_align`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local x, y = align.resolve_rect(6, 1, align.CENTER, align.CENTER, { offset_x = 0, offset_y = 0 })
 --- draw.text(x, y, "CENTER", { fg = color.BRIGHT_RED })
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "center"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 水平对齐时等价于常量 `align.HORIZONTAL_CENTER`。
 --- - 垂直对齐时等价于常量 `align.VERTICAL_CENTER`。
@@ -260,38 +210,27 @@ align.CENTER = ""
 
 --- 根据元素宽度与水平对齐方式，计算文本左边缘的 x 坐标。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.resolve_x
---- ```
+--- **必填参数**
+--- - `width` (`integer`) — 文本宽度
+--- - `horizontal_align` (`const-align`) — 水平对齐方式
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `offset_x` (`integer`，默认 `0`) — 锚点上的水平偏移
+--- - `anchor_x` (`integer`，默认 图层切片锚点) — 自定义水平锚点
+--- - `slice_id` (`string`，默认 `"base"`) — 目标图层切片
 ---
---- | 参数名             | 类型        | 说明         |
---- | ------------------ | ----------- | ------------ |
---- | `width`            | integer     | 文本宽度     |
---- | `horizontal_align` | const-align | 水平对齐方式 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`integer`) — 绘制起始水平坐标
 ---
---- | 参数名     | 类型    | 默认值       | 说明             |
---- | ---------- | ------- | ------------ | ---------------- |
---- | `offset_x` | integer | `0`          | 锚点上的水平偏移 |
---- | `anchor_x` | integer | 图层切片锚点 | 自定义水平锚点   |
---- | `slice_id` | string  | `"base"`     | 目标图层切片     |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明             |
---- | ------- | ---------------- |
---- | integer | 绘制起始水平坐标 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local x1 = align.resolve_x(5, align.LEFT)
@@ -311,38 +250,27 @@ function align.resolve_x(width, horizontal_align, options) end
 
 --- 根据元素高度与垂直对齐方式，计算文本上边缘的 y 坐标。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.resolve_y
---- ```
+--- **必填参数**
+--- - `height` (`integer`) — 文本高度
+--- - `vertical_align` (`const-align`) — 垂直对齐方式
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `offset_y` (`integer`，默认 `0`) — 锚点上的垂直偏移
+--- - `anchor_y` (`integer`，默认 图层切片锚点) — 自定义垂直锚点
+--- - `slice_id` (`string`，默认 `"base"`) — 目标图层切片
 ---
---- | 参数名           | 类型        | 说明         |
---- | ---------------- | ----------- | ------------ |
---- | `height`         | integer     | 文本高度     |
---- | `vertical_align` | const-align | 垂直对齐方式 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`integer`) — 绘制起始垂直坐标
 ---
---- | 参数名     | 类型    | 默认值       | 说明             |
---- | ---------- | ------- | ------------ | ---------------- |
---- | `offset_y` | integer | `0`          | 锚点上的垂直偏移 |
---- | `anchor_y` | integer | 图层切片锚点 | 自定义垂直锚点   |
---- | `slice_id` | string  | `"base"`     | 目标图层切片     |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明             |
---- | ------- | ---------------- |
---- | integer | 绘制起始垂直坐标 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local y1 = align.resolve_y(5, align.TOP)
@@ -362,43 +290,32 @@ function align.resolve_y(height, vertical_align, options) end
 
 --- 根据元素宽度与高度、水平对齐方式和垂直对齐方式，计算文本左边缘的 x 坐标、文本上边缘的 y 坐标。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- align.resolve_rect
---- ```
+--- **必填参数**
+--- - `width` (`integer`) — 文本宽度
+--- - `height` (`integer`) — 文本高度
+--- - `horizontal_align` (`const-align`) — 水平对齐方式
+--- - `vertical_align` (`const-align`) — 垂直对齐方式
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `offset_x` (`integer`，默认 `0`) — 锚点上的水平偏移
+--- - `offset_y` (`integer`，默认 `0`) — 锚点上的垂直偏移
+--- - `anchor_x` (`integer`，默认 图层切片锚点) — 自定义水平锚点
+--- - `anchor_y` (`integer`，默认 图层切片锚点) — 自定义垂直锚点
+--- - `slice_id` (`string`，默认 `"base"`) — 目标图层切片
 ---
---- | 参数名             | 类型        | 说明         |
---- | ------------------ | ----------- | ------------ |
---- | `width`            | integer     | 文本宽度     |
---- | `height`           | integer     | 文本高度     |
---- | `horizontal_align` | const-align | 水平对齐方式 |
---- | `vertical_align`   | const-align | 垂直对齐方式 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - `x` (`integer`) — 绘制起始水平坐标
+--- - `y` (`integer`) — 绘制起始垂直坐标
 ---
---- | 参数名     | 类型    | 默认值       | 说明             |
---- | ---------- | ------- | ------------ | ---------------- |
---- | `offset_x` | integer | `0`          | 锚点上的水平偏移 |
---- | `offset_y` | integer | `0`          | 锚点上的垂直偏移 |
---- | `anchor_x` | integer | 图层切片锚点 | 自定义水平锚点   |
---- | `anchor_y` | integer | 图层切片锚点 | 自定义垂直锚点   |
---- | `slice_id` | string  | `"base"`     | 目标图层切片     |
+--- ---
 ---
---- ### 返回值
----
---- 返回两个值。
----
---- | 值名 | 类型    | 说明             |
---- | ---- | ------- | ---------------- |
---- | `x`  | integer | 绘制起始水平坐标 |
---- | `y`  | integer | 绘制起始垂直坐标 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local x1, y1 = align.resolve_rect(20, 4, align.LEFT, align.CENTER, { offset_x = 20, offset_y = -2 })

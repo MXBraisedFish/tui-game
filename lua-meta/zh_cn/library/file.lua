@@ -16,26 +16,25 @@
 ---@class (exact) tg.FileRemoveOptions
 ---@field recursive? boolean 是否删除非空目录（递归删除）（默认: `false`）
 
----`file` 提供 `assets/` 目录中的异步文件操作。
----@class tg.FileLib
+--- `file` 提供 `assets/` 目录中的异步文件操作。
+---@class file
 file = {}
 
 --- 自动检测模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.AUTO
---- ```
+--- ▌ **等值**：`"auto"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
---- - 参数 `end_of_line`
+--- **可用于**：参数 `encoding`、参数 `end_of_line`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt
+--- **示例**
+---
+--- ▌ assets/file.txt
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.AUTO, end_of_line = file.AUTO })
@@ -52,30 +51,24 @@ file = {}
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "auto"
---- ```
 ---@type tg.const.file
 file.AUTO = ""
 
 --- 全部统一模式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ANY
---- ```
+--- ▌ **等值**：`"any"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `extension`
+--- **可用于**：参数 `extension`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/dir/...
+--- **示例**
+---
+--- ▌ assets/dir/...
 ---
 --- ```lua
 --- local request_id = file.list_dir("dir/", { extension = file.ANY })
@@ -109,30 +102,24 @@ file.AUTO = ""
 ---   }
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "any"
---- ```
 ---@type tg.const.file
 file.ANY = ""
 
 --- 回车符。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.CR
---- ```
+--- ▌ **等值**：`"cr"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `end_of_line`
+--- **可用于**：参数 `end_of_line`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt
+--- **示例**
+---
+--- ▌ assets/file.txt
 ---
 --- ```lua
 --- function Init(ctx)
@@ -151,30 +138,24 @@ file.ANY = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "cr"
---- ```
 ---@type tg.const.file
 file.CR = ""
 
 --- 换行符。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.LF
---- ```
+--- ▌ **等值**：`"lf"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `end_of_line`
+--- **可用于**：参数 `end_of_line`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt
+--- **示例**
+---
+--- ▌ assets/file.txt
 ---
 --- ```lua
 --- function Init(ctx)
@@ -193,30 +174,24 @@ file.CR = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "lf"
---- ```
 ---@type tg.const.file
 file.LF = ""
 
 --- 回车换行符组合。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.CRLF
---- ```
+--- ▌ **等值**：`"crlf"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `end_of_line`
+--- **可用于**：参数 `end_of_line`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt
+--- **示例**
+---
+--- ▌ assets/file.txt
 ---
 --- ```lua
 --- function Init(ctx)
@@ -235,30 +210,24 @@ file.LF = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "crlf"
---- ```
 ---@type tg.const.file
 file.CRLF = ""
 
 --- UTF-8 编码。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.UTF_8
---- ```
+--- ▌ **等值**：`"utf-8"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (UTF-8)
+--- **示例**
+---
+--- ▌ assets/file.txt (UTF-8)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.UTF_8 })
@@ -275,30 +244,24 @@ file.CRLF = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "utf-8"
---- ```
 ---@type tg.const.file
 file.UTF_8 = ""
 
 --- UTF-16 小端编码。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.UTF_16LE
---- ```
+--- ▌ **等值**：`"utf-16le"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (UTF-16 LE)
+--- **示例**
+---
+--- ▌ assets/file.txt (UTF-16 LE)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.UTF_16LE })
@@ -315,30 +278,24 @@ file.UTF_8 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "utf-16le"
---- ```
 ---@type tg.const.file
 file.UTF_16LE = ""
 
 --- UTF-16 大端编码。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.UTF_16BE
---- ```
+--- ▌ **等值**：`"utf-16be"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (UTF-16 BE)
+--- **示例**
+---
+--- ▌ assets/file.txt (UTF-16 BE)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.UTF_16BE })
@@ -355,30 +312,24 @@ file.UTF_16LE = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "utf-16be"
---- ```
 ---@type tg.const.file
 file.UTF_16BE = ""
 
 --- GBK 编码（简体中文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.GBK
---- ```
+--- ▌ **等值**：`"gbk"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (GBK)
+--- **示例**
+---
+--- ▌ assets/file.txt (GBK)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.GBK })
@@ -395,30 +346,24 @@ file.UTF_16BE = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "gbk"
---- ```
 ---@type tg.const.file
 file.GBK = ""
 
 --- GB18030 编码（简体中文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.GB18030
---- ```
+--- ▌ **等值**：`"gb18030"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (GB18030)
+--- **示例**
+---
+--- ▌ assets/file.txt (GB18030)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.GB18030 })
@@ -435,30 +380,24 @@ file.GBK = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "gb18030"
---- ```
 ---@type tg.const.file
 file.GB18030 = ""
 
 --- BIG5 编码（繁体中文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.BIG5
---- ```
+--- ▌ **等值**：`"big5"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Big5)
+--- **示例**
+---
+--- ▌ assets/file.txt (Big5)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.BIG5 })
@@ -475,30 +414,24 @@ file.GB18030 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "big5"
---- ```
 ---@type tg.const.file
 file.BIG5 = ""
 
 --- Shift JIS 编码（日文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.SHIFT_JIS
---- ```
+--- ▌ **等值**：`"shift_jis"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Shift_JIS)
+--- **示例**
+---
+--- ▌ assets/file.txt (Shift_JIS)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.SHIFT_JIS })
@@ -515,30 +448,24 @@ file.BIG5 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "shift_jis"
---- ```
 ---@type tg.const.file
 file.SHIFT_JIS = ""
 
 --- EUC-JP 编码（日文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.EUC_JP
---- ```
+--- ▌ **等值**：`"euc-jp"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (EUC-JP)
+--- **示例**
+---
+--- ▌ assets/file.txt (EUC-JP)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.EUC_JP })
@@ -555,30 +482,24 @@ file.SHIFT_JIS = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "euc-jp"
---- ```
 ---@type tg.const.file
 file.EUC_JP = ""
 
 --- ISO-2022-JP 编码（日文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_2022_JP
---- ```
+--- ▌ **等值**：`"iso-2022-jp"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-2022-JP)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-2022-JP)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_2022_JP })
@@ -595,30 +516,24 @@ file.EUC_JP = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-2022-jp"
---- ```
 ---@type tg.const.file
 file.ISO_2022_JP = ""
 
 --- EUC-KR 编码（韩文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.EUC_KR
---- ```
+--- ▌ **等值**：`"euc-kr"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (EUC-KR)
+--- **示例**
+---
+--- ▌ assets/file.txt (EUC-KR)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.EUC_KR })
@@ -635,30 +550,24 @@ file.ISO_2022_JP = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "euc-kr"
---- ```
 ---@type tg.const.file
 file.EUC_KR = ""
 
 --- Windows-874 编码（泰文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_874
---- ```
+--- ▌ **等值**：`"windows-874"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-874)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-874)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_874 })
@@ -675,30 +584,24 @@ file.EUC_KR = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-874"
---- ```
 ---@type tg.const.file
 file.WINDOWS_874 = ""
 
 --- Windows-1250 编码（中欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1250
---- ```
+--- ▌ **等值**：`"windows-1250"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1250)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1250)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1250 })
@@ -715,30 +618,24 @@ file.WINDOWS_874 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1250"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1250 = ""
 
 --- Windows-1251 编码（西里尔）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1251
---- ```
+--- ▌ **等值**：`"windows-1251"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1251)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1251)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1251 })
@@ -755,30 +652,24 @@ file.WINDOWS_1250 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1251"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1251 = ""
 
 --- Windows-1252 编码（西欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1252
---- ```
+--- ▌ **等值**：`"windows-1252"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1252)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1252)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1252 })
@@ -795,30 +686,24 @@ file.WINDOWS_1251 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1252"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1252 = ""
 
 --- Windows-1253 编码（希腊）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1253
---- ```
+--- ▌ **等值**：`"windows-1253"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1253)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1253)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1253 })
@@ -835,30 +720,24 @@ file.WINDOWS_1252 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1253"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1253 = ""
 
 --- Windows-1254 编码（土耳其）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1254
---- ```
+--- ▌ **等值**：`"windows-1254"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1254)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1254)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1254 })
@@ -875,30 +754,24 @@ file.WINDOWS_1253 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1254"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1254 = ""
 
 --- Windows-1255 编码（希伯来）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1255
---- ```
+--- ▌ **等值**：`"windows-1255"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1255)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1255)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1255 })
@@ -915,30 +788,24 @@ file.WINDOWS_1254 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1255"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1255 = ""
 
 --- Windows-1256 编码（阿拉伯）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1256
---- ```
+--- ▌ **等值**：`"windows-1256"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1256)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1256)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1256 })
@@ -955,30 +822,24 @@ file.WINDOWS_1255 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1256"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1256 = ""
 
 --- Windows-1257 编码（波罗的海）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1257
---- ```
+--- ▌ **等值**：`"windows-1257"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1257)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1257)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1257 })
@@ -995,30 +856,24 @@ file.WINDOWS_1256 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1257"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1257 = ""
 
 --- Windows-1258 编码（越南）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.WINDOWS_1258
---- ```
+--- ▌ **等值**：`"windows-1258"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Windows-1258)
+--- **示例**
+---
+--- ▌ assets/file.txt (Windows-1258)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.WINDOWS_1258 })
@@ -1035,30 +890,24 @@ file.WINDOWS_1257 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "windows-1258"
---- ```
 ---@type tg.const.file
 file.WINDOWS_1258 = ""
 
 --- ISO-8859-2 编码（中欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_2
---- ```
+--- ▌ **等值**：`"iso-8859-2"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-2)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-2)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_2 })
@@ -1075,30 +924,24 @@ file.WINDOWS_1258 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-2"
---- ```
 ---@type tg.const.file
 file.ISO_8859_2 = ""
 
 --- ISO-8859-3 编码（南欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_3
---- ```
+--- ▌ **等值**：`"iso-8859-3"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-3)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-3)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_3 })
@@ -1115,30 +958,24 @@ file.ISO_8859_2 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-3"
---- ```
 ---@type tg.const.file
 file.ISO_8859_3 = ""
 
 --- ISO-8859-4 编码（北欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_4
---- ```
+--- ▌ **等值**：`"iso-8859-4"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-4)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-4)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_4 })
@@ -1155,30 +992,24 @@ file.ISO_8859_3 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-4"
---- ```
 ---@type tg.const.file
 file.ISO_8859_4 = ""
 
 --- ISO-8859-5 编码（西里尔）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_5
---- ```
+--- ▌ **等值**：`"iso-8859-5"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-5)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-5)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_5 })
@@ -1195,30 +1026,24 @@ file.ISO_8859_4 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-5"
---- ```
 ---@type tg.const.file
 file.ISO_8859_5 = ""
 
 --- ISO-8859-6 编码（阿拉伯）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_6
---- ```
+--- ▌ **等值**：`"iso-8859-6"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-6)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-6)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_6 })
@@ -1235,30 +1060,24 @@ file.ISO_8859_5 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-6"
---- ```
 ---@type tg.const.file
 file.ISO_8859_6 = ""
 
 --- ISO-8859-7 编码（希腊）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_7
---- ```
+--- ▌ **等值**：`"iso-8859-7"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-7)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-7)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_7 })
@@ -1275,30 +1094,24 @@ file.ISO_8859_6 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-7"
---- ```
 ---@type tg.const.file
 file.ISO_8859_7 = ""
 
 --- ISO-8859-8 编码（希伯来）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_8
---- ```
+--- ▌ **等值**：`"iso-8859-8"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-8)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-8)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_8 })
@@ -1315,30 +1128,24 @@ file.ISO_8859_7 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-8"
---- ```
 ---@type tg.const.file
 file.ISO_8859_8 = ""
 
 --- ISO-8859-8-I 编码（希伯来，逻辑顺序）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_8_I
---- ```
+--- ▌ **等值**：`"iso-8859-8-i"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-8-I)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-8-I)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_8_I })
@@ -1355,30 +1162,24 @@ file.ISO_8859_8 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-8-i"
---- ```
 ---@type tg.const.file
 file.ISO_8859_8_I = ""
 
 --- ISO-8859-10 编码（北欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_10
---- ```
+--- ▌ **等值**：`"iso-8859-10"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-10)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-10)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_10 })
@@ -1395,30 +1196,24 @@ file.ISO_8859_8_I = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-10"
---- ```
 ---@type tg.const.file
 file.ISO_8859_10 = ""
 
 --- ISO-8859-13 编码（波罗的海）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_13
---- ```
+--- ▌ **等值**：`"iso-8859-13"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-13)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-13)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_13 })
@@ -1435,30 +1230,24 @@ file.ISO_8859_10 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-13"
---- ```
 ---@type tg.const.file
 file.ISO_8859_13 = ""
 
 --- ISO-8859-14 编码（凯尔特）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_14
---- ```
+--- ▌ **等值**：`"iso-8859-14"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-14)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-14)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_14 })
@@ -1475,30 +1264,24 @@ file.ISO_8859_13 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-14"
---- ```
 ---@type tg.const.file
 file.ISO_8859_14 = ""
 
 --- ISO-8859-15 编码（西欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_15
---- ```
+--- ▌ **等值**：`"iso-8859-15"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-15)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-15)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_15 })
@@ -1515,30 +1298,24 @@ file.ISO_8859_14 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-15"
---- ```
 ---@type tg.const.file
 file.ISO_8859_15 = ""
 
 --- ISO-8859-16 编码（东南欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.ISO_8859_16
---- ```
+--- ▌ **等值**：`"iso-8859-16"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (ISO-8859-16)
+--- **示例**
+---
+--- ▌ assets/file.txt (ISO-8859-16)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.ISO_8859_16 })
@@ -1555,30 +1332,24 @@ file.ISO_8859_15 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "iso-8859-16"
---- ```
 ---@type tg.const.file
 file.ISO_8859_16 = ""
 
 --- KOI8-R 编码（俄文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.KOI8_R
---- ```
+--- ▌ **等值**：`"koi8-r"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (KOI8-R)
+--- **示例**
+---
+--- ▌ assets/file.txt (KOI8-R)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.KOI8_R })
@@ -1595,30 +1366,24 @@ file.ISO_8859_16 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "koi8-r"
---- ```
 ---@type tg.const.file
 file.KOI8_R = ""
 
 --- KOI8-U 编码（乌克兰）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.KOI8_U
---- ```
+--- ▌ **等值**：`"koi8-u"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (KOI8-U)
+--- **示例**
+---
+--- ▌ assets/file.txt (KOI8-U)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.KOI8_U })
@@ -1635,30 +1400,24 @@ file.KOI8_R = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "koi8-u"
---- ```
 ---@type tg.const.file
 file.KOI8_U = ""
 
 --- IBM866 编码（俄文）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.IBM866
---- ```
+--- ▌ **等值**：`"ibm866"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (IBM866)
+--- **示例**
+---
+--- ▌ assets/file.txt (IBM866)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.IBM866 })
@@ -1675,30 +1434,24 @@ file.KOI8_U = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "ibm866"
---- ```
 ---@type tg.const.file
 file.IBM866 = ""
 
 --- Macintosh 编码（西欧）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.MACINTOSH
---- ```
+--- ▌ **等值**：`"macintosh"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (Macintosh)
+--- **示例**
+---
+--- ▌ assets/file.txt (Macintosh)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.MACINTOSH })
@@ -1715,30 +1468,24 @@ file.IBM866 = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "macintosh"
---- ```
 ---@type tg.const.file
 file.MACINTOSH = ""
 
 --- x-mac-cyrillic 编码（西里尔）。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.X_MAC_CYRILLIC
---- ```
+--- ▌ **等值**：`"x-mac-cyrillic"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `encoding`
+--- **可用于**：参数 `encoding`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/file.txt (x-mac-cyrillic)
+--- **示例**
+---
+--- ▌ assets/file.txt (x-mac-cyrillic)
 ---
 --- ```lua
 --- local request_id = file.read("file.txt", { encoding = file.X_MAC_CYRILLIC })
@@ -1755,50 +1502,33 @@ file.MACINTOSH = ""
 --- ```lua
 --- Hello Tui Game
 --- ```
----
---- ### 等值
----
---- ```text
---- "x-mac-cyrillic"
---- ```
 ---@type tg.const.file
 file.X_MAC_CYRILLIC = ""
 
 --- 异步读取 `assets/` 目录下的文件。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.read
---- ```
+--- **必填参数**
+--- - `path` (`string`) — 相对 `assets/` 的文件路径
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `encoding` (`string / const-file`，默认 `file.AUTO`) — 文本编码
+--- - `end_of_line` (`string / const-file`，默认 `file.AUTO`) — 换行符规范
+--- - `binary_mode` (`boolean`，默认 `false`) — 二进制模式
 ---
---- | 参数名 | 类型   | 说明                      |
---- | ------ | ------ | ------------------------- |
---- | `path` | string | 相对 `assets/` 的文件路径 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 事件 ID，格式如 `"file_001"`
 ---
---- | 参数名        | 类型                | 默认值      | 说明       |
---- | ------------- | ------------------- | ----------- | ---------- |
---- | `encoding`    | string / const-file | `file.AUTO` | 文本编码   |
---- | `end_of_line` | string / const-file | `file.AUTO` | 换行符规范 |
---- | `binary_mode` | boolean             | `false`     | 二进制模式 |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型   | 说明    |
---- | ------ | ------- |
---- | string | 事件 ID，格式如 `"file_001"` |
----
---- ### 示例
----
---- > assets/file.txt
+--- ▌ assets/file.txt
 ---
 --- ```lua
 --- local request_id = file.read("file.txt")
@@ -1812,7 +1542,7 @@ file.X_MAC_CYRILLIC = ""
 ---
 --- **输出：**
 ---
---- > X 为占位符
+--- ▌ X 为占位符
 ---
 --- ```lua
 --- {
@@ -1834,42 +1564,31 @@ function file.read(path, options) end
 
 --- 异步写入文件到 `assets/` 目录。
 ---
---- ### 限制
+--- ---
 ---
---- - 仅游戏脚本可用。
+--- ▌ **限制**：仅游戏脚本可用。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.write
---- ```
+--- **必填参数**
+--- - `path` (`string`) — 相对 `assets/` 的文件路径
+--- - `text` (`string`) — 要写入的内容
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `encoding` (`string / const-file`，默认 `file.AUTO`) — 文本编码
+--- - `end_of_line` (`string / const-file`，默认 `file.AUTO`) — 换行符规范
+--- - `binary_mode` (`boolean`，默认 `false`) — 二进制模式
 ---
---- | 参数名 | 类型   | 说明                      |
---- | ------ | ------ | ------------------------- |
---- | `path` | string | 相对 `assets/` 的文件路径 |
---- | `text` | string | 要写入的内容              |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 事件 ID，格式如 `"file_001"`
 ---
---- | 参数名        | 类型                | 默认值      | 说明       |
---- | ------------- | ------------------- | ----------- | ---------- |
---- | `encoding`    | string / const-file | `file.AUTO` | 文本编码   |
---- | `end_of_line` | string / const-file | `file.AUTO` | 换行符规范 |
---- | `binary_mode` | boolean             | `false`     | 二进制模式 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明    |
---- | ------ | ------- |
---- | string | 事件 ID，格式如 `"file_001"` |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local request_id = file.write("file.txt", "Hello Tui Game")
@@ -1883,7 +1602,7 @@ function file.read(path, options) end
 ---
 --- **输出：**
 ---
---- > X 为占位符
+--- ▌ X 为占位符
 ---
 --- ```lua
 --- {
@@ -1905,42 +1624,31 @@ function file.write(path, text, options) end
 
 --- 异步枚举 `assets/` 目录下的条目。
 ---
---- ### 限制
+--- ---
 ---
---- - 仅游戏脚本可用。
+--- ▌ **限制**：仅游戏脚本可用。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.list_dir
---- ```
+--- **必填参数**
+--- - `path` (`string`) — 相对 `assets/` 目录路径
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `recursive` (`boolean`，默认 `false`) — 是否递归子目录枚举
+--- - `extension` (`string / const-file`，默认 `file.ANY`) — 仅匹配指定扩展名
 ---
---- | 参数名 | 类型   | 说明                    |
---- | ------ | ------ | ----------------------- |
---- | `path` | string | 相对 `assets/` 目录路径 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 事件 ID，格式如 `"file_001"`
 ---
---- | 参数名      | 类型                | 默认值     | 说明               |
---- | ----------- | ------------------- | ---------- | ------------------ |
---- | `recursive` | boolean             | `false`    | 是否递归子目录枚举 |
---- | `extension` | string / const-file | `file.ANY` | 仅匹配指定扩展名   |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型   | 说明    |
---- | ------ | ------- |
---- | string | 事件 ID，格式如 `"file_001"` |
----
---- ### 示例
----
---- > assets/dir/...
+--- ▌ assets/dir/...
 ---
 --- ```lua
 --- local request_id = file.list_dir("dir/", { extension = file.ANY })
@@ -1981,33 +1689,23 @@ function file.list_dir(path, options) end
 
 --- 异步创建指定目录到 `assets/` 目录。
 ---
---- ### 限制
+--- ---
 ---
---- - 仅游戏脚本可用。
+--- ▌ **限制**：仅游戏脚本可用。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.create_dir
---- ```
+--- **必填参数**
+--- - `path` (`string`) — 相对 `assets/` 目录路径
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`string`) — 事件 ID，格式如 `"file_001"`
 ---
---- | 参数名 | 类型   | 说明                    |
---- | ------ | ------ | ----------------------- |
---- | `path` | string | 相对 `assets/` 目录路径 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明    |
---- | ------ | ------- |
---- | string | 事件 ID，格式如 `"file_001"` |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local request_id1 = file.create_dir("file")
@@ -2022,7 +1720,7 @@ function file.list_dir(path, options) end
 ---
 --- **输出：**
 ---
---- > X 为占位符
+--- ▌ X 为占位符
 ---
 --- ```lua
 --- {
@@ -2052,41 +1750,30 @@ function file.create_dir(path) end
 
 --- 异步删除 `assets/` 目录下指定文件或目录。
 ---
---- ### 限制
+--- ---
 ---
---- - 仅游戏脚本可用。
+--- ▌ **限制**：仅游戏脚本可用。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.remove
---- ```
+--- **必填参数**
+--- - `path` (`string`) — 相对 `assets/` 的路径
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `recursive` (`boolean`，默认 `false`) — 是否删除非空目录（递归删除）
 ---
---- | 参数名 | 类型   | 说明                  |
---- | ------ | ------ | --------------------- |
---- | `path` | string | 相对 `assets/` 的路径 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 事件 ID，格式如 `"file_001"`
 ---
---- | 参数名      | 类型    | 默认值  | 说明                         |
---- | ----------- | ------- | ------- | ---------------------------- |
---- | `recursive` | boolean | `false` | 是否删除非空目录（递归删除） |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型   | 说明    |
---- | ------ | ------- |
---- | string | 事件 ID，格式如 `"file_001"` |
----
---- ### 示例
----
---- > assets/test/test.txt
+--- ▌ assets/test/test.txt
 ---
 --- ```lua
 --- file.remove("test", { recursive = false })
@@ -2100,7 +1787,7 @@ function file.create_dir(path) end
 ---
 --- **输出：**
 ---
---- > X 为占位符
+--- ▌ X 为占位符
 ---
 --- ```lua
 --- {
@@ -2122,31 +1809,21 @@ function file.remove(path, options) end
 
 --- 判断 `assets/` 目录下的指定文件或目录是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- file.exists
---- ```
+--- **必填参数**
+--- - `path` (`string`) — 相对 `assets/` 的路径
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 文件或目录是否存在
 ---
---- | 参数名 | 类型   | 说明                  |
---- | ------ | ------ | --------------------- |
---- | `path` | string | 相对 `assets/` 的路径 |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型    | 说明               |
---- | ------- | ------------------ |
---- | boolean | 文件或目录是否存在 |
----
---- ### 示例
----
---- > assets/test/
+--- ▌ assets/test/
 ---
 --- ```lua
 --- debug.print(tostring(file.exists("test")))

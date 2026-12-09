@@ -29,23 +29,23 @@
 ---@field direction? tg.const.animation 播放方向（默认: 保持原值）
 ---@field fill_mode? tg.const.animation 播放结束后的取值位置（默认: 保持原值）
 
----`animation` 提供插值轨道引擎。
----@class tg.AnimationLib
+--- `animation` 提供插值轨道引擎。
+---@class animation
 animation = {}
 
 --- 步进插值函数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.STEP
---- ```
+--- ▌ **等值**：`"step"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `easing`
+--- **可用于**：参数 `easing`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -82,28 +82,22 @@ animation = {}
 ---   draw.text(0, 2, pos)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "step"
---- ```
 ---@type tg.const.animation
 animation.STEP = ""
 
 --- 线性插值函数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.LINEAR
---- ```
+--- ▌ **等值**：`"linear"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `easing`
+--- **可用于**：参数 `easing`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -141,13 +135,9 @@ animation.STEP = ""
 --- end
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "linear"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该插值函数要求传递的起始值和结束值必须可参与数学计算。
 ---@type tg.const.animation
@@ -155,17 +145,17 @@ animation.LINEAR = ""
 
 --- 缓入快出插值函数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.EASE_IN_QUAD
---- ```
+--- ▌ **等值**：`"ease_in_quad"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `easing`
+--- **可用于**：参数 `easing`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -203,13 +193,9 @@ animation.LINEAR = ""
 --- end
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "ease_in_quad"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该插值函数要求传递的起始值和结束值必须可参与数学计算。
 ---@type tg.const.animation
@@ -217,17 +203,17 @@ animation.EASE_IN_QUAD = ""
 
 --- 快入缓出插值函数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.EASE_OUT_QUAD
---- ```
+--- ▌ **等值**：`"ease_out_quad"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `easing`
+--- **可用于**：参数 `easing`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -265,13 +251,9 @@ animation.EASE_IN_QUAD = ""
 --- end
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "ease_out_quad"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该插值函数要求传递的起始值和结束值必须可参与数学计算。
 ---@type tg.const.animation
@@ -279,17 +261,17 @@ animation.EASE_OUT_QUAD = ""
 
 --- 慢快慢插值函数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.EASE_IN_OUT_CUBIC
---- ```
+--- ▌ **等值**：`"ease_in_out_cubic"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `easing`
+--- **可用于**：参数 `easing`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -327,13 +309,9 @@ animation.EASE_OUT_QUAD = ""
 --- end
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "ease_in_out_cubic"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该插值函数要求传递的起始值和结束值必须可参与数学计算。
 ---@type tg.const.animation
@@ -341,17 +319,17 @@ animation.EASE_IN_OUT_CUBIC = ""
 
 --- 快慢快插值函数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.EASE_IN_OUT_REVERSE_CUBIC
---- ```
+--- ▌ **等值**：`"ease_in_out_reverse_cubic"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `easing`
+--- **可用于**：参数 `easing`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -389,13 +367,9 @@ animation.EASE_IN_OUT_CUBIC = ""
 --- end
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "ease_in_out_reverse_cubic"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 该插值函数要求传递的起始值和结束值必须可参与数学计算。
 ---@type tg.const.animation
@@ -403,17 +377,17 @@ animation.EASE_IN_OUT_REVERSE_CUBIC = ""
 
 --- 正向播放。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.NORMAL
---- ```
+--- ▌ **等值**：`"normal"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `direction`
+--- **可用于**：参数 `direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -450,28 +424,22 @@ animation.EASE_IN_OUT_REVERSE_CUBIC = ""
 ---   draw.text(0, 2, pos)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "normal"
---- ```
 ---@type tg.const.animation
 animation.NORMAL = ""
 
 --- 反向播放。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.REVERSE
---- ```
+--- ▌ **等值**：`"reverse"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `direction`
+--- **可用于**：参数 `direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -508,28 +476,22 @@ animation.NORMAL = ""
 ---   draw.text(0, 2, pos)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "reverse"
---- ```
 ---@type tg.const.animation
 animation.REVERSE = ""
 
 --- 正反交替播放。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.ALTERNATE
---- ```
+--- ▌ **等值**：`"alternate"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `direction`
+--- **可用于**：参数 `direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -567,13 +529,9 @@ animation.REVERSE = ""
 --- end
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "alternate"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 奇数次正向播放，偶数次反向播放。
 ---@type tg.const.animation
@@ -581,17 +539,17 @@ animation.ALTERNATE = ""
 
 --- 反正交替播放。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.ALTERNATE_REVERSE
---- ```
+--- ▌ **等值**：`"alternate_reverse"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `direction`
+--- **可用于**：参数 `direction`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -629,13 +587,9 @@ animation.ALTERNATE = ""
 --- end
 --- ```
 ---
---- ### 等值
+--- ---
 ---
---- ```text
---- "alternate_reverse"
---- ```
----
---- ### 额外说明
+--- **额外说明**
 ---
 --- - 偶数次正向播放，奇数次反向播放。
 ---@type tg.const.animation
@@ -643,17 +597,17 @@ animation.ALTERNATE_REVERSE = ""
 
 --- 在间隔期间取当次播放尾帧值。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.FORWARDS
---- ```
+--- ▌ **等值**：`"forwards"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fill_mode`
+--- **可用于**：参数 `fill_mode`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -691,28 +645,22 @@ animation.ALTERNATE_REVERSE = ""
 ---   draw.text(0, 2, pos)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "forwards"
---- ```
 ---@type tg.const.animation
 animation.FORWARDS = ""
 
 --- 在间隔期间取下次播放首帧值。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.BACKWARDS
---- ```
+--- ▌ **等值**：`"backwards"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `fill_mode`
+--- **可用于**：参数 `fill_mode`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -750,56 +698,39 @@ animation.FORWARDS = ""
 ---   draw.text(0, 2, pos)
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "backwards"
---- ```
 ---@type tg.const.animation
 animation.BACKWARDS = ""
 
 --- 创建一个插值轨道引擎对象。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.create
---- ```
+--- **必填参数**
+--- - `duration` (`integer / float`) — 总时长（秒）
+--- - `keyframes` (`table`) — 参数关键帧轨道
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `easing` (`table / function / const-animation`，默认 `animation.STEP`) — 插值函数
+--- - `reverse_easing` (`table / function / const-animation`，默认 `{}`) — 反向插值函数
+--- - `callback_easing` (`table / function / const-animation`，默认 `animation.STEP`) — 默认回退插值函数
+--- - `callback_reverse_easing` (`table / function / const-animation`，默认 `{}`) — 反向回退插值函数
+--- - `delay` (`integer / float`，默认 `0`) — 首次启动延迟时长（秒）
+--- - `loop` (`boolean`，默认 `false`) — 是否循环
+--- - `interval` (`integer / float`，默认 `0`) — 循环之间间隔时长（秒）
+--- - `repeat` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 循环次数
+--- - `direction` (`const-animation`，默认 `animation.NORMAL`) — 播放方向
+--- - `fill_mode` (`const-animation`，默认 `animation.FORWARDS`) — 播放结束后的取值位置
 ---
---- | 参数名      | 类型            | 说明           |
---- | ----------- | --------------- | -------------- |
---- | `duration`  | integer / float | 总时长（秒）   |
---- | `keyframes` | table           | 参数关键帧轨道 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 插值轨道引擎 ID
 ---
---- | 参数名                    | 类型                               | 默认值                   | 说明                   |
---- | ------------------------- | ---------------------------------- | ------------------------ | ---------------------- |
---- | `easing`                  | table / function / const-animation | `animation.STEP`         | 插值函数               |
---- | `reverse_easing`          | table / function / const-animation | `{}`                     | 反向插值函数           |
---- | `callback_easing`         | table / function / const-animation | `animation.STEP`         | 默认回退插值函数       |
---- | `callback_reverse_easing` | table / function / const-animation | `{}`                     | 反向回退插值函数       |
---- | `delay`                   | integer / float                    | `0`                      | 首次启动延迟时长（秒） |
---- | `loop`                    | boolean                            | `false`                  | 是否循环               |
---- | `interval`                | integer / float                    | `0`                      | 循环之间间隔时长（秒） |
---- | `repeat`                  | integer / const-math               | `math.POSITIVE_INFINITE` | 循环次数               |
---- | `direction`               | const-animation                    | `animation.NORMAL`       | 播放方向               |
---- | `fill_mode`               | const-animation                    | `animation.FORWARDS`     | 播放结束后的取值位置   |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明            |
---- | ------ | --------------- |
---- | string | 插值轨道引擎 ID |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -843,29 +774,19 @@ function animation.create(duration, keyframes, options) end
 
 --- 删除指定插值轨道引擎。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.delete
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值轨道引擎 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- | 参数名 | 类型   | 说明            |
---- | ------ | ------ | --------------- |
---- | `id`   | string | 插值轨道引擎 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local an = animation.create(1, {})
@@ -891,21 +812,14 @@ function animation.delete(id) end
 
 --- 删除所有插值轨道引擎。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.clear
---- ```
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- animation.create(20, {})
@@ -931,21 +845,14 @@ function animation.clear() end
 
 --- 获取所有插值轨道引擎信息。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.list
---- ```
+--- **返回值**
+--- - (`table`) — 所有插值轨道引擎信息的混合表
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型  | 说明                         |
---- | ----- | ---------------------------- |
---- | table | 所有插值轨道引擎信息的混合表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local an = animation.create(1, {})
@@ -980,7 +887,9 @@ function animation.clear() end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回值混合表结构如下：
 ---
@@ -1013,21 +922,14 @@ function animation.list() end
 
 --- 返回当前插值轨道引擎的总数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.count
---- ```
+--- **返回值**
+--- - (`integer`) — 插值轨道引擎总数
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明             |
---- | ------- | ---------------- |
---- | integer | 插值轨道引擎总数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- animation.create(1, {})
@@ -1046,47 +948,29 @@ function animation.count() end
 
 --- 获取当前帧插值计算的结果。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.sample
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值计算器 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `key` (`string / nil`，默认 `nil`) — 获取指定的参数插值结果
 ---
---- | 参数名 | 类型   | 说明          |
---- | ------ | ------ | ------------- |
---- | `id`   | string | 插值计算器 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- *若未填写选填参数 `key`*：
+--- - (`table`) — 所有参数在当前帧插值计算后的结果对象表
+--- *若填写选填参数 `key`*：
+--- - (`any`) — 指定参数在当前帧插值计算后的结果
+--- *若轨道无任何定义或指定不存在的键*：
+--- - (`nil`) — 无插值计算结果
 ---
---- | 参数名 | 类型         | 默认值 | 说明                   |
---- | ------ | ------------ | ------ | ---------------------- |
---- | `key`  | string / nil | `nil`  | 获取指定的参数插值结果 |
+--- ---
 ---
---- ### 返回值
----
---- **若未填写选填参数 `key`**，返回一个值。
----
---- | 类型  | 说明                                   |
---- | ----- | -------------------------------------- |
---- | table | 所有参数在当前帧插值计算后的结果对象表 |
----
---- **若填写选填参数 `key`**，返回一个值。
----
---- | 类型 | 说明                             |
---- | ---- | -------------------------------- |
---- | any  | 指定参数在当前帧插值计算后的结果 |
----
---- **若轨道无任何定义或指定不存在的键**，返回一个值。
----
---- | 类型 | 说明           |
---- | ---- | -------------- |
---- | nil  | 无插值计算结果 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -1129,29 +1013,19 @@ function animation.sample(id, options) end
 
 --- 开始或继续插值计算。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.play
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值计算器 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 开始或继续是否成功
 ---
---- | 参数名 | 类型   | 说明          |
---- | ------ | ------ | ------------- |
---- | `id`   | string | 插值计算器 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明               |
---- | ------- | ------------------ |
---- | boolean | 开始或继续是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local duration = 3
@@ -1173,29 +1047,19 @@ function animation.play(id) end
 
 --- 暂停插值计算，保留已经走过的进度。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.pause
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值计算器 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 暂停是否成功
 ---
---- | 参数名 | 类型   | 说明          |
---- | ------ | ------ | ------------- |
---- | `id`   | string | 插值计算器 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 暂停是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local duration = 3
@@ -1218,29 +1082,19 @@ function animation.pause(id) end
 
 --- 清零插值计算进度，回到未启动状态。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.reset
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值计算器 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 设置是否成功
 ---
---- | 参数名 | 类型   | 说明          |
---- | ------ | ------ | ------------- |
---- | `id`   | string | 插值计算器 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 设置是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local duration = 3
@@ -1263,29 +1117,19 @@ function animation.reset(id) end
 
 --- 清零插值计算进度，然后重新开始。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.replay
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值计算器 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 设置是否成功
 ---
---- | 参数名 | 类型   | 说明          |
---- | ------ | ------ | ------------- |
---- | `id`   | string | 插值计算器 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 设置是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local duration = 3
@@ -1308,46 +1152,35 @@ function animation.replay(id) end
 
 --- 修改插值轨道引擎的参数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.set
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值轨道引擎 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `duration` (`integer / float`，默认 保持原值) — 总时长（秒）
+--- - `keyframes` (`table`，默认 保持原值) — 参数关键帧轨道
+--- - `easing` (`table / function / const-animation`，默认 保持原值) — 插值函数
+--- - `reverse_easing` (`table / function / const-animation`，默认 保持原值) — 反向插值函数
+--- - `callback_easing` (`table / function / const-animation`，默认 保持原值) — 默认回退插值函数
+--- - `callback_reverse_easing` (`table / function / const-animation`，默认 保持原值) — 反向回退插值函数
+--- - `delay` (`integer / float`，默认 保持原值) — 首次启动延迟时长（秒）
+--- - `loop` (`boolean`，默认 保持原值) — 是否循环
+--- - `interval` (`integer / float`，默认 保持原值) — 循环之间间隔时长（秒）
+--- - `repeat` (`integer / const-math`，默认 保持原值) — 循环次数
+--- - `direction` (`const-animation`，默认 保持原值) — 播放方向
+--- - `fill_mode` (`const-animation`，默认 保持原值) — 播放结束后的取值位置
 ---
---- | 参数名 | 类型   | 说明            |
---- | ------ | ------ | --------------- |
---- | `id`   | string | 插值轨道引擎 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 修改是否成功
 ---
---- | 参数名                    | 类型                               | 默认值   | 说明                   |
---- | ------------------------- | ---------------------------------- | -------- | ---------------------- |
---- | `duration`                | integer / float                    | 保持原值 | 总时长（秒）           |
---- | `keyframes`               | table                              | 保持原值 | 参数关键帧轨道         |
---- | `easing`                  | table / function / const-animation | 保持原值 | 插值函数               |
---- | `reverse_easing`          | table / function / const-animation | 保持原值 | 反向插值函数           |
---- | `callback_easing`         | table / function / const-animation | 保持原值 | 默认回退插值函数       |
---- | `callback_reverse_easing` | table / function / const-animation | 保持原值 | 反向回退插值函数       |
---- | `delay`                   | integer / float                    | 保持原值 | 首次启动延迟时长（秒） |
---- | `loop`                    | boolean                            | 保持原值 | 是否循环               |
---- | `interval`                | integer / float                    | 保持原值 | 循环之间间隔时长（秒） |
---- | `repeat`                  | integer / const-math               | 保持原值 | 循环次数               |
---- | `direction`               | const-animation                    | 保持原值 | 播放方向               |
---- | `fill_mode`               | const-animation                    | 保持原值 | 播放结束后的取值位置   |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 修改是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local an = animation.create(10, {})
@@ -1388,29 +1221,19 @@ function animation.set(id, options) end
 
 --- 获取插值轨道引擎的完整信息表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.get_info
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值轨道引擎 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`table`) — 该插值轨道引擎信息对象表
 ---
---- | 参数名 | 类型   | 说明            |
---- | ------ | ------ | --------------- |
---- | `id`   | string | 插值轨道引擎 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型  | 说明                     |
---- | ----- | ------------------------ |
---- | table | 该插值轨道引擎信息对象表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local an = animation.create(10, {})
@@ -1442,7 +1265,9 @@ function animation.set(id, options) end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回对象表包含以下字段：
 ---
@@ -1473,29 +1298,19 @@ function animation.get_info(id) end
 
 --- 检查插值轨道引擎是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- animation.exists
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 插值轨道引擎 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 该插值轨道引擎是否存在
 ---
---- | 参数名 | 类型   | 说明            |
---- | ------ | ------ | --------------- |
---- | `id`   | string | 插值轨道引擎 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明                   |
---- | ------- | ---------------------- |
---- | boolean | 该插值轨道引擎是否存在 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local an = animation.create(10, {})

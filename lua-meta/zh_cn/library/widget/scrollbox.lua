@@ -41,24 +41,23 @@
 ---@field scroll_offset_horizontal? integer|tg.const.scrollbox 水平已滚动距离（默认: 保持原值）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: 保持原值）
 
----`widget.scrollbox` 用于设置滚动框。
----@class tg.WidgetScrollboxLib
+--- `widget.scrollbox` 用于设置滚动框。
+---@class widget.scrollbox
 widget.scrollbox = {}
 
 --- 垂直滚动到顶部。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.TO_TOP
---- ```
+--- ▌ **等值**：`"to_top"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `scroll_times_vertical`
---- - 参数 `scroll_offset_vertical`
+--- **可用于**：参数 `scroll_times_vertical`、参数 `scroll_offset_vertical`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox_draw = false
@@ -81,29 +80,22 @@ widget.scrollbox = {}
 ---   scrollbox_draw = true
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "to_top"
---- ```
 ---@type tg.const.scrollbox
 widget.scrollbox.TO_TOP = ""
 
 --- 垂直滚动到底部。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.TO_BOTTOM
---- ```
+--- ▌ **等值**：`"to_bottom"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `scroll_times_vertical`
---- - 参数 `scroll_offset_vertical`
+--- **可用于**：参数 `scroll_times_vertical`、参数 `scroll_offset_vertical`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox_draw = false
@@ -126,29 +118,22 @@ widget.scrollbox.TO_TOP = ""
 ---   scrollbox_draw = true
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "to_bottom"
---- ```
 ---@type tg.const.scrollbox
 widget.scrollbox.TO_BOTTOM = ""
 
 --- 水平滚动到最左侧。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.TO_LEFT
---- ```
+--- ▌ **等值**：`"to_left"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `scroll_times_horizontal`
---- - 参数 `scroll_offset_horizontal`
+--- **可用于**：参数 `scroll_times_horizontal`、参数 `scroll_offset_horizontal`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox_draw = false
@@ -171,29 +156,22 @@ widget.scrollbox.TO_BOTTOM = ""
 ---   scrollbox_draw = true
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "to_left"
---- ```
 ---@type tg.const.scrollbox
 widget.scrollbox.TO_LEFT = ""
 
 --- 水平滚动到最右侧。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.TO_RIGHT
---- ```
+--- ▌ **等值**：`"to_right"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `scroll_times_horizontal`
---- - 参数 `scroll_offset_horizontal`
+--- **可用于**：参数 `scroll_times_horizontal`、参数 `scroll_offset_horizontal`
 ---
---- ### 示例
+--- ---
+---
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox_draw = false
@@ -217,61 +195,44 @@ widget.scrollbox.TO_LEFT = ""
 ---   scrollbox_draw = true
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "to_right"
---- ```
 ---@type tg.const.scrollbox
 widget.scrollbox.TO_RIGHT = ""
 
 --- 创建一个滚动框对象。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.create
---- ```
+--- **必填参数**
+--- - `width` (`integer`) — 滚动框宽度
+--- - `height` (`integer`) — 滚动框高度
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `bg` (`string / const-color`，默认 `color.NONE`) — 滚动框背景颜色
+--- - `mouse` (`boolean`，默认 `true`) — 是否允许鼠标操作
+--- - `wheel_vertical` (`boolean`，默认 `true`) — 是否接受垂直滚轮操作
+--- - `wheel_horizontal` (`boolean`，默认 `true`) — 是否接受水平滚轮操作
+--- - `scrollbar_swap_vertical` (`boolean`，默认 `false`) — 对调垂直滚动条位置
+--- - `scrollbar_swap_horizontal` (`boolean`，默认 `false`) — 对调水平滚动条位置
+--- - `track_shape_vertical` (`string`，默认 `│`) — 垂直滚动条轨道样式
+--- - `thumb_shape_vertical` (`string`，默认 `█`) — 垂直滚动条滑块样式
+--- - `track_shape_horizontal` (`string`，默认 `─`) — 水平滚动条轨道样式
+--- - `thumb_shape_horizontal` (`string`，默认 `█`) — 水平滚动条滑块样式
+--- - `include_scrollbar` (`boolean`，默认 `true`) — 滚动框尺寸设置是否将滚动条包含在内
+--- - `always_show_scrollbar` (`boolean`，默认 `false`) — 滚动条是否常驻显示
+--- - `scroll_step_vertical` (`integer`，默认 `2`) — 垂直滚动步长
+--- - `scroll_step_horizontal` (`integer`，默认 `3`) — 水平滚动步长
+--- - `event_passthrough` (`boolean`，默认 `false`) — 事件是否穿透到下方
 ---
---- | 参数名   | 类型    | 说明       |
---- | -------- | ------- | ---------- |
---- | `width`  | integer | 滚动框宽度 |
---- | `height` | integer | 滚动框高度 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 滚动框图层切片 ID
 ---
---- | 参数                        | 类型                 | 默认值       | 含义                               |
---- | --------------------------- | -------------------- | ------------ | ---------------------------------- |
---- | `bg`                        | string / const-color | `color.NONE` | 滚动框背景颜色                     |
---- | `mouse`                     | boolean              | `true`       | 是否允许鼠标操作                   |
---- | `wheel_vertical`            | boolean              | `true`       | 是否接受垂直滚轮操作               |
---- | `wheel_horizontal`          | boolean              | `true`       | 是否接受水平滚轮操作               |
---- | `scrollbar_swap_vertical`   | boolean              | `false`      | 对调垂直滚动条位置                 |
---- | `scrollbar_swap_horizontal` | boolean              | `false`      | 对调水平滚动条位置                 |
---- | `track_shape_vertical`      | string               | `│`          | 垂直滚动条轨道样式                 |
---- | `thumb_shape_vertical`      | string               | `█`          | 垂直滚动条滑块样式                 |
---- | `track_shape_horizontal`    | string               | `─`          | 水平滚动条轨道样式                 |
---- | `thumb_shape_horizontal`    | string               | `█`          | 水平滚动条滑块样式                 |
---- | `include_scrollbar`         | boolean              | `true`       | 滚动框尺寸设置是否将滚动条包含在内 |
---- | `always_show_scrollbar`     | boolean              | `false`      | 滚动条是否常驻显示                 |
---- | `scroll_step_vertical`       | integer              | `2`          | 垂直滚动步长                       |
---- | `scroll_step_horizontal`     | integer              | `3`          | 水平滚动步长                       |
---- | `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明              |
---- | ------ | ----------------- |
---- | string | 滚动框图层切片 ID |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -291,29 +252,19 @@ function widget.scrollbox.create(width, height, options) end
 
 --- 删除指定滚动框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.delete
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 滚动框图层切片 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- | 参数名 | 类型   | 说明              |
---- | ------ | ------ | ----------------- |
---- | `id`   | string | 滚动框图层切片 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox = widget.scrollbox.create(40, 10)
@@ -339,21 +290,14 @@ function widget.scrollbox.delete(id) end
 
 --- 删除所有滚动框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.clear
---- ```
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.scrollbox.create(40, 10)
@@ -379,21 +323,14 @@ function widget.scrollbox.clear() end
 
 --- 获取所有滚动框信息。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.list
---- ```
+--- **返回值**
+--- - (`table`) — 所有滚动框信息的混合表
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型  | 说明                   |
---- | ----- | ---------------------- |
---- | table | 所有滚动框信息的混合表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox = widget.scrollbox.create(40, 10)
@@ -435,7 +372,9 @@ function widget.scrollbox.clear() end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回值混合表结构如下：
 ---
@@ -475,21 +414,14 @@ function widget.scrollbox.list() end
 
 --- 返回当前滚动框的总数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.count
---- ```
+--- **返回值**
+--- - (`integer`) — 滚动框总数
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明       |
---- | ------- | ---------- |
---- | integer | 滚动框总数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.scrollbox.create(40, 10)
@@ -508,33 +440,25 @@ function widget.scrollbox.count() end
 
 --- 绘制滚动框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.draw
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 滚动框图层切片 ID
+--- - `x` (`integer`) — 滚动框左上角位置的 x 坐标
+--- - `y` (`integer`) — 滚动框左上角位置的 y 坐标
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
 ---
---- | 参数名 | 类型    | 说明                      |
---- | ------ | ------- | ------------------------- |
---- | `id`   | string  | 滚动框图层切片 ID         |
---- | `x`    | integer | 滚动框左上角位置的 x 坐标 |
---- | `y`    | integer | 滚动框左上角位置的 y 坐标 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**：无
 ---
---- | 参数名        | 类型   | 默认值   | 说明             |
---- | ------------- | ------ | -------- | ---------------- |
---- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+--- ---
 ---
---- ### 返回值
----
---- 无返回值。
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -554,31 +478,21 @@ function widget.scrollbox.draw(id, x, y, options) end
 
 --- 模拟滚动滚动框。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.scroll
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 滚动框图层切片 ID
+--- - `scroll_times_vertical` (`integer / const-scrollbox`) — 垂直滚动次数
+--- - `scroll_times_horizontal` (`integer / const-scrollbox`) — 水平滚动次数
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 对象存在且滚动请求已受理
 ---
---- | 参数名                    | 类型                      | 说明              |
---- | ------------------------- | ------------------------- | ----------------- |
---- | `id`                      | string                    | 滚动框图层切片 ID |
---- | `scroll_times_vertical`   | integer / const-scrollbox | 垂直滚动次数      |
---- | `scroll_times_horizontal` | integer / const-scrollbox | 水平滚动次数      |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明                     |
---- | ------- | ------------------------ |
---- | boolean | 对象存在且滚动请求已受理 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox_draw = false
@@ -612,53 +526,42 @@ function widget.scrollbox.scroll(id, scroll_times_vertical, scroll_times_horizon
 
 --- 修改滚动框的参数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.set
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 滚动框 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `width` (`integer`，默认 保持原值) — 滚动框宽度
+--- - `height` (`integer`，默认 保持原值) — 滚动框高度
+--- - `bg` (`string / const-color`，默认 保持原值) — 滚动框背景颜色
+--- - `mouse` (`boolean`，默认 保持原值) — 是否允许鼠标操作
+--- - `wheel_vertical` (`boolean`，默认 保持原值) — 是否接受垂直滚轮操作
+--- - `wheel_horizontal` (`boolean`，默认 保持原值) — 是否接受水平滚轮操作
+--- - `scrollbar_swap_vertical` (`boolean`，默认 保持原值) — 对调垂直滚动条位置
+--- - `scrollbar_swap_horizontal` (`boolean`，默认 保持原值) — 对调水平滚动条位置
+--- - `track_shape_vertical` (`string`，默认 保持原值) — 垂直滚动条轨道样式
+--- - `thumb_shape_vertical` (`string`，默认 保持原值) — 垂直滚动条滑块样式
+--- - `track_shape_horizontal` (`string`，默认 保持原值) — 水平滚动条轨道样式
+--- - `thumb_shape_horizontal` (`string`，默认 保持原值) — 水平滚动条滑块样式
+--- - `include_scrollbar` (`boolean`，默认 保持原值) — 滚动框尺寸设置是否将滚动条包含在内
+--- - `always_show_scrollbar` (`boolean`，默认 保持原值) — 滚动条是否常驻显示
+--- - `scroll_step_vertical` (`integer`，默认 保持原值) — 垂直滚动步长
+--- - `scroll_step_horizontal` (`integer`，默认 保持原值) — 水平滚动步长
+--- - `scroll_offset_vertical` (`integer / const-scrollbox`，默认 保持原值) — 垂直已滚动距离
+--- - `scroll_offset_horizontal` (`integer / const-scrollbox`，默认 保持原值) — 水平已滚动距离
+--- - `event_passthrough` (`boolean`，默认 保持原值) — 事件是否穿透到下方
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 滚动框 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 修改是否成功
 ---
---- | 参数                        | 类型                      | 默认值   | 含义                               |
---- | --------------------------- | ------------------------- | -------- | ---------------------------------- |
---- | `width`                     | integer                   | 保持原值 | 滚动框宽度                         |
---- | `height`                    | integer                   | 保持原值 | 滚动框高度                         |
---- | `bg`                        | string / const-color      | 保持原值 | 滚动框背景颜色                     |
---- | `mouse`                     | boolean                   | 保持原值 | 是否允许鼠标操作                   |
---- | `wheel_vertical`            | boolean                   | 保持原值 | 是否接受垂直滚轮操作               |
---- | `wheel_horizontal`          | boolean                   | 保持原值 | 是否接受水平滚轮操作               |
---- | `scrollbar_swap_vertical`   | boolean                   | 保持原值 | 对调垂直滚动条位置                 |
---- | `scrollbar_swap_horizontal` | boolean                   | 保持原值 | 对调水平滚动条位置                 |
---- | `track_shape_vertical`      | string                    | 保持原值 | 垂直滚动条轨道样式                 |
---- | `thumb_shape_vertical`      | string                    | 保持原值 | 垂直滚动条滑块样式                 |
---- | `track_shape_horizontal`    | string                    | 保持原值 | 水平滚动条轨道样式                 |
---- | `thumb_shape_horizontal`    | string                    | 保持原值 | 水平滚动条滑块样式                 |
---- | `include_scrollbar`         | boolean                   | 保持原值 | 滚动框尺寸设置是否将滚动条包含在内 |
---- | `always_show_scrollbar`     | boolean                   | 保持原值 | 滚动条是否常驻显示                 |
---- | `scroll_step_vertical`       | integer                   | 保持原值 | 垂直滚动步长                       |
---- | `scroll_step_horizontal`     | integer                   | 保持原值 | 水平滚动步长                       |
---- | `scroll_offset_vertical`    | integer / const-scrollbox | 保持原值 | 垂直已滚动距离                     |
---- | `scroll_offset_horizontal`  | integer / const-scrollbox | 保持原值 | 水平已滚动距离                     |
---- | `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 修改是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox = widget.scrollbox.create(40, 10)
@@ -706,29 +609,19 @@ function widget.scrollbox.set(id, options) end
 
 --- 获取滚动框的完整信息表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.get_info
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 滚动框图层切片 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`table`) — 该滚动框信息对象表
 ---
---- | 参数名 | 类型   | 说明              |
---- | ------ | ------ | ----------------- |
---- | `id`   | string | 滚动框图层切片 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型  | 说明               |
---- | ----- | ------------------ |
---- | table | 该滚动框信息对象表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox = widget.scrollbox.create(40, 10)
@@ -767,7 +660,9 @@ function widget.scrollbox.set(id, options) end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回对象表包含以下字段：
 ---
@@ -805,29 +700,19 @@ function widget.scrollbox.get_info(id) end
 
 --- 检查滚动框是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.scrollbox.exists
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 滚动框图层切片 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 该滚动框是否存在
 ---
---- | 参数名 | 类型   | 说明              |
---- | ------ | ------ | ----------------- |
---- | `id`   | string | 滚动框图层切片 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明             |
---- | ------- | ---------------- |
---- | boolean | 该滚动框是否存在 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local scrollbox = widget.scrollbox.create(40, 10)

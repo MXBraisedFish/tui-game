@@ -26,49 +26,38 @@
 ---@field remaining_fg? string|tg.const.color 未完成部分进度条颜色（默认: 保持原值）
 ---@field fill_direction? tg.const.align 填充方向（默认: 保持原值）
 
----`widget.progressbar` 用于设置进度条。
----@class tg.WidgetProgressbarLib
+--- `widget.progressbar` 用于设置进度条。
+---@class widget.progressbar
 widget.progressbar = {}
 
 --- 创建一个进度条对象。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.create
---- ```
+--- **必填参数**
+--- - `width` (`integer`) — 进度条宽度
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `completed_ratio` (`integer / float`，默认 `0`) — 已完成部分占比
+--- - `completed_shape` (`string`，默认 `"█"`) — 已完成部分进度条形状
+--- - `completed_fg` (`string / const-color`，默认 `color.GREEN`) — 已完成部分进度条颜色
+--- - `preview_ratio` (`integer / float`，默认 `0`) — 预完成部分占比
+--- - `preview_shape` (`string`，默认 `"█"`) — 预完成部分进度条形状
+--- - `preview_fg` (`string / const-color`，默认 `color.BRIGHT_BLUE`) — 预完成部分进度条颜色
+--- - `remaining_shape` (`string`，默认 `"─"`) — 未完成部分进度条形状
+--- - `remaining_fg` (`string / const-color`，默认 `color.WHITE`) — 未完成部分进度条颜色
+--- - `fill_direction` (`const-align`，默认 `align.LEFT`) — 填充方向
 ---
---- | 参数名  | 类型    | 说明       |
---- | ------- | ------- | ---------- |
---- | `width` | integer | 进度条宽度 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 进度条 ID
 ---
---- | 参数              | 类型                 | 默认值              | 含义                 |
---- | ----------------- | -------------------- | ------------------- | -------------------- |
---- | `completed_ratio` | integer / float      | `0`                 | 已完成部分占比       |
---- | `completed_shape` | string               | `"█"`               | 已完成部分进度条形状 |
---- | `completed_fg`    | string / const-color | `color.GREEN`       | 已完成部分进度条颜色 |
---- | `preview_ratio`   | integer / float      | `0`                 | 预完成部分占比       |
---- | `preview_shape`   | string               | `"█"`               | 预完成部分进度条形状 |
---- | `preview_fg`      | string / const-color | `color.BRIGHT_BLUE` | 预完成部分进度条颜色 |
---- | `remaining_shape` | string               | `"─"`               | 未完成部分进度条形状 |
---- | `remaining_fg`    | string / const-color | `color.WHITE`       | 未完成部分进度条颜色 |
---- | `fill_direction`  | const-align          | `align.LEFT`        | 填充方向             |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明      |
---- | ------ | --------- |
---- | string | 进度条 ID |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -86,29 +75,19 @@ function widget.progressbar.create(width, options) end
 
 --- 删除指定进度条。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.delete
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 进度条 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 进度条 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local progressbar = widget.progressbar.create(20)
@@ -134,21 +113,14 @@ function widget.progressbar.delete(id) end
 
 --- 删除所有进度条。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.clear
---- ```
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.progressbar.create(20)
@@ -174,21 +146,14 @@ function widget.progressbar.clear() end
 
 --- 获取所有进度条信息。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.list
---- ```
+--- **返回值**
+--- - (`table`) — 所有进度条信息的混合表
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型  | 说明                   |
---- | ----- | ---------------------- |
---- | table | 所有进度条信息的混合表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local progressbar = widget.progressbar.create(20)
@@ -217,7 +182,9 @@ function widget.progressbar.clear() end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回值混合表结构如下：
 ---
@@ -244,21 +211,14 @@ function widget.progressbar.list() end
 
 --- 返回当前进度条的总数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.count
---- ```
+--- **返回值**
+--- - (`integer`) — 进度条总数
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明       |
---- | ------- | ---------- |
---- | integer | 进度条总数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.progressbar.create(20)
@@ -277,33 +237,25 @@ function widget.progressbar.count() end
 
 --- 绘制进度条。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.draw
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 进度条 ID
+--- - `x` (`integer`) — 进度条左上角位置的 x 坐标
+--- - `y` (`integer`) — 进度条左上角位置的 y 坐标
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
 ---
---- | 参数名 | 类型    | 说明                      |
---- | ------ | ------- | ------------------------- |
---- | `id`   | string  | 进度条 ID                 |
---- | `x`    | integer | 进度条左上角位置的 x 坐标 |
---- | `y`    | integer | 进度条左上角位置的 y 坐标 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**：无
 ---
---- | 参数名        | 类型   | 默认值   | 说明             |
---- | ------------- | ------ | -------- | ---------------- |
---- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+--- ---
 ---
---- ### 返回值
----
---- 无返回值。
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -322,44 +274,33 @@ function widget.progressbar.draw(id, x, y, options) end
 
 --- 修改进度条的参数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.set
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 进度条 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `width` (`integer`，默认 保持原值) — 进度条宽度
+--- - `completed_ratio` (`integer / float`，默认 保持原值) — 已完成部分占比
+--- - `completed_shape` (`string`，默认 保持原值) — 已完成部分进度条形状
+--- - `completed_fg` (`string / const-color`，默认 保持原值) — 已完成部分进度条颜色
+--- - `preview_ratio` (`integer / float`，默认 保持原值) — 预完成部分占比
+--- - `preview_shape` (`string`，默认 保持原值) — 预完成部分进度条形状
+--- - `preview_fg` (`string / const-color`，默认 保持原值) — 预完成部分进度条颜色
+--- - `remaining_shape` (`string`，默认 保持原值) — 未完成部分进度条形状
+--- - `remaining_fg` (`string / const-color`，默认 保持原值) — 未完成部分进度条颜色
+--- - `fill_direction` (`const-align`，默认 保持原值) — 填充方向
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 进度条 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 修改是否成功
 ---
---- | 参数              | 类型                 | 默认值   | 含义                 |
---- | ----------------- | -------------------- | -------- | -------------------- |
---- | `width`           | integer              | 保持原值 | 进度条宽度           |
---- | `completed_ratio` | integer / float      | 保持原值 | 已完成部分占比       |
---- | `completed_shape` | string               | 保持原值 | 已完成部分进度条形状 |
---- | `completed_fg`    | string / const-color | 保持原值 | 已完成部分进度条颜色 |
---- | `preview_ratio`   | integer / float      | 保持原值 | 预完成部分占比       |
---- | `preview_shape`   | string               | 保持原值 | 预完成部分进度条形状 |
---- | `preview_fg`      | string / const-color | 保持原值 | 预完成部分进度条颜色 |
---- | `remaining_shape` | string               | 保持原值 | 未完成部分进度条形状 |
---- | `remaining_fg`    | string / const-color | 保持原值 | 未完成部分进度条颜色 |
---- | `fill_direction`  | const-align          | 保持原值 | 填充方向             |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 修改是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local progressbar = widget.progressbar.create(20)
@@ -394,29 +335,19 @@ function widget.progressbar.set(id, options) end
 
 --- 获取进度条的完整信息表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.get_info
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 进度条 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`table`) — 该进度条信息对象表
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 进度条 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型  | 说明               |
---- | ----- | ------------------ |
---- | table | 该进度条信息对象表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local progressbar = widget.progressbar.create(20)
@@ -442,7 +373,9 @@ function widget.progressbar.set(id, options) end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回对象表包含以下字段：
 ---
@@ -467,29 +400,19 @@ function widget.progressbar.get_info(id) end
 
 --- 检查进度条是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.progressbar.exists
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 进度条 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 该进度条是否存在
 ---
---- | 参数名 | 类型   | 说明      |
---- | ------ | ------ | --------- |
---- | `id`   | string | 进度条 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明             |
---- | ------- | ---------------- |
---- | boolean | 该进度条是否存在 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local progressbar = widget.progressbar.create(20)

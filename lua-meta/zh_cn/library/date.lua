@@ -12,25 +12,25 @@
 ---@class (exact) tg.DateTimestampDiffOptions
 ---@field timezone? tg.const.date 日期表所属的时区（默认: `date.LOCAL`）
 
----`date` 用于获取当前时间，并在毫秒时间戳与年月日、时分秒之间转换。
----@class tg.DateLib
+--- `date` 用于获取当前时间，并在毫秒时间戳与年月日、时分秒之间转换。
+---@class date
 date = {}
 
 --- 使用程序运行时的本机时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.LOCAL
---- ```
+--- ▌ **等值**：`"local"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.LOCAL, return_type = date.DATETIME })))
@@ -49,30 +49,24 @@ date = {}
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "local"
---- ```
 ---@type tg.const.date
 date.LOCAL = ""
 
 --- 使用 UTC 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC
---- ```
+--- ▌ **等值**：`"utc"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC, return_type = date.DATETIME })))
@@ -91,30 +85,24 @@ date.LOCAL = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc"
---- ```
 ---@type tg.const.date
 date.UTC = ""
 
 --- 使用 UTC-12 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_12
---- ```
+--- ▌ **等值**：`"utc-12"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_12, return_type = date.DATETIME })))
@@ -133,30 +121,24 @@ date.UTC = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-12"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_12 = ""
 
 --- 使用 UTC-11 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_11
---- ```
+--- ▌ **等值**：`"utc-11"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_11, return_type = date.DATETIME })))
@@ -175,30 +157,24 @@ date.UTC_MINUS_12 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-11"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_11 = ""
 
 --- 使用 UTC-10 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_10
---- ```
+--- ▌ **等值**：`"utc-10"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_10, return_type = date.DATETIME })))
@@ -217,30 +193,24 @@ date.UTC_MINUS_11 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-10"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_10 = ""
 
 --- 使用 UTC-9 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_9
---- ```
+--- ▌ **等值**：`"utc-9"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_9, return_type = date.DATETIME })))
@@ -259,30 +229,24 @@ date.UTC_MINUS_10 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-9"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_9 = ""
 
 --- 使用 UTC-8 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_8
---- ```
+--- ▌ **等值**：`"utc-8"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_8, return_type = date.DATETIME })))
@@ -301,30 +265,24 @@ date.UTC_MINUS_9 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-8"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_8 = ""
 
 --- 使用 UTC-7 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_7
---- ```
+--- ▌ **等值**：`"utc-7"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_7, return_type = date.DATETIME })))
@@ -343,30 +301,24 @@ date.UTC_MINUS_8 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-7"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_7 = ""
 
 --- 使用 UTC-6 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_6
---- ```
+--- ▌ **等值**：`"utc-6"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_6, return_type = date.DATETIME })))
@@ -385,30 +337,24 @@ date.UTC_MINUS_7 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-6"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_6 = ""
 
 --- 使用 UTC-5 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_5
---- ```
+--- ▌ **等值**：`"utc-5"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_5, return_type = date.DATETIME })))
@@ -427,30 +373,24 @@ date.UTC_MINUS_6 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-5"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_5 = ""
 
 --- 使用 UTC-4 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_4
---- ```
+--- ▌ **等值**：`"utc-4"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_4, return_type = date.DATETIME })))
@@ -469,30 +409,24 @@ date.UTC_MINUS_5 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-4"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_4 = ""
 
 --- 使用 UTC-3 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_3
---- ```
+--- ▌ **等值**：`"utc-3"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_3, return_type = date.DATETIME })))
@@ -511,30 +445,24 @@ date.UTC_MINUS_4 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-3"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_3 = ""
 
 --- 使用 UTC-2 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_2
---- ```
+--- ▌ **等值**：`"utc-2"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_2, return_type = date.DATETIME })))
@@ -553,30 +481,24 @@ date.UTC_MINUS_3 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-2"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_2 = ""
 
 --- 使用 UTC-1 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_MINUS_1
---- ```
+--- ▌ **等值**：`"utc-1"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_MINUS_1, return_type = date.DATETIME })))
@@ -595,30 +517,24 @@ date.UTC_MINUS_2 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc-1"
---- ```
 ---@type tg.const.date
 date.UTC_MINUS_1 = ""
 
 --- 使用 UTC+1 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_1
---- ```
+--- ▌ **等值**：`"utc+1"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_1, return_type = date.DATETIME })))
@@ -637,30 +553,24 @@ date.UTC_MINUS_1 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+1"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_1 = ""
 
 --- 使用 UTC+2 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_2
---- ```
+--- ▌ **等值**：`"utc+2"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_2, return_type = date.DATETIME })))
@@ -679,30 +589,24 @@ date.UTC_PLUS_1 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+2"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_2 = ""
 
 --- 使用 UTC+3 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_3
---- ```
+--- ▌ **等值**：`"utc+3"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_3, return_type = date.DATETIME })))
@@ -721,30 +625,24 @@ date.UTC_PLUS_2 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+3"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_3 = ""
 
 --- 使用 UTC+4 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_4
---- ```
+--- ▌ **等值**：`"utc+4"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_4, return_type = date.DATETIME })))
@@ -763,30 +661,24 @@ date.UTC_PLUS_3 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+4"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_4 = ""
 
 --- 使用 UTC+5 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_5
---- ```
+--- ▌ **等值**：`"utc+5"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_5, return_type = date.DATETIME })))
@@ -805,30 +697,24 @@ date.UTC_PLUS_4 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+5"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_5 = ""
 
 --- 使用 UTC+6 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_6
---- ```
+--- ▌ **等值**：`"utc+6"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_6, return_type = date.DATETIME })))
@@ -847,30 +733,24 @@ date.UTC_PLUS_5 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+6"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_6 = ""
 
 --- 使用 UTC+7 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_7
---- ```
+--- ▌ **等值**：`"utc+7"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_7, return_type = date.DATETIME })))
@@ -889,30 +769,24 @@ date.UTC_PLUS_6 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+7"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_7 = ""
 
 --- 使用 UTC+8 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_8
---- ```
+--- ▌ **等值**：`"utc+8"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_8, return_type = date.DATETIME })))
@@ -931,30 +805,24 @@ date.UTC_PLUS_7 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+8"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_8 = ""
 
 --- 使用 UTC+9 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_9
---- ```
+--- ▌ **等值**：`"utc+9"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_9, return_type = date.DATETIME })))
@@ -973,30 +841,24 @@ date.UTC_PLUS_8 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+9"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_9 = ""
 
 --- 使用 UTC+10 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_10
---- ```
+--- ▌ **等值**：`"utc+10"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_10, return_type = date.DATETIME })))
@@ -1015,30 +877,24 @@ date.UTC_PLUS_9 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+10"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_10 = ""
 
 --- 使用 UTC+11 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_11
---- ```
+--- ▌ **等值**：`"utc+11"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_11, return_type = date.DATETIME })))
@@ -1057,30 +913,24 @@ date.UTC_PLUS_10 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+11"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_11 = ""
 
 --- 使用 UTC+12 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_12
---- ```
+--- ▌ **等值**：`"utc+12"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_12, return_type = date.DATETIME })))
@@ -1099,30 +949,24 @@ date.UTC_PLUS_11 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+12"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_12 = ""
 
 --- 使用 UTC+13 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_13
---- ```
+--- ▌ **等值**：`"utc+13"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_13, return_type = date.DATETIME })))
@@ -1141,30 +985,24 @@ date.UTC_PLUS_12 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+13"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_13 = ""
 
 --- 使用 UTC+14 固定时区。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.UTC_PLUS_14
---- ```
+--- ▌ **等值**：`"utc+14"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `timezone`
+--- **可用于**：参数 `timezone`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC_PLUS_14, return_type = date.DATETIME })))
@@ -1183,30 +1021,24 @@ date.UTC_PLUS_13 = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "utc+14"
---- ```
 ---@type tg.const.date
 date.UTC_PLUS_14 = ""
 
 --- 返回毫秒时间戳。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.TIMESTAMP
---- ```
+--- ▌ **等值**：`"timestamp"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `return_type`
+--- **可用于**：参数 `return_type`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(date.now({ timezone = date.UTC, return_type = date.TIMESTAMP }))
@@ -1216,31 +1048,25 @@ date.UTC_PLUS_14 = ""
 ---
 --- ```lua
 --- 946684800000
---- ```
----
---- ### 等值
----
---- ```text
---- "timestamp"
 --- ```
 ---@type tg.const.date
 date.TIMESTAMP = ""
 
 --- 返回包含年月日和时间的对象表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.DATETIME
---- ```
+--- ▌ **等值**：`"datetime"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `return_type`
+--- **可用于**：参数 `return_type`
 ---
---- ### 示例
+--- ---
 ---
---- > 2000/1/1 00:00:00 UTC
+--- **示例**
+---
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.now({ timezone = date.UTC, return_type = date.DATETIME })))
@@ -1259,49 +1085,30 @@ date.TIMESTAMP = ""
 ---   millisecond = 0
 --- }
 --- ```
----
---- ### 等值
----
---- ```text
---- "datetime"
---- ```
 ---@type tg.const.date
 date.DATETIME = ""
 
 --- 获取当前时间。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.now
---- ```
+--- **选填参数**
+--- - `timezone` (`const-date`，默认 `date.LOCAL`) — 时区
+--- - `return_type` (`const-date`，默认 `date.TIMESTAMP`) — 返回格式
 ---
---- ### 参数
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- *选填参数 `return_type` 为 `date.TIMESTAMP` 时*：
+--- - (`integer`) — 毫秒时间戳
+--- *选填参数 `return_type` 为 `date.DATETIME` 时*：
+--- - (`table`) — 时间对象表
 ---
---- | 参数名        | 类型       | 默认值           | 说明     |
---- | ------------- | ---------- | ---------------- | -------- |
---- | `timezone`    | const-date | `date.LOCAL`     | 时区     |
---- | `return_type` | const-date | `date.TIMESTAMP` | 返回格式 |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- **选填参数 `return_type` 为 `date.TIMESTAMP` 时**，返回一个值。
----
---- | 类型    | 说明       |
---- | ------- | ---------- |
---- | integer | 毫秒时间戳 |
----
---- **选填参数 `return_type` 为 `date.DATETIME` 时**，返回一个值。
----
---- | 类型  | 说明       |
---- | ----- | ---------- |
---- | table | 时间对象表 |
----
---- ### 示例
----
---- > 2000/1/1 00:00:00 UTC
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(date.now({ timezone = date.UTC, return_type = date.TIMESTAMP }))
@@ -1323,7 +1130,9 @@ date.DATETIME = ""
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回的时间对象表字段如下：
 ---
@@ -1351,43 +1160,32 @@ function date.now(options) end
 
 --- 把年月日、时分秒和毫秒转为时间戳。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.date_to_timestamp
---- ```
+--- **必填参数**
+--- - `year` (`integer`) — 年
+--- - `month` (`integer`) — 月
+--- - `day` (`integer`) — 日
+--- - `hour` (`integer`) — 时
+--- - `minute` (`integer`) — 分
+--- - `second` (`integer`) — 秒
+--- - `millisecond` (`integer`) — 毫秒
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `timezone` (`const-date`，默认 `date.LOCAL`) — 时区
 ---
---- | 参数名        | 类型    | 说明 |
---- | ------------- | ------- | ---- |
---- | `year`        | integer | 年   |
---- | `month`       | integer | 月   |
---- | `day`         | integer | 日   |
---- | `hour`        | integer | 时   |
---- | `minute`      | integer | 分   |
---- | `second`      | integer | 秒   |
---- | `millisecond` | integer | 毫秒 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`integer`) — 毫秒时间戳
 ---
---- | 参数名     | 类型       | 默认值       | 说明 |
---- | ---------- | ---------- | ------------ | ---- |
---- | `timezone` | const-date | `date.LOCAL` | 时区 |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型    | 说明       |
---- | ------- | ---------- |
---- | integer | 毫秒时间戳 |
----
---- ### 示例
----
---- > 2000/1/1 00:00:00 UTC
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(date.date_to_timestamp(2000, 1, 1, 0, 0, 0, 0, { timezone = date.UTC }))
@@ -1399,7 +1197,9 @@ function date.now(options) end
 --- 946684800000
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 必填参数 `month` 取值范围为 $[1, 12]$。
 --- - 必填参数 `day` 取值范围为 $[1, x]$，$x$ 为当前月份总日数。
@@ -1420,37 +1220,26 @@ function date.date_to_timestamp(year, month, day, hour, minute, second, millisec
 
 --- 把毫秒时间戳转为指定时区的年月日、时分秒和毫秒。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.timestamp_to_date
---- ```
+--- **必填参数**
+--- - `timestamp` (`integer`) — 毫秒时间戳
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `timezone` (`const-date`，默认 `date.LOCAL`) — 时区
 ---
---- | 参数名      | 类型    | 说明       |
---- | ----------- | ------- | ---------- |
---- | `timestamp` | integer | 毫秒时间戳 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`table`) — 时间对象表
 ---
---- | 参数名     | 类型       | 默认值       | 说明 |
---- | ---------- | ---------- | ------------ | ---- |
---- | `timezone` | const-date | `date.LOCAL` | 时区 |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型  | 说明       |
---- | ----- | ---------- |
---- | table | 时间对象表 |
----
---- ### 示例
----
---- > 2000/1/1 00:00:00 UTC
+--- ▌ 2000/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- debug.print(table.pretty(date.timestamp_to_date(946684800000, { timezone = date.UTC })))
@@ -1470,7 +1259,9 @@ function date.date_to_timestamp(year, month, day, hour, minute, second, millisec
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回的时间对象表字段如下：
 ---
@@ -1499,38 +1290,27 @@ function date.timestamp_to_date(timestamp, options) end
 
 --- 计算两个时间点之间相差多少毫秒。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- date.timestamp_diff
---- ```
+--- **必填参数**
+--- - `start_time` (`integer / table`) — 较早的毫秒时间戳或日期表
+--- - `end_time` (`integer / table`) — 较晚的毫秒时间戳或日期表
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `timezone` (`const-date`，默认 `date.LOCAL`) — 日期表所属的时区
 ---
---- | 参数名       | 类型            | 说明                     |
---- | ------------ | --------------- | ------------------------ |
---- | `start_time` | integer / table | 较早的毫秒时间戳或日期表 |
---- | `end_time`   | integer / table | 较晚的毫秒时间戳或日期表 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`integer`) — 相差的毫秒数
 ---
---- | 参数名     | 类型       | 默认值       | 说明             |
---- | ---------- | ---------- | ------------ | ---------------- |
---- | `timezone` | const-date | `date.LOCAL` | 日期表所属的时区 |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | integer | 相差的毫秒数 |
----
---- ### 示例
----
---- > 2000/1/1 00:00:00 UTC 至 2001/1/1 00:00:00 UTC
+--- ▌ 2000/1/1 00:00:00 UTC 至 2001/1/1 00:00:00 UTC
 ---
 --- ```lua
 --- local diff = date.timestamp_diff(946684800000, {
@@ -1552,7 +1332,9 @@ function date.timestamp_to_date(timestamp, options) end
 --- 31622400000
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 必填参数 `start_time` 和必填参数 `end_time` 为日期表时，日期表字段如下：
 ---

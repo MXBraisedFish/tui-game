@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Generate locale-organized LuaLS (LuaCATS) meta library files for TUI GAME.
+"""Generate locale-organized LuaLS (LuaCATS) meta files and api-index.json for TUI GAME.
 
-Each constant and method embeds its corresponding Markdown section from
-`dev_docs/<locale>/api/*.md` directly as LuaLS doc comments so VS Code / Neovim
-completion and hover popups display the full formatted documentation while
-preserving LuaLS's native function/type header.
+Docs are formatted specifically for narrow VS Code / Neovim completion & hover popups:
+- Compact bullet lists instead of wide 4-column Markdown tables (no right-edge clipping)
+- Blockquotes (`>`) for restrictions, redirects, and constant values (native accent bar)
+- Horizontal rules (`---`) separating sections cleanly
+- Emits `api-index.json` alongside `library/` for options-table Signature Help & value completion
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +20,13 @@ LUA_KEYWORDS = {
     "and", "break", "do", "else", "elseif", "end", "false", "for",
     "function", "goto", "if", "in", "local", "nil", "not", "or",
     "repeat", "return", "then", "true", "until", "while",
+}
+
+# Primitive LuaLS builtin class names we must not collide with
+RESERVED_CLASS_NAMES = {
+    "any", "unknown", "nil", "boolean", "true", "false",
+    "number", "integer", "thread", "table", "string",
+    "userdata", "lightuserdata", "function",
 }
 
 SKIP_FILES = {
@@ -45,14 +54,24 @@ CONST_TYPE_OVERRIDES: dict[str, str] = {
     "string": "string",
 }
 
-EXTRA_CONSTANTS: dict[str, list[tuple[str, str, str, str]]] = {
+EXTRA_CONSTANTS: dict[str, list[tuple[str, str, str, str, list[str]]]] = {
     "color": [
-        ("GREY", "灰色（`color.GRAY` 别名）。\n\n### 调用\n\n```lua\ncolor.GREY\n```\n\n### 等值\n\n```text\n\"gray\"\n```", '"gray"', "tg.const.color"),
-        ("BRIGHT_GREY", "亮灰（`color.BRIGHT_GRAY` 别名）。\n\n### 调用\n\n```lua\ncolor.BRIGHT_GREY\n```\n\n### 等值\n\n```text\n\"bright_gray\"\n```", '"bright_gray"', "tg.const.color"),
+        ("GREY", "灰色（`color.GRAY` 别名）。", '"gray"', "tg.const.color",
+         ["fg", "bg", "completed_fg", "hover_fg", "placeholder_fg", "preview_fg", "remaining_fg"]),
+        ("BRIGHT_GREY", "亮灰（`color.BRIGHT_GRAY` 别名）。", '"bright_gray"', "tg.const.color",
+         ["fg", "bg", "completed_fg", "hover_fg", "placeholder_fg", "preview_fg", "remaining_fg"]),
     ],
     "math": [
-        ("INFINITE", "正无穷（`math.POSITIVE_INFINITE` 别名）。\n\n### 调用\n\n```lua\nmath.INFINITE\n```\n\n### 等值\n\n```text\ninf\n```", "math.huge", "tg.const.math"),
+        ("INFINITE", "正无穷（`math.POSITIVE_INFINITE` 别名）。", "inf", "tg.const.math",
+         ["max_chars", "max_height", "max_width", "repeat"]),
     ],
+}
+
+# Additional parameter names that reuse another parameter's constant set
+PARAM_CONSTANT_ALIASES: dict[str, str] = {
+    "reverse_easing": "easing",
+    "callback_easing": "easing",
+    "callback_reverse_easing": "easing",
 }
 
 GLOBAL_BASE_METHODS = [
@@ -88,18 +107,27 @@ class ReturnBranch:
 class ConstantSpec:
     name: str
     summary: str
-    markdown_body: str
     value: str | None = None
+    usable_in: list[str] = field(default_factory=list)
+    usable_params: list[str] = field(default_factory=list)
+    restrictions: list[str] = field(default_factory=list)
+    redirect: str | None = None
+    example_md: str = ""
+    extra_notes_md: str = ""
 
 
 @dataclass
 class MethodSpec:
     name: str
     summary: str
-    markdown_body: str
     required: list[ParamSpec] = field(default_factory=list)
     optional: list[ParamSpec] = field(default_factory=list)
     returns: list[ReturnBranch] = field(default_factory=list)
+    return_notes: list[str] = field(default_factory=list)
+    restrictions: list[str] = field(default_factory=list)
+    redirect: str | None = None
+    example_md: str = ""
+    extra_notes_md: str = ""
 
 
 @dataclass
@@ -173,9 +201,24 @@ def map_type_expr(raw_type: str) -> tuple[str, bool]:
     return "|".join(mapped), is_vararg
 
 
+def extract_const_group(raw_type: str) -> str | None:
+    for part in re.split(r"\s*/\s*", raw_type.strip()):
+        clean = strip_md_ticks(part.strip())
+        if clean.startswith("const-"):
+            return clean
+    return None
+
+
 def pascal_case(name: str) -> str:
     parts = re.split(r"[._-]+", name)
     return "".join(p[:1].upper() + p[1:] for p in parts if p)
+
+
+def library_class_name(lib_name: str) -> str:
+    """Use clean library path as class name (avoiding collision with Lua primitive types)."""
+    if lib_name in RESERVED_CLASS_NAMES:
+        return f"tg.{lib_name}_lib"
+    return lib_name
 
 
 def format_field_key(name: str) -> str:
@@ -209,7 +252,7 @@ def extract_first_paragraph(body: str) -> str:
                 break
             continue
         lines.append(s)
-    return " ".join(lines).strip()
+    return clean_inline_links(" ".join(lines).strip())
 
 
 def extract_code_block(body: str) -> str | None:
@@ -219,30 +262,26 @@ def extract_code_block(body: str) -> str | None:
     return None
 
 
-def clean_markdown_section(raw_body: str) -> str:
-    """Clean a doc section's Markdown so it renders neatly inside VS Code hover/completion popups."""
-    # Remove trailing horizontal rule separators (`---`)
+def clean_inline_links(text: str) -> str:
+    text = re.sub(r"⌊\[([^\]]+)\]\([^)]+\)⌉", r"`\1`", text)
+    text = re.sub(r"(?<!!)\[([^\]]+)\]\((?!https?://)[^)]+\)", r"`\1`", text)
+    return text
+
+
+def clean_markdown_block(raw_body: str) -> str:
+    """Clean an example or extra-notes block for VS Code popup rendering."""
     body = re.sub(r"\n?---\s*$", "", raw_body.strip())
+    body = clean_inline_links(body)
 
-    # Replace Obsidian/local guide links `⌊[label](path)⌉` and relative `.md` links
-    body = re.sub(r"⌊\[([^\]]+)\]\([^)]+\)⌉", r"`\1`", body)
-    body = re.sub(r"(?<!!)\[([^\]]+)\]\((?!https?://)[^)]+\)", r"`\1`", body)
-
-    # Remove relative image embeds (cannot resolve inside VS Code completion markdown)
     lines = body.splitlines()
-    filtered: list[str] = []
-    for line in lines:
-        if re.match(r"^\s*!\[[^\]]*\]\([^)]*\)\s*$", line):
-            continue
-        filtered.append(line)
+    filtered = [line for line in lines if not re.match(r"^\s*!\[[^\]]*\]\([^)]*\)\s*$", line)]
 
-    # Remove orphaned `**输出：**` headers that were only followed by a stripped image
+    # Remove orphaned `**输出：**` headers that only preceded a stripped image
     pruned: list[str] = []
     i = 0
     while i < len(filtered):
         line = filtered[i]
         if line.strip() in ("**输出：**", "**输出:**"):
-            # Look ahead past blank lines
             j = i + 1
             while j < len(filtered) and not filtered[j].strip():
                 j += 1
@@ -252,17 +291,26 @@ def clean_markdown_section(raw_body: str) -> str:
         pruned.append(line)
         i += 1
 
-    # Collapse consecutive blank lines to at most one
+    # Replace Markdown blockquote lines `> ...` inside examples/notes with `▌ ...`
+    # because LuaLS renders `>` as plain indented text without a left bar.
+    normalized_lines: list[str] = []
+    for line in pruned:
+        bq = re.match(r"^>\s?(.*)$", line.strip())
+        if bq:
+            normalized_lines.append(f"▌ {bq.group(1).strip()}" if bq.group(1).strip() else "▌")
+        else:
+            normalized_lines.append(line.rstrip())
+
     result: list[str] = []
     prev_blank = False
-    for line in pruned:
+    for line in normalized_lines:
         is_blank = not line.strip()
         if is_blank:
             if not prev_blank and result:
                 result.append("")
             prev_blank = True
         else:
-            result.append(line.rstrip())
+            result.append(line)
             prev_blank = False
 
     while result and not result[-1]:
@@ -271,11 +319,7 @@ def clean_markdown_section(raw_body: str) -> str:
 
 
 def emit_markdown_doc_comments(markdown: str) -> list[str]:
-    """Convert Markdown text into LuaLS `---` doc comment lines.
-
-    Always separate `---` and content with a single space so Markdown list items
-    (`- item`) never become `----` (which LuaLS treats as a non-doc comment).
-    """
+    """Convert Markdown text into LuaLS `--- ` doc comment lines (never producing `----`)."""
     if not markdown.strip():
         return []
     lines: list[str] = []
@@ -287,10 +331,11 @@ def emit_markdown_doc_comments(markdown: str) -> list[str]:
     return lines
 
 
-def parse_return_section(body: str) -> list[ReturnBranch]:
+def parse_return_section(body: str) -> tuple[list[ReturnBranch], list[str]]:
     if not body or body.startswith("无返回值") or body.startswith("无。"):
-        return []
+        return [], []
     branches: list[ReturnBranch] = []
+    notes: list[str] = []
     current_cond: str | None = None
     table_buf: list[str] = []
 
@@ -310,13 +355,13 @@ def parse_return_section(body: str) -> list[ReturnBranch]:
                 specs.append(ReturnSpec(
                     name=strip_md_ticks(row[0]),
                     raw_type=row[1].strip(),
-                    description=row[2].strip(),
+                    description=clean_inline_links(row[2].strip()),
                 ))
             elif not has_name and len(row) >= 2:
                 specs.append(ReturnSpec(
                     name=None,
                     raw_type=row[0].strip(),
-                    description=row[1].strip(),
+                    description=clean_inline_links(row[1].strip()),
                 ))
         if specs:
             branches.append(ReturnBranch(condition=current_cond, values=specs))
@@ -327,26 +372,25 @@ def parse_return_section(body: str) -> list[ReturnBranch]:
             table_buf.append(line)
         else:
             flush()
-            m = re.match(r"^\*\*(.+?)\*\*", s)
+            m = re.match(r"^\*\*(.+?)\*\*(.*)$", s)
             if m:
-                current_cond = m.group(1).strip()
+                cond = m.group(1).strip()
+                rest = m.group(2).strip("，。 ")
+                current_cond = cond
+                if rest and not re.match(r"^返回.+?个?值", rest) and not rest.startswith("返回任意"):
+                    notes.append(f"**{cond}**：{clean_inline_links(rest)}")
     flush()
-    return branches
+    return branches, notes
 
 
 def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
     rel = path.relative_to(api_root).as_posix()
     text = path.read_text(encoding="utf-8")
 
-    if rel.startswith("widget/"):
-        lib_name = f"widget.{path.stem}"
-    else:
-        lib_name = path.stem
+    lib_name = f"widget.{path.stem}" if rel.startswith("widget/") else path.stem
 
     top_sections = split_sections(text, "#")
-    lib_summary = ""
-    if top_sections:
-        lib_summary = extract_first_paragraph(top_sections[0][1])
+    lib_summary = extract_first_paragraph(top_sections[0][1]) if top_sections else ""
 
     doc = LibraryDoc(lib_name=lib_name, rel_path=rel, summary=lib_summary)
 
@@ -357,17 +401,55 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
                 summary = extract_first_paragraph(h2_body)
                 subsecs = dict(split_sections(h2_body, "###"))
                 val = extract_code_block(subsecs.get("等值", "")) if "等值" in subsecs else None
+                redirect = extract_code_block(subsecs.get("重定向", "")) if "重定向" in subsecs else None
+
+                restrictions: list[str] = []
+                if "限制" in subsecs:
+                    for line in subsecs["限制"].splitlines():
+                        s = line.strip()
+                        if s.startswith("- "):
+                            restrictions.append(clean_inline_links(s[2:].strip()))
+
+                usable_in: list[str] = []
+                usable_params: list[str] = []
+                if "可用于" in subsecs:
+                    for line in subsecs["可用于"].splitlines():
+                        s = line.strip()
+                        if s.startswith("- "):
+                            item = clean_inline_links(s[2:].strip())
+                            usable_in.append(item)
+                            pm = re.search(r"参数\s*`([^`]+)`", item)
+                            if pm:
+                                usable_params.append(pm.group(1).strip())
+
+                example_md = clean_markdown_block(subsecs.get("示例", "")) if "示例" in subsecs else ""
+                extra_md = clean_markdown_block(subsecs.get("额外说明", "")) if "额外说明" in subsecs else ""
+
                 doc.constants.append(ConstantSpec(
                     name=cname,
                     summary=summary,
-                    markdown_body=clean_markdown_section(h2_body),
                     value=val,
+                    usable_in=usable_in,
+                    usable_params=usable_params,
+                    restrictions=restrictions,
+                    redirect=redirect,
+                    example_md=example_md,
+                    extra_notes_md=extra_md,
                 ))
         elif sec_title == "方法":
             for h2_title, h2_body in split_sections(sec_body, "##"):
                 mname = strip_md_ticks(h2_title)
                 summary = extract_first_paragraph(h2_body)
                 subsecs = dict(split_sections(h2_body, "###"))
+
+                restrictions: list[str] = []
+                if "限制" in subsecs:
+                    for line in subsecs["限制"].splitlines():
+                        s = line.strip()
+                        if s.startswith("- "):
+                            restrictions.append(clean_inline_links(s[2:].strip()))
+
+                redirect = extract_code_block(subsecs.get("重定向", "")) if "重定向" in subsecs else None
 
                 req_params: list[ParamSpec] = []
                 opt_params: list[ParamSpec] = []
@@ -381,7 +463,7 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
                                     req_params.append(ParamSpec(
                                         name=strip_md_ticks(row[0]),
                                         raw_type=row[1].strip(),
-                                        description=row[2].strip(),
+                                        description=clean_inline_links(row[2].strip()),
                                     ))
                     if "选填参数" in p_subsecs:
                         rows = parse_md_table(p_subsecs["选填参数"].splitlines())
@@ -391,25 +473,113 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
                                     name=strip_md_ticks(row[0]),
                                     raw_type=row[1].strip(),
                                     default=row[2].strip(),
-                                    description=row[3].strip(),
+                                    description=clean_inline_links(row[3].strip()),
                                 ))
 
-                returns = parse_return_section(subsecs.get("返回值", ""))
+                returns, ret_notes = parse_return_section(subsecs.get("返回值", ""))
+                example_md = clean_markdown_block(subsecs.get("示例", "")) if "示例" in subsecs else ""
+                extra_md = clean_markdown_block(subsecs.get("额外说明", "")) if "额外说明" in subsecs else ""
 
                 doc.methods.append(MethodSpec(
                     name=mname,
                     summary=summary,
-                    markdown_body=clean_markdown_section(h2_body),
                     required=req_params,
                     optional=opt_params,
                     returns=returns,
+                    return_notes=ret_notes,
+                    restrictions=restrictions,
+                    redirect=redirect,
+                    example_md=example_md,
+                    extra_notes_md=extra_md,
                 ))
 
     return doc
 
 
+def format_method_markdown(method: MethodSpec) -> str:
+    """Format a method's documentation cleanly for narrow VS Code completion & hover popups."""
+    blocks: list[str] = []
+
+    if method.summary:
+        blocks.append(method.summary)
+
+    callouts: list[str] = []
+    for r in method.restrictions:
+        callouts.append(f"▌ **限制**：{r}")
+    if method.redirect:
+        callouts.append(f"▌ **重定向自原版 Lua**：`{method.redirect}`")
+    if callouts:
+        blocks.append("\n\n".join(callouts))
+
+    if method.required:
+        req_lines = ["**必填参数**"]
+        for p in method.required:
+            req_lines.append(f"- `{p.name}` (`{p.raw_type}`) — {p.description}")
+        blocks.append("\n".join(req_lines))
+
+    if method.optional:
+        opt_lines = ["**选填参数**"]
+        for opt in method.optional:
+            default_part = f"，默认 {opt.default}" if opt.default else ""
+            opt_lines.append(f"- `{opt.name}` (`{opt.raw_type}`{default_part}) — {opt.description}")
+        blocks.append("\n".join(opt_lines))
+
+    if method.returns or method.return_notes:
+        ret_lines = ["**返回值**"]
+        for branch in method.returns:
+            if branch.condition:
+                ret_lines.append(f"*{branch.condition}*：")
+            for rv in branch.values:
+                if rv.name:
+                    ret_lines.append(f"- `{rv.name}` (`{rv.raw_type}`) — {rv.description}")
+                else:
+                    ret_lines.append(f"- (`{rv.raw_type}`) — {rv.description}")
+        for note in method.return_notes:
+            ret_lines.append(f"- {note}")
+        blocks.append("\n".join(ret_lines))
+    else:
+        blocks.append("**返回值**：无")
+
+    if method.example_md:
+        blocks.append(f"**示例**\n\n{method.example_md}")
+
+    if method.extra_notes_md:
+        blocks.append(f"**额外说明**\n\n{method.extra_notes_md}")
+
+    return "\n\n---\n\n".join(blocks)
+
+
+def format_constant_markdown(const: ConstantSpec) -> str:
+    """Format a constant's documentation cleanly for narrow VS Code completion & hover popups."""
+    blocks: list[str] = []
+
+    if const.summary:
+        blocks.append(const.summary)
+
+    callouts: list[str] = []
+    if const.value and "\n" not in const.value:
+        callouts.append(f"▌ **等值**：`{const.value}`")
+    for r in const.restrictions:
+        callouts.append(f"▌ **限制**：{r}")
+    if const.redirect:
+        callouts.append(f"▌ **重定向自原版 Lua**：`{const.redirect}`")
+    if callouts:
+        blocks.append("\n\n".join(callouts))
+
+    if const.usable_in:
+        usable_text = "、".join(const.usable_in)
+        blocks.append(f"**可用于**：{usable_text}")
+
+    if const.example_md:
+        blocks.append(f"**示例**\n\n{const.example_md}")
+
+    if const.extra_notes_md:
+        blocks.append(f"**额外说明**\n\n{const.extra_notes_md}")
+
+    return "\n\n---\n\n".join(blocks)
+
+
 def merge_return_branches(branches: list[ReturnBranch]) -> list[tuple[str | None, str]]:
-    """Combine multiple conditional return branches into unified LuaCATS @return slots."""
     if not branches:
         return []
     usable = [b for b in branches if not (b.condition and "每次调用迭代函数" in b.condition)]
@@ -475,10 +645,8 @@ def render_method(
             cls_lines.append(f"---@field {fkey}? {opt_type} {opt.description}{default_info}")
         option_classes.append("\n".join(cls_lines))
 
-    # Full cleaned Markdown section from dev_docs
-    lines.extend(emit_markdown_doc_comments(method.markdown_body))
+    lines.extend(emit_markdown_doc_comments(format_method_markdown(method)))
 
-    # Concise type-only @param / @return annotations (avoid duplicating Markdown tables)
     sig_params: list[str] = []
     has_vararg = False
     for p in method.required:
@@ -509,7 +677,7 @@ def render_method(
 
 def render_library_lua(doc: LibraryDoc, locale: str) -> str:
     lib_name = doc.lib_name
-    class_name = f"tg.{pascal_case(lib_name)}Lib"
+    class_name = library_class_name(lib_name)
     meta_name = f"tui_game.{lib_name}"
 
     out: list[str] = [
@@ -528,23 +696,22 @@ def render_library_lua(doc: LibraryDoc, locale: str) -> str:
         out.extend(option_classes)
         out.append("")
 
-    # Library table declaration (keep library summary concise; constants get full Markdown below)
     if doc.summary:
-        out.append(f"---{doc.summary}")
+        out.append(f"--- {doc.summary}")
     out.append(f"---@class {class_name}")
     out.append(f"{lib_name} = {{}}")
     out.append("")
 
-    # Constants declared as annotated fields with full Markdown sections
     const_type = const_alias_for_lib(lib_name)
     placeholder = const_placeholder_value(const_type)
     for c in doc.constants:
-        out.extend(emit_markdown_doc_comments(c.markdown_body))
+        out.extend(emit_markdown_doc_comments(format_constant_markdown(c)))
         out.append(f"---@type {const_type}")
         out.append(f"{lib_name}.{c.name} = {placeholder}")
         out.append("")
 
-    for extra_name, extra_md, _extra_val, extra_type in EXTRA_CONSTANTS.get(lib_name, []):
+    for extra_name, extra_summary, extra_val, extra_type, _params in EXTRA_CONSTANTS.get(lib_name, []):
+        extra_md = f"{extra_summary}\n\n---\n\n▌ **等值**：`{extra_val}`"
         out.extend(emit_markdown_doc_comments(extra_md))
         out.append(f"---@type {extra_type}")
         out.append(f"{lib_name}.{extra_name} = {const_placeholder_value(extra_type)}")
@@ -554,14 +721,13 @@ def render_library_lua(doc: LibraryDoc, locale: str) -> str:
         out.extend(block)
         out.append("")
 
-    # Special handling for `base`: also export top-level globals matching TUI GAME runtime
     if lib_name == "base":
         out.append("-- Global aliases registered directly into the TUI GAME Lua environment.")
         out.append("")
         method_map = {m.name: m for m in doc.methods}
         for gname in GLOBAL_BASE_METHODS:
             if gname == "ipairs" and gname in method_map:
-                out.extend(emit_markdown_doc_comments(method_map[gname].markdown_body))
+                out.extend(emit_markdown_doc_comments(format_method_markdown(method_map[gname])))
                 out.extend([
                     "---@generic T: table, V",
                     "---@param target T",
@@ -572,7 +738,7 @@ def render_library_lua(doc: LibraryDoc, locale: str) -> str:
                     "",
                 ])
             elif gname == "pairs" and gname in method_map:
-                out.extend(emit_markdown_doc_comments(method_map[gname].markdown_body))
+                out.extend(emit_markdown_doc_comments(format_method_markdown(method_map[gname])))
                 out.extend([
                     "---@generic T: table, K, V",
                     "---@param target T",
@@ -607,11 +773,11 @@ def render_widget_init_lua(widget_subs: list[str]) -> str:
         "---@meta tui_game.widget",
         "-- Root `widget` namespace holding all registered TUI GAME widget sub-libraries.",
         "",
-        "---TUI GAME 交互与绘制组件命名空间。",
-        "---@class tg.WidgetLib",
+        "--- TUI GAME 交互与绘制组件命名空间。",
+        "---@class widget",
     ]
     for sub in sorted(widget_subs):
-        lines.append(f"---@field {sub} tg.Widget{pascal_case(sub)}Lib")
+        lines.append(f"---@field {sub} widget.{sub}")
     lines.append("widget = {}")
     lines.append("")
     return "\n".join(lines)
@@ -625,7 +791,7 @@ def render_lifecycle_lua(api_dir: Path) -> str:
         for sec_title, sec_body in split_sections(text, "#"):
             if sec_title == "方法":
                 for h2_title, h2_body in split_sections(sec_body, "##"):
-                    sections[strip_md_ticks(h2_title)] = clean_markdown_section(h2_body)
+                    sections[strip_md_ticks(h2_title)] = clean_markdown_block(h2_body)
 
     def doc_for(name: str, fallback: str) -> str:
         md = sections.get(name, fallback)
@@ -706,32 +872,81 @@ SaveBest = nil
 '''
 
 
+def build_api_index(docs: list[LibraryDoc]) -> dict:
+    """Build structured JSON index for options-table Signature Help & value completion."""
+    methods: dict[str, dict] = {}
+    constants_by_param: dict[str, list[dict]] = {}
+    constants_by_group: dict[str, list[dict]] = {}
+
+    def register_const(group: str, symbol: str, value: str | None, summary: str, params: list[str]) -> None:
+        entry = {"symbol": symbol, "summary": summary}
+        if value and "\n" not in value:
+            entry["value"] = value
+        group_list = constants_by_group.setdefault(group, [])
+        if not any(x["symbol"] == symbol for x in group_list):
+            group_list.append(entry)
+        for p in params:
+            plist = constants_by_param.setdefault(p, [])
+            if not any(x["symbol"] == symbol for x in plist):
+                plist.append(entry)
+
+    for doc in docs:
+        short = doc.lib_name.split(".")[-1]
+        const_group = f"const-{short}"
+        for c in doc.constants:
+            register_const(const_group, f"{doc.lib_name}.{c.name}", c.value, c.summary, c.usable_params)
+        for extra_name, extra_summary, extra_val, _extra_type, extra_params in EXTRA_CONSTANTS.get(doc.lib_name, []):
+            register_const(const_group, f"{doc.lib_name}.{extra_name}", extra_val, extra_summary, extra_params)
+
+        for m in doc.methods:
+            entry = {
+                "summary": m.summary,
+                "required": [
+                    {"name": p.name, "type": p.raw_type, "description": p.description}
+                    for p in m.required
+                ],
+                "optional": [
+                    {
+                        "name": opt.name,
+                        "type": opt.raw_type,
+                        "default": opt.default or "",
+                        "description": opt.description,
+                        **({"constGroup": cg} if (cg := extract_const_group(opt.raw_type)) else {}),
+                    }
+                    for opt in m.optional
+                ],
+                "returns": [rtype for _rname, rtype in merge_return_branches(m.returns)],
+            }
+            methods[f"{doc.lib_name}.{m.name}"] = entry
+            if doc.lib_name == "base" and m.name in GLOBAL_BASE_METHODS:
+                methods[m.name] = entry
+
+    for alias_param, source_param in PARAM_CONSTANT_ALIASES.items():
+        if source_param in constants_by_param and alias_param not in constants_by_param:
+            constants_by_param[alias_param] = list(constants_by_param[source_param])
+
+    return {
+        "methods": methods,
+        "constantsByParam": constants_by_param,
+        "constantsByGroup": constants_by_group,
+    }
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate TUI GAME LuaLS meta library.")
-    parser.add_argument(
-        "--locale",
-        default="zh_cn",
-        help="Target locale directory under lua-meta/ (e.g. zh_cn, en_us)",
-    )
-    parser.add_argument(
-        "--api-dir",
-        type=Path,
-        default=None,
-        help="Path to dev_docs/<locale>/api",
-    )
-    parser.add_argument(
-        "--out-dir",
-        type=Path,
-        default=None,
-        help="Output directory for generated lua-meta/<locale>/library files",
-    )
+    parser = argparse.ArgumentParser(description="Generate TUI GAME LuaLS meta library and API index.")
+    parser.add_argument("--locale", default="zh_cn", help="Target locale under lua-meta/ (e.g. zh_cn, en_us)")
+    parser.add_argument("--api-dir", type=Path, default=None, help="Path to dev_docs/<locale>/api")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Output directory for lua-meta/<locale>/library")
     args = parser.parse_args()
 
     locale: str = args.locale
     api_dir: Path = args.api_dir or Path(rf"e:\Code\tui-game\dev_docs\{locale}\api")
-    out_dir: Path = args.out_dir or (
-        Path(__file__).resolve().parent.parent / "lua-meta" / locale / "library"
+    locale_root: Path = (
+        args.out_dir.parent
+        if args.out_dir
+        else Path(__file__).resolve().parent.parent / "lua-meta" / locale
     )
+    out_dir: Path = args.out_dir or (locale_root / "library")
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "widget").mkdir(parents=True, exist_ok=True)
 
@@ -739,6 +954,7 @@ def main() -> None:
     (out_dir / "lifecycle.lua").write_text(render_lifecycle_lua(api_dir), encoding="utf-8")
 
     widget_subs: list[str] = []
+    parsed_docs: list[LibraryDoc] = []
     generated_count = 2
 
     for md_path in sorted(api_dir.rglob("*.md")):
@@ -746,6 +962,7 @@ def main() -> None:
         if rel in SKIP_FILES:
             continue
         doc = parse_library_doc(md_path, api_dir)
+        parsed_docs.append(doc)
         lua_code = render_library_lua(doc, locale)
         if rel.startswith("widget/"):
             sub = md_path.stem
@@ -756,12 +973,18 @@ def main() -> None:
         target.write_text(lua_code, encoding="utf-8")
         generated_count += 1
 
-    (out_dir / "widget" / "init.lua").write_text(
-        render_widget_init_lua(widget_subs), encoding="utf-8"
-    )
+    (out_dir / "widget" / "init.lua").write_text(render_widget_init_lua(widget_subs), encoding="utf-8")
     generated_count += 1
 
-    print(f"Generated {generated_count} LuaLS meta files ({locale}) in {out_dir}")
+    api_index = build_api_index(parsed_docs)
+    index_path = locale_root / "api-index.json"
+    index_path.write_text(json.dumps(api_index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    print(
+        f"Generated {generated_count} LuaLS meta files + api-index.json "
+        f"({len(api_index['methods'])} methods, {len(api_index['constantsByParam'])} param constant maps) "
+        f"in {locale_root}"
+    )
 
 
 if __name__ == "__main__":

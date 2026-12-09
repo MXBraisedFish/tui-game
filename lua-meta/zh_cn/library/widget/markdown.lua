@@ -22,40 +22,30 @@
 ---@field allow_overflow? boolean 是否允许超宽内容保持原行宽并横向滚动（默认: 保持原值）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: 保持原值）
 
----`widget.markdown` 用于设置 Markdown 文档。
----@class tg.WidgetMarkdownLib
+--- `widget.markdown` 用于设置 Markdown 文档。
+---@class widget.markdown
 widget.markdown = {}
 
 --- 将 Markdown 文档内容转换为富文本。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.markdown_to_rich_text
---- ```
+--- **必填参数**
+--- - `markdown` (`string`) — Markdown 文档内容
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`string`) — 转换后的富文本内容
 ---
---- | 参数名     | 类型   | 说明              |
---- | ---------- | ------ | ----------------- |
---- | `markdown` | string | Markdown 文档内容 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明               |
---- | ------ | ------------------ |
---- | string | 转换后的富文本内容 |
----
---- ### 示例
+--- **示例**
 ---
 --- ````lua
 --- local markdown = widget.markdown.markdown_to_rich_text([[This is a **test Markdown document**.
 ---
---- > This method can convert Markdown into rich text for rendering.
+--- ▌ This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")
@@ -75,7 +65,9 @@ widget.markdown = {}
 --- <reset>
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 该方法转换出来的富文本仅具有文本展示作用，内容无实际交互。
 ---@param markdown string
@@ -84,46 +76,35 @@ function widget.markdown.markdown_to_rich_text(markdown) end
 
 --- 创建一个 Markdown 文档对象。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.create
---- ```
+--- **必填参数**
+--- - `width` (`integer`) — Markdown 文档宽度
+--- - `height` (`integer`) — Markdown 文档高度
+--- - `markdown` (`string`) — Markdown 文档内容
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `scroll_step_vertical` (`integer`，默认 `2`) — 垂直滚动步长
+--- - `scroll_step_horizontal` (`integer`，默认 `3`) — 水平滚动步长
+--- - `allow_overflow` (`boolean`，默认 `false`) — 是否允许超宽内容保持原行宽并横向滚动
+--- - `event_passthrough` (`boolean`，默认 `false`) — 事件是否穿透到下方
 ---
---- | 参数名     | 类型    | 说明              |
---- | ---------- | ------- | ----------------- |
---- | `width`    | integer | Markdown 文档宽度 |
---- | `height`   | integer | Markdown 文档高度 |
---- | `markdown` | string  | Markdown 文档内容 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — Markdown 文档 ID
 ---
---- | 参数                     | 类型    | 默认值  | 含义                                 |
---- | ------------------------ | ------- | ------- | ------------------------------------ |
---- | `scroll_step_vertical`   | integer | `2`     | 垂直滚动步长                         |
---- | `scroll_step_horizontal` | integer | `3`     | 水平滚动步长                         |
---- | `allow_overflow`         | boolean | `false` | 是否允许超宽内容保持原行宽并横向滚动 |
---- | `event_passthrough`      | boolean | `false` | 事件是否穿透到下方                   |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明             |
---- | ------ | ---------------- |
---- | string | Markdown 文档 ID |
----
---- ### 示例
+--- **示例**
 ---
 --- ````lua
 --- function Init(ctx)
 ---   markdown = widget.markdown.create(40, 15, [[This is a **test Markdown document**.
 ---
---- > This method can convert Markdown into rich text for rendering.
+--- ▌ This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")
@@ -143,29 +124,19 @@ function widget.markdown.create(width, height, markdown, options) end
 
 --- 删除指定 Markdown 文档。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.delete
---- ```
+--- **必填参数**
+--- - `id` (`string`) — Markdown 文档 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- | 参数名 | 类型   | 说明             |
---- | ------ | ------ | ---------------- |
---- | `id`   | string | Markdown 文档 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local markdown = widget.markdown.create(40, 15, "Test")
@@ -191,21 +162,14 @@ function widget.markdown.delete(id) end
 
 --- 删除所有 Markdown 文档。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.clear
---- ```
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.markdown.create(40, 15, "Test")
@@ -231,21 +195,14 @@ function widget.markdown.clear() end
 
 --- 获取所有 Markdown 文档信息。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.list
---- ```
+--- **返回值**
+--- - (`table`) — 所有 Markdown 文档信息的混合表
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型  | 说明                           |
---- | ----- | ------------------------------ |
---- | table | 所有 Markdown 文档信息的混合表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local markdown = widget.markdown.create(40, 15, "Test")
@@ -273,7 +230,9 @@ function widget.markdown.clear() end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回值混合表结构如下：
 ---
@@ -299,21 +258,14 @@ function widget.markdown.list() end
 
 --- 返回当前 Markdown 文档的总数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.count
---- ```
+--- **返回值**
+--- - (`integer`) — Markdown 文档总数
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明              |
---- | ------- | ----------------- |
---- | integer | Markdown 文档总数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.markdown.create(40, 15, "Test")
@@ -332,39 +284,31 @@ function widget.markdown.count() end
 
 --- 绘制 Markdown 文档。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.draw
---- ```
+--- **必填参数**
+--- - `id` (`string`) — Markdown 文档 ID
+--- - `x` (`integer`) — Markdown 文档左上角位置的 x 坐标
+--- - `y` (`integer`) — Markdown 文档左上角位置的 y 坐标
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
 ---
---- | 参数名 | 类型    | 说明                             |
---- | ------ | ------- | -------------------------------- |
---- | `id`   | string  | Markdown 文档 ID                 |
---- | `x`    | integer | Markdown 文档左上角位置的 x 坐标 |
---- | `y`    | integer | Markdown 文档左上角位置的 y 坐标 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**：无
 ---
---- | 参数名     | 类型   | 默认值   | 说明             |
---- | ---------- | ------ | -------- | ---------------- |
---- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+--- ---
 ---
---- ### 返回值
----
---- 无返回值。
----
---- ### 示例
+--- **示例**
 ---
 --- ````lua
 --- function Init(ctx)
 ---   markdown = widget.markdown.create(40, 15, [[This is a **test Markdown document**.
 ---
---- > This method can convert Markdown into rich text for rendering.
+--- ▌ This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")
@@ -383,36 +327,25 @@ function widget.markdown.draw(id, x, y, options) end
 
 --- 模拟滚动 Markdown 文档。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.scroll
---- ```
+--- **必填参数**
+--- - `id` (`string`) — Markdown 文档 ID
+--- - `scroll_times_vertical` (`integer / const-scrollbox`) — 垂直滚动次数
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `scroll_times_horizontal` (`integer / const-scrollbox`，默认 `0`) — 水平滚动次数
 ---
---- | 参数名                  | 类型                      | 说明             |
---- | ----------------------- | ------------------------- | ---------------- |
---- | `id`                    | string                    | Markdown 文档 ID |
---- | `scroll_times_vertical` | integer / const-scrollbox | 垂直滚动次数     |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 对象存在且滚动请求已受理
 ---
---- | 参数名                    | 类型                      | 默认值 | 说明         |
---- | ------------------------- | ------------------------- | ------ | ------------ |
---- | `scroll_times_horizontal` | integer / const-scrollbox | `0`    | 水平滚动次数 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明                     |
---- | ------- | ------------------------ |
---- | boolean | 对象存在且滚动请求已受理 |
----
---- ### 示例
+--- **示例**
 ---
 --- ````lua
 --- local markdown_draw = false
@@ -421,7 +354,7 @@ function widget.markdown.draw(id, x, y, options) end
 --- function Init(ctx)
 ---   markdown = widget.markdown.create(40, 5, [[This is a **test Markdown document**.
 ---
---- > This method can convert Markdown into rich text for rendering.
+--- ▌ This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")
@@ -451,43 +384,32 @@ function widget.markdown.scroll(id, scroll_times_vertical, options) end
 
 --- 修改 Markdown 文档的参数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.set
---- ```
+--- **必填参数**
+--- - `id` (`string`) — Markdown 文档 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `width` (`integer`，默认 保持原值) — Markdown 文档宽度
+--- - `height` (`integer`，默认 保持原值) — Markdown 文档高度
+--- - `markdown` (`string`，默认 保持原值) — Markdown 文档内容
+--- - `scroll_step_vertical` (`integer`，默认 保持原值) — 垂直滚动步长
+--- - `scroll_step_horizontal` (`integer`，默认 保持原值) — 水平滚动步长
+--- - `scroll_offset_vertical` (`integer / const-scrollbox`，默认 保持原值) — 垂直绝对偏移
+--- - `scroll_offset_horizontal` (`integer / const-scrollbox`，默认 保持原值) — 水平绝对偏移
+--- - `allow_overflow` (`boolean`，默认 保持原值) — 是否允许超宽内容保持原行宽并横向滚动
+--- - `event_passthrough` (`boolean`，默认 保持原值) — 事件是否穿透到下方
 ---
---- | 参数名 | 类型   | 说明             |
---- | ------ | ------ | ---------------- |
---- | `id`   | string | Markdown 文档 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 修改是否成功
 ---
---- | 参数                       | 类型                      | 默认值   | 含义                                 |
---- | -------------------------- | ------------------------- | -------- | ------------------------------------ |
---- | `width`                    | integer                   | 保持原值 | Markdown 文档宽度                    |
---- | `height`                   | integer                   | 保持原值 | Markdown 文档高度                    |
---- | `markdown`                 | string                    | 保持原值 | Markdown 文档内容                    |
---- | `scroll_step_vertical`     | integer                   | 保持原值 | 垂直滚动步长                         |
---- | `scroll_step_horizontal`   | integer                   | 保持原值 | 水平滚动步长                         |
---- | `scroll_offset_vertical`   | integer / const-scrollbox | 保持原值 | 垂直绝对偏移                         |
---- | `scroll_offset_horizontal` | integer / const-scrollbox | 保持原值 | 水平绝对偏移                         |
---- | `allow_overflow`           | boolean                   | 保持原值 | 是否允许超宽内容保持原行宽并横向滚动 |
---- | `event_passthrough`        | boolean                   | 保持原值 | 事件是否穿透到下方                   |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 修改是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local markdown = widget.markdown.create(40, 15, "Test")
@@ -521,35 +443,22 @@ function widget.markdown.set(id, options) end
 
 --- 获取 Markdown 文档的完整信息表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.get_info
---- ```
+--- **必填参数**
+--- - `id` (`string`) — Markdown 文档 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- *该 Markdown 文档存在时*：
+--- - (`table`) — 该 Markdown 文档信息对象表
+--- *该 Markdown 文档不存在时*：
+--- - (`nil`) — 不存在该 Markdown 文档
 ---
---- | 参数名 | 类型   | 说明             |
---- | ------ | ------ | ---------------- |
---- | `id`   | string | Markdown 文档 ID |
+--- ---
 ---
---- ### 返回值
----
---- **该 Markdown 文档存在时**，返回一个值。
----
---- | 类型  | 说明                       |
---- | ----- | -------------------------- |
---- | table | 该 Markdown 文档信息对象表 |
----
---- **该 Markdown 文档不存在时**，返回一个值。
----
---- | 类型 | 说明                   |
---- | ---- | ---------------------- |
---- | nil  | 不存在该 Markdown 文档 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local markdown = widget.markdown.create(40, 15, "Test")
@@ -574,7 +483,9 @@ function widget.markdown.set(id, options) end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回对象表包含以下字段：
 ---
@@ -598,29 +509,19 @@ function widget.markdown.get_info(id) end
 
 --- 检查 Markdown 文档是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.markdown.exists
---- ```
+--- **必填参数**
+--- - `id` (`string`) — Markdown 文档 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 该 Markdown 文档是否存在
 ---
---- | 参数名 | 类型   | 说明             |
---- | ------ | ------ | ---------------- |
---- | `id`   | string | Markdown 文档 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明                     |
---- | ------- | ------------------------ |
---- | boolean | 该 Markdown 文档是否存在 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local markdown = widget.markdown.create(40, 15, "Test")

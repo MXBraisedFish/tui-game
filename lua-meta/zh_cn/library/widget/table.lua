@@ -22,47 +22,36 @@
 ---@field fixed_width? boolean 固定列宽（默认: 保持原值）
 ---@field fixed_height? boolean 固定行高（默认: 保持原值）
 
----`widget.table` 用于设置表格。
----@class tg.WidgetTableLib
+--- `widget.table` 用于设置表格。
+---@class widget.table
 widget.table = {}
 
 --- 创建一个表格对象。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.create
---- ```
+--- **必填参数**
+--- - `content` (`table`) — 表格内容
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `auto_wrap` (`boolean`，默认 `true`) — 是否自动换行
+--- - `overflow_scroll` (`boolean`，默认 `true`) — 越界内容是否左右滚动展示
+--- - `align` (`table`，默认 `{ default = { align.LEFT, align.TOP }}`) — 单元格对齐方式
+--- - `max_width` (`integer / table / const-math`，默认 `math.POSITIVE_INFINITE`) — 各列最大宽度
+--- - `max_height` (`integer / table / const-math`，默认 `math.POSITIVE_INFINITE`) — 各行最大高度
+--- - `fixed_width` (`boolean`，默认 `true`) — 固定列宽
+--- - `fixed_height` (`boolean`，默认 `true`) — 固定行高
 ---
---- | 参数名    | 类型  | 说明     |
---- | --------- | ----- | -------- |
---- | `content` | table | 表格内容 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 表格 ID
 ---
---- | 参数名            | 类型                         | 默认值                                    | 说明                     |
---- | ----------------- | ---------------------------- | ----------------------------------------- | ------------------------ |
---- | `auto_wrap`       | boolean                      | `true`                                    | 是否自动换行             |
---- | `overflow_scroll` | boolean                      | `true`                                    | 越界内容是否左右滚动展示 |
---- | `align`           | table                        | `{ default = { align.LEFT, align.TOP }}` | 单元格对齐方式           |
---- | `max_width`       | integer / table / const-math | `math.POSITIVE_INFINITE`                  | 各列最大宽度             |
---- | `max_height`      | integer / table / const-math | `math.POSITIVE_INFINITE`                  | 各行最大高度             |
---- | `fixed_width`     | boolean                      | `true`                                    | 固定列宽                 |
---- | `fixed_height`    | boolean                      | `true`                                    | 固定行高                 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明    |
---- | ------ | ------- |
---- | string | 表格 ID |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -95,29 +84,19 @@ function widget.table.create(content, options) end
 
 --- 删除指定表格。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.delete
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 表格 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- | 参数名 | 类型   | 说明    |
---- | ------ | ------ | ------- |
---- | `id`   | string | 表格 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local tb = widget.table.create({})
@@ -143,21 +122,14 @@ function widget.table.delete(id) end
 
 --- 删除所有表格。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.clear
---- ```
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.table.create({})
@@ -183,21 +155,14 @@ function widget.table.clear() end
 
 --- 获取所有表格信息。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.list
---- ```
+--- **返回值**
+--- - (`table`) — 所有表格信息的混合表
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型  | 说明                 |
---- | ----- | -------------------- |
---- | table | 所有表格信息的混合表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local tb = widget.table.create({})
@@ -229,7 +194,9 @@ function widget.table.clear() end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回值混合表结构如下：
 ---
@@ -259,21 +226,14 @@ function widget.table.list() end
 
 --- 返回当前表格的总数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.count
---- ```
+--- **返回值**
+--- - (`integer`) — 表格总数
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明     |
---- | ------- | -------- |
---- | integer | 表格总数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.table.create({})
@@ -292,33 +252,25 @@ function widget.table.count() end
 
 --- 绘制表格。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.draw
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 表格 ID
+--- - `x` (`integer`) — 表格左上角位置的 x 坐标
+--- - `y` (`integer`) — 表格左上角位置的 y 坐标
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
 ---
---- | 参数名 | 类型    | 说明                    |
---- | ------ | ------- | ----------------------- |
---- | `id`   | string  | 表格 ID                 |
---- | `x`    | integer | 表格左上角位置的 x 坐标 |
---- | `y`    | integer | 表格左上角位置的 y 坐标 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**：无
 ---
---- | 参数名     | 类型   | 默认值   | 说明             |
---- | ---------- | ------ | -------- | ---------------- |
---- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+--- ---
 ---
---- ### 返回值
----
---- 无返回值。
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -352,42 +304,31 @@ function widget.table.draw(id, x, y, options) end
 
 --- 修改表格的参数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.set
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 表格 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `content` (`table`，默认 保持原值) — 表格内容
+--- - `auto_wrap` (`boolean`，默认 保持原值) — 是否自动换行
+--- - `overflow_scroll` (`boolean`，默认 保持原值) — 越界内容是否左右滚动展示
+--- - `align` (`table`，默认 保持原值) — 单元格对齐方式
+--- - `max_width` (`integer / table / const-math`，默认 保持原值) — 各列最大宽度
+--- - `max_height` (`integer / table / const-math`，默认 保持原值) — 各行最大高度
+--- - `fixed_width` (`boolean`，默认 保持原值) — 固定列宽
+--- - `fixed_height` (`boolean`，默认 保持原值) — 固定行高
 ---
---- | 参数名 | 类型   | 说明    |
---- | ------ | ------ | ------- |
---- | `id`   | string | 表格 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 修改是否成功
 ---
---- | 参数名            | 类型                         | 默认值   | 说明                     |
---- | ----------------- | ---------------------------- | -------- | ------------------------ |
---- | `content`         | table                        | 保持原值 | 表格内容                 |
---- | `auto_wrap`       | boolean                      | 保持原值 | 是否自动换行             |
---- | `overflow_scroll` | boolean                      | 保持原值 | 越界内容是否左右滚动展示 |
---- | `align`           | table                        | 保持原值 | 单元格对齐方式           |
---- | `max_width`       | integer / table / const-math | 保持原值 | 各列最大宽度             |
---- | `max_height`      | integer / table / const-math | 保持原值 | 各行最大高度             |
---- | `fixed_width`     | boolean                      | 保持原值 | 固定列宽                 |
---- | `fixed_height`    | boolean                      | 保持原值 | 固定行高                 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 修改是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local tb = widget.table.create({})
@@ -440,29 +381,19 @@ function widget.table.set(id, options) end
 
 --- 获取表格的完整信息表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.get_info
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 表格 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`table`) — 该表格信息对象表
 ---
---- | 参数名 | 类型   | 说明    |
---- | ------ | ------ | ------- |
---- | `id`   | string | 表格 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型  | 说明             |
---- | ----- | ---------------- |
---- | table | 该表格信息对象表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local tb = widget.table.create({})
@@ -491,7 +422,9 @@ function widget.table.set(id, options) end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回对象表包含以下字段：
 ---
@@ -519,29 +452,19 @@ function widget.table.get_info(id) end
 
 --- 检查表格是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.table.exists
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 表格 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 该表格是否存在
 ---
---- | 参数名 | 类型   | 说明    |
---- | ------ | ------ | ------- |
---- | `id`   | string | 表格 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明           |
---- | ------- | -------------- |
---- | boolean | 该表格是否存在 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local tb = widget.table.create({})

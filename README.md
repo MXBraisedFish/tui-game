@@ -16,7 +16,7 @@
 ├── tools/
 │   └── generate_lua_meta.py       # 文档同步生成器：dev_docs/<locale>/api/*.md → lua-meta/<locale>/library/*.lua
 ├── vscode/                        # VS Code 胶水扩展（详见 vscode/README.md）
-└── build/                         # 统一本地构建产物目录（已被 .gitignore 忽略，不入库）
+└── build/                         # 统一本地构建产物目录（已被 .gitignore 忽略，不入库；新版本构建成功后自动清理旧版本）
     ├── vscode/
     │   └── tui-game-vscode-<version>.vsix
     └── nvim/                      # 预留给后续 Neovim 插件产物
@@ -36,7 +36,7 @@ npm run package
 本地安装测试包：
 
 ```powershell
-code --install-extension ..\build\vscode\tui-game-vscode-0.2.0.vsix --force
+code --install-extension ..\build\vscode\tui-game-vscode-0.3.0.vsix --force
 ```
 
 ---

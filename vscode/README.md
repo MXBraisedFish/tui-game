@@ -10,17 +10,22 @@
    - 自动扫描工作区根目录 `package.json`，检测到顶层 JSON 对象包含 `"package": "tui game"` 即激活 TUI GAME 模式（非 TUI GAME 项目完全不受影响）。
    - 自动关闭工作区内的 `npm.autoDetect`、`npm.exclude`、`npm.scriptExplorerExclude`、`npm.fetchOnlinePackageInfo`、`npm.scriptHover` 与 `typescript.disableAutomaticTypeAcquisition`。
    - 将根目录 `package.json` 动态关联至 `tui-game-package` 语言模式（继承完整 JSON 语法高亮与格式化），阻断内置 npm Schema 误报。
-2. **配置文件字段与值校验（游戏包 / 屏保包）**
+2. **配置文件字段、资源路径与 i18n Key 校验（游戏包 / 屏保包）**
    - 根据 `package.json` 的 `"type"` 字段区分 `"game"` 与 `"screensaver"`：
      - 游戏包校验：`package.json`、`display.json`、`game.json`、`actions.json`。
      - 屏保包校验：`package.json`、`display.json`、`screensaver.json`。
-   - 严格分级诊断：**缺少必填字段**与**字段值/类型/格式不合法**报**错误（Error）**，**存在未知字段**报**警告（Warning）**；支持语言配置表（`text` / `i18n`）、`api_version` 完整版本区间语法与 `KEY.md` 物理按键代码校验。
+   - 严格分级诊断：**缺少必填字段**、**字段值/类型/格式不合法**、**资源文件或入口脚本路径缺失/越界**报**错误（Error）**；**未知字段**、**语言目录或 i18n 翻译键缺失**报**警告（Warning）**；支持语言配置表（`text` / `i18n`）、`api_version` 完整版本区间语法与 `KEY.md` 物理按键代码校验。
 3. **Lua 5.4 沙箱补全、文档弹窗与语义高亮**
    - 自动配置 `sumneko.lua`：禁用不兼容的原生 Lua 标准库（保留 `builtin` 基础类型）、挂载打包的 `lua-meta/<locale>/library/`、将 `loader.require`/`dofile`/`loadfile` 映射为模块加载器。
    - 强制契合「位置必填参数 + 末尾严格选填选项表（可省略或传 `{}`）」调用约定。
-   - 每个方法与常量的补全/悬停弹窗保留左上角类型标识（如 `function` / 常量类型），正文直接呈现对应文档章节的完整 Markdown 内容。
+   - 每个方法与常量的补全/悬停弹窗保留左上角类型标识（如 `function` / 常量类型），正文采用适配窄弹窗的紧凑 Markdown 排版与 `▌` 提示块。
+   - 输入末尾选填参数表 `{ ... }` 时，Signature Help 与补全会自动展开所有可写字段、默认值与合法可写值（布尔值、文档 `可用于` 映射的常量集合如 `color.*`、`align.*`、`animation.*` 等），并在键入 `=` 后立即提示对应可写值。
    - 仅在 TUI GAME 工作区内启用语义高亮修正，区分 TUI GAME 库/常量/生命周期回调与被移除的原生 API。
-4. **多语言就绪架构（当前统一简体中文，预留英文）**
+4. **Lua & JSON 富文本字符串支持（`f%` 语法）**
+   - 完整适配 Lua 的 `"..."`、`'...'`、`[[...]]` / `[=[...]=]` 以及模组配置文件/翻译文件中的 `"f%..."` 富文本字符串。
+   - 提供声明头、样式标签、颜色色块、替换占位符、转义符与正文实时样式预览高亮；检查未知标签/大小写错误、非法颜色、非法替换标签、未闭合标签以及 `actions.json` 未定义动作引用；在 `<`、`</`、`<fg:`/`<bg:`、`{`、`{key:` 等位置提供上下文补全。
+5. **独立可配置样式系统与多语言架构**
+   - 所有插件可视化颜色与预览开关集中在 `src/theme/` 与 `tuiGame.styles.*` 设置项，便于用户定制与后续主题扩展。
    - 通过 `tuiGame.language`（`auto` / `zh_cn` / `en_us`）统一驱动界面文案、校验提示与 LuaLS 元数据目录；目标语言文档尚未翻译时自动回退至 `zh_cn`。
 
 ---
@@ -51,6 +56,9 @@ vscode/
     │   └── locales/
     │       ├── zh_cn.ts               # 简体中文完整文案表（含 MessageKey 类型真源）
     │       └── en_us.ts               # 英文占位文案表（强类型约束，确保不漏键）
+    ├── theme/                         # 独立样式配置层
+    │   ├── styleSchema.ts             # [纯逻辑] 全部可视化样式默认值、校验与格式化规则
+    │   └── styleLoader.ts             # [VS Code 适配] 读取 `tuiGame.styles.*` 用户配置
     ├── npm/                           # npm 冲突屏蔽模块
     │   ├── npmConfig.ts               # [纯逻辑] 配置项无损合并与回退算法
     │   └── npmSuppressor.ts           # [VS Code 适配] 应用/还原 npm 屏蔽与语言模式切换
@@ -59,12 +67,20 @@ vscode/
     │   ├── apiVersionParser.ts        # [纯逻辑] package.json 的 api_version 区间语法校验器
     │   ├── keyCodes.ts                # [纯逻辑] KEY.md 物理按键代码白名单校验
     │   ├── validator.ts               # [纯逻辑] 各配置文件字段/类型/范围/未知键校验引擎
+    │   ├── resourceValidator.ts       # [纯逻辑] 路径文件存在性、i18n 翻译键与 actions.json 校验
     │   └── diagnosticsProvider.ts     # [VS Code 适配] DiagnosticCollection 实时与落盘校验管理
+    ├── richText/                      # 富文本字符串支持模块（format/RICH_TEXT.md）
+    │   ├── richTextSpec.ts            # [纯逻辑] 终端色、#RRGGBB/rgb 颜色解析、样式标签与占位符规范
+    │   ├── richTextParser.ts          # [纯逻辑] Lua("",'',[[]]) 与 JSON 字符串扫描、解析、校验与光标上下文
+    │   └── richTextProvider.ts        # [VS Code 适配] 编辑器装饰高亮、诊断与上下文补全提供器
     ├── lua/                           # LuaLS 胶水与语义高亮模块
     │   ├── luaConfig.ts               # [纯逻辑] LuaLS 配置合并与旧路径清理
     │   ├── luaBridge.ts               # [VS Code 适配] 按语言解析并挂载 lua-meta/<locale>/library
     │   ├── luaLexer.ts                # [纯逻辑] TUI GAME Lua 语义词法扫描器
-    │   └── luaSemanticTokens.ts       # [VS Code 适配] 仅限 TUI GAME 工作区的语义高亮提供器
+    │   ├── luaSemanticTokens.ts       # [VS Code 适配] 仅限 TUI GAME 工作区的语义高亮提供器
+    │   ├── luaCallContext.ts          # [纯逻辑] 函数调用与选填选项表上下文分析器
+    │   ├── luaApiIndex.ts             # [纯逻辑] api-index.json 加载与可写值解析器
+    │   └── luaOptionsProvider.ts      # [VS Code 适配] 选填选项表参数提示与可写值补全提供器
     └── test/
         └── unit.test.ts               # Node 原生单测（覆盖全部纯逻辑模块，无需启动 VS Code）
 ```
@@ -117,7 +133,11 @@ vscode/
 1. 在 `src/` 下按功能域新建子目录（如 `src/snippets/`、`src/runner/`）。
 2. 将核心数据/算法放进不依赖 `vscode` 的纯模块，并在 `src/test/unit.test.ts`（或独立 `src/test/*.test.ts`）中补充单元测试。
 3. 将 VS Code 注册与事件接入放进适配文件，在 `src/extension.ts` 的 `activate` 中统一挂载并加入 `context.subscriptions`。
-4. 所有新增配置项与命令标题均通过 `package.nls*.json` 暴露，不得在代码或 `package.json` 中散落硬编码多语言文本。
+### 5. 扩展自定义样式配置项
+
+1. 在 `src/theme/styleSchema.ts` 的 `TuiGameStyleConfig` 与 `DEFAULT_STYLE_CONFIG` 中新增样式字段，并使用 `sanitizeCssColor` 保证颜色安全。
+2. 在 `src/theme/styleLoader.ts` 中映射读取对应的 `tuiGame.styles.*` 设置项。
+3. 在 `package.json` 的 `contributes.configuration.properties` 与 `package.nls*.json` 中声明配置项描述，修改配置时 `extension.ts` 会自动触发刷新并重建装饰器。
 
 ---
 

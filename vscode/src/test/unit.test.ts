@@ -11,6 +11,10 @@ import {
 } from "../core/projectDetector";
 import { formatMessage, resolveLocale } from "../i18n";
 import {
+  analyzeLuaCallContext,
+  formatLuaTableKey,
+} from "../lua/luaCallContext";
+import {
   TUI_GAME_DISABLED_BUILTINS,
   mergeRuntimeBuiltin,
   mergeRuntimeSpecial,
@@ -18,6 +22,11 @@ import {
   removeWorkspaceLibrary,
   toLuaLsPath,
 } from "../lua/luaConfig";
+import {
+  ApiIndex,
+  formatWritableValuesHint,
+  resolveWritableValues,
+} from "../lua/luaApiIndex";
 import {
   MOD_DECLARATION,
   MOD_DEFAULT_LIBRARY,
@@ -32,6 +41,11 @@ import {
 import { validateApiVersionExpression } from "../manifest/apiVersionParser";
 import { isValidPhysicalKeyCode } from "../manifest/keyCodes";
 import {
+  loadDeclaredActionIds,
+  resolveSafeSubpath,
+  validateManifestResources,
+} from "../manifest/resourceValidator";
+import {
   validateActionsJson,
   validateDisplayJson,
   validateGameJson,
@@ -39,6 +53,18 @@ import {
   validatePackageJson,
   validateScreensaverJson,
 } from "../manifest/validator";
+import {
+  analyzeRichTextCursor,
+  parseRichTextLiteral,
+  scanJsonStringLiterals,
+  scanLuaStringLiterals,
+} from "../richText/richTextParser";
+import { parseRichTextColor } from "../richText/richTextSpec";
+import {
+  DEFAULT_STYLE_CONFIG,
+  formatHtmlQuoteCallout,
+  resolveStyleConfig,
+} from "../theme/styleSchema";
 import {
   NPM_EXCLUDE_GLOB,
   TUI_GAME_PACKAGE_LANGUAGE_ID,
@@ -403,4 +429,235 @@ test("validator validates display.json, game.json, screensaver.json, and actions
   );
   assert.ok(actionIssues.filter((i) => i.severity === "error").length >= 4);
   assert.equal(actionIssues.filter((i) => i.severity === "warning").length, 1);
+});
+
+test("luaCallContext parses call arguments, options table keys, and value positions", () => {
+  assert.equal(formatLuaTableKey("repeat"), '["repeat"]');
+  assert.equal(formatLuaTableKey("drag_event"), "drag_event");
+
+  const ctx1 = analyzeLuaCallContext("widget.hitbox.create(12, 20, {");
+  assert.ok(ctx1);
+  assert.equal(ctx1.callee, "widget.hitbox.create");
+  assert.equal(ctx1.argIndex, 2);
+  assert.equal(ctx1.insideOptionsTable, true);
+  assert.equal(ctx1.tablePhase, "key");
+  assert.equal(ctx1.usedKeys.size, 0);
+
+  const ctx2 = analyzeLuaCallContext("widget.hitbox.create(12, 20, { drag_event = ");
+  assert.ok(ctx2);
+  assert.equal(ctx2.tablePhase, "value");
+  assert.equal(ctx2.currentKey, "drag_event");
+
+  const ctx3 = analyzeLuaCallContext(
+    'draw.text(0, 0, "a, b", { fg = color.RED, bold = true, '
+  );
+  assert.ok(ctx3);
+  assert.equal(ctx3.callee, "draw.text");
+  assert.equal(ctx3.argIndex, 3);
+  assert.equal(ctx3.tablePhase, "key");
+  assert.deepEqual([...ctx3.usedKeys].sort(), ["bold", "fg"]);
+
+  const ctx4 = analyzeLuaCallContext(
+    'animation.create(1.0, { { x = 0 }, { x = 10 } }, { ["repeat"] = '
+  );
+  assert.ok(ctx4);
+  assert.equal(ctx4.callee, "animation.create");
+  assert.equal(ctx4.argIndex, 2);
+  assert.equal(ctx4.tablePhase, "value");
+  assert.equal(ctx4.currentKey, "repeat");
+
+  // Closed call or cursor inside string/comment should return undefined
+  assert.equal(analyzeLuaCallContext("widget.hitbox.create(12, 20, {})"), undefined);
+  assert.equal(analyzeLuaCallContext('draw.text(0, 0, "inside {'), undefined);
+});
+
+test("generated api-index.json resolves writable values for boolean and const-* options", () => {
+  const indexPath = path.resolve(__dirname, "..", "..", "lua-meta", "zh_cn", "api-index.json");
+  const index = JSON.parse(fs.readFileSync(indexPath, "utf8")) as ApiIndex;
+
+  const hitboxCreate = index.methods["widget.hitbox.create"];
+  assert.ok(hitboxCreate);
+  assert.equal(hitboxCreate.required.length, 2);
+  const dragOpt = hitboxCreate.optional.find((o) => o.name === "drag_event");
+  assert.ok(dragOpt);
+  const dragVals = resolveWritableValues(dragOpt, index);
+  assert.deepEqual(
+    dragVals.map((v) => v.symbol),
+    ["true", "false"]
+  );
+  assert.equal(formatWritableValuesHint(dragVals), "`true` / `false`");
+
+  const animCreate = index.methods["animation.create"];
+  assert.ok(animCreate);
+  const dirOpt = animCreate.optional.find((o) => o.name === "direction");
+  assert.ok(dirOpt);
+  const dirVals = resolveWritableValues(dirOpt, index);
+  assert.ok(dirVals.some((v) => v.symbol === "animation.NORMAL"));
+  assert.ok(!dirVals.some((v) => v.symbol === "animation.LINEAR"));
+
+  const revEasingOpt = animCreate.optional.find((o) => o.name === "reverse_easing");
+  assert.ok(revEasingOpt);
+  const revVals = resolveWritableValues(revEasingOpt, index);
+  assert.ok(revVals.some((v) => v.symbol === "animation.LINEAR"));
+});
+
+test("theme styleSchema sanitizes overrides and formats light-green quote bar", () => {
+  const defaults = resolveStyleConfig();
+  assert.equal(defaults.quoteBarColor, DEFAULT_STYLE_CONFIG.quoteBarColor);
+  assert.equal(defaults.richText.enableInlineStylePreview, true);
+
+  const custom = resolveStyleConfig({
+    quoteBarColor: "#99ff99",
+    richText: { prefixColor: "javascript:alert(1)", enableInlineStylePreview: false },
+  });
+  assert.equal(custom.quoteBarColor, "#99ff99");
+  assert.equal(custom.richText.prefixColor, DEFAULT_STYLE_CONFIG.richText.prefixColor);
+  assert.equal(custom.richText.enableInlineStylePreview, false);
+  assert.equal(
+    formatHtmlQuoteCallout("提示文本", "#8fd694"),
+    '<span style="color:#8fd694;">▌</span> 提示文本'
+  );
+});
+
+test("resourceValidator checks file paths and i18n key existence across package languages", async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tg-res-test-"));
+  try {
+    await fs.promises.mkdir(path.join(tmpDir, "scripts"), { recursive: true });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "ui"), { recursive: true });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "language", "zh_cn", "package"), {
+      recursive: true,
+    });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "language", "en_us", "package"), {
+      recursive: true,
+    });
+
+    await fs.promises.writeFile(path.join(tmpDir, "scripts", "main.lua"), "-- entry", "utf8");
+    await fs.promises.writeFile(path.join(tmpDir, "assets", "ui", "icon.png"), "png", "utf8");
+    await fs.promises.writeFile(
+      path.join(tmpDir, "assets", "language", "zh_cn", "package", "game.json"),
+      JSON.stringify({ "game.name": "示例" }),
+      "utf8"
+    );
+    await fs.promises.writeFile(
+      path.join(tmpDir, "assets", "language", "en_us", "package", "game.json"),
+      JSON.stringify({}),
+      "utf8"
+    );
+    await fs.promises.writeFile(
+      path.join(tmpDir, "actions.json"),
+      JSON.stringify({ jump: { description: "Jump", keys: [["space"]] } }),
+      "utf8"
+    );
+
+    assert.equal(resolveSafeSubpath(tmpDir, "../outside.txt"), undefined);
+    assert.deepEqual(loadDeclaredActionIds(tmpDir), ["jump"]);
+
+    // display.json: existing icon passes, missing banner fails with error
+    const displayText = JSON.stringify({
+      title: "Demo",
+      description: "Desc",
+      author: "Author",
+      icon: { type: "image", path: "ui/icon.png" },
+      banner: { type: "text", path: "ui/missing.txt" },
+    });
+    const displayRes = validateManifestResources(tmpDir, "display.json", "game", displayText, "zh_cn");
+    assert.equal(displayRes.length, 1);
+    assert.equal(displayRes[0].severity, "error");
+    assert.equal(displayRes[0].code, "asset-not-found");
+
+    // game.json: entry "main" resolves to scripts/main.lua; missing i18n key in en_us warns
+    const gameText = JSON.stringify({
+      name: { type: "i18n", key: "game.name", callback: "Demo" },
+      detail: "Detail",
+      command: "demo",
+      entry: "main",
+      language: ["zh_cn", "en_us", "ja_jp"],
+    });
+    const gameRes = validateManifestResources(tmpDir, "game.json", "game", gameText, "zh_cn");
+    assert.ok(gameRes.some((i) => i.code === "language-dir-not-found" && i.severity === "warning"));
+    assert.ok(
+      gameRes.some(
+        (i) => i.code === "i18n-missing-key" && i.severity === "warning" && i.message.includes("en_us")
+      )
+    );
+    assert.ok(!gameRes.some((i) => i.code === "entry-not-found"));
+
+    // game.json with missing entry script produces error
+    const badEntryText = JSON.stringify({
+      name: "Demo",
+      detail: "Detail",
+      command: "demo",
+      entry: "nonexistent",
+      language: [],
+    });
+    const badEntryRes = validateManifestResources(tmpDir, "game.json", "game", badEntryText, "zh_cn");
+    assert.ok(badEntryRes.some((i) => i.code === "entry-not-found" && i.severity === "error"));
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("richTextParser scans Lua (\"\", '', [[]]) and JSON strings, validates tags/colors/actions, and computes completion context", () => {
+  assert.equal(parseRichTextColor("bright_green").valid, true);
+  assert.equal(parseRichTextColor("reverse").valid, true);
+  assert.equal(parseRichTextColor("#ff8800").valid, true);
+  assert.equal(parseRichTextColor("rgb(85, 87, 83)").valid, true);
+  assert.equal(parseRichTextColor("#fff").valid, false);
+  assert.equal(parseRichTextColor("rgb(300,0,0)").valid, false);
+  assert.equal(parseRichTextColor("RED").valid, false);
+
+  const luaSrc = [
+    'local a = "f%<fg:bright_green><b>OK</b></fg> {value:score} {key:jump}"',
+    "local b = 'f%<bg:#102030>Hi<reset>'",
+    "local c = [[f%<fg:bad_color><Bold>{bad:x}{key:missing_act}]]",
+    "local plain = [[\\f%not rich text]]",
+  ].join("\n");
+
+  const lits = scanLuaStringLiterals(luaSrc);
+  assert.equal(lits.length, 4);
+
+  const actions = new Set(["jump"]);
+  const p0 = parseRichTextLiteral(lits[0], "zh_cn", actions);
+  assert.equal(p0.isRichText, true);
+  assert.deepEqual(p0.issues, []);
+
+  const p1 = parseRichTextLiteral(lits[1], "zh_cn", actions);
+  assert.equal(p1.isRichText, true);
+  assert.deepEqual(p1.issues, []);
+
+  const p2 = parseRichTextLiteral(lits[2], "zh_cn", actions);
+  assert.equal(p2.isRichText, true);
+  assert.ok(p2.issues.some((i) => i.code === "rich-text-invalid-color" && i.severity === "error"));
+  assert.ok(p2.issues.some((i) => i.code === "rich-text-unknown-tag" && i.severity === "error"));
+  assert.ok(p2.issues.some((i) => i.code === "rich-text-invalid-placeholder" && i.severity === "error"));
+  assert.ok(p2.issues.some((i) => i.code === "rich-text-unknown-action" && i.severity === "warning"));
+
+  // `\f%` escaped string must NOT be treated as rich text
+  const p3 = parseRichTextLiteral(lits[3], "zh_cn", actions);
+  assert.equal(p3.isRichText, false);
+
+  // Cursor completion contexts
+  const compSrc1 = 'local s = "f%<fg:red><b>hi</"';
+  const [lit1] = scanLuaStringLiterals(compSrc1);
+  const c1 = analyzeRichTextCursor(lit1, compSrc1.length - 1);
+  assert.deepEqual(c1, { kind: "tag-close", openTags: ["b", "fg"] });
+
+  const compSrc2 = 'local s = "f%<fg:"';
+  const [lit2] = scanLuaStringLiterals(compSrc2);
+  assert.deepEqual(analyzeRichTextCursor(lit2, compSrc2.length - 1), { kind: "color", target: "fg" });
+
+  const compSrc3 = "local s = [[f%{key:]]";
+  const [lit3] = scanLuaStringLiterals(compSrc3);
+  assert.deepEqual(analyzeRichTextCursor(lit3, compSrc3.length - 2), {
+    kind: "placeholder-action",
+    namespace: "key",
+  });
+
+  // JSON value string scanning skips keys and parses `f%` values
+  const jsonSrc = '{"detail": "f%<fg:red>Hi</fg>"}';
+  const jsonLits = scanJsonStringLiterals(jsonSrc);
+  assert.equal(jsonLits.length, 1);
+  const jp = parseRichTextLiteral(jsonLits[0], "zh_cn");
+  assert.equal(jp.isRichText, true);
+  assert.deepEqual(jp.issues, []);
 });

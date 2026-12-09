@@ -30,49 +30,38 @@
 ---@field rich_params? table 富文本参数对象表（默认: `{}`）
 ---@field parse_mode? tg.const.string 文本解析模式（默认: `string.AUTO`）
 
----`measurement` 用于测量文本占用的终端显示列数与行数。
----@class tg.MeasurementLib
+--- `measurement` 用于测量文本占用的终端显示列数与行数。
+---@class measurement
 measurement = {}
 
 --- 测量给定文本占用的终端显示列数与行数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- measurement.get_text_size
---- ```
+--- **必填参数**
+--- - `text` (`string`) — 要测量的文本
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `horizontal_align` (`const-align`，默认 `align.LEFT`) — 各行相对于最长显示行的水平对齐方式
+--- - `auto_wrap` (`boolean`，默认 `true`) — 是否自动换行
+--- - `word_wrap` (`boolean`，默认 `true`) — 是否按完整单词换行
+--- - `max_height` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 最大绘制高度
+--- - `max_width` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 最大绘制宽度
+--- - `overflow_marker` (`string`，默认 `"..."`) — 文本溢出时使用的省略标记
+--- - `rich_params` (`table`，默认 `{}`) — 富文本参数对象表
+--- - `parse_mode` (`const-string`，默认 `string.AUTO`) — 文本解析模式
 ---
---- | 参数名 | 类型   | 说明         |
---- | ------ | ------ | ------------ |
---- | `text` | string | 要测量的文本 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - `width` (`integer`) — 文本占用的终端显示列数
+--- - `height` (`integer`) — 文本占用的终端显示行数
 ---
---- | 参数名             | 类型                 | 默认值                   | 说明                               |
---- | ------------------ | -------------------- | ------------------------ | ---------------------------------- |
---- | `horizontal_align` | const-align          | `align.LEFT`             | 各行相对于最长显示行的水平对齐方式 |
---- | `auto_wrap`        | boolean              | `true`                   | 是否自动换行                       |
---- | `word_wrap`        | boolean              | `true`                   | 是否按完整单词换行                 |
---- | `max_height`       | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制高度                       |
---- | `max_width`        | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制宽度                       |
---- | `overflow_marker`  | string               | `"..."`                  | 文本溢出时使用的省略标记           |
---- | `rich_params`      | table                | `{}`                     | 富文本参数对象表                   |
---- | `parse_mode`       | const-string         | `string.AUTO`            | 文本解析模式                       |
+--- ---
 ---
---- ### 返回值
----
---- 返回两个值。
----
---- | 值名     | 类型    | 说明                   |
---- | -------- | ------- | ---------------------- |
---- | `width`  | integer | 文本占用的终端显示列数 |
---- | `height` | integer | 文本占用的终端显示行数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local width, height = measurement.get_text_size("Hello\nTUI", { max_width = 10 })
@@ -92,42 +81,31 @@ function measurement.get_text_size(text, options) end
 
 --- 测量给定文本占用的终端显示列数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- measurement.get_text_width
---- ```
+--- **必填参数**
+--- - `text` (`string`) — 要测量的文本
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `horizontal_align` (`const-align`，默认 `align.LEFT`) — 各行相对于最长显示行的水平对齐方式
+--- - `auto_wrap` (`boolean`，默认 `true`) — 是否自动换行
+--- - `word_wrap` (`boolean`，默认 `true`) — 是否按完整单词换行
+--- - `max_height` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 最大绘制高度
+--- - `max_width` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 最大绘制宽度
+--- - `overflow_marker` (`string`，默认 `"..."`) — 文本溢出时使用的省略标记
+--- - `rich_params` (`table`，默认 `{}`) — 富文本参数对象表
+--- - `parse_mode` (`const-string`，默认 `string.AUTO`) — 文本解析模式
 ---
---- | 参数名 | 类型   | 说明         |
---- | ------ | ------ | ------------ |
---- | `text` | string | 要测量的文本 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`integer`) — 文本占用的终端显示列数
 ---
---- | 参数名             | 类型                 | 默认值                   | 说明                               |
---- | ------------------ | -------------------- | ------------------------ | ---------------------------------- |
---- | `horizontal_align` | const-align          | `align.LEFT`             | 各行相对于最长显示行的水平对齐方式 |
---- | `auto_wrap`        | boolean              | `true`                   | 是否自动换行                       |
---- | `word_wrap`        | boolean              | `true`                   | 是否按完整单词换行                 |
---- | `max_height`       | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制高度                       |
---- | `max_width`        | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制宽度                       |
---- | `overflow_marker`  | string               | `"..."`                  | 文本溢出时使用的省略标记           |
---- | `rich_params`      | table                | `{}`                     | 富文本参数对象表                   |
---- | `parse_mode`       | const-string         | `string.AUTO`            | 文本解析模式                       |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明                   |
---- | ------- | ---------------------- |
---- | integer | 文本占用的终端显示列数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local width = measurement.get_text_width("Hello TUI", { max_width = 10 })
@@ -146,42 +124,31 @@ function measurement.get_text_width(text, options) end
 
 --- 测量给定文本占用的终端显示行数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- measurement.get_text_height
---- ```
+--- **必填参数**
+--- - `text` (`string`) — 要测量的文本
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `horizontal_align` (`const-align`，默认 `align.LEFT`) — 各行相对于最长显示行的水平对齐方式
+--- - `auto_wrap` (`boolean`，默认 `true`) — 是否自动换行
+--- - `word_wrap` (`boolean`，默认 `true`) — 是否按完整单词换行
+--- - `max_height` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 最大绘制高度
+--- - `max_width` (`integer / const-math`，默认 `math.POSITIVE_INFINITE`) — 最大绘制宽度
+--- - `overflow_marker` (`string`，默认 `"..."`) — 文本溢出时使用的省略标记
+--- - `rich_params` (`table`，默认 `{}`) — 富文本参数对象表
+--- - `parse_mode` (`const-string`，默认 `string.AUTO`) — 文本解析模式
 ---
---- | 参数名 | 类型   | 说明         |
---- | ------ | ------ | ------------ |
---- | `text` | string | 要测量的文本 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`integer`) — 文本占用的终端显示行数
 ---
---- | 参数名             | 类型                 | 默认值                   | 说明                               |
---- | ------------------ | -------------------- | ------------------------ | ---------------------------------- |
---- | `horizontal_align` | const-align          | `align.LEFT`             | 各行相对于最长显示行的水平对齐方式 |
---- | `auto_wrap`        | boolean              | `true`                   | 是否自动换行                       |
---- | `word_wrap`        | boolean              | `true`                   | 是否按完整单词换行                 |
---- | `max_height`       | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制高度                       |
---- | `max_width`        | integer / const-math | `math.POSITIVE_INFINITE` | 最大绘制宽度                       |
---- | `overflow_marker`  | string               | `"..."`                  | 文本溢出时使用的省略标记           |
---- | `rich_params`      | table                | `{}`                     | 富文本参数对象表                   |
---- | `parse_mode`       | const-string         | `string.AUTO`            | 文本解析模式                       |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明                   |
---- | ------- | ---------------------- |
---- | integer | 文本占用的终端显示行数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local height = measurement.get_text_height("Line 1\nLine 2\nLine 3", { max_width = 10 })

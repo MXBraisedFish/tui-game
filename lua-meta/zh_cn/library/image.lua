@@ -15,25 +15,25 @@
 ---@field mode? tg.const.image 转换模式（默认: `image.HALF_BLOCK`）
 ---@field background? string RGBA 透明像素的混合背景（默认: `"#000000"`）
 
----`image` 将包内图片转换为终端方块字形富文本，并通过事件交付结果。
----@class tg.ImageLib
+--- `image` 将包内图片转换为终端方块字形富文本，并通过事件交付结果。
+---@class image
 image = {}
 
 --- 半方块渲染方式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- image.HALF_BLOCK
---- ```
+--- ▌ **等值**：`"half_block"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `mode`
+--- **可用于**：参数 `mode`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/test.png
+--- **示例**
+---
+--- ▌ assets/test.png
 ---
 --- ```lua
 --- local request_id = image.load("test.png", { mode = image.HALF_BLOCK, block_width = 44, block_height = 20 })
@@ -53,30 +53,24 @@ image = {}
 ---   end
 --- end
 --- ```
----
---- ### 等值
----
---- ```text
---- "half_block"
---- ```
 ---@type tg.const.image
 image.HALF_BLOCK = ""
 
 --- 混合方块渲染方式。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- image.MIX_BLOCK
---- ```
+--- ▌ **等值**：`"mix_block"`
 ---
---- ### 可用于
+--- ---
 ---
---- - 参数 `mode`
+--- **可用于**：参数 `mode`
 ---
---- ### 示例
+--- ---
 ---
---- > assets/test.png
+--- **示例**
+---
+--- ▌ assets/test.png
 ---
 --- ```lua
 --- local request_id = image.load("test.png", { mode = image.MIX_BLOCK, block_width = 44, block_height = 20 })
@@ -95,59 +89,42 @@ image.HALF_BLOCK = ""
 ---     draw.text(0, 0, image)
 ---   end
 --- end
---- ```
----
---- ### 等值
----
---- ```text
---- "mix_block"
 --- ```
 ---@type tg.const.image
 image.MIX_BLOCK = ""
 
 --- 读取包内图片，并转换为可以绘制的终端字符画。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- image.load
---- ```
+--- **必填参数**
+--- - `path` (`string`) — 相对 `assets/` 的路径
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `block_width` (`integer`，默认 `max(floor(原图宽度 / 100), 1)`) — 输出字符格宽度
+--- - `block_height` (`integer`，默认 `max(floor(原图高度 / 200), 1)`) — 输出字符格高度
+--- - `crop_x` (`integer`，默认 `0`) — 像素裁剪起点 x
+--- - `crop_y` (`integer`，默认 `0`) — 像素裁剪起点 y
+--- - `crop_width` (`integer`，默认 从 `crop_x` 到图片右侧的剩余区域) — 像素裁剪宽度
+--- - `crop_height` (`integer`，默认 从 `crop_y` 到图片底部的剩余区域) — 像素裁剪高度
+--- - `scale` (`integer / float`，默认 `1.0`) — 裁剪区域的缩放比例
+--- - `anti_alias` (`integer / float`，默认 `0.8`) — 平滑像素边缘
+--- - `cache` (`boolean`，默认 `true`) — 是否读写图像缓存
+--- - `mode` (`const-image`，默认 `image.HALF_BLOCK`) — 转换模式
+--- - `background` (`string`，默认 `"#000000"`) — RGBA 透明像素的混合背景
 ---
---- | 参数名 | 类型   | 说明                  |
---- | ------ | ------ | --------------------- |
---- | `path` | string | 相对 `assets/` 的路径 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 事件 ID，格式如 `"image_001"`
 ---
---- | 参数名         | 类型            | 默认值                           | 说明                    |
---- | -------------- | --------------- | -------------------------------- | ----------------------- |
---- | `block_width`  | integer         | `max(floor(原图宽度 / 100), 1)`  | 输出字符格宽度          |
---- | `block_height` | integer         | `max(floor(原图高度 / 200), 1)`  | 输出字符格高度          |
---- | `crop_x`       | integer         | `0`                              | 像素裁剪起点 x          |
---- | `crop_y`       | integer         | `0`                              | 像素裁剪起点 y          |
---- | `crop_width`   | integer         | 从 `crop_x` 到图片右侧的剩余区域 | 像素裁剪宽度            |
---- | `crop_height`  | integer         | 从 `crop_y` 到图片底部的剩余区域 | 像素裁剪高度            |
---- | `scale`        | integer / float | `1.0`                            | 裁剪区域的缩放比例      |
---- | `anti_alias`   | integer / float | `0.8`                            | 平滑像素边缘            |
---- | `cache`        | boolean         | `true`                           | 是否读写图像缓存        |
---- | `mode`         | const-image     | `image.HALF_BLOCK`               | 转换模式                |
---- | `background`   | string          | `"#000000"`                      | RGBA 透明像素的混合背景 |
+--- ---
 ---
---- ### 返回值
+--- **示例**
 ---
---- 返回一个值。
----
---- | 类型   | 说明    |
---- | ------ | ------- |
---- | string | 事件 ID，格式如 `"image_001"` |
----
---- ### 示例
----
---- > assets/test.png
+--- ▌ assets/test.png
 ---
 --- ```lua
 --- local request_id = image.load("test.png", { mode = image.MIX_BLOCK, block_width = 44, block_height = 20 })
@@ -168,7 +145,9 @@ image.MIX_BLOCK = ""
 --- end
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 选填参数单位如下：
 ---

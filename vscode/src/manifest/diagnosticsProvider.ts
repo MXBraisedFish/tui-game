@@ -3,6 +3,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { TuiGamePackageType, normalizeFolderKey } from "../core/projectDetector";
 import { SupportedLocale } from "../i18n";
+import { validateManifestResources } from "./resourceValidator";
 import {
   ManifestFileKind,
   ManifestIssue,
@@ -106,12 +107,20 @@ export class ManifestDiagnosticsProvider implements vscode.Disposable {
       return;
     }
 
-    const issues = validateManifestFile(kind, state.packageType, document.getText(), state.locale);
-    if (!issues) {
+    const text = document.getText();
+    const fieldIssues = validateManifestFile(kind, state.packageType, text, state.locale);
+    if (!fieldIssues) {
       this.collection.delete(document.uri);
       return;
     }
-    this.collection.set(document.uri, toVsCodeDiagnostics(document.getText(), issues));
+    const resourceIssues = validateManifestResources(
+      state.folder.uri.fsPath,
+      kind,
+      state.packageType,
+      text,
+      state.locale
+    );
+    this.collection.set(document.uri, toVsCodeDiagnostics(text, [...fieldIssues, ...resourceIssues]));
   }
 
   /** Revalidate a root config file by URI (preferring open editor buffer over disk content). */
@@ -140,14 +149,29 @@ export class ManifestDiagnosticsProvider implements vscode.Disposable {
 
     try {
       const text = await fs.promises.readFile(uri.fsPath, "utf8");
-      const issues = validateManifestFile(kind, state.packageType, text, state.locale);
-      if (!issues) {
+      const fieldIssues = validateManifestFile(kind, state.packageType, text, state.locale);
+      if (!fieldIssues) {
         this.collection.delete(uri);
         return;
       }
-      this.collection.set(uri, toVsCodeDiagnostics(text, issues));
+      const resourceIssues = validateManifestResources(
+        state.folder.uri.fsPath,
+        kind,
+        state.packageType,
+        text,
+        state.locale
+      );
+      this.collection.set(uri, toVsCodeDiagnostics(text, [...fieldIssues, ...resourceIssues]));
     } catch {
       this.collection.delete(uri);
+    }
+  }
+
+  /** Revalidate all config files in a specific active folder (e.g. after asset/language edits). */
+  public async revalidateFolderByKey(folderKey: string): Promise<void> {
+    const state = this.folderStates.get(folderKey);
+    if (state && state.enableValidation) {
+      await this.validateFolder(state);
     }
   }
 

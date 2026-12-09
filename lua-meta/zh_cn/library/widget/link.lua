@@ -39,56 +39,45 @@
 ---@field dim? boolean 暗淡（默认: 保持原值）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: 保持原值）
 
----`widget.link` 用于设置链接内容。
----@class tg.WidgetLinkLib
+--- `widget.link` 用于设置链接内容。
+---@class widget.link
 widget.link = {}
 
 --- 创建一个链接内容对象。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.create
---- ```
+--- **必填参数**
+--- - `text` (`string`) — 链接展示文本
+--- - `link` (`string`) — 链接目标
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `fg` (`string / const-color`，默认 `color.BRIGHT_BLUE`) — 前景色
+--- - `bg` (`string / const-color`，默认 `color.NONE`) — 背景色
+--- - `hover_fg` (`string / const-color`，默认 `color.BRIGHT_BLUE`) — 指针悬浮前景色
+--- - `hover_bg` (`string / const-color`，默认 `color.NONE`) — 指针悬浮背景色
+--- - `mouse` (`boolean`，默认 `true`) — 是否允许鼠标操作
+--- - `copy_to_clipboard` (`boolean`，默认 `false`) — 执行后是否复制到剪贴板
+--- - `bold` (`boolean`，默认 `false`) — 粗体
+--- - `italic` (`boolean`，默认 `false`) — 斜体
+--- - `underline` (`boolean`，默认 `true`) — 下划线
+--- - `strike` (`boolean`，默认 `false`) — 删除线
+--- - `blink` (`boolean`，默认 `false`) — 闪烁
+--- - `reverse` (`boolean`，默认 `false`) — 反显
+--- - `hidden` (`boolean`，默认 `false`) — 隐藏
+--- - `dim` (`boolean`，默认 `false`) — 暗淡
+--- - `event_passthrough` (`boolean`，默认 `false`) — 事件是否穿透到下方
 ---
---- | 参数名 | 类型   | 说明         |
---- | ------ | ------ | ------------ |
---- | `text` | string | 链接展示文本 |
---- | `link` | string | 链接目标     |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`string`) — 链接内容 ID
 ---
---- | 参数        | 类型                 | 默认值              | 含义                   |
---- | ----------- | -------------------- | ------------------- | ---------------------- |
---- | `fg`        | string / const-color | `color.BRIGHT_BLUE` | 前景色                 |
---- | `bg`        | string / const-color | `color.NONE`        | 背景色                 |
---- | `hover_fg`  | string / const-color | `color.BRIGHT_BLUE` | 指针悬浮前景色         |
---- | `hover_bg`  | string / const-color | `color.NONE`        | 指针悬浮背景色         |
---- | `mouse`     | boolean              | `true`              | 是否允许鼠标操作       |
---- | `copy_to_clipboard`      | boolean              | `false`             | 执行后是否复制到剪贴板 |
---- | `bold`      | boolean              | `false`             | 粗体                   |
---- | `italic`    | boolean              | `false`             | 斜体                   |
---- | `underline` | boolean              | `true`              | 下划线                 |
---- | `strike`    | boolean              | `false`             | 删除线                 |
---- | `blink`     | boolean              | `false`             | 闪烁                   |
---- | `reverse`   | boolean              | `false`             | 反显                   |
---- | `hidden`    | boolean              | `false`             | 隐藏                   |
---- | `dim`       | boolean              | `false`             | 暗淡                   |
---- | `event_passthrough` | boolean | `false` | 事件是否穿透到下方 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型   | 说明        |
---- | ------ | ----------- |
---- | string | 链接内容 ID |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -107,29 +96,19 @@ function widget.link.create(text, link, options) end
 
 --- 删除指定链接内容。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.delete
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 链接内容 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- | 参数名 | 类型   | 说明        |
---- | ------ | ------ | ----------- |
---- | `id`   | string | 链接内容 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local link = widget.link.create("test", "./test.md")
@@ -155,21 +134,14 @@ function widget.link.delete(id) end
 
 --- 删除所有链接内容。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.clear
---- ```
+--- **返回值**
+--- - (`boolean`) — 删除是否成功
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 删除是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.link.create("test", "./test.md")
@@ -195,21 +167,14 @@ function widget.link.clear() end
 
 --- 获取所有链接内容信息。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.list
---- ```
+--- **返回值**
+--- - (`table`) — 所有链接内容信息的混合表
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型  | 说明                     |
---- | ----- | ------------------------ |
---- | table | 所有链接内容信息的混合表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local link = widget.link.create("test", "./test.md")
@@ -245,7 +210,9 @@ function widget.link.clear() end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回值混合表结构如下：
 ---
@@ -279,21 +246,14 @@ function widget.link.list() end
 
 --- 返回当前链接内容的总数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.count
---- ```
+--- **返回值**
+--- - (`integer`) — 链接内容总数
 ---
---- ### 返回值
+--- ---
 ---
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | integer | 链接内容总数 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- widget.link.create("test", "./test.md")
@@ -312,33 +272,25 @@ function widget.link.count() end
 
 --- 绘制链接内容。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.draw
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 链接内容 ID
+--- - `x` (`integer`) — 链接内容左上角位置的 x 坐标
+--- - `y` (`integer`) — 链接内容左上角位置的 y 坐标
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
 ---
---- | 参数名 | 类型    | 说明                        |
---- | ------ | ------- | --------------------------- |
---- | `id`   | string  | 链接内容 ID                 |
---- | `x`    | integer | 链接内容左上角位置的 x 坐标 |
---- | `y`    | integer | 链接内容左上角位置的 y 坐标 |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**：无
 ---
---- | 参数名        | 类型   | 默认值   | 说明             |
---- | ------------- | ------ | -------- | ---------------- |
---- | `slice_id` | string | `"base"` | 绘制目标图层切片 |
+--- ---
 ---
---- ### 返回值
----
---- 无返回值。
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- function Init(ctx)
@@ -357,29 +309,19 @@ function widget.link.draw(id, x, y, options) end
 
 --- 模拟点击链接内容。事件 `data.kind` 为 `"simulated_click"`，`data.link` 为链接目标，`data.text` 为展示文本。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.click
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 链接内容 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 点击请求是否受理
 ---
---- | 参数名 | 类型   | 说明        |
---- | ------ | ------ | ----------- |
---- | `id`   | string | 链接内容 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明             |
---- | ------- | ---------------- |
---- | boolean | 点击请求是否受理 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local link = widget.link.create("Tui Game", "https://github.com/MXBraisedFish/tui-game", { copy_to_clipboard = true })
@@ -391,51 +333,40 @@ function widget.link.click(id) end
 
 --- 修改链接内容的参数。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.set
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 链接内容 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **选填参数**
+--- - `text` (`string`，默认 保持原值) — 链接展示文本
+--- - `link` (`string`，默认 保持原值) — 链接目标
+--- - `fg` (`string / const-color`，默认 保持原值) — 前景色
+--- - `bg` (`string / const-color`，默认 保持原值) — 背景色
+--- - `hover_fg` (`string / const-color`，默认 保持原值) — 指针悬浮前景色
+--- - `hover_bg` (`string / const-color`，默认 保持原值) — 指针悬浮背景色
+--- - `mouse` (`boolean`，默认 保持原值) — 是否允许鼠标操作
+--- - `copy_to_clipboard` (`boolean`，默认 保持原值) — 执行后是否复制到剪贴板
+--- - `bold` (`boolean`，默认 保持原值) — 粗体
+--- - `italic` (`boolean`，默认 保持原值) — 斜体
+--- - `underline` (`boolean`，默认 保持原值) — 下划线
+--- - `strike` (`boolean`，默认 保持原值) — 删除线
+--- - `blink` (`boolean`，默认 保持原值) — 闪烁
+--- - `reverse` (`boolean`，默认 保持原值) — 反显
+--- - `hidden` (`boolean`，默认 保持原值) — 隐藏
+--- - `dim` (`boolean`，默认 保持原值) — 暗淡
+--- - `event_passthrough` (`boolean`，默认 保持原值) — 事件是否穿透到下方
 ---
---- | 参数名 | 类型   | 说明        |
---- | ------ | ------ | ----------- |
---- | `id`   | string | 链接内容 ID |
+--- ---
 ---
---- #### 选填参数
+--- **返回值**
+--- - (`boolean`) — 修改是否成功
 ---
---- | 参数        | 类型                 | 默认值   | 含义                   |
---- | ----------- | -------------------- | -------- | ---------------------- |
---- | `text`      | string               | 保持原值 | 链接展示文本           |
---- | `link`      | string               | 保持原值 | 链接目标               |
---- | `fg`        | string / const-color | 保持原值 | 前景色                 |
---- | `bg`        | string / const-color | 保持原值 | 背景色                 |
---- | `hover_fg`  | string / const-color | 保持原值 | 指针悬浮前景色         |
---- | `hover_bg`  | string / const-color | 保持原值 | 指针悬浮背景色         |
---- | `mouse`     | boolean              | 保持原值 | 是否允许鼠标操作       |
---- | `copy_to_clipboard`      | boolean              | 保持原值 | 执行后是否复制到剪贴板 |
---- | `bold`      | boolean              | 保持原值 | 粗体                   |
---- | `italic`    | boolean              | 保持原值 | 斜体                   |
---- | `underline` | boolean              | 保持原值 | 下划线                 |
---- | `strike`    | boolean              | 保持原值 | 删除线                 |
---- | `blink`     | boolean              | 保持原值 | 闪烁                   |
---- | `reverse`   | boolean              | 保持原值 | 反显                   |
---- | `hidden`    | boolean              | 保持原值 | 隐藏                   |
---- | `dim`       | boolean              | 保持原值 | 暗淡                   |
---- | `event_passthrough` | boolean | 保持原值 | 事件是否穿透到下方 |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明         |
---- | ------- | ------------ |
---- | boolean | 修改是否成功 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local link = widget.link.create("test", "./test.md")
@@ -477,29 +408,19 @@ function widget.link.set(id, options) end
 
 --- 获取链接内容的完整信息表。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.get_info
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 链接内容 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`table`) — 该链接内容信息对象表
 ---
---- | 参数名 | 类型   | 说明        |
---- | ------ | ------ | ----------- |
---- | `id`   | string | 链接内容 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型  | 说明                 |
---- | ----- | -------------------- |
---- | table | 该链接内容信息对象表 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local link = widget.link.create("test", "./test.md")
@@ -532,7 +453,9 @@ function widget.link.set(id, options) end
 --- }
 --- ```
 ---
---- ### 额外说明
+--- ---
+---
+--- **额外说明**
 ---
 --- - 返回对象表包含以下字段：
 ---
@@ -564,29 +487,19 @@ function widget.link.get_info(id) end
 
 --- 检查链接内容是否存在。
 ---
---- ### 调用
+--- ---
 ---
---- ```lua
---- widget.link.exists
---- ```
+--- **必填参数**
+--- - `id` (`string`) — 链接内容 ID
 ---
---- ### 参数
+--- ---
 ---
---- #### 必填参数
+--- **返回值**
+--- - (`boolean`) — 该链接内容是否存在
 ---
---- | 参数名 | 类型   | 说明        |
---- | ------ | ------ | ----------- |
---- | `id`   | string | 链接内容 ID |
+--- ---
 ---
---- ### 返回值
----
---- 返回一个值。
----
---- | 类型    | 说明               |
---- | ------- | ------------------ |
---- | boolean | 该链接内容是否存在 |
----
---- ### 示例
+--- **示例**
 ---
 --- ```lua
 --- local link = widget.link.create("test", "./test.md")

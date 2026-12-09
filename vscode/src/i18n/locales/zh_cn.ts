@@ -51,6 +51,28 @@ export const zhCnMessages = {
   actionKeysBindingMustBeArray: "字段 \"{field}\" 中的每组按键绑定必须为字符串数组。",
   actionKeysBindingLength: "字段 \"{field}\" 中的每组按键绑定需包含 1～2 个按键代码。",
   actionKeyInvalidCode: "字段 \"{field}\" 包含无效的物理按键代码 \"{code}\"。",
+
+  // 配置文件路径与资源存在性校验
+  unsafeRelativePath: "字段 \"{field}\" 的路径 \"{path}\" 非法（不允许绝对路径或越界跳出 {rootDir}）。",
+  assetFileNotFound: "字段 \"{field}\" 指向的资源文件不存在：{resolvedPath}。",
+  assetPathNotFile: "字段 \"{field}\" 指向的路径不是普通文件：{resolvedPath}。",
+  entryScriptNotFound: "字段 \"entry\" 指向的入口脚本不存在：{resolvedPath}。",
+  languageDirNotFound: "声明的语言目录不存在：assets/language/{lang}/。",
+
+  // 配置文件 i18n Key 存在性校验
+  i18nKeyMissingInLanguages: "i18n 键 \"{key}\" 在以下语言的 {file} 中未定义：{languages}。",
+  i18nFileMissingInLanguages: "i18n 翻译文件 {file} 在以下语言目录中不存在：{languages}。",
+  i18nFileInvalidInLanguages: "i18n 翻译文件 {file} 在以下语言中格式无效（需为单层字符串键值 JSON 对象）：{languages}。",
+
+  // 富文本语法校验（format/RICH_TEXT.md）
+  richTextUnclosedTag: "富文本样式标签 \"<\" 未闭合。",
+  richTextUnclosedPlaceholder: "富文本替换标签 \"{\" 未闭合。",
+  richTextUnknownTag: "未知或大小写不合法的富文本样式标签 \"<{tag}>\"（语法区分大小写）。",
+  richTextInvalidColor: "富文本颜色值 \"{color}\" 不合法（支持终端色、reverse、6 位 #RRGGBB 或 rgb(r,g,b)）。",
+  richTextInvalidPlaceholder: "富文本替换标签 \"{{content}}\" 不合法，仅支持 value:<键>、key:<动作ID> 或 key_default:<动作ID>。",
+  richTextEmptyPlaceholderKey: "富文本替换标签 \"{kind}:\" 缺少键名或动作 ID。",
+  richTextUnknownAction: "富文本按键替换引用的动作 ID \"{action}\" 未在 actions.json 中定义。",
+  richTextUnclosedStyle: "富文本样式标签 \"<{tag}>\" 未显式关闭（缺少 \"</{closeTag}>\" 或 \"<reset>\"）。",
 } as const;
 
 export type MessageKey = keyof typeof zhCnMessages;
