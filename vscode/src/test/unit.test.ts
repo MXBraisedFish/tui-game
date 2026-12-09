@@ -41,6 +41,10 @@ import {
 import { validateApiVersionExpression } from "../manifest/apiVersionParser";
 import { isValidPhysicalKeyCode } from "../manifest/keyCodes";
 import {
+  inspectEntryScriptCallbacks,
+  validateEntryScriptCallbacks,
+} from "../manifest/entryScriptValidator";
+import {
   loadDeclaredActionIds,
   resolveSafeSubpath,
   validateManifestResources,
@@ -531,7 +535,17 @@ test("resourceValidator checks file paths and i18n key existence across package 
       recursive: true,
     });
 
-    await fs.promises.writeFile(path.join(tmpDir, "scripts", "main.lua"), "-- entry", "utf8");
+    await fs.promises.writeFile(
+      path.join(tmpDir, "scripts", "main.lua"),
+      [
+        "function Init(ctx) end",
+        "function HandleEvent(event) end",
+        "function Update(dt) end",
+        "function UpdateFrame(dt, alpha) end",
+        "function Render() end",
+      ].join("\n"),
+      "utf8"
+    );
     await fs.promises.writeFile(path.join(tmpDir, "assets", "ui", "icon.png"), "png", "utf8");
     await fs.promises.writeFile(
       path.join(tmpDir, "assets", "language", "zh_cn", "package", "game.json"),
@@ -660,4 +674,113 @@ test("richTextParser scans Lua (\"\", '', [[]]) and JSON strings, validates tags
   const jp = parseRichTextLiteral(jsonLits[0], "zh_cn");
   assert.equal(jp.isRichText, true);
   assert.deepEqual(jp.issues, []);
+});
+
+test("entryScriptValidator verifies required lifecycle callbacks and conditional SaveGame/SaveBest", () => {
+  const span = { start: 0, end: 6 };
+
+  // Valid game with all 5 required callbacks + SaveGame + SaveBest (mixing declaration styles)
+  const validGameLua = [
+    "-- function Ignored() end",
+    "local t = { Init = 123 }",
+    "function Init(ctx) end",
+    "HandleEvent = function(event) end",
+    "Update = mod.update",
+    "function UpdateFrame(dt, alpha) end",
+    "function Render() end",
+    "function SaveGame() return {} end",
+    "function SaveBest() return { best_string = 'ok' } end",
+  ].join("\n");
+
+  const inspected = inspectEntryScriptCallbacks(validGameLua);
+  assert.equal(inspected.globalFunctions.has("Init"), true);
+  assert.equal(inspected.globalFunctions.has("HandleEvent"), true);
+  assert.equal(inspected.globalFunctions.has("Update"), true);
+  assert.equal(inspected.globalFunctions.has("UpdateFrame"), true);
+  assert.equal(inspected.globalFunctions.has("Render"), true);
+  assert.equal(inspected.globalFunctions.has("SaveGame"), true);
+  assert.equal(inspected.globalFunctions.has("SaveBest"), true);
+
+  assert.deepEqual(
+    validateEntryScriptCallbacks(validGameLua, {
+      packageType: "game",
+      saveGame: true,
+      bestScoreEnable: true,
+      entryDisplayPath: "scripts/main.lua",
+      entrySpan: span,
+      locale: "zh_cn",
+    }),
+    []
+  );
+
+  // When save_game & best_score.enable are false, defining SaveGame/SaveBest yields warnings
+  const unusedIssues = validateEntryScriptCallbacks(validGameLua, {
+    packageType: "game",
+    saveGame: false,
+    bestScoreEnable: false,
+    entryDisplayPath: "scripts/main.lua",
+    entrySpan: span,
+    locale: "zh_cn",
+  });
+  assert.ok(unusedIssues.some((i) => i.code === "entry-unused-save-game" && i.severity === "warning"));
+  assert.ok(unusedIssues.some((i) => i.code === "entry-unused-save-best" && i.severity === "warning"));
+
+  // Screensaver defining SaveGame/SaveBest yields warning
+  const ssIssues = validateEntryScriptCallbacks(validGameLua, {
+    packageType: "screensaver",
+    saveGame: false,
+    bestScoreEnable: false,
+    entryDisplayPath: "scripts/main.lua",
+    entrySpan: span,
+    locale: "zh_cn",
+  });
+  assert.ok(
+    ssIssues.some((i) => i.code === "entry-screensaver-disallowed-save" && i.severity === "warning")
+  );
+
+  // Missing required, local-only, non-function, and missing conditional SaveGame/SaveBest
+  const brokenLua = [
+    "local function Init(ctx) end",
+    "HandleEvent = 123",
+    "local t = { Render = function() end }",
+    "-- function Update(dt) end",
+  ].join("\n");
+
+  const brokenIssues = validateEntryScriptCallbacks(brokenLua, {
+    packageType: "game",
+    saveGame: true,
+    bestScoreEnable: true,
+    entryDisplayPath: "scripts/main.lua",
+    entrySpan: span,
+    locale: "zh_cn",
+  });
+  assert.ok(
+    brokenIssues.some(
+      (i) =>
+        i.code === "entry-missing-callbacks" &&
+        i.severity === "error" &&
+        i.message.includes("Update") &&
+        i.message.includes("UpdateFrame") &&
+        i.message.includes("Render")
+    )
+  );
+  assert.ok(
+    brokenIssues.some(
+      (i) => i.code === "entry-local-callbacks" && i.severity === "error" && i.message.includes("Init")
+    )
+  );
+  assert.ok(
+    brokenIssues.some(
+      (i) =>
+        i.code === "entry-non-function-callbacks" &&
+        i.severity === "error" &&
+        i.message.includes("HandleEvent")
+    )
+  );
+  assert.ok(
+    brokenIssues.some((i) => i.code === "entry-missing-save-game" && i.severity === "error")
+  );
+  assert.ok(
+    brokenIssues.some((i) => i.code === "entry-missing-save-best" && i.severity === "error")
+  );
 });

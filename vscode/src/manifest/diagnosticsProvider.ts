@@ -61,6 +61,14 @@ export interface ActiveFolderState {
   enableValidation: boolean;
 }
 
+function readOpenEditorText(absPath: string): string | undefined {
+  const targetKey = normalizeFolderKey(absPath);
+  const doc = vscode.workspace.textDocuments.find(
+    (item) => item.uri.scheme === "file" && normalizeFolderKey(item.uri.fsPath) === targetKey
+  );
+  return doc?.getText();
+}
+
 /**
  * Manages VS Code Diagnostics for TUI GAME package config files
  * (`package.json`, `display.json`, `game.json`, `screensaver.json`, `actions.json`).
@@ -118,7 +126,8 @@ export class ManifestDiagnosticsProvider implements vscode.Disposable {
       kind,
       state.packageType,
       text,
-      state.locale
+      state.locale,
+      readOpenEditorText
     );
     this.collection.set(document.uri, toVsCodeDiagnostics(text, [...fieldIssues, ...resourceIssues]));
   }

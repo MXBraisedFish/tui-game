@@ -2,7 +2,7 @@
   "name": "tui-game-vscode",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "tui-game",
   "license": "MIT",
   "engines": {

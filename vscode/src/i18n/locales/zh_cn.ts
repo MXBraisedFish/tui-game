@@ -57,6 +57,14 @@ export const zhCnMessages = {
   assetFileNotFound: "字段 \"{field}\" 指向的资源文件不存在：{resolvedPath}。",
   assetPathNotFile: "字段 \"{field}\" 指向的路径不是普通文件：{resolvedPath}。",
   entryScriptNotFound: "字段 \"entry\" 指向的入口脚本不存在：{resolvedPath}。",
+  entryMissingCallbacks: "入口脚本 {entry} 缺少必需的生命周期方法：{callbacks}。",
+  entryLocalOnlyCallbacks: "入口脚本 {entry} 中的 {callbacks} 使用了 local 声明，必须定义为全局方法。",
+  entryNonFunctionCallbacks: "入口脚本 {entry} 中的 {callbacks} 赋值不是函数，必须定义为方法。",
+  entryMissingSaveGame: "game.json 已启用 save_game，但入口脚本 {entry} 缺少全局 SaveGame 方法。",
+  entryMissingSaveBest: "game.json 已启用 best_score.enable，但入口脚本 {entry} 缺少全局 SaveBest 方法。",
+  entryUnusedSaveGame: "game.json 未启用 save_game，入口脚本 {entry} 中的 SaveGame 方法不会被调用。",
+  entryUnusedSaveBest: "game.json 未启用 best_score.enable，入口脚本 {entry} 中的 SaveBest 方法不会被调用。",
+  entryScreensaverDisallowedSave: "屏保入口脚本 {entry} 中定义了仅游戏可用的方法：{callbacks}。",
   languageDirNotFound: "声明的语言目录不存在：assets/language/{lang}/。",
 
   // 配置文件 i18n Key 存在性校验

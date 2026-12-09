@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { TuiGamePackageType } from "../core/projectDetector";
 import { SupportedLocale, formatMessage } from "../i18n";
+import { validateEntryScriptCallbacks } from "./entryScriptValidator";
 import { JsonNode, JsonProperty, JsonSpan, parseJsonAst } from "./jsonAst";
 import { ManifestFileKind, ManifestIssue, applicableConfigFiles } from "./validator";
 
@@ -275,10 +276,18 @@ function checkAssetPathField(
   }
 }
 
+interface EntryCheckContext {
+  packageType: TuiGamePackageType;
+  saveGame: boolean;
+  bestScoreEnable: boolean;
+  readFileOverride?: (absPath: string) => string | undefined;
+}
+
 function checkEntryScriptField(
   packageRoot: string,
   node: JsonNode,
   locale: SupportedLocale,
+  entryCtx: EntryCheckContext,
   issues: ManifestIssue[]
 ): void {
   if (node.kind !== "string" || node.value.trim().length === 0) {
@@ -315,6 +324,7 @@ function checkEntryScriptField(
         start: node.start,
         end: node.end,
       });
+      return;
     }
   } catch {
     issues.push({
@@ -326,19 +336,42 @@ function checkEntryScriptField(
       start: node.start,
       end: node.end,
     });
+    return;
   }
+
+  let luaSource = entryCtx.readFileOverride?.(resolved);
+  if (luaSource === undefined) {
+    try {
+      luaSource = fs.readFileSync(resolved, "utf8");
+    } catch {
+      return;
+    }
+  }
+
+  const callbackIssues = validateEntryScriptCallbacks(luaSource, {
+    packageType: entryCtx.packageType,
+    saveGame: entryCtx.saveGame,
+    bestScoreEnable: entryCtx.bestScoreEnable,
+    entryDisplayPath: displayRel,
+    entrySpan: { start: node.start, end: node.end },
+    locale,
+  });
+  issues.push(...callbackIssues);
 }
 
 /**
- * Validate filesystem path existence (`icon.path`, `banner.path`, `entry`, `language`)
- * and `i18n` key existence inside `assets/language/<lang>/package/<config>.json`.
+ * Validate filesystem path existence (`icon.path`, `banner.path`, `entry`, `language`),
+ * entry script lifecycle callbacks (`Init`, `HandleEvent`, `Update`, `UpdateFrame`, `Render`,
+ * and conditional `SaveGame` / `SaveBest`), and `i18n` key existence inside
+ * `assets/language/<lang>/package/<config>.json`.
  */
 export function validateManifestResources(
   packageRoot: string,
   fileKind: ManifestFileKind,
   packageType: TuiGamePackageType | undefined,
   text: string,
-  locale: SupportedLocale
+  locale: SupportedLocale,
+  readFileOverride?: (absPath: string) => string | undefined
 ): ManifestIssue[] {
   if (!applicableConfigFiles(packageType).includes(fileKind)) {
     return [];
@@ -373,14 +406,33 @@ export function validateManifestResources(
     collectI18nRef(props.get("name")?.value, i18nRefs);
     collectI18nRef(props.get("detail")?.value, i18nRefs);
     const bestNode = props.get("best_score")?.value;
+    let bestScoreEnable = false;
     if (bestNode?.kind === "object") {
       const bestSub = getObjectPropMap(bestNode);
       collectI18nRef(bestSub.get("empty_text")?.value, i18nRefs);
+      const enableNode = bestSub.get("enable")?.value;
+      if (enableNode?.kind === "boolean") {
+        bestScoreEnable = enableNode.value;
+      }
     }
+
+    const saveGameNode = props.get("save_game")?.value;
+    const saveGame = saveGameNode?.kind === "boolean" ? saveGameNode.value : false;
 
     const entryNode = props.get("entry")?.value;
     if (entryNode) {
-      checkEntryScriptField(packageRoot, entryNode, locale, issues);
+      checkEntryScriptField(
+        packageRoot,
+        entryNode,
+        locale,
+        {
+          packageType: "game",
+          saveGame,
+          bestScoreEnable,
+          readFileOverride,
+        },
+        issues
+      );
     }
 
     const langNode = props.get("language")?.value;
@@ -414,7 +466,18 @@ export function validateManifestResources(
     collectI18nRef(props.get("name")?.value, i18nRefs);
     const entryNode = props.get("entry")?.value;
     if (entryNode) {
-      checkEntryScriptField(packageRoot, entryNode, locale, issues);
+      checkEntryScriptField(
+        packageRoot,
+        entryNode,
+        locale,
+        {
+          packageType: "screensaver",
+          saveGame: false,
+          bestScoreEnable: false,
+          readFileOverride,
+        },
+        issues
+      );
     }
   } else if (fileKind === "actions.json") {
     for (const actionProp of parsed.root.properties) {

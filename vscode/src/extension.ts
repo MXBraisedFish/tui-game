@@ -303,6 +303,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (isRootManifestFile(event.document.uri)) {
         manifestDiagnostics.validateOpenDocument(event.document);
+      } else if (event.document.languageId === "lua" && event.document.uri.scheme === "file") {
+        const folder = vscode.workspace.getWorkspaceFolder(event.document.uri);
+        if (folder) {
+          const folderKey = normalizeFolderKey(folder.uri.fsPath);
+          if (activeFolderKeys.has(folderKey)) {
+            void manifestDiagnostics.revalidateFolderByKey(folderKey);
+          }
+        }
       }
       richTextProvider.updateDocumentDiagnostics(event.document);
       for (const editor of vscode.window.visibleTextEditors) {

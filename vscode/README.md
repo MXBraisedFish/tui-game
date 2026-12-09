@@ -14,7 +14,7 @@
    - 根据 `package.json` 的 `"type"` 字段区分 `"game"` 与 `"screensaver"`：
      - 游戏包校验：`package.json`、`display.json`、`game.json`、`actions.json`。
      - 屏保包校验：`package.json`、`display.json`、`screensaver.json`。
-   - 严格分级诊断：**缺少必填字段**、**字段值/类型/格式不合法**、**资源文件或入口脚本路径缺失/越界**报**错误（Error）**；**未知字段**、**语言目录或 i18n 翻译键缺失**报**警告（Warning）**；支持语言配置表（`text` / `i18n`）、`api_version` 完整版本区间语法与 `KEY.md` 物理按键代码校验。
+   - 严格分级诊断：**缺少必填字段**、**字段值/类型/格式不合法**、**资源文件或入口脚本路径缺失/越界**、**入口脚本缺少必需生命周期方法（`Init`、`HandleEvent`、`Update`、`UpdateFrame`、`Render`）或启用 `save_game`/`best_score.enable` 后缺少对应 `SaveGame`/`SaveBest`**报**错误（Error）**；**未知字段**、**语言目录或 i18n 翻译键缺失**、**未启用存档/最佳记录却定义了 `SaveGame`/`SaveBest`** 或 **屏保脚本定义了 `SaveGame`/`SaveBest`** 报**警告（Warning）**；支持语言配置表（`text` / `i18n`）、`api_version` 完整版本区间语法与 `KEY.md` 物理按键代码校验。
 3. **Lua 5.4 沙箱补全、文档弹窗与语义高亮**
    - 自动配置 `sumneko.lua`：禁用不兼容的原生 Lua 标准库（保留 `builtin` 基础类型）、挂载打包的 `lua-meta/<locale>/library/`、将 `loader.require`/`dofile`/`loadfile` 映射为模块加载器。
    - 强制契合「位置必填参数 + 末尾严格选填选项表（可省略或传 `{}`）」调用约定。
@@ -67,6 +67,7 @@ vscode/
     │   ├── apiVersionParser.ts        # [纯逻辑] package.json 的 api_version 区间语法校验器
     │   ├── keyCodes.ts                # [纯逻辑] KEY.md 物理按键代码白名单校验
     │   ├── validator.ts               # [纯逻辑] 各配置文件字段/类型/范围/未知键校验引擎
+    │   ├── entryScriptValidator.ts    # [纯逻辑] 入口 Lua 脚本生命周期与 SaveGame/SaveBest 回调校验
     │   ├── resourceValidator.ts       # [纯逻辑] 路径文件存在性、i18n 翻译键与 actions.json 校验
     │   └── diagnosticsProvider.ts     # [VS Code 适配] DiagnosticCollection 实时与落盘校验管理
     ├── richText/                      # 富文本字符串支持模块（format/RICH_TEXT.md）
