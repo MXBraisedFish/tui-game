@@ -21,11 +21,11 @@ use crate::host_engine::services::{
   HitAreaOptions, HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Overflow,
   ProgressBarFillOrigin, ProgressBarId, ProgressBarOptions, ProgressBarSegmentStyle,
   ProgressBarService, RecordingPlayback, Rect, RenderService, RichTextParams, RichTextService,
-  RuntimeObjectPool, RuntimeObjectPoolOwner, ScreenshotRect, ScrollBoxId, ScrollBoxOptions,
-  ScrollBoxService, ScrollbarLayout, ScrollbarPolicy, ScrollbarVisibility, Size, StorageService,
-  TerminalColor, TextColor, TextInputEvent, TextInputId, TextInputMode, TextInputOptions,
-  TextInputRenderParams, TextInputService, TextStyle, UiEvent, UiObjectPool, UiObjectPoolOwner,
-  load_recording_playback, load_recording_playback_metadata,
+  RuntimeObjectPool, RuntimeObjectPoolOwner, ScreenshotRect, ScreenshotService, ScrollBoxId,
+  ScrollBoxOptions, ScrollBoxService, ScrollbarLayout, ScrollbarPolicy, ScrollbarVisibility, Size,
+  StorageService, TerminalColor, TextColor, TextInputEvent, TextInputId, TextInputMode,
+  TextInputOptions, TextInputRenderParams, TextInputService, TextStyle, UiEvent, UiObjectPool,
+  UiObjectPoolOwner, load_recording_playback, load_recording_playback_metadata,
 };
 
 const HINT_COLOR: TextColor = TextColor::Rgb {
@@ -376,7 +376,7 @@ impl ScreenshotPreview {
 
 /// Read supported structured screenshot metadata and reconstruct its selected terminal cells.
 pub(super) fn load_screenshot_preview(path: &Path) -> Option<ScreenshotPreview> {
-  let document: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+  let document = ScreenshotService::read_json(path)?;
   let selection = document.get("selection")?;
   let width = json_u16(selection.get("width")?)?;
   let height = json_u16(selection.get("height")?)?;
@@ -2976,6 +2976,7 @@ mod tests {
       std::process::id()
     ));
     let document = serde_json::json!({
+      "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION,
       "started_at": "2026-07-21T20:20:32.895Z",
       "finished_at": "2026-07-21T20:20:34.895Z",
       "frame_rate": 60,

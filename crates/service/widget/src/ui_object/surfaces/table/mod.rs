@@ -753,6 +753,8 @@ fn pad_rich_text(text: &str, left: usize, right: usize) -> String {
   let right = " ".repeat(right);
   if let Some(rest) = text.strip_prefix("f%") {
     format!("f%{left}{rest}{right}")
+  } else if !left.is_empty() && text.starts_with(r"\f") {
+    format!("{left}{}{right}", &text[1..])
   } else {
     format!("{left}{text}{right}")
   }
@@ -762,6 +764,13 @@ fn pad_rich_text(text: &str, left: usize, right: usize) -> String {
 mod tests {
   use super::*;
   use tg_service_canvas::CanvasService;
+
+  #[test]
+  fn right_aligned_cells_preserve_a_literal_rich_text_header() {
+    let text = align_cell_text(r"\f%<b>A</b>", 12, TableAlign::Right);
+    assert_eq!(text, "  f%<b>A</b>");
+    assert_eq!(visible_width(&text), 12);
+  }
 
   fn table() -> (TableService, UiObjectPool, TableId) {
     table_with_border_style(TableBorderStyle::Single)

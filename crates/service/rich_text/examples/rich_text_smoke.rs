@@ -11,5 +11,7 @@ fn main() {
     .find(|segment| segment.text == "bold")
     .expect("bold segment");
   assert!(bold.style.bold);
+  let escaped = service.parse(r"\f%<b>literal</b>", None);
+  assert_eq!(escaped.segments[0].text, "f%<b>literal</b>");
   println!("rich_text ok: {} segments", rich.segments.len());
 }

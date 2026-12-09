@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use tg_core_atomic_fs::atomic_write;
 use tg_core_audio::{AudioAsyncEvent, AudioCaptureId};
 use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TerminalColor, TextColor};
+use tg_core_version::MEDIA_MANIFEST_VERSION;
 use tg_service_async::TaskId;
 use tg_service_storage::StorageService;
 
@@ -119,6 +120,7 @@ pub struct RecordingPlayback {
 
 #[derive(Clone, Debug, Deserialize)]
 struct PlaybackDocument {
+  schema_version: u32,
   started_at: String,
   frame_rate: u16,
   canvas: PlaybackCanvas,
@@ -132,6 +134,7 @@ struct PlaybackDocument {
 
 #[derive(Clone, Debug, Deserialize)]
 struct PlaybackHeader {
+  schema_version: u32,
   started_at: String,
   frame_rate: u16,
   canvas: PlaybackCanvas,
@@ -263,6 +266,7 @@ struct PendingRecordingDocument {
 
 #[derive(Clone, Debug, Serialize)]
 struct RecordingDocument {
+  schema_version: u32,
   started_at: String,
   finished_at: String,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -539,6 +543,7 @@ impl RecordingService {
       paused_duration: paused,
     };
     let document = RecordingDocument {
+      schema_version: MEDIA_MANIFEST_VERSION,
       started_at: session.started_at,
       finished_at: Local::now().to_rfc3339_opts(SecondsFormat::Millis, true),
       frame_rate: session.frame_rate,
@@ -727,6 +732,7 @@ pub fn load_recording_playback_metadata(path: &Path) -> Option<RecordingPlayback
   let header: PlaybackHeader = serde_json::from_slice(&bytes).ok()?;
   playback_metadata(
     path,
+    header.schema_version,
     header.started_at,
     header.frame_rate,
     header.canvas,
@@ -740,6 +746,7 @@ pub fn load_recording_playback(path: &Path) -> Option<RecordingPlayback> {
   let document: PlaybackDocument = serde_json::from_reader(fs::File::open(path).ok()?).ok()?;
   let metadata = playback_metadata(
     path,
+    document.schema_version,
     document.started_at.clone(),
     document.frame_rate,
     document.canvas,
@@ -810,13 +817,19 @@ impl RecordingPlayback {
 
 fn playback_metadata(
   document_path: &Path,
+  schema_version: u32,
   started_at: String,
   frame_rate: u16,
   canvas: PlaybackCanvas,
   duration_us: PlaybackDurations,
   audio: Option<PlaybackAudio>,
 ) -> Option<RecordingPlaybackMetadata> {
-  if started_at.is_empty() || canvas.max_width == 0 || canvas.max_height == 0 || frame_rate == 0 {
+  if schema_version != MEDIA_MANIFEST_VERSION
+    || started_at.is_empty()
+    || canvas.max_width == 0
+    || canvas.max_height == 0
+    || frame_rate == 0
+  {
     return None;
   }
   let audio = match audio {
@@ -1225,6 +1238,7 @@ mod tests {
 
   fn playback_document(frame_rate: Option<u16>) -> serde_json::Value {
     serde_json::json!({
+      "schema_version": MEDIA_MANIFEST_VERSION,
       "started_at": "2026-07-21T20:20:32.895Z",
       "finished_at": "2026-07-21T20:20:34.895Z",
       "frame_rate": frame_rate,
@@ -1302,6 +1316,7 @@ mod tests {
   #[test]
   fn document_keeps_frame_rate_and_event_timing() {
     let document = RecordingDocument {
+      schema_version: MEDIA_MANIFEST_VERSION,
       started_at: "2026-07-21T20:20:32.895Z".to_string(),
       finished_at: "2026-07-21T20:20:34.895Z".to_string(),
       frame_rate: Some(60),
@@ -1329,7 +1344,7 @@ mod tests {
     };
 
     let value = serde_json::to_value(document).unwrap();
-    assert!(value.get("schema_version").is_none());
+    assert_eq!(value["schema_version"], MEDIA_MANIFEST_VERSION);
     assert_eq!(value["frame_rate"], 60);
     assert_eq!(value["duration_us"]["active"], 2_000_000);
     assert_eq!(value["events"][0]["time_us"], 16_667);
@@ -1354,6 +1369,20 @@ mod tests {
     };
     assert_eq!(cell.text, "y");
     fs::remove_file(path).unwrap();
+  }
+
+  #[test]
+  fn playback_rejects_missing_and_unsupported_schema_versions() {
+    let mut document = playback_document(Some(60));
+    document["schema_version"] = serde_json::json!(MEDIA_MANIFEST_VERSION + 1);
+    let unsupported = playback_file(document.clone());
+    document.as_object_mut().unwrap().remove("schema_version");
+    let missing = playback_file(document);
+    for path in [unsupported, missing] {
+      assert!(load_recording_playback_metadata(&path).is_none());
+      assert!(load_recording_playback(&path).is_none());
+      fs::remove_file(path).unwrap();
+    }
   }
 
   #[test]

@@ -101,6 +101,7 @@ use crossbeam_channel::Sender;
 use image::{GenericImageView, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use tg_core_atomic_fs::atomic_write;
+use tg_core_version::IMAGE_CACHE_FORMAT_VERSION;
 use tg_service_async::{AsyncJob, AsyncRuntime, TaskCancellation, TaskId, TaskStatusEvent};
 
 /// Configuration values controlling image convert behavior.
@@ -338,6 +339,7 @@ static CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiskCacheEntry {
+  format_version: u8,
   rendered: String,
 }
 
@@ -434,10 +436,12 @@ impl ImageService {
   }
 
   fn disk_cache_path(&self, cache_key: &[u8; 32]) -> Option<PathBuf> {
-    self
-      .cache_dir
-      .as_ref()
-      .map(|dir| dir.join(format!("{}.json", digest_hex(cache_key))))
+    self.cache_dir.as_ref().map(|dir| {
+      dir.join(format!(
+        "v{IMAGE_CACHE_FORMAT_VERSION}-{}.json",
+        digest_hex(cache_key)
+      ))
+    })
   }
 
   fn read_disk_cache(&self, cache_key: &[u8; 32]) -> Option<String> {
@@ -453,7 +457,7 @@ impl ImageService {
     }
     let data = std::str::from_utf8(&bytes).ok()?;
     let entry: DiskCacheEntry = serde_json::from_str(data).ok()?;
-    Some(entry.rendered)
+    (entry.format_version == IMAGE_CACHE_FORMAT_VERSION).then_some(entry.rendered)
   }
 
   fn write_disk_cache(
@@ -471,6 +475,7 @@ impl ImageService {
       return;
     }
     let entry = DiskCacheEntry {
+      format_version: IMAGE_CACHE_FORMAT_VERSION,
       rendered: rendered.to_string(),
     };
     if let Ok(json) = serde_json::to_vec(&entry) {
@@ -741,6 +746,7 @@ fn resolve_path(raw: &str) -> Result<PathBuf, ImageFailure> {
 fn compute_cache_key(source_bytes: &[u8], p: &ImageConvertParams) -> [u8; 32] {
   let mut hasher = Hasher::new();
   hasher.update(b"tg-service-image-cache\0");
+  hasher.update(&[IMAGE_CACHE_FORMAT_VERSION]);
   hasher.update(&(source_bytes.len() as u64).to_le_bytes());
   hasher.update(source_bytes);
   hasher.update(&[match p.mode {
@@ -2028,7 +2034,7 @@ mod tests {
   }
 
   #[test]
-  fn disk_cache_rebuilds_damaged_and_invalid_entries() {
+  fn disk_cache_rebuilds_damaged_and_unsupported_entries() {
     let source = TestImage::new();
     let params = ImageConvertParams {
       image_path: source.path.to_string_lossy().into(),
@@ -2040,7 +2046,26 @@ mod tests {
 
     for (suffix, bytes) in [
       ("damaged", b"{broken".to_vec()),
-      ("invalid_shape", br#"{"rendered":123}"#.to_vec()),
+      (
+        "missing_version",
+        br#"{"rendered":"stale-output"}"#.to_vec(),
+      ),
+      (
+        "unsupported_version",
+        serde_json::to_vec(&DiskCacheEntry {
+          format_version: IMAGE_CACHE_FORMAT_VERSION + 1,
+          rendered: "stale-output".into(),
+        })
+        .unwrap(),
+      ),
+      (
+        "invalid_shape",
+        serde_json::to_vec(&serde_json::json!({
+          "format_version": IMAGE_CACHE_FORMAT_VERSION,
+          "rendered": 123,
+        }))
+        .unwrap(),
+      ),
     ] {
       let cache_dir = std::env::temp_dir().join(format!(
         "tg_image_cache_{suffix}_{}_{}",
@@ -2060,6 +2085,7 @@ mod tests {
       assert!(rendered.starts_with("f%"));
       let repaired: DiskCacheEntry = serde_json::from_slice(&fs::read(&cache_path).unwrap())
         .expect("repaired cache entry should be valid JSON");
+      assert_eq!(repaired.format_version, IMAGE_CACHE_FORMAT_VERSION);
       assert_eq!(repaired.rendered, rendered);
       let _ = fs::remove_dir_all(cache_dir);
     }

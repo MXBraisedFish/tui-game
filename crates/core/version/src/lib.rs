@@ -1,5 +1,8 @@
 //! Host and persisted-format version constants used to check compatibility.
 //!
+//! Change version values only when the project maintainer authorizes a version change.
+//! Pre-release edits alone do not change a version.
+//!
 //! # Examples
 //!
 //! ```rust
@@ -25,6 +28,12 @@ pub const HOST_API_VERSION: f64 = HOST_API_RELEASE.as_float();
 /// The supported package manifest schema version.
 pub const PACKAGE_MANIFEST_VERSION: u32 = 1;
 
+/// The shared screenshot and recording document format version.
+pub const MEDIA_MANIFEST_VERSION: u32 = 1;
+
+/// The image character-art cache format version.
+pub const IMAGE_CACHE_FORMAT_VERSION: u8 = 1;
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -34,5 +43,7 @@ mod tests {
     assert_eq!(HOST_VERSION, "2.0.0");
     assert_eq!(HOST_API_VERSION, 1.0);
     assert_eq!(PACKAGE_MANIFEST_VERSION, 1);
+    assert_eq!(MEDIA_MANIFEST_VERSION, 1);
+    assert_eq!(IMAGE_CACHE_FORMAT_VERSION, 1);
   }
 }

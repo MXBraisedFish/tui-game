@@ -10,6 +10,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 serde = { workspace = true }
 serde_json = { workspace = true }
 tg-core-atomic-fs = { path = "../../core/atomic_fs" }
+tg-core-version = { path = "../../core/version" }
 tg-service-async = { path = "../async" }
 
 [dev-dependencies]

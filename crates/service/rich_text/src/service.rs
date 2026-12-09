@@ -50,16 +50,16 @@ impl RichTextService {
 
   /// Return rendered text with formatting directives removed.
   pub fn visible_text(&self, text: &str, params: Option<&RichTextParams>) -> String {
-    if params.is_none() && !text.starts_with("f%") {
-      return text.to_string();
+    if text.starts_with(r"\f") || (params.is_none() && !text.starts_with("f%")) {
+      return parser::unescape_initial_f(text).to_string();
     }
 
     // Host parameters explicitly request formatting; Lua AUTO text still needs its f% prefix.
 
-    let rich_text = if params.is_some() {
-      parser::parse_rich(text.strip_prefix("f%").unwrap_or(text), params)
-    } else {
+    let rich_text = if text.starts_with("f%") {
       self.parse(text, params)
+    } else {
+      parser::parse_rich(text, params)
     };
     let mut result = String::new();
     for segment in &rich_text.segments {
@@ -78,6 +78,29 @@ impl Default for RichTextService {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn leading_f_escape_uses_the_original_string_start() {
+    let service = RichTextService::new();
+    let plain = service.parse_mode(r"\f%<b>A</b>", None, TextMode::Plain);
+    assert_eq!(plain.segments[0].text, r"\f%<b>A</b>");
+
+    let auto = service.parse(r"\f%<b>A</b>", None);
+    assert_eq!(auto.segments[0].text, "f%<b>A</b>");
+
+    let rich = service.parse_mode(r"\f%<b>A</b>\f", None, TextMode::Rich);
+    assert_eq!(rich.segments[0].text, "f%");
+    assert!(rich.segments[1].style.bold);
+    assert_eq!(rich.segments[1].text, "A");
+    assert_eq!(rich.segments[2].text, r"\f");
+
+    assert_eq!(service.visible_text(r"f%\f%", None), r"\f%");
+    assert_eq!(service.visible_text(r"A \f%", None), r"A \f%");
+    assert_eq!(
+      service.visible_text(r"\f%<b>A</b>", Some(&RichTextParams::default())),
+      "f%<b>A</b>"
+    );
+  }
 
   #[test]
   fn host_visible_text_resolves_unprefixed_parameters() {

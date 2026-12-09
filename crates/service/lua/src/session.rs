@@ -3670,6 +3670,11 @@ mod tests {
           debug.assert(plain == 16, { message = "plain mode must preserve all syntax" })
           debug.assert(rich == 6, { message = "rich mode must preserve the f% prefix" })
           debug.assert(auto == 4, { message = "auto mode must consume the f% prefix" })
+          local escaped = [[\f%<b>A</b>]]
+          debug.assert(measurement.get_text_width(escaped, { parse_mode = string.PLAIN_TEXT }) == 11)
+          debug.assert(measurement.get_text_width(escaped, { parse_mode = string.RICH_TEXT }) == 3)
+          debug.assert(measurement.get_text_width(escaped, { parse_mode = string.AUTO }) == 10)
+          debug.assert(measurement.get_text_width([[f%\f%]]) == 3)
         end
       "#,
     );
@@ -5222,6 +5227,9 @@ mod tests {
               { rich_params = { tail = "B" } }) == "AB")
           debug.assert(string.rich_text_to_plain_text("f%{key:jump}") == "[Space]")
           debug.assert(string.rich_text_to_plain_text("f%{key:jump}", { key_params = false }) == "{key:jump}")
+          debug.assert(string.rich_text_to_plain_text([[\f%]]) == "f%")
+          debug.assert(string.rich_text_to_plain_text([[f%\f%]]) == [[\f%]])
+          debug.assert(string.rich_text_to_plain_text("f%<b>A</b>", { strip_header = false }) == "f%A")
           debug.assert(string.format("%s:%04d", "v", 7) == "v:0007")
           local format_payload = { value = "data" }
           debug.assert(string.format("%s", format_payload) == tostring(format_payload))

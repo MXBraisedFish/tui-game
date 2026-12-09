@@ -1357,6 +1357,7 @@ mod tests {
     let source_path = directory.join("recording.json");
     let output_path = directory.join("recording.mp4.tmp");
     let document = serde_json::json!({
+      "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION,
       "started_at": "2026-07-21T20:20:32.895Z",
       "finished_at": "2026-07-21T20:20:32.929Z",
       "frame_rate": 30,
@@ -1485,6 +1486,7 @@ mod tests {
     fs::write(
       &source_path,
       serde_json::to_vec(&serde_json::json!({
+        "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION,
         "started_at":"2026-09-29T00:00:00Z","finished_at":"2026-09-29T00:00:01Z",
         "frame_rate":30,"canvas":{"max_width":frame.width(),"max_height":frame.height()},
         "duration_us":{"active":1_000_000,"paused":0,"wall":1_000_000},"palette":palette,
@@ -1597,6 +1599,7 @@ mod tests {
     }
     wav.finalize().unwrap();
     let document = serde_json::json!({
+      "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION,
       "started_at": "2026-07-21T20:20:32.895Z",
       "finished_at": "2026-07-21T20:20:32.995Z",
       "frame_rate": 30,

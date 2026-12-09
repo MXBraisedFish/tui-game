@@ -193,16 +193,15 @@ impl DrawTextParams {
 
   /// Create draw parameters that explicitly enable host text formatting.
   pub fn host_formatted(&self) -> Cow<'_, Self> {
-    if self.params.is_none() || self.text_mode != TextMode::Auto {
+    if self.params.is_none()
+      || self.text_mode != TextMode::Auto
+      || self.text.starts_with("f%")
+      || self.text.starts_with(r"\f")
+    {
       return Cow::Borrowed(self);
     }
 
     let mut formatted = self.clone();
-    formatted.text = formatted
-      .text
-      .strip_prefix("f%")
-      .unwrap_or(&formatted.text)
-      .to_string();
     formatted.text_mode = TextMode::Rich;
     Cow::Owned(formatted)
   }

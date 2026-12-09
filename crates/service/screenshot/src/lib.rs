@@ -34,6 +34,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use tg_core_atomic_fs::{atomic_replace_with, atomic_write};
 use tg_core_log::LogSource;
 use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TerminalColor, TextColor, TextStyle};
+use tg_core_version::MEDIA_MANIFEST_VERSION;
 use tg_service_async::TaskCancellation;
 use tg_service_async::TaskId;
 use tg_service_log::LogService;
@@ -426,6 +427,7 @@ impl ScreenshotService {
       .screenshot_cache_dir_path()
       .join(format!("{timestamp}.json"));
     let document = json!({
+      "schema_version": MEDIA_MANIFEST_VERSION,
       "timestamp": timestamp,
       "frame": { "width": frame.width(), "height": frame.height() },
       "selection": rect,
@@ -449,6 +451,16 @@ impl ScreenshotService {
       return None;
     }
     Some(path)
+  }
+
+  /// Read a structured screenshot document with the supported format version.
+  ///
+  /// Return `None` if the file cannot be read or parsed, or if its version is missing or
+  /// unsupported. The caller can then validate the fields it needs for preview or export.
+  pub fn read_json(path: &Path) -> Option<serde_json::Value> {
+    let document: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    (document.get("schema_version")?.as_u64()? == u64::from(MEDIA_MANIFEST_VERSION))
+      .then_some(document)
   }
 
   /// Choose the next available PNG output path under the screenshot directory.
@@ -3310,7 +3322,7 @@ mod tests {
   }
 
   #[test]
-  fn screenshot_record_stores_preview_content_without_a_schema_version() {
+  fn screenshot_record_checks_the_shared_schema_version_on_read() {
     let root = std::env::temp_dir().join(format!(
       "tg_screenshot_manifest_{}_{}",
       std::process::id(),
@@ -3335,10 +3347,16 @@ mod tests {
       )
       .unwrap();
 
-    let document: serde_json::Value =
-      serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert!(document.get("schema_version").is_none());
+    let mut document = ScreenshotService::read_json(&path).unwrap();
+    assert_eq!(document["schema_version"], MEDIA_MANIFEST_VERSION);
     assert_eq!(document["plain_text"], "x");
+
+    document["schema_version"] = json!(MEDIA_MANIFEST_VERSION + 1);
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert!(ScreenshotService::read_json(&path).is_none());
+    document.as_object_mut().unwrap().remove("schema_version");
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert!(ScreenshotService::read_json(&path).is_none());
     let _ = std::fs::remove_dir_all(root);
   }
 }

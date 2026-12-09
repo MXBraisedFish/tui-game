@@ -19,7 +19,7 @@ enum TagReadResult {
 /// Parse tagged text only when automatic-mode syntax explicitly enables rich formatting.
 pub(super) fn parse_auto(text: &str, params: Option<&RichTextParams>) -> RichText {
   text.strip_prefix(RICH_TEXT_PREFIX).map_or_else(
-    || plain_text(text),
+    || plain_text(unescape_initial_f(text)),
     |body| parse_formatted_text(body, params),
   )
 }
@@ -31,7 +31,15 @@ pub(super) fn parse_plain(text: &str) -> RichText {
 
 /// Parse formatting tags and substitutions into styled text segments.
 pub(super) fn parse_rich(text: &str, params: Option<&RichTextParams>) -> RichText {
-  parse_formatted_text(text, params)
+  parse_formatted_text(unescape_initial_f(text), params)
+}
+
+pub(super) fn unescape_initial_f(text: &str) -> &str {
+  if text.starts_with(r"\f") {
+    &text[1..]
+  } else {
+    text
+  }
 }
 
 fn plain_text(text: &str) -> RichText {

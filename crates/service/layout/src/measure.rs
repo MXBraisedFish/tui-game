@@ -2,26 +2,13 @@
 
 use super::types::Size;
 use tg_service_rich_text::RichTextParams;
-use tg_service_rich_text::TextMode;
 use tg_service_text_layout as text_layout;
 use tg_service_text_layout::DrawTextParams;
 
 /// Measure visible text as terminal columns and rows.
 pub fn get_text_size(text: &str, params: Option<&RichTextParams>) -> Size {
-  let mut draw_params = DrawTextParams::new(
-    0,
-    0,
-    if params.is_some() {
-      text.strip_prefix("f%").unwrap_or(text)
-    } else {
-      text
-    }
-    .to_string(),
-  );
+  let mut draw_params = DrawTextParams::new(0, 0, text);
   draw_params.params = params.cloned();
-  if params.is_some() {
-    draw_params.text_mode = TextMode::Rich;
-  }
   get_draw_text_size(&draw_params)
 }
 
@@ -98,5 +85,7 @@ mod tests {
 
     assert_eq!(get_text_width("{value:action}", Some(&params)), 7);
     assert_eq!(get_text_width("f%{value:action}", Some(&params)), 7);
+    assert_eq!(get_text_width(r"\f%<b>A</b>", Some(&params)), 10);
+    assert_eq!(get_text_width(r"f%\f%", Some(&params)), 3);
   }
 }

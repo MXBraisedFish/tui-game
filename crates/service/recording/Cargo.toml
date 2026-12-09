@@ -11,5 +11,6 @@ serde_json = { version = "1.0.150", features = ["preserve_order"] }
 tg-core-atomic-fs = { path = "../../core/atomic_fs" }
 tg-core-audio = { path = "../../core/audio" }
 tg-core-style = { path = "../../core/style" }
+tg-core-version = { path = "../../core/version" }
 tg-service-async = { path = "../async" }
 tg-service-storage = { path = "../storage" }
