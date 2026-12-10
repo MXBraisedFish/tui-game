@@ -23,8 +23,8 @@
 
 | 说明                            | 链接                                  |
 | ------------------------------- | ------------------------------------- |
-| `lifecycle` 库 API 使用文档     | [lifecycle](api/lifecycle.md)         |
-| `serialization` 库 API 使用文档 | [serialization](api/serialization.md) |
+| `lifecycle` 库 API 使用文档     | [lifecycle](../api/lifecycle.md)         |
+| `serialization` 库 API 使用文档 | [serialization](../api/serialization.md) |
 
 ---
 
@@ -73,7 +73,7 @@ local data = { active = true, score = 42 }
 
 ### 示例
 
-**正确结构**
+**正确示例**
 
 序列化：
 
@@ -172,7 +172,7 @@ width = 120
 height = 40
 ```
 
-反序列化：：
+反序列化：
 
 ```lua
 toml = 'title = "TUI GAME"\n[window]\nwidth = 120'
@@ -252,7 +252,7 @@ tags:
   - lua
 ```
 
-反序列化：：
+反序列化：
 
 ```lua
 yaml = "name: TUI GAME\ntags:\n- tui\n- lua"
@@ -287,7 +287,7 @@ local data = {
 
 > 该部分值的映射可逆
 
-| Lua      | YAML     |
+| Lua      | CSV      |
 | -------- | -------- |
 | `string` | `string` |
 
@@ -327,7 +327,7 @@ Alice,12,false
 Bob,30,true
 ```
 
-反序列化：：
+反序列化：
 
 ```lua
 csv = "name,age,work\nAlice,12,false\nBob,30,true"
@@ -363,7 +363,7 @@ local data = {
 XML 结构：
 
 ```xml
-<root key = value>
+<root key="value">
   value                  <!-- 与子标签冲突，见下文 -->
   <element>...</element> <!-- 与子元素冲突，见下文 -->
 </root>
@@ -543,14 +543,14 @@ debug.print(xml)
 反序列化：
 
 ```lua
-xml = '<root version="1.0"><item>A</item><item>B</item></root>'
+xml = '<root version="1.0"><item><name>Alice</name></item><item><name>Bob</name></item></root>'
 data = serialization.xml_decode(xml)
 debug.print(tostring(data.root.item[1].name))
 ```
 
 输出：
 
-```
+```text
 Alice
 ```
 
@@ -593,6 +593,8 @@ local data = {
 
 **正确示例**
 
+序列化：
+
 ```lua
 data = {
   application = "TUI GAME",
@@ -634,7 +636,7 @@ debug.print(data.server.host)
 
 ## 二进制数据
 
-## 示例
+### 示例
 
 **正确示例**
 

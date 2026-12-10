@@ -20,7 +20,7 @@
 | `focus` 事件           | 终端窗口焦点变化事件    | [`focus` 事件](#focus-事件)                     |
 | `overlay_started` 事件 | 覆盖屏开始接管交互事件   | [`overlay_started` 事件](#overlay_started-事件) |
 | `overlay_stopped` 事件 | 覆盖屏结束接管交互事件   | [`overlay_stopped` 事件](#overlay_stopped-事件) |
-| `timer` 事件           | 计时器束事件        | [`timer` 事件](#timer-事件)                     |
+| `timer` 事件           | 计时器结束事件              | [`timer` 事件](#timer-事件)                     |
 | `file` 事件            | 文件事件          | [`file` 事件](#file-事件)                       |
 | `i18n` 事件            | 国际化语言事件       | [`i18n` 事件](#i18n-事件)                       |
 | `image` 事件           | 图片事件          | [`image` 事件](#image-事件)                     |
@@ -77,7 +77,7 @@
   data = {
     code = ...,    -- integer（错误码）
     type = ...,    -- string（请求来源）
-    id = ...,      -- string（请求事件 ID）
+    id = ...,      -- string（事件请求 ID）
     message = ..., -- string（错误码说明）
   }
 }
@@ -89,7 +89,7 @@
 | --------- | ------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `code`    | integer | `403` \| `404` \| `408` \| `409` \| `413` \| `415` \| `422` \| `499` \| `500` \| `503` | 错误码                                                         |
 | `type`    | string  | `"file"` \| `"image"` \| `"i18n"`                                                      | 请求来源                                                        |
-| `id`      | string  | -                                                                                      | 请求事件 ID，与提交时返回值一致，如 `"file_001"`、`"image_001"`、`"i18n_001"` |
+| `id`      | string  | -                                                                                      | 事件请求 ID，与提交时返回值一致，如 `"file_001"`、`"image_001"`、`"i18n_001"` |
 | `message` | string  | 见下方 `code` 对应 `message`                                                                | 错误码说明                                                       |
 
 ### 限定值含义
@@ -142,7 +142,8 @@ end
   type = "error",
   frame = X,
   sequence = X,
-  data = {
+  data =
+  {
     code = 422,
     type = "file",
     id = "file_001",
@@ -400,7 +401,7 @@ end
 
 ### 触发条件
 
-当终端有焦点且玩家在游戏 Base 可视范围内操作鼠标时触发。命中的切片从上到下各发送一次，遇到不允许穿透的切片时停止。若穿透到 Base，Base 也发送一次。命中目标包含 Base 和 `slice` 库创建的切片。游戏默认接收此事件，可通过 [mouse 库](../api/mouse.md) 独立开关。
+当终端有焦点且玩家在游戏 Base 可视范围内操作鼠标时触发。命中的切片从上到下各发送一次，遇到不允许穿透的切片时停止。若穿透到 Base，Base 也发送一次。命中目标包含 Base 和 `slice` 库创建的切片。游戏默认接收此事件，可通过 [`mouse` 库](../api/mouse.md) 独立开关。
 
 ### 接收会话
 
@@ -796,7 +797,7 @@ end
 ```lua
 function Init(ctx)
   local id = timer.create(1, { loop = true, ["repeat"] = 2 })
-  timer.start(id)     
+  timer.start(id)
 end
 
 function HandleEvent(event)
@@ -873,7 +874,7 @@ end
 | ------------ | ------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | `request_id` | string       | -                                                                                                                    | 事件请求 ID            |
 | `kind`       | string       | `"read_text"` \| `"read_bytes"` \| `"write_text"` \| `"write_bytes"` \| `"list_dir"` \| `"create_dir"` \| `"remove"` | 文件操作类型             |
-| `path`       | string       | -                                                                                                                    | 相对 assets/ 的虚拟路径   |
+| `path`       | string       | -                                                                                                                    | 相对 `assets/` 的虚拟路径   |
 | `text`       | string / nil | -                                                                                                                    | 读取的文本内容（仅读取文本包含）   |
 | `bytes`      | string / nil | -                                                                                                                    | 读取的二进制数据（仅读取二进制包含） |
 | `entries`    | table / nil  | -                                                                                                                    | 枚举目录表（仅枚举目录包含）     |
@@ -882,8 +883,8 @@ end
 
 **kind**
 
-| 值                        | 类型   | 说明               |
-| ------------------------- | ------ | ------------------ |
+| 值              | 类型   | 说明               |
+| --------------- | ------ | ------------------ |
 | `"read_text"`   | string | 文本读取完成       |
 | `"read_bytes"`  | string | 二进制读取完成     |
 | `"write_text"`  | string | 文本写入完成       |
@@ -958,7 +959,7 @@ end
 {
   type = "i18n",
   data = {
-    request_id = ...,             -- string（事件内请求 ID）
+    request_id = ...,             -- string（事件请求 ID）
     kind = ...,                   -- string（加载事件类型）
     language_code = ...,          -- string（首选语言代码）
     callback_language_code = ..., -- string（回退语言代码）
@@ -970,7 +971,7 @@ end
 
 | 字段                       | 类型     | 限定值                         | 说明       |
 | ------------------------ | ------ | --------------------------- | -------- |
-| `request_id`             | string | -                           | 事件内请求 ID |
+| `request_id`             | string | -                           | 事件请求 ID |
 | `kind`                   | string | `"created"` \| `"reloaded"` | 加载事件类型   |
 | `language_code`          | string | -                           | 首选语言代码   |
 | `callback_language_code` | string | -                           | 回退语言代码   |
@@ -1086,7 +1087,7 @@ end
 
 ### 触发条件
 
-当玩家在绘制的鼠标响应区域（widget.hitbox）内操作鼠标时触发。
+当玩家在绘制的鼠标响应区域（`widget.hitbox`）内操作鼠标时触发。
 
 ### 接收会话
 
@@ -1122,7 +1123,7 @@ end
 | `y`          | integer       | -                                                                                                                                | 指针相对所属画布左上角的垂直坐标   |
 | `relative_x` | integer       | -                                                                                                                                | 指针相对鼠标响应区域左上角的水平坐标 |
 | `relative_y` | integer       | -                                                                                                                                | 指针相对鼠标响应区域左上角的垂直坐标 |
-| `button`     | string / nil  | `"left"` \| `"middle"` \| `"right"`                                                                                              | 鼠标按键名称(仅按键操作包含）    |
+| `button`     | string / nil  | `"left"` \| `"middle"` \| `"right"`                                                                                              | 鼠标按键名称（仅按键操作包含）    |
 | `scroll`     | string / nil  | `"up"` \| `"down"` \| `"left"` \| `"right"`                                                                                      | 鼠标滚轮滚动方向（仅滚动操作包含）  |
 | `dx`         | integer / nil | -                                                                                                                                | 拖动时的水平位移（仅拖动操作包含）  |
 | `dy`         | integer / nil | -                                                                                                                                | 拖动时的垂直位移（仅拖动操作包含）  |
@@ -1300,8 +1301,8 @@ end
 | -------------------------- | ------------- | --------------------------- | ---------------------- |
 | `id`                       | string        | -                           | Markdown 文档 ID         |
 | `kind`                     | string        | `"clicked"` \| `"scrolled"` | Markdown 文档事件类型        |
-| `link`                     | string / nil  | -                           | 链接内容的目标（仅在点击链接时内容包含）   |
-| `text`                     | string / nil  | -                           | 链接内容的展示文本（仅在点击链接时内容包含） |
+| `link`                     | string / nil  | -                           | 链接内容的目标（仅在点击链接内容时包含）   |
+| `text`                     | string / nil  | -                           | 链接内容的展示文本（仅在点击链接内容时包含） |
 | `scroll_offset_horizontal` | integer / nil | -                           | 水平滚动偏移量（仅滚动操作包含）       |
 | `scroll_offset_vertical`   | integer / nil | -                           | 垂直滚动偏移量（仅滚动操作包含）       |
 
