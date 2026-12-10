@@ -16,12 +16,36 @@ import {
 } from "../lua/luaCallContext";
 import {
   TUI_GAME_DISABLED_BUILTINS,
+  TUI_GAME_REQUIRE_SEPARATOR,
+  TUI_GAME_RUNTIME_PATH,
+  TUI_GAME_RUNTIME_SPECIAL,
+  mergeDiagnosticsDisable,
+  mergeDofileRoots,
   mergeRuntimeBuiltin,
+  mergeRuntimePath,
+  mergeRuntimePlugin,
   mergeRuntimeSpecial,
   mergeWorkspaceLibrary,
+  removeRuntimePlugin,
   removeWorkspaceLibrary,
   toLuaLsPath,
 } from "../lua/luaConfig";
+import { collectLuaPathCompletionCandidates } from "../paths/luaPathCompletion";
+import {
+  decodeLuaShortString,
+  findPathCompletionContextAtOffset,
+  scanLuaPathReferences,
+} from "../paths/luaPathScanner";
+import { getLuaPathApiRule } from "../paths/luaPathSpec";
+import {
+  resolveLuaPathTarget,
+  validateLuaDocumentPaths,
+} from "../paths/luaPathValidator";
+import {
+  classifyLinkTarget,
+  parseSafeRelativePath,
+  withSafePathExtension,
+} from "../paths/sandboxPath";
 import {
   ApiIndex,
   formatWritableValuesHint,
@@ -38,12 +62,17 @@ import {
   TOKEN_TYPE_VARIABLE,
   tokenizeTuiGameLua,
 } from "../lua/luaLexer";
+import { analyzeLuaLifecycle } from "../lua/luaLifecycleAnalyzer";
 import { validateApiVersionExpression } from "../manifest/apiVersionParser";
 import { isValidPhysicalKeyCode } from "../manifest/keyCodes";
 import {
   inspectEntryScriptCallbacks,
   validateEntryScriptCallbacks,
 } from "../manifest/entryScriptValidator";
+import {
+  checkRequiredPackageItems,
+  resolveConfiguredEntryScriptPath,
+} from "../manifest/requiredFilesChecker";
 import {
   loadDeclaredActionIds,
   resolveSafeSubpath,
@@ -783,4 +812,465 @@ test("entryScriptValidator verifies required lifecycle callbacks and conditional
   assert.ok(
     brokenIssues.some((i) => i.code === "entry-missing-save-best" && i.severity === "error")
   );
+});
+
+test("luaConfig migrates runtime.path, manages runtime.plugin, and configures loader mappings", () => {
+  assert.equal(TUI_GAME_REQUIRE_SEPARATOR, "/");
+  assert.equal(TUI_GAME_RUNTIME_SPECIAL["loader.require"], "require");
+  assert.equal(TUI_GAME_RUNTIME_SPECIAL["loader.dofile"], "require");
+  assert.equal(TUI_GAME_RUNTIME_SPECIAL["loader.loadfile"], "loadfile");
+
+  // Legacy v0.3.x runtime.path migrates cleanly to scripts-only paths
+  const migrated = mergeRuntimePath([
+    "scripts/?.lua",
+    "scripts/?/init.lua",
+    "?.lua",
+    "?/init.lua",
+  ]);
+  assert.equal(migrated.changed, true);
+  assert.deepEqual(migrated.value, [...TUI_GAME_RUNTIME_PATH]);
+
+  // Custom user paths are preserved while ensuring required entries exist
+  const custom = mergeRuntimePath(["custom/?.lua"]);
+  assert.equal(custom.changed, true);
+  assert.deepEqual(custom.value, ["custom/?.lua", "scripts/?.lua", "scripts/?"]);
+
+  // dofileRoots includes scripts
+  const roots = mergeDofileRoots([]);
+  assert.equal(roots.changed, true);
+  assert.deepEqual(roots.value, ["scripts"]);
+
+  // diagnostics.disable includes different-requires while preserving existing entries
+  const diags = mergeDiagnosticsDisable(["unused-local"]);
+  assert.equal(diags.changed, true);
+  assert.deepEqual(diags.value, ["unused-local", "different-requires"]);
+
+  // runtime.plugin replaces stale managed paths and preserves user plugins
+  const pluginNew = "E:/ext/tui-game-vscode-0.4.0/lua-meta/plugin/tui_game_loader.lua";
+  const pluginOld = "E:/ext/tui-game-vscode-0.3.1/lua-meta/plugin/tui_game_loader.lua";
+  const mergedSingle = mergeRuntimePlugin(pluginOld, pluginNew);
+  assert.equal(mergedSingle.changed, true);
+  assert.equal(mergedSingle.value, toLuaLsPath(pluginNew));
+
+  const mergedMulti = mergeRuntimePlugin(["E:/user/my_plugin.lua", pluginOld], pluginNew);
+  assert.equal(mergedMulti.changed, true);
+  assert.deepEqual(mergedMulti.value, ["E:/user/my_plugin.lua", toLuaLsPath(pluginNew)]);
+
+  const removed = removeRuntimePlugin(mergedMulti.value, [pluginNew]);
+  assert.equal(removed.changed, true);
+  assert.equal(removed.value, "E:/user/my_plugin.lua");
+});
+
+test("sandboxPath matches Rust SafeRelativePath and hyperlink URL rules", () => {
+  const ok1 = parseSafeRelativePath("./images/./icon.png");
+  assert.equal(ok1.ok, true);
+  if (ok1.ok) {
+    assert.equal(ok1.value.virtualPath, "images/icon.png");
+    assert.equal(ok1.value.extension, "png");
+    assert.equal(withSafePathExtension(ok1.value, "jpg").virtualPath, "images/icon.jpg");
+  }
+
+  const ok2 = parseSafeRelativePath("sub\\helper");
+  assert.equal(ok2.ok, true);
+  if (ok2.ok) {
+    assert.equal(ok2.value.virtualPath, "sub/helper");
+    assert.equal(ok2.value.extension, undefined);
+    assert.equal(withSafePathExtension(ok2.value, "lua").virtualPath, "sub/helper.lua");
+  }
+
+  const okRoot = parseSafeRelativePath(".");
+  assert.equal(okRoot.ok, true);
+  if (okRoot.ok) {
+    assert.equal(okRoot.value.isRoot, true);
+    assert.equal(okRoot.value.virtualPath, ".");
+  }
+
+  assert.deepEqual(parseSafeRelativePath(""), { ok: false, error: "empty" });
+  assert.deepEqual(parseSafeRelativePath("a".repeat(8193)), { ok: false, error: "too-long" });
+  assert.deepEqual(parseSafeRelativePath("a\0b"), { ok: false, error: "contains-nul" });
+  assert.deepEqual(parseSafeRelativePath("/etc/passwd"), { ok: false, error: "absolute" });
+  assert.deepEqual(parseSafeRelativePath("C:\\Windows\\win.ini"), { ok: false, error: "absolute" });
+  assert.deepEqual(parseSafeRelativePath("\\\\server\\share\\a"), { ok: false, error: "absolute" });
+  assert.deepEqual(parseSafeRelativePath("../secret.lua"), { ok: false, error: "parent-traversal" });
+  assert.deepEqual(parseSafeRelativePath("sub/../secret.lua"), { ok: false, error: "parent-traversal" });
+  assert.deepEqual(parseSafeRelativePath("file:stream"), { ok: false, error: "invalid-segment" });
+  assert.deepEqual(parseSafeRelativePath("CON"), { ok: false, error: "invalid-segment" });
+  assert.deepEqual(parseSafeRelativePath("sub/com1.txt"), { ok: false, error: "invalid-segment" });
+  assert.deepEqual(parseSafeRelativePath("file. "), { ok: false, error: "invalid-segment" });
+
+  assert.equal(classifyLinkTarget("https://example.com/docs").kind, "http-url");
+  assert.equal(classifyLinkTarget("http://localhost:8080/a").kind, "http-url");
+  assert.deepEqual(classifyLinkTarget("file:///etc/passwd"), {
+    kind: "invalid-url-scheme",
+    scheme: "file",
+  });
+  assert.deepEqual(classifyLinkTarget("javascript:alert(1)"), {
+    kind: "invalid-url-scheme",
+    scheme: "javascript",
+  });
+  assert.equal(classifyLinkTarget("http://").kind, "invalid-url-format");
+  assert.equal(classifyLinkTarget("./docs/readme.md").kind, "relative-path");
+});
+
+test("luaPathScanner extracts static path literals and cursor completion contexts", () => {
+  assert.equal(decodeLuaShortString("sub\\\\helper.lua"), "sub\\helper.lua");
+  assert.equal(decodeLuaShortString("a\\0b"), "a\0b");
+
+  const luaSrc = [
+    '-- loader.require("commented_out")',
+    'local a = loader.require("helper")',
+    "local b = loader.dofile './sub/mod.lua'",
+    "local c = loader.loadfile([[nested/util]])",
+    'local d = loader.require("dyn/" .. name)',
+    'local img = image.load("ui/logo")',
+    'local l1 = widget.link.create("Docs", "./readme.md")',
+    'widget.link.set(l1, { fg = color.RED, link = "https://example.com" })',
+    'widget.link.set(l1, { ["link"] = "missing.txt" })',
+  ].join("\n");
+
+  const refs = scanLuaPathReferences(luaSrc);
+  assert.deepEqual(
+    refs.map((r) => [r.rule.callee, r.value]),
+    [
+      ["loader.require", "helper"],
+      ["loader.dofile", "./sub/mod.lua"],
+      ["loader.loadfile", "nested/util"],
+      ["image.load", "ui/logo"],
+      ["widget.link.create", "./readme.md"],
+      ["widget.link.set", "https://example.com"],
+      ["widget.link.set", "missing.txt"],
+    ]
+  );
+
+  // Completion context inside unclosed and closed path strings
+  const typing1 = 'local x = loader.require("./sub/';
+  const ctx1 = findPathCompletionContextAtOffset(typing1, typing1.length);
+  assert.ok(ctx1);
+  assert.equal(ctx1.rule.callee, "loader.require");
+  assert.equal(ctx1.prefix, "./sub/");
+
+  const typing2 = 'widget.link.set(id, { link = "docs/" })';
+  const cursor2 = typing2.indexOf("docs/") + 5;
+  const ctx2 = findPathCompletionContextAtOffset(typing2, cursor2);
+  assert.ok(ctx2);
+  assert.equal(ctx2.rule.callee, "widget.link.set");
+  assert.equal(ctx2.prefix, "docs/");
+});
+
+test("luaPathValidator and luaPathCompletion verify existence, format, safety, and candidates", async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tg-lua-path-test-"));
+  try {
+    await fs.promises.mkdir(path.join(tmpDir, "scripts", "sub"), { recursive: true });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "ui"), { recursive: true });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "docs"), { recursive: true });
+
+    await fs.promises.writeFile(path.join(tmpDir, "scripts", "main.lua"), "return {}", "utf8");
+    await fs.promises.writeFile(path.join(tmpDir, "scripts", "helper.lua"), "return { A = 12 }", "utf8");
+    await fs.promises.writeFile(path.join(tmpDir, "scripts", "sub", "mod.lua"), "return {}", "utf8");
+    await fs.promises.writeFile(
+      path.join(tmpDir, "scripts", "compiled.lua"),
+      Buffer.from([0x1b, 0x4c, 0x75, 0x61])
+    );
+    await fs.promises.writeFile(path.join(tmpDir, "assets", "ui", "logo.png"), "png", "utf8");
+    await fs.promises.writeFile(path.join(tmpDir, "assets", "docs", "readme.md"), "# Hi", "utf8");
+
+    // 1. All valid calls produce zero diagnostics
+    const validLua = [
+      'local h1 = loader.require("helper")',
+      'local h2 = loader.require("helper.lua")',
+      'local h3 = loader.require("./sub/mod")',
+      'local h4 = loader.dofile("./sub/mod.lua")',
+      'local h5 = loader.loadfile("sub\\\\mod")',
+      'image.load("ui/logo")',
+      'image.load("ui/logo.png")',
+      'file.read("docs/readme.md")',
+      'file.write("docs/new_save.json", "{}")',
+      'file.list_dir(".")',
+      'file.list_dir("docs")',
+      'file.create_dir("nested/new_dir")',
+      'file.exists("never_created.txt")',
+      'file.remove("docs/readme.md")',
+      'widget.link.create("Web", "https://github.com/MXBraisedFish/tui-game")',
+      'widget.link.create("Doc", "./docs/readme.md")',
+      'widget.link.set(id, { link = "docs" })',
+    ].join("\n");
+    assert.deepEqual(validateLuaDocumentPaths(tmpDir, validLua, "zh_cn"), []);
+
+    // 2. Invalid path / format / existence cases with expected severities
+    const invalidLua = [
+      'loader.require("../escape")',
+      'loader.require("helper.txt")',
+      'loader.require("missing_mod")',
+      'loader.require("compiled.lua")',
+      'image.load("ui/logo.gif")',
+      'image.load("ui/missing_pic")',
+      'file.read("docs/not_yet.txt")',
+      'file.read("docs")',
+      'file.write("missing_parent/save.txt", "x")',
+      'file.write("docs", "x")',
+      'file.list_dir("docs/readme.md")',
+      'file.list_dir("no_such_dir")',
+      'file.create_dir("docs/readme.md")',
+      'file.remove(".")',
+      'file.remove("no_such_file.txt")',
+      'widget.link.create("Bad", "file:///etc/passwd")',
+      'widget.link.create("Missing", "./docs/none.md")',
+    ].join("\n");
+
+    const issues = validateLuaDocumentPaths(tmpDir, invalidLua, "zh_cn");
+    const byCode = new Map(issues.map((i) => [i.code, i]));
+
+    assert.equal(byCode.get("lua-path-parent-traversal")?.severity, "error");
+    assert.equal(byCode.get("lua-path-invalid-extension")?.severity, "error");
+    assert.equal(byCode.get("lua-module-not-found")?.severity, "error");
+    assert.equal(byCode.get("lua-module-bytecode")?.severity, "error");
+    assert.equal(byCode.get("lua-image-not-found")?.severity, "error");
+    assert.equal(byCode.get("lua-asset-not-found")?.severity, "warning");
+    assert.equal(byCode.get("lua-path-not-file")?.severity, "error");
+    assert.equal(byCode.get("lua-path-parent-missing")?.severity, "warning");
+    assert.equal(byCode.get("lua-path-not-directory")?.severity, "error");
+    assert.equal(byCode.get("lua-dir-not-found")?.severity, "warning");
+    assert.equal(byCode.get("lua-path-root-disallowed")?.severity, "error");
+    assert.equal(byCode.get("lua-path-invalid-url-scheme")?.severity, "error");
+
+    // 3. Ctrl+Click target resolution supports omitted extensions
+    const loaderRule = getLuaPathApiRule("loader.loadfile")!;
+    const resolvedMod = resolveLuaPathTarget(tmpDir, loaderRule, "./sub/mod");
+    assert.equal(resolvedMod?.kind, "file");
+    assert.equal(resolvedMod?.displayPath, "scripts/sub/mod.lua");
+
+    const imageRule = getLuaPathApiRule("image.load")!;
+    const resolvedImg = resolveLuaPathTarget(tmpDir, imageRule, "ui/logo");
+    assert.equal(resolvedImg?.kind, "file");
+    assert.equal(resolvedImg?.displayPath, "assets/ui/logo.png");
+
+    // 4. Completion candidates include `.lua` suffix for files, `/` for dirs, and exclude current file
+    const loaderCandidates = collectLuaPathCompletionCandidates(
+      tmpDir,
+      getLuaPathApiRule("loader.require")!,
+      "",
+      path.join(tmpDir, "scripts", "main.lua")
+    );
+    const loaderLabels = loaderCandidates.map((c) => c.label);
+    assert.ok(loaderLabels.includes("helper.lua"));
+    assert.ok(loaderLabels.includes("sub/"));
+    assert.ok(loaderLabels.includes("sub/mod.lua"));
+    assert.ok(!loaderLabels.includes("main.lua"));
+
+    const dotSlashCandidates = collectLuaPathCompletionCandidates(
+      tmpDir,
+      getLuaPathApiRule("loader.require")!,
+      "./",
+      path.join(tmpDir, "scripts", "main.lua")
+    );
+    assert.ok(dotSlashCandidates.some((c) => c.label === "./helper.lua"));
+    assert.ok(dotSlashCandidates.some((c) => c.label === "./sub/"));
+
+    const imageCandidates = collectLuaPathCompletionCandidates(
+      tmpDir,
+      imageRule,
+      ""
+    );
+    assert.ok(imageCandidates.some((c) => c.label === "ui/logo.png"));
+    assert.ok(!imageCandidates.some((c) => c.label.endsWith(".md")));
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("luaLifecycleAnalyzer validates callback params, returns, manual calls, draw placement, and phase restrictions", () => {
+  // 1. Clean valid entry script produces zero issues
+  const cleanEntry = [
+    "local link_id",
+    "local function draw_hud()",
+    '  draw.text(1, 1, "HUD")',
+    "end",
+    "function Init(ctx)",
+    '  link_id = widget.link.create("Docs", "./readme.md")',
+    "  local cb = function() return 42 end",
+    "  local on_quit = function() game.exit_game() end",
+    "  if not ctx then return end",
+    "end",
+    "function HandleEvent(event)",
+    '  if event.type == "action" then game.exit_game() end',
+    "end",
+    "function Update(dt)",
+    "  widget.link.set(link_id, { fg = color.RED })",
+    "end",
+    "function UpdateFrame(dt, alpha)",
+    "end",
+    "function Render()",
+    "  draw_hud()",
+    "  widget.link.draw(link_id, 0, 0)",
+    "  effect.apply(eff, 0, 0)",
+    "end",
+    "function SaveGame()",
+    "  return { score = 100 }",
+    "end",
+    "function SaveBest()",
+    "  return {",
+    '    best_string = { type = "i18n", key = "best", callback = "Best: {value:s}" },',
+    "    value = { s = tostring(100) },",
+    "    score = 100,",
+    "  }",
+    "end",
+  ].join("\n");
+
+  assert.deepEqual(
+    analyzeLuaLifecycle(cleanEntry, {
+      isEntryScript: true,
+      packageType: "game",
+      locale: "zh_cn",
+    }),
+    []
+  );
+
+  // 2. Helper module without lifecycle callbacks (like official_tetris/scripts/view.lua) never false-positives
+  const viewModule = [
+    "local view = {}",
+    "function view.render()",
+    '  draw.text(0, 0, "ok")',
+    "end",
+    "return view",
+  ].join("\n");
+  assert.deepEqual(
+    analyzeLuaLifecycle(viewModule, {
+      isEntryScript: false,
+      packageType: "game",
+      locale: "zh_cn",
+    }),
+    []
+  );
+
+  // 3. Params (missing/extra/vararg), ignored returns, SaveGame/SaveBest errors, manual calls, draw outside Render, forbidden game.*
+  const brokenEntry = [
+    'draw.text(0, 0, "top")',
+    "local function bad_helper()",
+    "  slice.draw(s, 0, 0)",
+    "end",
+    "function Init()",
+    "  game.exit_game()",
+    "  widget.hitbox.draw(h, 0, 0)",
+    "  return 123",
+    "end",
+    "function HandleEvent(event, extra)",
+    "  Init(event)",
+    "end",
+    "function Update(...)",
+    "  bad_helper()",
+    "  effect.effect(0, 0, 10, 5)",
+    "end",
+    "function UpdateFrame(dt)",
+    "end",
+    "function Render(unused)",
+    "end",
+    "function SaveGame()",
+    "  game.save_game()",
+    "  return nil, 2",
+    "end",
+    "function SaveBest()",
+    "  game.exit_game()",
+    '  return { score = 10, value = { score = 10 } }',
+    "end",
+  ].join("\n");
+
+  const issues = analyzeLuaLifecycle(brokenEntry, {
+    isEntryScript: true,
+    packageType: "game",
+    locale: "zh_cn",
+  });
+
+  const missingInit = issues.find(
+    (i) => i.code === "lifecycle-param-missing" && i.quickFix?.callbackName === "Init"
+  );
+  assert.equal(missingInit?.severity, "warning");
+  assert.equal(missingInit?.quickFix?.replacement, "(ctx)");
+
+  const missingUf = issues.find(
+    (i) => i.code === "lifecycle-param-missing" && i.quickFix?.callbackName === "UpdateFrame"
+  );
+  assert.equal(missingUf?.quickFix?.replacement, "(dt, alpha)");
+
+  const extraHe = issues.find(
+    (i) => i.code === "lifecycle-param-extra" && i.quickFix?.callbackName === "HandleEvent"
+  );
+  assert.equal(extraHe?.quickFix?.replacement, "(event)");
+
+  const extraRender = issues.find(
+    (i) => i.code === "lifecycle-param-extra" && i.quickFix?.callbackName === "Render"
+  );
+  assert.equal(extraRender?.quickFix?.replacement, "()");
+
+  assert.ok(issues.some((i) => i.code === "lifecycle-param-vararg" && i.severity === "warning"));
+  assert.ok(issues.some((i) => i.code === "lifecycle-return-ignored" && i.severity === "warning"));
+  assert.ok(issues.some((i) => i.code === "lifecycle-manual-call" && i.severity === "warning"));
+  assert.ok(issues.some((i) => i.code === "lifecycle-draw-top-level" && i.severity === "warning"));
+  assert.ok(
+    issues.filter((i) => i.code === "lifecycle-draw-outside-render" && i.severity === "warning")
+      .length >= 3
+  );
+  assert.ok(
+    issues.filter((i) => i.code === "lifecycle-forbidden-call-in-phase" && i.severity === "error")
+      .length === 3
+  );
+  assert.ok(
+    issues.some((i) => i.code === "lifecycle-savegame-invalid-return" && i.severity === "error")
+  );
+  assert.ok(
+    issues.some((i) => i.code === "lifecycle-return-extra-values" && i.severity === "warning")
+  );
+  assert.ok(
+    issues.some((i) => i.code === "lifecycle-savebest-missing-best-string" && i.severity === "error")
+  );
+  assert.ok(
+    issues.some((i) => i.code === "lifecycle-savebest-invalid-value" && i.severity === "error")
+  );
+
+  // 4. Local shadowing prevents false-positive manual callback warning; screensaver forbids game.*
+  const screensaverSrc = [
+    "local function Init() end",
+    "Init()",
+    "function Update(dt)",
+    "  game.exit_game()",
+    "end",
+  ].join("\n");
+  const ssIssues = analyzeLuaLifecycle(screensaverSrc, {
+    isEntryScript: false,
+    packageType: "screensaver",
+    locale: "zh_cn",
+  });
+  assert.ok(!ssIssues.some((i) => i.code === "lifecycle-manual-call"));
+  assert.ok(
+    ssIssues.some((i) => i.code === "lifecycle-game-api-in-screensaver" && i.severity === "error")
+  );
+});
+
+test("requiredFilesChecker detects missing required configs/scripts dir and resolves entry script", async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tg-req-files-"));
+  try {
+    const emptyGame = checkRequiredPackageItems(tmpDir, "game");
+    assert.deepEqual(emptyGame.missingConfigFiles, ["display.json", "game.json"]);
+    assert.deepEqual(emptyGame.missingDirs, ["scripts/"]);
+    assert.deepEqual(emptyGame.allMissing, ["display.json", "game.json", "scripts/"]);
+
+    const emptyScreensaver = checkRequiredPackageItems(tmpDir, "screensaver");
+    assert.deepEqual(emptyScreensaver.allMissing, ["display.json", "screensaver.json", "scripts/"]);
+
+    await fs.promises.writeFile(path.join(tmpDir, "display.json"), "{}", "utf8");
+    await fs.promises.writeFile(
+      path.join(tmpDir, "game.json"),
+      JSON.stringify({ entry: "core/main" }),
+      "utf8"
+    );
+    await fs.promises.mkdir(path.join(tmpDir, "scripts", "core"), { recursive: true });
+
+    const completeGame = checkRequiredPackageItems(tmpDir, "game");
+    assert.deepEqual(completeGame.allMissing, []);
+    assert.equal(completeGame.signature, "");
+
+    const resolvedEntry = resolveConfiguredEntryScriptPath(tmpDir, "game");
+    assert.equal(resolvedEntry, path.resolve(tmpDir, "scripts", "core", "main.lua"));
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
 });

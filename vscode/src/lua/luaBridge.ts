@@ -9,16 +9,23 @@ import {
 import { SupportedLocale } from "../i18n";
 import {
   TUI_GAME_LUA_VERSION,
+  TUI_GAME_PATH_STRICT,
   TUI_GAME_REQUIRE_FUNCTION,
-  TUI_GAME_RUNTIME_PATH,
+  TUI_GAME_REQUIRE_SEPARATOR,
+  mergeDiagnosticsDisable,
+  mergeDofileRoots,
   mergeRuntimeBuiltin,
+  mergeRuntimePath,
+  mergeRuntimePlugin,
   mergeRuntimeSpecial,
   mergeWorkspaceLibrary,
+  removeRuntimePlugin,
   removeWorkspaceLibrary,
   toLuaLsPath,
 } from "./luaConfig";
 
 const STATE_KEY_MANAGED_META_PATH = "tuiGame.managedLuaMetaLibraryPath";
+const STATE_KEY_MANAGED_PLUGIN_PATH = "tuiGame.managedLuaLoaderPluginPath";
 
 /**
  * Resolve the bundled `lua-meta/<locale>/library` path, falling back to `zh_cn`
@@ -46,6 +53,23 @@ export function resolveMetaLibraryPath(
 }
 
 /**
+ * Resolve the bundled `lua-meta/plugin/tui_game_loader.lua` LuaLS plugin path.
+ */
+export function resolveLoaderPluginPath(extensionPath: string): string | undefined {
+  const candidateRoots = [
+    path.join(extensionPath, "lua-meta"),
+    path.resolve(extensionPath, "..", "lua-meta"),
+  ];
+  for (const root of candidateRoots) {
+    const candidate = path.join(root, "plugin", "tui_game_loader.lua");
+    if (fs.existsSync(candidate)) {
+      return toLuaLsPath(candidate);
+    }
+  }
+  return undefined;
+}
+
+/**
  * Configure Lua Language Server (`sumneko.lua`) for a detected TUI GAME workspace folder.
  */
 export async function applyLuaBridge(
@@ -65,6 +89,7 @@ export async function applyLuaBridge(
   const target = resourceTargetForWorkspace();
   const luaCfg = vscode.workspace.getConfiguration("Lua", folder.uri);
   const previousPath = context.workspaceState.get<string>(STATE_KEY_MANAGED_META_PATH);
+  const previousPluginPath = context.workspaceState.get<string>(STATE_KEY_MANAGED_PLUGIN_PATH);
 
   if (getScopedConfigValue<string>(luaCfg, "runtime.version", target) !== TUI_GAME_LUA_VERSION) {
     await safeUpdateConfig(
@@ -119,14 +144,94 @@ export async function applyLuaBridge(
     );
   }
 
-  if (getScopedConfigValue<string[]>(luaCfg, "runtime.path", target) === undefined) {
+  if (
+    getScopedConfigValue<string>(luaCfg, "completion.requireSeparator", target) !==
+    TUI_GAME_REQUIRE_SEPARATOR
+  ) {
+    await safeUpdateConfig(
+      luaCfg,
+      "Lua",
+      "completion.requireSeparator",
+      TUI_GAME_REQUIRE_SEPARATOR,
+      target,
+      output
+    );
+  }
+
+  const runtimePathMerged = mergeRuntimePath(getScopedConfigValue(luaCfg, "runtime.path", target));
+  if (runtimePathMerged.changed) {
     await safeUpdateConfig(
       luaCfg,
       "Lua",
       "runtime.path",
-      [...TUI_GAME_RUNTIME_PATH],
+      runtimePathMerged.value,
       target,
       output
+    );
+  }
+
+  if (getScopedConfigValue<boolean>(luaCfg, "runtime.pathStrict", target) !== TUI_GAME_PATH_STRICT) {
+    await safeUpdateConfig(
+      luaCfg,
+      "Lua",
+      "runtime.pathStrict",
+      TUI_GAME_PATH_STRICT,
+      target,
+      output
+    );
+  }
+
+  const dofileRootsMerged = mergeDofileRoots(
+    getScopedConfigValue(luaCfg, "workspace.dofileRoots", target)
+  );
+  if (dofileRootsMerged.changed) {
+    await safeUpdateConfig(
+      luaCfg,
+      "Lua",
+      "workspace.dofileRoots",
+      dofileRootsMerged.value,
+      target,
+      output
+    );
+  }
+
+  const diagDisableMerged = mergeDiagnosticsDisable(
+    getScopedConfigValue(luaCfg, "diagnostics.disable", target)
+  );
+  if (diagDisableMerged.changed) {
+    await safeUpdateConfig(
+      luaCfg,
+      "Lua",
+      "diagnostics.disable",
+      diagDisableMerged.value,
+      target,
+      output
+    );
+  }
+
+  const loaderPluginPath = resolveLoaderPluginPath(context.extensionPath);
+  if (loaderPluginPath) {
+    const pluginMerged = mergeRuntimePlugin(
+      getScopedConfigValue(luaCfg, "runtime.plugin", target),
+      loaderPluginPath,
+      previousPluginPath
+    );
+    if (pluginMerged.changed) {
+      await safeUpdateConfig(
+        luaCfg,
+        "Lua",
+        "runtime.plugin",
+        pluginMerged.value,
+        target,
+        output
+      );
+    }
+    if (previousPluginPath !== loaderPluginPath) {
+      await context.workspaceState.update(STATE_KEY_MANAGED_PLUGIN_PATH, loaderPluginPath);
+    }
+  } else {
+    output?.appendLine(
+      `[warn] Could not locate lua-meta/plugin/tui_game_loader.lua under ${context.extensionPath}`
     );
   }
 
@@ -155,7 +260,7 @@ export async function applyLuaBridge(
   }
 
   output?.appendLine(
-    `[info] Configured LuaLS for ${folder.name} (locale=${locale}, library=${metaLibraryPath})`
+    `[info] Configured LuaLS for ${folder.name} (locale=${locale}, library=${metaLibraryPath}, plugin=${loaderPluginPath ?? "none"})`
   );
 }
 
@@ -187,5 +292,29 @@ export async function revertLuaBridge(
   );
   if (cleaned.changed) {
     await safeUpdateConfig(luaCfg, "Lua", "workspace.library", cleaned.value, target, output);
+  }
+
+  const managedPlugins: string[] = [];
+  const currentPlugin = resolveLoaderPluginPath(context.extensionPath);
+  if (currentPlugin) {
+    managedPlugins.push(currentPlugin);
+  }
+  const previousPlugin = context.workspaceState.get<string>(STATE_KEY_MANAGED_PLUGIN_PATH);
+  if (previousPlugin) {
+    managedPlugins.push(previousPlugin);
+  }
+  const cleanedPlugin = removeRuntimePlugin(
+    getScopedConfigValue(luaCfg, "runtime.plugin", target),
+    managedPlugins
+  );
+  if (cleanedPlugin.changed) {
+    await safeUpdateConfig(
+      luaCfg,
+      "Lua",
+      "runtime.plugin",
+      cleanedPlugin.value,
+      target,
+      output
+    );
   }
 }

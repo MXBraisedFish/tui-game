@@ -13,6 +13,8 @@
   "config.enableLuaBridge.description": "自动为 TUI GAME 工作区配置 Lua Language Server（sumneko.lua），禁用不兼容的原生 Lua 标准库并挂载 TUI GAME API 定义。",
   "config.enableSemanticHighlighting.description": "在 TUI GAME 工作区内启用 Lua 语义高亮修正，区分 TUI GAME 库/常量/生命周期回调与被移除的原生 Lua API。",
   "config.enableRichText.description": "在 TUI GAME 工作区内为 Lua 与 JSON 中的 `f%` 富文本字符串启用专属高亮、语法检查与标签/颜色/动作补全。",
+  "config.enableLuaPathValidation.description": "在 TUI GAME 工作区内为 Lua API（loader.*、file.*、image.load、widget.link.*）启用路径合法性/格式/存在性校验、路径自动补全与 Ctrl+Click 跳转。",
+  "config.enableLifecycleValidation.description": "在 TUI GAME 工作区内启用生命周期回调参数与返回值检查、手动回调调用警告、非 Render 绘制接口调用警告以及阶段禁用接口（如 Init 内 game.exit_game）检查。",
   "config.styles.quoteBarColor.description": "提示弹窗中引用竖条符号 `▌` 的前景色（十六进制或 rgb 颜色，默认淡绿色 `#8fd694`）。",
   "config.styles.richText.prefixColor.description": "富文本声明头 `f%` 的高亮颜色。",
   "config.styles.richText.tagColor.description": "富文本样式标签（如 `<fg:red>`、`<b>`、`</fg>`、`<reset>`）的高亮颜色。",

@@ -7,6 +7,10 @@ import {
 } from "./core/projectDetector";
 import { SupportedLocale, formatMessage, resolveLocale } from "./i18n";
 import { applyLuaBridge, revertLuaBridge } from "./lua/luaBridge";
+import {
+  LuaLifecycleFeatureProvider,
+  LuaLifecycleFolderContext,
+} from "./lua/luaLifecycleProvider";
 import { TuiGameLuaOptionsProvider } from "./lua/luaOptionsProvider";
 import {
   TUI_GAME_SEMANTIC_LEGEND,
@@ -16,6 +20,7 @@ import {
   ActiveFolderState,
   ManifestDiagnosticsProvider,
 } from "./manifest/diagnosticsProvider";
+import { checkRequiredPackageItems } from "./manifest/requiredFilesChecker";
 import { TUI_GAME_PACKAGE_LANGUAGE_ID } from "./npm/npmConfig";
 import {
   applyNpmSuppression,
@@ -23,6 +28,10 @@ import {
   revertNpmSuppression,
   syncPackageDocumentLanguage,
 } from "./npm/npmSuppressor";
+import {
+  LuaPathFeatureProvider,
+  LuaPathFolderContext,
+} from "./paths/luaPathProvider";
 import {
   RichTextFeatureProvider,
   RichTextFolderContext,
@@ -65,9 +74,50 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const activeFolderKeys = new Set<string>();
   const activeFolderLocales = new Map<string, SupportedLocale>();
+  const activeFolderTypes = new Map<string, TuiGamePackageType | undefined>();
+  const notifiedMissingSignatures = new Map<string, string>();
   const manifestDiagnostics = new ManifestDiagnosticsProvider();
   const richTextProvider = new RichTextFeatureProvider();
-  context.subscriptions.push(manifestDiagnostics, richTextProvider);
+  const luaPathProvider = new LuaPathFeatureProvider();
+  const luaLifecycleProvider = new LuaLifecycleFeatureProvider();
+  context.subscriptions.push(
+    manifestDiagnostics,
+    richTextProvider,
+    luaPathProvider,
+    luaLifecycleProvider
+  );
+
+  const checkAndNotifyMissingRequiredItems = (
+    folder: vscode.WorkspaceFolder,
+    packageType: TuiGamePackageType | undefined,
+    locale: SupportedLocale,
+    enabled: boolean
+  ): void => {
+    const folderKey = normalizeFolderKey(folder.uri.fsPath);
+    if (!enabled || !packageType) {
+      notifiedMissingSignatures.delete(folderKey);
+      return;
+    }
+    const result = checkRequiredPackageItems(folder.uri.fsPath, packageType);
+    if (result.allMissing.length === 0) {
+      notifiedMissingSignatures.delete(folderKey);
+      return;
+    }
+    if (notifiedMissingSignatures.get(folderKey) === result.signature) {
+      return;
+    }
+    notifiedMissingSignatures.set(folderKey, result.signature);
+    const msgKey =
+      packageType === "game"
+        ? "missingRequiredPackageItemsGame"
+        : "missingRequiredPackageItemsScreensaver";
+    void vscode.window.showErrorMessage(
+      formatMessage(locale, msgKey, {
+        folder: folder.name,
+        items: result.allMissing.join("、"),
+      })
+    );
+  };
 
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   statusBarItem.command = "tuiGame.refreshWorkspace";
@@ -112,6 +162,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       "/",
       ":",
       "{"
+    ),
+    vscode.languages.registerCompletionItemProvider(
+      { language: "lua", scheme: "file" },
+      luaPathProvider,
+      "\"",
+      "'",
+      "/",
+      "."
+    ),
+    vscode.languages.registerDocumentLinkProvider(
+      { language: "lua", scheme: "file" },
+      luaPathProvider
+    ),
+    vscode.languages.registerCodeActionsProvider(
+      { language: "lua", scheme: "file" },
+      luaLifecycleProvider,
+      { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }
+    ),
+    vscode.languages.registerCompletionItemProvider(
+      { language: "lua", scheme: "file" },
+      luaLifecycleProvider,
+      " "
     )
   );
 
@@ -142,6 +214,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const nextActiveKeys = new Set<string>();
     const activeStates: ActiveFolderState[] = [];
     const richTextContexts: RichTextFolderContext[] = [];
+    const luaPathContexts: LuaPathFolderContext[] = [];
+    const luaLifecycleContexts: LuaLifecycleFolderContext[] = [];
 
     for (const folder of folders) {
       const folderKey = normalizeFolderKey(folder.uri.fsPath);
@@ -152,6 +226,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const enableLuaBridge = cfg.get<boolean>("enableLuaBridge", true);
       const enableManifestValidation = cfg.get<boolean>("enableManifestValidation", true);
       const enableRichText = cfg.get<boolean>("enableRichText", true);
+      const enableLuaPathValidation = cfg.get<boolean>("enableLuaPathValidation", true);
+      const enableLifecycleValidation = cfg.get<boolean>("enableLifecycleValidation", true);
 
       if (info.isTuiGame) {
         output.appendLine(
@@ -170,6 +246,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           locale,
           enabled: enableRichText,
         });
+        luaPathContexts.push({
+          folder,
+          locale,
+          enabled: enableLuaPathValidation,
+        });
+        luaLifecycleContexts.push({
+          folder,
+          packageType: info.packageType,
+          locale,
+          enabled: enableLifecycleValidation,
+        });
+
+        checkAndNotifyMissingRequiredItems(
+          folder,
+          info.packageType,
+          locale,
+          enableManifestValidation
+        );
 
         if (enableNpmSuppression) {
           await applyNpmSuppression(folder, output);
@@ -186,11 +280,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     activeFolderKeys.clear();
     activeFolderLocales.clear();
+    activeFolderTypes.clear();
     for (const key of nextActiveKeys) {
       activeFolderKeys.add(key);
     }
     for (const state of activeStates) {
-      activeFolderLocales.set(normalizeFolderKey(state.folder.uri.fsPath), state.locale);
+      const key = normalizeFolderKey(state.folder.uri.fsPath);
+      activeFolderLocales.set(key, state.locale);
+      activeFolderTypes.set(key, state.packageType);
+    }
+    for (const cachedKey of [...notifiedMissingSignatures.keys()]) {
+      if (!activeFolderKeys.has(cachedKey)) {
+        notifiedMissingSignatures.delete(cachedKey);
+      }
     }
     optionsProvider.clearCache();
 
@@ -204,6 +306,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     await manifestDiagnostics.refreshAll(activeStates);
     richTextProvider.refreshAll(richTextContexts);
+    luaPathProvider.refreshAll(luaPathContexts);
+    luaLifecycleProvider.refreshAll(luaLifecycleContexts);
 
     const uiLocale = resolveFolderLocale(folders[0]);
     if (hasAny) {
@@ -244,8 +348,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const manifestWatcher = vscode.workspace.createFileSystemWatcher(
     "**/{package,display,game,screensaver,actions}.json"
   );
-  // Watch package assets & scripts so path/i18n checks update immediately when files are added/edited.
+  // Watch package assets & scripts so path/i18n/required-dir checks update immediately.
   const resourceWatcher = vscode.workspace.createFileSystemWatcher("**/{assets,scripts}/**");
+  const scriptsDirWatcher = vscode.workspace.createFileSystemWatcher("**/scripts");
 
   const handleManifestFsEvent = (uri: vscode.Uri, deleted: boolean): void => {
     if (!isRootManifestFile(uri)) {
@@ -257,14 +362,57 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return;
     }
     const folder = vscode.workspace.getWorkspaceFolder(uri);
-    if (lowerName === "actions.json" && folder) {
-      richTextProvider.invalidateActions(normalizeFolderKey(folder.uri.fsPath));
+    if (folder) {
+      const folderKey = normalizeFolderKey(folder.uri.fsPath);
+      if (lowerName === "actions.json") {
+        richTextProvider.invalidateActions(folderKey);
+      }
+      if (lowerName === "game.json" || lowerName === "screensaver.json") {
+        luaLifecycleProvider.revalidateFolderByKey(folderKey);
+      }
+      if (activeFolderKeys.has(folderKey)) {
+        const enableManifest = vscode.workspace
+          .getConfiguration("tuiGame", folder.uri)
+          .get<boolean>("enableManifestValidation", true);
+        checkAndNotifyMissingRequiredItems(
+          folder,
+          activeFolderTypes.get(folderKey),
+          activeFolderLocales.get(folderKey) ?? resolveFolderLocale(folder),
+          enableManifest
+        );
+      }
     }
     if (deleted) {
       manifestDiagnostics.clearUri(uri);
     } else {
       void manifestDiagnostics.validateFileUri(uri);
     }
+  };
+
+  const handleScriptsDirFsEvent = (uri: vscode.Uri): void => {
+    const folder = vscode.workspace.getWorkspaceFolder(uri);
+    if (!folder) {
+      return;
+    }
+    if (normalizeFolderKey(path.dirname(uri.fsPath)) !== normalizeFolderKey(folder.uri.fsPath)) {
+      return;
+    }
+    const folderKey = normalizeFolderKey(folder.uri.fsPath);
+    if (!activeFolderKeys.has(folderKey)) {
+      return;
+    }
+    const enableManifest = vscode.workspace
+      .getConfiguration("tuiGame", folder.uri)
+      .get<boolean>("enableManifestValidation", true);
+    checkAndNotifyMissingRequiredItems(
+      folder,
+      activeFolderTypes.get(folderKey),
+      activeFolderLocales.get(folderKey) ?? resolveFolderLocale(folder),
+      enableManifest
+    );
+    void manifestDiagnostics.revalidateFolderByKey(folderKey);
+    luaPathProvider.revalidateFolderByKey(folderKey);
+    luaLifecycleProvider.revalidateFolderByKey(folderKey);
   };
 
   const handleResourceFsEvent = (uri: vscode.Uri): void => {
@@ -275,6 +423,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const folderKey = normalizeFolderKey(folder.uri.fsPath);
     if (activeFolderKeys.has(folderKey)) {
       void manifestDiagnostics.revalidateFolderByKey(folderKey);
+      luaPathProvider.revalidateFolderByKey(folderKey);
     }
   };
 
@@ -287,6 +436,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     resourceWatcher.onDidCreate(handleResourceFsEvent),
     resourceWatcher.onDidChange(handleResourceFsEvent),
     resourceWatcher.onDidDelete(handleResourceFsEvent),
+    scriptsDirWatcher,
+    scriptsDirWatcher.onDidCreate(handleScriptsDirFsEvent),
+    scriptsDirWatcher.onDidDelete(handleScriptsDirFsEvent),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void scheduleRefresh();
     }),
@@ -299,10 +451,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void syncPackageDocumentLanguage(doc, activeFolderKeys, output);
       manifestDiagnostics.validateOpenDocument(doc);
       richTextProvider.updateDocumentDiagnostics(doc);
+      luaPathProvider.updateDocumentDiagnostics(doc);
+      luaLifecycleProvider.updateDocumentDiagnostics(doc);
+    }),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      luaPathProvider.clearUri(doc.uri);
+      luaLifecycleProvider.clearUri(doc.uri);
     }),
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (isRootManifestFile(event.document.uri)) {
         manifestDiagnostics.validateOpenDocument(event.document);
+        const lowerName = path.basename(event.document.uri.fsPath).toLowerCase();
+        if (lowerName === "game.json" || lowerName === "screensaver.json") {
+          const folder = vscode.workspace.getWorkspaceFolder(event.document.uri);
+          if (folder) {
+            luaLifecycleProvider.revalidateFolderByKey(normalizeFolderKey(folder.uri.fsPath));
+          }
+        }
       } else if (event.document.languageId === "lua" && event.document.uri.scheme === "file") {
         const folder = vscode.workspace.getWorkspaceFolder(event.document.uri);
         if (folder) {
@@ -311,6 +476,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             void manifestDiagnostics.revalidateFolderByKey(folderKey);
           }
         }
+        luaPathProvider.updateDocumentDiagnostics(event.document);
+        luaLifecycleProvider.updateDocumentDiagnostics(event.document);
       }
       richTextProvider.updateDocumentDiagnostics(event.document);
       for (const editor of vscode.window.visibleTextEditors) {

@@ -2,7 +2,7 @@
   "name": "tui-game-vscode",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.3.1",
+  "version": "0.5.0",
   "publisher": "tui-game",
   "license": "MIT",
   "engines": {
@@ -101,6 +101,18 @@
           "default": true,
           "scope": "resource",
           "description": "%config.enableRichText.description%"
+        },
+        "tuiGame.enableLuaPathValidation": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%config.enableLuaPathValidation.description%"
+        },
+        "tuiGame.enableLifecycleValidation": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%config.enableLifecycleValidation.description%"
         },
         "tuiGame.styles.quoteBarColor": {
           "type": "string",

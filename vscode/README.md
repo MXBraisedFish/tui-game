@@ -15,16 +15,26 @@
      - 游戏包校验：`package.json`、`display.json`、`game.json`、`actions.json`。
      - 屏保包校验：`package.json`、`display.json`、`screensaver.json`。
    - 严格分级诊断：**缺少必填字段**、**字段值/类型/格式不合法**、**资源文件或入口脚本路径缺失/越界**、**入口脚本缺少必需生命周期方法（`Init`、`HandleEvent`、`Update`、`UpdateFrame`、`Render`）或启用 `save_game`/`best_score.enable` 后缺少对应 `SaveGame`/`SaveBest`**报**错误（Error）**；**未知字段**、**语言目录或 i18n 翻译键缺失**、**未启用存档/最佳记录却定义了 `SaveGame`/`SaveBest`** 或 **屏保脚本定义了 `SaveGame`/`SaveBest`** 报**警告（Warning）**；支持语言配置表（`text` / `i18n`）、`api_version` 完整版本区间语法与 `KEY.md` 物理按键代码校验。
-3. **Lua 5.4 沙箱补全、文档弹窗与语义高亮**
-   - 自动配置 `sumneko.lua`：禁用不兼容的原生 Lua 标准库（保留 `builtin` 基础类型）、挂载打包的 `lua-meta/<locale>/library/`、将 `loader.require`/`dofile`/`loadfile` 映射为模块加载器。
+   - **必需文件缺失弹窗**：当游戏包缺少 `display.json` / `game.json` / `scripts/`，或屏保包缺少 `display.json` / `screensaver.json` / `scripts/` 时，自动在右下角弹出红色错误通知提醒（带去重，避免重复打扰）。
+3. **Lua 5.4 沙箱补全、跨文件模块推导、文档弹窗与语义高亮**
+   - 自动配置 `sumneko.lua`：禁用不兼容的原生 Lua 标准库（保留 `builtin` 基础类型）、挂载打包的 `lua-meta/<locale>/library/` 与 `lua-meta/plugin/tui_game_loader.lua` 插件，支持 `loader.require` / `loader.dofile` 的跨文件返回值类型推导与跳转（原生兼容带/不带 `.lua` 后缀、`./`、子目录与 `\` 路径写法）。
    - 强制契合「位置必填参数 + 末尾严格选填选项表（可省略或传 `{}`）」调用约定。
    - 每个方法与常量的补全/悬停弹窗保留左上角类型标识（如 `function` / 常量类型），正文采用适配窄弹窗的紧凑 Markdown 排版与 `▌` 提示块。
    - 输入末尾选填参数表 `{ ... }` 时，Signature Help 与补全会自动展开所有可写字段、默认值与合法可写值（布尔值、文档 `可用于` 映射的常量集合如 `color.*`、`align.*`、`animation.*` 等），并在键入 `=` 后立即提示对应可写值。
    - 仅在 TUI GAME 工作区内启用语义高亮修正，区分 TUI GAME 库/常量/生命周期回调与被移除的原生 API。
-4. **Lua & JSON 富文本字符串支持（`f%` 语法）**
+4. **Lua API 路径校验、路径自动补全与 Ctrl+Click 跳转**
+   - 覆盖全部接收路径/链接参数的 Lua API：`loader.require/dofile/loadfile`（`scripts/` 根）、`image.load`（`assets/` 根，`.png`/`.jpg`/`.jpeg` 扩展名可选）、`file.read/write/list_dir/create_dir/remove/exists`（`assets/` 根）以及 `widget.link.create/set`（`assets/` 根或 `http(s)://` URL）。
+   - 1:1 复刻引擎 `SafeRelativePath` 沙箱规则校验路径合法性（非空、`<= 8192` 字节、禁止绝对路径/`..`/非法字符/保留设备名/符号链接逃逸），检查扩展名/目标类型/Lua 模块字节码与 UTF-8 限制，并按 API 语义分级提示文件存在性（静态模块与图片报 Error，可能运行时写入的 `file.*` / 链接路径报 Warning）。
+   - 在上述 API 路径字符串内提供自动补全（文件显式带扩展名如 `helper.lua`，目录带 `/` 以便区分）与 `Ctrl+Click` 文件/URL 跳转。
+5. **Lua 生命周期回调规范与绘制/阶段安全检查（`format/LIFECYCLE.md`）**
+   - 入口脚本检查 `Init(ctx)`、`HandleEvent(event)`、`Update(dt)`、`UpdateFrame(dt, alpha)`、`Render()`、`SaveGame()`、`SaveBest()` 的参数数量（少写/多写/可变参数均报 Warning 并提供一键 QuickFix 与回调签名补全）及返回值规范（忽略返回值的回调带值 `return` 报 Warning，`SaveGame` / `SaveBest` 缺失或非法返回值报 Error）。
+   - 手动直接调用官方生命周期回调（如 `Init()`、`Render()`）报 Warning（自动排除成员方法调用与局部变量遮蔽）。
+   - 在非 `Render` 回调或顶层作用域中调用绘制提交接口（`draw.*`、`slice.draw`、`effect.effect`、`effect.apply`、`widget.*.draw`）报 Warning，建议统一在 `Render()` 中管理绘制（不误报 `view.lua` 等独立渲染模块与 `Render` 辅助函数）。
+   - 阶段禁用检查：`Init` 中调用 `game.exit_game()`、`SaveGame` 中调用 `game.exit_game()` / `game.save_game()`、`SaveBest` 中调用 `game.exit_game()` / `game.save_best()` 以及屏保脚本中调用 `game.*` 报 Error。
+6. **Lua & JSON 富文本字符串支持（`f%` 语法）**
    - 完整适配 Lua 的 `"..."`、`'...'`、`[[...]]` / `[=[...]=]` 以及模组配置文件/翻译文件中的 `"f%..."` 富文本字符串。
    - 提供声明头、样式标签、颜色色块、替换占位符、转义符与正文实时样式预览高亮；检查未知标签/大小写错误、非法颜色、非法替换标签、未闭合标签以及 `actions.json` 未定义动作引用；在 `<`、`</`、`<fg:`/`<bg:`、`{`、`{key:` 等位置提供上下文补全。
-5. **独立可配置样式系统与多语言架构**
+7. **独立可配置样式系统与多语言架构**
    - 所有插件可视化颜色与预览开关集中在 `src/theme/` 与 `tuiGame.styles.*` 设置项，便于用户定制与后续主题扩展。
    - 通过 `tuiGame.language`（`auto` / `zh_cn` / `en_us`）统一驱动界面文案、校验提示与 LuaLS 元数据目录；目标语言文档尚未翻译时自动回退至 `zh_cn`。
 
@@ -68,20 +78,31 @@ vscode/
     │   ├── keyCodes.ts                # [纯逻辑] KEY.md 物理按键代码白名单校验
     │   ├── validator.ts               # [纯逻辑] 各配置文件字段/类型/范围/未知键校验引擎
     │   ├── entryScriptValidator.ts    # [纯逻辑] 入口 Lua 脚本生命周期与 SaveGame/SaveBest 回调校验
+    │   ├── requiredFilesChecker.ts    # [纯逻辑] 必需配置文件与 scripts/ 目录缺失检查及入口路径解析
     │   ├── resourceValidator.ts       # [纯逻辑] 路径文件存在性、i18n 翻译键与 actions.json 校验
     │   └── diagnosticsProvider.ts     # [VS Code 适配] DiagnosticCollection 实时与落盘校验管理
     ├── richText/                      # 富文本字符串支持模块（format/RICH_TEXT.md）
     │   ├── richTextSpec.ts            # [纯逻辑] 终端色、#RRGGBB/rgb 颜色解析、样式标签与占位符规范
     │   ├── richTextParser.ts          # [纯逻辑] Lua("",'',[[]]) 与 JSON 字符串扫描、解析、校验与光标上下文
     │   └── richTextProvider.ts        # [VS Code 适配] 编辑器装饰高亮、诊断与上下文补全提供器
+    ├── paths/                         # Lua API 路径校验、补全与跳转模块
+    │   ├── sandboxPath.ts             # [纯逻辑] 1:1 复刻引擎 SafeRelativePath 与链接 URL 校验
+    │   ├── luaPathSpec.ts             # [纯逻辑] 声明式 API 路径规则表（新增路径 API 仅需加一项）
+    │   ├── luaPathScanner.ts          # [纯逻辑] Lua 静态路径参数与光标补全上下文扫描器
+    │   ├── luaPathValidator.ts        # [纯逻辑] 路径合法性 / 格式 / 存在性三项校验与目标解析
+    │   ├── luaPathCompletion.ts       # [纯逻辑] scripts/ 与 assets/ 路径补全候选生成器
+    │   └── luaPathProvider.ts         # [VS Code 适配] 路径诊断、补全与 DocumentLink 跳转提供器
     ├── lua/                           # LuaLS 胶水与语义高亮模块
-    │   ├── luaConfig.ts               # [纯逻辑] LuaLS 配置合并与旧路径清理
-    │   ├── luaBridge.ts               # [VS Code 适配] 按语言解析并挂载 lua-meta/<locale>/library
+    │   ├── luaConfig.ts               # [纯逻辑] LuaLS 配置与插件路径合并及旧配置迁移
+    │   ├── luaBridge.ts               # [VS Code 适配] 按语言解析并挂载 lua-meta 与 loader 插件
     │   ├── luaLexer.ts                # [纯逻辑] TUI GAME Lua 语义词法扫描器
     │   ├── luaSemanticTokens.ts       # [VS Code 适配] 仅限 TUI GAME 工作区的语义高亮提供器
     │   ├── luaCallContext.ts          # [纯逻辑] 函数调用与选填选项表上下文分析器
     │   ├── luaApiIndex.ts             # [纯逻辑] api-index.json 加载与可写值解析器
-    │   └── luaOptionsProvider.ts      # [VS Code 适配] 选填选项表参数提示与可写值补全提供器
+    │   ├── luaOptionsProvider.ts      # [VS Code 适配] 选填选项表参数提示与可写值补全提供器
+    │   ├── luaLifecycleSpec.ts        # [纯逻辑] 生命周期回调签名、绘制接口与阶段禁用规则表
+    │   ├── luaLifecycleAnalyzer.ts    # [纯逻辑] Lua 生命周期参数/返回值/手动调用/绘制与阶段分析器
+    │   └── luaLifecycleProvider.ts    # [VS Code 适配] 生命周期诊断、参数 QuickFix 与回调签名补全
     └── test/
         └── unit.test.ts               # Node 原生单测（覆盖全部纯逻辑模块，无需启动 VS Code）
 ```
@@ -106,7 +127,7 @@ vscode/
    python temp\ide-dev-worktree\tools\generate_lua_meta.py --locale zh_cn
    ```
 3. 若新增了**顶级库**（如之前的 `mouse`），在 `src/lua/luaLexer.ts` 的 `TUI_GAME_LIBRARIES` 中添加库名；若新增了 **`widget.*` 子库**，添加到 `TUI_GAME_WIDGET_SUBLIBS`。
-4. 若新增了需要 LuaLS 特殊识别的加载函数，在 `src/lua/luaConfig.ts` 的 `TUI_GAME_RUNTIME_SPECIAL` 与 `lua-meta/<locale>/config.json` 中同步补充。
+4. 若新增了需要 LuaLS 特殊识别的加载函数，在 `src/lua/luaConfig.ts` 的 `TUI_GAME_RUNTIME_SPECIAL` 与 `lua-meta/<locale>/config.json` 中同步补充；若新增了接收文件路径参数的 API，仅需在 `src/paths/luaPathSpec.ts` 的 `LUA_PATH_API_RULES` 中追加一条声明式规则即可自动获得路径校验、补全与跳转支持。
 5. 运行 `npm test` 与 `npm run package` 验证。
 
 ### 2. 新增配置文件格式或新的模组包类型

@@ -37,15 +37,21 @@
     },
     "Lua.runtime.special": {
       "loader.require": "require",
-      "loader.dofile": "dofile",
+      "loader.dofile": "require",
       "loader.loadfile": "loadfile"
     },
     "Lua.completion.requireFunction": "loader.require",
+    "Lua.completion.requireSeparator": "/",
     "Lua.runtime.path": [
       "scripts/?.lua",
-      "scripts/?/init.lua",
-      "?.lua",
-      "?/init.lua"
+      "scripts/?"
+    ],
+    "Lua.runtime.pathStrict": true,
+    "Lua.workspace.dofileRoots": [
+      "scripts"
+    ],
+    "Lua.diagnostics.disable": [
+      "different-requires"
     ]
   }
 }

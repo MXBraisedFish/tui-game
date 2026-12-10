@@ -9,6 +9,8 @@
 ```text
 .
 ├── lua-meta/                      # 共享 LuaLS 元数据层（按语言分目录，VS Code 与 Neovim 共用）
+│   ├── plugin/
+│   │   └── tui_game_loader.lua    # LuaLS ResolveRequire 插件（兼容可选 .lua、./ 与 \ 模块路径）
 │   ├── zh_cn/
 │   │   ├── config.json            # LuaLS 插件配置（Lua 5.4、禁用原生标准库、loader.require 映射）
 │   │   └── library/               # 38 个自动生成的 LuaCATS 元数据文件（含完整 Markdown 文档）
@@ -36,7 +38,7 @@ npm run package
 本地安装测试包：
 
 ```powershell
-code --install-extension ..\build\vscode\tui-game-vscode-0.3.1.vsix --force
+code --install-extension ..\build\vscode\tui-game-vscode-0.5.0.vsix --force
 ```
 
 ---
