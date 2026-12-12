@@ -263,7 +263,14 @@ def extract_code_block(body: str) -> str | None:
 
 
 def clean_inline_links(text: str) -> str:
-    text = re.sub(r"⌊\[([^\]]+)\]\([^)]+\)⌉", r"`\1`", text)
+    # Convert cross-document references `⌊[Title](path)⌉` into `⌊官方文档-Title⌉`
+    text = re.sub(r"⌊\[([^\]]+)\]\([^)]+\)⌉", r"⌊官方文档-\1⌉", text)
+    # Also convert plain relative Markdown doc links `[Title](../path/DOC.md)` to `⌊官方文档-Title⌉`
+    text = re.sub(
+        r"(?<!!)\[([^\]]+)\]\((?!https?://)(?!#)[^)]+\.md(?:#[^)]*)?\)",
+        r"⌊官方文档-\1⌉",
+        text,
+    )
     text = re.sub(r"(?<!!)\[([^\]]+)\]\((?!https?://)[^)]+\)", r"`\1`", text)
     return text
 
@@ -783,6 +790,68 @@ def render_widget_init_lua(widget_subs: list[str]) -> str:
     return "\n".join(lines)
 
 
+def format_lifecycle_callback_markdown(h2_body: str) -> str:
+    """Format a lifecycle callback entry from `api/lifecycle.md` cleanly for popups."""
+    summary = extract_first_paragraph(h2_body)
+    subsecs = dict(split_sections(h2_body, "###"))
+    blocks: list[str] = []
+
+    if summary:
+        blocks.append(summary)
+
+    restrictions: list[str] = []
+    if "限制" in subsecs:
+        for line in subsecs["限制"].splitlines():
+            s = line.strip()
+            if s.startswith("- "):
+                restrictions.append(clean_inline_links(s[2:].strip()))
+    if restrictions:
+        blocks.append("\n\n".join(f"▌ **限制**：{r}" for r in restrictions))
+
+    cb_params: list[ParamSpec] = []
+    if "回调参数" in subsecs:
+        rows = parse_md_table(subsecs["回调参数"].splitlines())
+        for row in rows[1:]:
+            if len(row) >= 3:
+                cb_params.append(ParamSpec(
+                    name=strip_md_ticks(row[0]),
+                    raw_type=row[1].strip(),
+                    description=clean_inline_links(row[2].strip()),
+                ))
+    if cb_params:
+        param_lines = ["**回调参数**"]
+        for p in cb_params:
+            param_lines.append(f"- `{p.name}` (`{p.raw_type}`) — {p.description}")
+        blocks.append("\n".join(param_lines))
+
+    returns, ret_notes = parse_return_section(subsecs.get("返回值", ""))
+    if returns or ret_notes:
+        ret_lines = ["**返回值**"]
+        for branch in returns:
+            if branch.condition:
+                ret_lines.append(f"*{branch.condition}*：")
+            for rv in branch.values:
+                if rv.name:
+                    ret_lines.append(f"- `{rv.name}` (`{rv.raw_type}`) — {rv.description}")
+                else:
+                    ret_lines.append(f"- (`{rv.raw_type}`) — {rv.description}")
+        for note in ret_notes:
+            ret_lines.append(f"- {note}")
+        blocks.append("\n".join(ret_lines))
+
+    if "示例" in subsecs:
+        example_md = clean_markdown_block(subsecs["示例"])
+        if example_md:
+            blocks.append(f"**示例**\n\n{example_md}")
+
+    if "额外说明" in subsecs:
+        extra_md = clean_markdown_block(subsecs["额外说明"])
+        if extra_md:
+            blocks.append(f"**额外说明**\n\n{extra_md}")
+
+    return "\n\n---\n\n".join(blocks)
+
+
 def render_lifecycle_lua(api_dir: Path) -> str:
     lifecycle_md = api_dir / "lifecycle.md"
     sections: dict[str, str] = {}
@@ -791,7 +860,7 @@ def render_lifecycle_lua(api_dir: Path) -> str:
         for sec_title, sec_body in split_sections(text, "#"):
             if sec_title == "方法":
                 for h2_title, h2_body in split_sections(sec_body, "##"):
-                    sections[strip_md_ticks(h2_title)] = clean_markdown_block(h2_body)
+                    sections[strip_md_ticks(h2_title)] = format_lifecycle_callback_markdown(h2_body)
 
     def doc_for(name: str, fallback: str) -> str:
         md = sections.get(name, fallback)
@@ -808,7 +877,7 @@ def render_lifecycle_lua(api_dir: Path) -> str:
 ---@field package_id string 模组包 ID
 ---@field package_type "game"|"screensaver" 模组包类型
 ---@field base tg.BaseSurfaceInfo 基础图层切片状态信息
----@field api_version integer API 版本（当前为 1）
+---@field api_version number API 版本号（当前为 1.0）
 ---@field start_mode "new"|"continue" 游戏启动模式
 ---@field continue_data? any 继续游戏数据（来自此前 `SaveGame` 保存的数据）
 ---@field best_data? table 最佳记录数据（来自此前 `SaveBest` 保存的数据）
@@ -839,7 +908,8 @@ def render_lifecycle_lua(api_dir: Path) -> str:
 ---@field data table<string, any> 事件数据
 
 ---@class tg.SaveBestResult
----@field best_string string|table 用于游戏列表展示的最佳记录文本（字符串或 text/i18n 文本对象表）
+---@field best_string string|table 用于游戏列表展示的最佳记录文本（字符串或 text/i18n 语言配置表）
+---@field value? table<string, string|table> 供 best_string 使用的 `{{value:名称}}` 替换参数表
 ---@field [string] any 其余需要保存的 JSON 兼容字段
 
 {doc_for("Init", "初始化游戏或屏保。")}
@@ -867,7 +937,7 @@ Render = nil
 SaveGame = nil
 
 {doc_for("SaveBest", "保存最佳记录数据。")}
----@type nil|fun(): tg.SaveBestResult|nil
+---@type nil|fun(): tg.SaveBestResult
 SaveBest = nil
 '''
 

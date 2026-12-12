@@ -1243,6 +1243,45 @@ test("luaLifecycleAnalyzer validates callback params, returns, manual calls, dra
   assert.ok(
     ssIssues.some((i) => i.code === "lifecycle-game-api-in-screensaver" && i.severity === "error")
   );
+
+  // 5. All forbidden `game.*` calls in Init / SaveGame / SaveBest emit Error
+  const allForbiddenSrc = [
+    "function Init(ctx) game.exit_game() end",
+    "function SaveGame() game.exit_game(); game.save_game(); return {} end",
+    'function SaveBest() game.exit_game(); game.save_best(); return { best_string = "ok" } end',
+  ].join("\n");
+  const forbiddenIssues = analyzeLuaLifecycle(allForbiddenSrc, {
+    isEntryScript: true,
+    packageType: "game",
+    locale: "zh_cn",
+  }).filter((i) => i.code === "lifecycle-forbidden-call-in-phase" && i.severity === "error");
+  assert.equal(forbiddenIssues.length, 5);
+});
+
+test("generated zh_cn meta includes new debug metrics APIs and official doc reference format", () => {
+  const metaRoot = path.resolve(__dirname, "..", "..", "lua-meta", "zh_cn");
+  const index = JSON.parse(
+    fs.readFileSync(path.join(metaRoot, "api-index.json"), "utf8")
+  ) as ApiIndex;
+
+  const expectedDebugApis: Array<[string, string]> = [
+    ["debug.get_memory_used", "integer"],
+    ["debug.get_memory_available", "integer"],
+    ["debug.get_memory_limit", "integer"],
+    ["debug.get_callback_time", "number"],
+    ["debug.get_callback_time_limit", "number"],
+    ["debug.get_callback_instructions", "integer"],
+    ["debug.get_callback_instruction_limit", "integer"],
+  ];
+  for (const [methodName, expectedRet] of expectedDebugApis) {
+    const meta = index.methods[methodName];
+    assert.ok(meta, `missing ${methodName} in api-index.json`);
+    assert.deepEqual(meta.returns, [expectedRet]);
+  }
+
+  const lifecycleMeta = fs.readFileSync(path.join(metaRoot, "library", "lifecycle.lua"), "utf8");
+  assert.ok(lifecycleMeta.includes("使用细节见文档⌊官方文档-脚本的生命周期循环与回调函数⌉"));
+  assert.ok(!lifecycleMeta.includes("../format/LIFECYCLE.md"));
 });
 
 test("requiredFilesChecker detects missing required configs/scripts dir and resolves entry script", async () => {

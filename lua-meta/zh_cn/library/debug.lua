@@ -18,7 +18,7 @@ debug = {}
 ---
 --- ---
 ---
---- ▌ **等值**：`"Lua 5.4 / TUI GAME API 1"`
+--- ▌ **等值**：`"Lua 5.4 / TUI GAME API 1.0"`
 ---
 --- ▌ **重定向自原版 Lua**：`_VERSION`
 ---
@@ -37,7 +37,7 @@ debug = {}
 --- **输出：**
 ---
 --- ```lua
---- Lua 5.4 / TUI GAME API 1
+--- Lua 5.4 / TUI GAME API 1.0
 --- ```
 ---@type tg.const.debug
 debug.VERSION = ""
@@ -420,7 +420,7 @@ function debug.assert(value, options) end
 ---
 --- local ok, sum, label = debug.pcall(function(a, b)
 ---   return a + b, "sum"
---- end, 10, "3")
+--- end, 10, 3)
 ---
 --- debug.print(ok)
 --- debug.print(sum)
@@ -505,3 +505,222 @@ function debug.pcall(func, ...) end
 ---@return boolean ok
 ---@return any
 function debug.xpcall(func, error_callback, ...) end
+
+--- 当前 Lua VM 已用字节数。
+---
+--- ---
+---
+--- ▌ **限制**：需开启调试模式。
+---
+--- ---
+---
+--- **返回值**
+--- - (`integer`) — 当前 Lua VM 已用字节数（字节）
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- local a = 1
+--- local b = { 1, 2, 3 }
+---
+--- function Init(ctx)
+---   debug.print(debug.get_memory_used())
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 150728
+--- ```
+---@return integer
+function debug.get_memory_used() end
+
+--- 当前 Lua VM 剩余预算字节数
+---
+--- ---
+---
+--- ▌ **限制**：需开启调试模式。
+---
+--- ---
+---
+--- **返回值**
+--- - (`integer`) — 当前 Lua VM 剩余预算字节数（字节）
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- local a = 1
+--- local b = { 1, 2, 3 }
+---
+--- function Init(ctx)
+---   debug.print(debug.get_memory_available())
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 66958136
+--- ```
+---@return integer
+function debug.get_memory_available() end
+
+--- 当前 Lua VM 内存上限。
+---
+--- ---
+---
+--- ▌ **限制**：需开启调试模式。
+---
+--- ---
+---
+--- **返回值**
+--- - (`integer`) — 当前 Lua VM 内存上限（字节）
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   debug.print(debug.get_memory_limit())
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 67108864
+--- ```
+---@return integer
+function debug.get_memory_limit() end
+
+--- 当前回调已执行的毫秒数。
+---
+--- ---
+---
+--- ▌ **限制**：需开启调试模式。
+---
+--- ---
+---
+--- **返回值**
+--- - (`float`) — 当前回调已执行的毫秒数
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   local a = 0
+---   for i = 0, 10 do
+---     a = a + i
+---   end
+---
+---   debug.print(debug.get_callback_time())
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 0.0043
+--- ```
+---@return number
+function debug.get_callback_time() end
+
+--- 当前回调强制时间上限。
+---
+--- ---
+---
+--- ▌ **限制**：需开启调试模式。
+---
+--- ---
+---
+--- **返回值**
+--- - (`float`) — 当前回调强制时间上限（毫秒）
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   debug.print(debug.get_callback_time_limit())
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 100
+--- ```
+---@return number
+function debug.get_callback_time_limit() end
+
+--- 当前回调最近一次采样的累计指令数。
+---
+--- ---
+---
+--- ▌ **限制**：需开启调试模式。
+---
+--- ---
+---
+--- **返回值**
+--- - (`integer`) — 当前回调最近一次采样的累计指令数
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   local a = 0
+---   for i = 0, 2001 do
+---     a = a + i
+---   end
+---
+---   debug.print(debug.get_callback_instructions())
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 4000
+--- ```
+---@return integer
+function debug.get_callback_instructions() end
+
+--- 当前回调指令数上限。
+---
+--- ---
+---
+--- ▌ **限制**：需开启调试模式。
+---
+--- ---
+---
+--- **返回值**
+--- - (`integer`) — 当前回调指令数上限
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   debug.print(debug.get_callback_instruction_limit())
+--- end
+--- ```
+---
+--- **输出：**
+---
+--- ```lua
+--- 1000000
+--- ```
+---@return integer
+function debug.get_callback_instruction_limit() end

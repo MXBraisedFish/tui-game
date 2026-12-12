@@ -875,7 +875,7 @@ function animation.clear() end
 ---     delay = 0,
 ---     loop = false,
 ---     interval = 0,
----     repeat = "inf",
+---     ["repeat"] = "inf",
 ---     direction = "normal",
 ---     fill_mode = "forwards",
 ---     state = "idle",
@@ -906,7 +906,7 @@ function animation.clear() end
 ---     delay = 0,                       -- integer（首次启动延迟时长）
 ---     loop = false,                    -- boolean（是否循环）
 ---     interval = 0,                    -- integer（循环之间间隔时长）
----     repeat = "inf",                  -- integer / const-math（循环次数）
+---     ["repeat"] = "inf",              -- integer / const-math（循环次数）
 ---     direction = "normal",            -- string（播放方向）
 ---     fill_mode = "forwards",          -- string（播放结束后的取值位置）
 ---     state = "idle",                  -- string（当前插值轨道引擎状态）
@@ -1205,7 +1205,7 @@ function animation.replay(id) end
 ---   delay = 0,
 ---   loop = false,
 ---   interval = 0,
----   repeat = "inf",
+---   ["repeat"] = "inf",
 ---   direction = "normal",
 ---   fill_mode = "forwards",
 ---   state = "idle",
@@ -1255,7 +1255,7 @@ function animation.set(id, options) end
 ---   delay = 0,
 ---   loop = false,
 ---   interval = 0,
----   repeat = "inf",
+---   ["repeat"] = "inf",
 ---   direction = "normal",
 ---   fill_mode = "forwards",
 ---   state = "idle",
@@ -1283,7 +1283,7 @@ function animation.set(id, options) end
 ---   delay = 0,                       -- integer（首次启动延迟时长）
 ---   loop = false,                    -- boolean（是否循环）
 ---   interval = 0,                    -- integer（循环之间间隔时长）
----   repeat = "inf",                  -- integer / const-math（循环次数）
+---   ["repeat"] = "inf",              -- integer / const-math（循环次数）
 ---   direction = "normal",            -- string（播放方向）
 ---   fill_mode = "forwards",          -- string（播放结束后的取值位置）
 ---   state = "idle",                  -- string（当前插值轨道引擎状态）

@@ -38,7 +38,7 @@ npm run package
 本地安装测试包：
 
 ```powershell
-code --install-extension ..\build\vscode\tui-game-vscode-0.5.0.vsix --force
+code --install-extension ..\build\vscode\tui-game-vscode-0.5.1.vsix --force
 ```
 
 ---

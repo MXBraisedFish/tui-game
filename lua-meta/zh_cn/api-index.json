@@ -1235,6 +1235,62 @@
         "any"
       ]
     },
+    "debug.get_memory_used": {
+      "summary": "当前 Lua VM 已用字节数。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "integer"
+      ]
+    },
+    "debug.get_memory_available": {
+      "summary": "当前 Lua VM 剩余预算字节数",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "integer"
+      ]
+    },
+    "debug.get_memory_limit": {
+      "summary": "当前 Lua VM 内存上限。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "integer"
+      ]
+    },
+    "debug.get_callback_time": {
+      "summary": "当前回调已执行的毫秒数。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "number"
+      ]
+    },
+    "debug.get_callback_time_limit": {
+      "summary": "当前回调强制时间上限。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "number"
+      ]
+    },
+    "debug.get_callback_instructions": {
+      "summary": "当前回调最近一次采样的累计指令数。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "integer"
+      ]
+    },
+    "debug.get_callback_instruction_limit": {
+      "summary": "当前回调指令数上限。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "integer"
+      ]
+    },
     "draw.text": {
       "summary": "在指定位置绘制文本。",
       "required": [
@@ -8816,7 +8872,7 @@
       {
         "symbol": "debug.VERSION",
         "summary": "返回运行时的 Lua 和 TUI GAME API 的版本标识。",
-        "value": "\"Lua 5.4 / TUI GAME API 1\""
+        "value": "\"Lua 5.4 / TUI GAME API 1.0\""
       },
       {
         "symbol": "debug.TRACE",
