@@ -2,5 +2,8 @@
   "game_warning.title": "Game crashed",
   "game_warning.tip": "The current game stopped because an error occurred.",
   "game_warning.countdown": "Returning to the game list in {value:second} seconds",
-  "game_warning.back": "{key:game_warning.back} Return now"
+  "game_warning.back": "{key:game_warning.back} Return now",
+  "game_warning.memory_exceeded": "The game exceeded its memory limit.",
+  "game_warning.time_exceeded": "The game script exceeded its execution time limit.",
+  "game_warning.save_preserved": "The game could not be loaded. Your save has been preserved."
 }

@@ -74,7 +74,6 @@ f%<reset><fg:#DCDFDA>This is a <reset><fg:#DCDFDA><bold>test Markdown document<r
 
 <reset><fg:#FFA4D1>▌ <reset><fg:#FFA4D1>This method can convert Markdown into rich text for rendering.
 
-
 <reset><fg:#D5F288>print<reset><fg:#B8D7F9>(<reset><fg:#A4DFAE>"This is a Lua example code block"<reset><fg:#B8D7F9>)
 
 <reset>
@@ -368,10 +367,6 @@ widget.markdown.draw
 | 参数名     | 类型   | 默认值   | 说明             |
 | ---------- | ------ | -------- | ---------------- |
 | `slice_id` | string | `"base"` | 绘制目标图层切片 |
-
-### 返回值
-
-无返回值。
 
 ### 示例
 

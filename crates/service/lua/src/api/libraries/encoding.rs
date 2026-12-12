@@ -34,8 +34,9 @@ fn install_base64(lua: &Lua, source: &Table) -> mlua::Result<()> {
       let method = "encoding.base64_decode";
       let bytes = bytes_argument(lua, values, method, "data")?;
       if bytes.len() > encoded_input_limit() {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::Limit,
           "input exceeds the encoded size limit",
         ));
       }
@@ -62,7 +63,11 @@ fn install_url(lua: &Lua, source: &Table) -> mlua::Result<()> {
           output.extend_from_slice(&[b'%', HEX[(byte >> 4) as usize], HEX[(byte & 0x0f) as usize]]);
         }
         if output.len() > args::MAX_API_STRING_BYTES {
-          return Err(args::message(method, "encoded output exceeds 1 MiB"));
+          return Err(args::coded(
+            method,
+            args::Code::Limit,
+            "encoded output exceeds 1 MiB",
+          ));
         }
       }
       Ok(Value::String(lua.create_string(output)?))
@@ -103,7 +108,11 @@ fn install_hex(lua: &Lua, source: &Table) -> mlua::Result<()> {
       let method = "encoding.hex_encode";
       let bytes = bytes_argument(lua, values, method, "text")?;
       if bytes.len() > args::MAX_API_STRING_BYTES / 2 {
-        return Err(args::message(method, "encoded output exceeds 1 MiB"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "encoded output exceeds 1 MiB",
+        ));
       }
       const HEX: &[u8; 16] = b"0123456789abcdef";
       let mut output = Vec::with_capacity(bytes.len() * 2);
@@ -149,14 +158,22 @@ fn bytes_argument(
     return Err(args::invalid(method, name, "string", &value));
   };
   if value.as_bytes().len() > args::MAX_API_STRING_BYTES {
-    return Err(args::message(method, "input exceeds 1 MiB"));
+    return Err(args::coded(
+      method,
+      args::Code::Limit,
+      "input exceeds 1 MiB",
+    ));
   }
   Ok(value.as_bytes().to_vec())
 }
 
 fn bounded_result(lua: &Lua, method: &str, output: Vec<u8>) -> mlua::Result<Value> {
   if output.len() > args::MAX_API_STRING_BYTES {
-    return Err(args::message(method, "decoded output exceeds 1 MiB"));
+    return Err(args::coded(
+      method,
+      args::Code::Encoding,
+      "decoded output exceeds 1 MiB",
+    ));
   }
   Ok(Value::String(lua.create_string(output)?))
 }

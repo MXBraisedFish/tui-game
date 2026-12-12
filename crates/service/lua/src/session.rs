@@ -301,7 +301,7 @@ impl LuaSession {
     let lua = Lua::new_with(StdLib::TABLE, LuaOptions::default())
       .map_err(|error| session_error(&spec, LuaErrorStage::CreateVm, None, error))?;
     lua
-      .set_memory_limit(policy.memory_limit_bytes)
+      .set_memory_limit(policy.memory_limit(spec.session_kind))
       .map_err(|error| session_error(&spec, LuaErrorStage::MemoryLimit, None, error))?;
 
     let scripts_root = spec
@@ -322,6 +322,8 @@ impl LuaSession {
     let (environment, api_state) = api::build_environment(
       &lua,
       LuaApiContext {
+        admission: api_config.admission,
+        memory_limit: policy.memory_limit(spec.session_kind),
         package_id: spec.package_id.clone(),
         session_kind: spec.session_kind,
         scripts_root,
@@ -450,6 +452,10 @@ impl LuaSession {
   /// Return the execution statistics retained from the most recent callback.
   pub fn last_stats(&self) -> LuaExecutionStats {
     self.last_stats
+  }
+  /// Return and reset the preceding frame's samples.
+  pub fn take_frame_stats(&self) -> crate::LuaFrameStats {
+    std::mem::take(&mut self.api_state.borrow_mut().frame_stats)
   }
 
   /// Return the Lua VM's currently reported memory usage in bytes.
@@ -582,6 +588,9 @@ impl LuaSession {
       else {
         return Ok(());
       };
+      if event.simulated {
+        return self.handle_event(&delivery.event);
+      }
       let mut api = self.api_state.borrow_mut();
       let assets_root = api.context.assets_root.clone();
       api::push_host_command(
@@ -897,16 +906,10 @@ impl LuaSession {
   /// Drain host commands produced by the session callbacks.
   pub fn take_host_commands(&mut self) -> Vec<LuaHostCommand> {
     let mut state = self.api_state.borrow_mut();
-    let mut host = Vec::new();
-    state.commands.retain(|command| {
-      if matches!(command, LuaHostCommand::Draw(_)) {
-        true
-      } else {
-        host.push(command.clone());
-        false
-      }
-    });
-    host
+    state
+      .commands
+      .extract_if(.., |cmd| !matches!(cmd, LuaHostCommand::Draw(_)))
+      .collect()
   }
 
   fn take_pending_diagnostic_commands(&mut self) -> Vec<LuaHostCommand> {
@@ -968,6 +971,7 @@ impl LuaSession {
       return;
     }
     self.state = LuaSessionState::Stopped;
+    self.api_state.borrow_mut().commands.clear();
     self.api_state.borrow_mut().completed_frame = None;
     self.api_state.borrow_mut().input = crate::input::LuaInputState::default();
     for (_, callback) in self.event_callbacks.drain() {
@@ -1154,6 +1158,12 @@ impl LuaSession {
 
   fn mark_faulted(&mut self) {
     self.state = LuaSessionState::Faulted;
+    self.api_state.borrow_mut().commands.retain(|c| {
+      matches!(
+        c,
+        LuaHostCommand::Log { .. } | LuaHostCommand::Print { .. } | LuaHostCommand::Ignored { .. }
+      )
+    });
     self.api_state.borrow_mut().completed_frame = None;
     self.api_state.borrow_mut().input = crate::input::LuaInputState::default();
     self.objects.take();
@@ -1770,6 +1780,21 @@ where
     )
     .map_err(LuaExecutionFailure::Lua)?;
 
+  api_state.borrow_mut().active = Some((started, budget, instructions.clone()));
+  struct ActiveGuard<'a>(&'a SharedApiState);
+  impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+      let mut api = self.0.borrow_mut();
+      if let Some((start, budget, counter)) = api.active.take() {
+        let elapsed = start.elapsed();
+        api.frame_stats.elapsed += elapsed;
+        api.frame_stats.instructions += counter.get();
+        api.frame_stats.callbacks += 1;
+        api.frame_stats.slow_callbacks += u64::from(elapsed > budget.warn_duration);
+      }
+    }
+  }
+  let _guard = ActiveGuard(api_state);
   let result = thread.resume::<MultiValue>(args);
   if result.is_err() {
     // Reset the failed Lua 5.4 coroutine to unwind to-be-closed values and pass the original
@@ -2804,7 +2829,11 @@ mod tests {
     let request_id = commands
       .iter()
       .find_map(|command| match command {
-        LuaHostCommand::I18nRequest { request_id, .. } => Some(*request_id),
+        LuaHostCommand::I18nRequest {
+          reservation: _,
+          request_id,
+          ..
+        } => Some(*request_id),
         _ => None,
       })
       .expect("i18n create should enqueue a request");
@@ -2849,6 +2878,7 @@ mod tests {
     assert!(reload_commands.iter().any(|command| matches!(
       command,
       LuaHostCommand::I18nRequest {
+        reservation: _,
         request_id: 2,
         kind: super::super::LuaI18nEventKind::Reloaded,
         ..
@@ -3057,7 +3087,7 @@ mod tests {
           image.load("sample", { mode = image.HALF_BLOCK, anti_alias = 0 })
           image.load("sample", {block_width=2048,block_height=8})
           image.load("sample", { anti_alias = 0.5 })
-          local over_limit, over_limit_error = debug.pcall(image.load, "sample")
+          local queued = image.load("sample",{anti_alias=0.5})
           debug.assert(image_request_id == "image_001")
           debug.assert(not named_color_args)
           debug.assert(not extra_color_arg)
@@ -3067,7 +3097,7 @@ mod tests {
           debug.assert(not negative_crop)
           debug.assert(not named_color)
           debug.assert(not invalid_mode)
-          debug.assert(not over_limit and string.find(over_limit_error, "image request limit", {plain=true}) ~= nil)
+          debug.assert(queued=="image_005")
         end
         function HandleEvent(event)
           if event.type == "image" and event.data.request_id == image_request_id then
@@ -3101,10 +3131,14 @@ mod tests {
         .iter()
         .filter(|command| matches!(command, LuaHostCommand::ImageRequest { .. }))
         .count(),
-      crate::MAX_LUA_IMAGE_TASKS_PER_SESSION
+      5
     );
     let image_request = commands.iter().find_map(|command| match command {
-      LuaHostCommand::ImageRequest { request_id, params } => Some((*request_id, params)),
+      LuaHostCommand::ImageRequest {
+        reservation: _,
+        request_id,
+        params,
+      } => Some((*request_id, params)),
       _ => None,
     });
     let (request_id, params) = image_request.expect("Lua request should reach the host");
@@ -3123,7 +3157,11 @@ mod tests {
     assert_eq!(params.anti_alias, 1.0);
     assert_eq!(params.background, [12, 34, 56]);
     for command in &commands {
-      if let LuaHostCommand::ImageRequest { request_id, params } = command
+      if let LuaHostCommand::ImageRequest {
+        reservation: _,
+        request_id,
+        params,
+      } = command
         && *request_id != 1
       {
         assert_eq!(params.mode, tg_service_image::ImageConvertMode::HalfBlock);
@@ -3199,14 +3237,16 @@ mod tests {
     )));
     assert_eq!(
       session.environment_value("image_after_completion"),
-      Value::String(session.lua.create_string("image_005").unwrap())
+      Value::String(session.lua.create_string("image_006").unwrap())
     );
-    assert!(
-      session
-        .take_host_commands()
-        .iter()
-        .any(|command| matches!(command, LuaHostCommand::ImageRequest { request_id: 5, .. }))
-    );
+    assert!(session.take_host_commands().iter().any(|command| matches!(
+      command,
+      LuaHostCommand::ImageRequest {
+        reservation: _,
+        request_id: 6,
+        ..
+      }
+    )));
 
     let next_request_id = session.api_state.borrow().next_image_request_id;
     {
@@ -4961,7 +5001,7 @@ mod tests {
     let source = valid_script(
       r#"
         function Init(ctx)
-          debug.assert(debug.VERSION == "Lua 5.4 / TUI GAME API 1"
+          debug.assert(debug.VERSION == "Lua 5.4 / TUI GAME API 1.0"
               and debug.TRACE == "trace"
               and debug.DEBUG == "debug"
               and debug.INFO == "info"
@@ -6048,6 +6088,88 @@ mod tests {
   }
 
   #[test]
+  fn queue_rejection_does_not_consume_an_id_and_expiry_returns_the_original_id() {
+    let runtime = AsyncRuntime::<TaskStatusEvent>::with_budget(8, Duration::from_millis(700));
+    let admission = runtime.admission();
+    let source = valid_script(
+      r#"
+      function Init()
+        debug.assert(file.write("first.txt","never committed")=="file_001")
+        local ok,err=debug.pcall(file.write,"second.txt","rejected")
+        debug.assert(not ok and err=="file.write: [E_QUEUE_FULL] asynchronous waiting queue is full")
+      end
+      function HandleEvent(e)
+        debug.assert(e.type=="error" and e.data.type=="file" and e.data.id=="file_001")
+        debug.assert(e.data.code==429 and e.data.message=="worker pool is busy")
+        debug.assert(file.write("again.txt","ok")=="file_002")
+      end
+    "#,
+    );
+    let mut settings = spec(&source, LuaSessionKind::Game);
+    let root = settings.entry_path.parent().unwrap().to_owned();
+    fs::create_dir(root.join("scripts")).unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    settings.entry_path = root.join("scripts/main.lua");
+    fs::write(&settings.entry_path, source).unwrap();
+    let config = LuaApiConfig {
+      admission: Some(admission.clone()),
+      ..Default::default()
+    };
+    let held: Vec<_> = (0..71).map(|_| admission.reserve(1).unwrap()).collect();
+    let mut session = LuaSession::load_with_api(settings, LuaPolicy::default(), config).unwrap();
+    let mut commands = session.take_host_commands();
+    assert_eq!(commands.len(), 1);
+    let LuaHostCommand::FileRequest {
+      reservation: Some(lease),
+      request_id,
+      operation,
+      virtual_path,
+      ..
+    } = commands.remove(0)
+    else {
+      panic!()
+    };
+    drop(held);
+    let mut broker = LuaEventBroker::new();
+    let token = LuaSessionToken {
+      kind: LuaSessionKind::Game,
+      generation: 1,
+    };
+    broker.synchronize_sessions(Some(token), None);
+    broker
+      .register_task(
+        lease.id(),
+        token,
+        LuaTaskOperation::File {
+          request_id,
+          kind: operation,
+          virtual_path,
+        },
+        LuaEventRoute::HandleEvent,
+      )
+      .unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+      if let Some(status) = runtime.poll_events().pop() {
+        assert_eq!(status, TaskStatusEvent::Expired { id: lease.id() });
+        broker
+          .fail_task(lease.id(), crate::LuaAsyncErrorCode::Busy)
+          .unwrap();
+        break;
+      }
+      assert!(Instant::now() < until);
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    let events = broker.drain_frame(token.kind);
+    assert_eq!(events.len(), 1);
+    session.dispatch_event(&events[0]).unwrap();
+    assert_eq!(session.take_host_commands().len(), 1);
+    assert_eq!(fs::read_dir(root.join("assets")).unwrap().count(), 0);
+    assert!(admission.reserve(tg_service_async::BYTE_LIMIT).is_ok());
+    fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
   fn asynchronous_admission_preserves_library_failure_rules_and_releases_capacity_before_callbacks()
   {
     use crate::{
@@ -6064,18 +6186,18 @@ mod tests {
         debug.assert(not debug.pcall(i18n.reload))
         debug.assert(not select(1, debug.pcall(function() file.read("missing.txt", {unknown=true}) end)))
         debug.assert(not select(1, debug.pcall(function() image.load("missing.png", {scale=-1}) end)))
-        for i = 1, 8 do
+        for i = 1, 66 do
           ids[i] = i % 2 == 0 and file.read("input.txt", {binary_mode=true}) or file.read("input.txt")
           debug.assert(type(ids[i]) == "string")
         end
+        for i = 1, 5 do debug.assert(type(image.load("sample.png")) == "string") end
+        debug.assert(type(i18n.create()) == "string")
         debug.assert(not debug.pcall(function() return file.read("input.txt") end))
         debug.assert(not debug.pcall(function() return file.write("output.txt", "text") end))
         debug.assert(not debug.pcall(function() return file.list_dir(".") end))
         debug.assert(not debug.pcall(function() return file.create_dir("new") end))
         debug.assert(not debug.pcall(function() return file.remove("input.txt") end))
-        for i = 1, 4 do debug.assert(type(image.load("sample.png")) == "string") end
         debug.assert(not debug.pcall(function() return image.load("sample.png") end))
-        debug.assert(type(i18n.create()) == "string")
         debug.assert(not debug.pcall(i18n.create))
         debug.assert(not debug.pcall(i18n.reload))
       end
@@ -6108,14 +6230,14 @@ mod tests {
         .iter()
         .filter(|command| matches!(command, LuaHostCommand::FileRequest { .. }))
         .count(),
-      8
+      66
     );
     assert_eq!(
       commands
         .iter()
         .filter(|command| matches!(command, LuaHostCommand::ImageRequest { .. }))
         .count(),
-      4
+      5
     );
     assert_eq!(
       commands
@@ -6124,7 +6246,10 @@ mod tests {
         .count(),
       1
     );
-    assert_eq!(session.api_state.borrow().pending_file_request_ids.len(), 8);
+    assert_eq!(
+      session.api_state.borrow().pending_file_request_ids.len(),
+      66
+    );
     session
       .dispatch_event(&LuaEventDelivery {
         event: LuaRuntimeEvent {
@@ -6140,10 +6265,13 @@ mod tests {
         route: LuaEventRoute::HandleEvent,
       })
       .unwrap();
-    assert_eq!(session.api_state.borrow().pending_file_request_ids.len(), 8);
+    assert_eq!(
+      session.api_state.borrow().pending_file_request_ids.len(),
+      66
+    );
     assert_eq!(session.take_host_commands().len(), 1);
     let mut fresh = LuaSession::load(session_spec, LuaPolicy::default()).unwrap();
-    assert_eq!(fresh.take_host_commands().len(), 13);
+    assert_eq!(fresh.take_host_commands().len(), 72);
     fs::remove_dir_all(package).unwrap();
   }
 
@@ -6283,7 +6411,7 @@ mod tests {
     let read_text_request_id = lua_request_id("read_text_request_id");
     let filtered_request_id = lua_request_id("filtered_request_id");
     assert!(requests.iter().any(|command| matches!(command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         request_id,
         task: tg_service_file::FileTask::LuaListDir {file_type: Some(extension), ..},
         ..
@@ -6291,7 +6419,7 @@ mod tests {
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         task: tg_service_file::FileTask::LuaListDir { path, recursive: true, .. },
         virtual_path,
         ..
@@ -6299,7 +6427,7 @@ mod tests {
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         task: tg_service_file::FileTask::LuaReadText { path, .. },
         virtual_path,
         request_id,
@@ -6311,7 +6439,7 @@ mod tests {
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         task: tg_service_file::FileTask::LuaReadBytes { path },
         operation: LuaFileOperation::ReadBytes,
         virtual_path,
@@ -6321,7 +6449,7 @@ mod tests {
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         task: tg_service_file::FileTask::LuaWriteText { path, .. },
         virtual_path,
         ..
@@ -6329,7 +6457,7 @@ mod tests {
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         task: tg_service_file::FileTask::LuaWriteBytes { path, bytes },
         operation: LuaFileOperation::WriteBytes,
         virtual_path,
@@ -6340,7 +6468,7 @@ mod tests {
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         task: tg_service_file::FileTask::LuaCreateDir { path, .. },
         operation: LuaFileOperation::CreateDir,
         virtual_path,
@@ -6350,7 +6478,7 @@ mod tests {
     )));
     assert!(requests.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         task: tg_service_file::FileTask::LuaRemove { path, recursive: false, .. },
         operation: LuaFileOperation::Remove,
         virtual_path,
@@ -6423,7 +6551,7 @@ mod tests {
     let game_commands = game_without_debug.take_host_commands();
     assert!(game_commands.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         operation: LuaFileOperation::WriteText,
         virtual_path,
         ..
@@ -6453,7 +6581,7 @@ mod tests {
     );
     assert!(permitted_commands.iter().any(|command| matches!(
       command,
-      LuaHostCommand::FileRequest {
+      LuaHostCommand::FileRequest { assets_root:_,reservation:_,
         operation: LuaFileOperation::WriteText,
         virtual_path,
         ..
@@ -7594,6 +7722,7 @@ mod tests {
     );
     assert!(error.message.contains("instruction_limit=200000"));
     assert!(error.message.contains("time_limit_ms=75.000"));
+    assert!(session.api_state.borrow().active.is_none());
     assert_eq!(session.state(), LuaSessionState::Faulted);
     assert!(!session.has_objects());
   }
@@ -7632,6 +7761,7 @@ mod tests {
     assert_eq!(error.stage, LuaErrorStage::ExecutionLimit);
     assert!(error.message.contains("time execution limit exceeded"));
     assert!(error.message.contains("time_limit_ms=75.000"));
+    assert!(session.api_state.borrow().active.is_none());
     assert!(error.message.contains("instruction_limit=200000"));
   }
 
@@ -8178,6 +8308,225 @@ mod tests {
   }
 
   #[test]
+  fn async_admission_holds_capacity_and_rolls_back_on_fault() {
+    let runtime = tg_service_async::AsyncRuntime::<tg_service_async::TaskStatusEvent>::new();
+    let admission = runtime.admission();
+    let source = valid_script(
+      r#"
+ function Init()
+ for i=1,72 do debug.assert(file.read("input.txt")==string.format("file_%03d",i)) end
+ local ok,err=debug.pcall(file.read,"input.txt")
+ debug.assert(not ok and string.find(err,"[E_QUEUE_FULL]",{plain=true}))
+ end
+ function Update() nonexistent() end
+ "#,
+    );
+    let mut spec = spec(&source, LuaSessionKind::Game);
+    let root = spec.entry_path.parent().unwrap().to_path_buf();
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    fs::create_dir_all(root.join("assets")).unwrap();
+    spec.entry_path = root.join("scripts/main.lua");
+    fs::write(&spec.entry_path, source).unwrap();
+    fs::write(root.join("assets/input.txt"), "text").unwrap();
+    let mut session = LuaSession::load_with_api(
+      spec,
+      LuaPolicy::default(),
+      LuaApiConfig {
+        admission: Some(admission.clone()),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    assert!(admission.reserve(0).is_err());
+    assert!(session.update().is_err());
+    let leases: Vec<_> = (0..72).map(|_| admission.reserve(0).unwrap()).collect();
+    assert_eq!(leases.len(), 72);
+    fs::remove_dir_all(root).unwrap();
+  }
+  #[test]
+  fn default_vm_ceilings_are_independent() {
+    let source = valid_script(
+      r#"
+  local data={}
+  local chunk="x"
+  for i=1,19 do chunk=chunk..chunk end
+  function Update()
+    debug.pcall(function()
+    for i=1,5 do data[#data+1]=chunk.."y" end
+    end)
+  end"#,
+    );
+    let mut game =
+      LuaSession::load(spec(&source, LuaSessionKind::Game), LuaPolicy::default()).unwrap();
+    let mut screen = LuaSession::load(
+      spec(&source, LuaSessionKind::Screensaver),
+      LuaPolicy::default(),
+    )
+    .unwrap();
+    for _ in 0..14 {
+      game.update().unwrap();
+    }
+    assert!(game.lua.used_memory() > 32 * 1024 * 1024);
+    for session in [&mut screen, &mut game] {
+      let err = (0..30).find_map(|_| session.update().err()).unwrap();
+      assert_eq!(err.stage, LuaErrorStage::MemoryLimit);
+    }
+  }
+  #[test]
+  fn modules_and_nested_calls_inherit_only_host_budgets() {
+    let source = valid_script(
+      r#"
+      local function check(b) if not b then invalid_budget() end end
+      local ok, err = loader.dofile("budget")
+      check(not ok and err == "debug.get_callback_time: [E_PHASE] an active callback is required")
+      function HandleEvent()
+        local ok, elapsed = loader.dofile("budget")
+        check(ok and elapsed >= 0 and debug.get_callback_time_limit()==75)
+      end
+      function Update()
+        check(debug.get_callback_instructions()==0)
+        local x=0
+        for i=1,2500 do x=x+i end
+        local count=debug.get_callback_instructions()
+        local ok,inner=debug.pcall(debug.get_callback_instructions)
+        check(ok and count>=1000 and inner>=count)
+      end
+      function SaveGame()
+        check(debug.get_callback_time_limit()==100)
+        return {score=1}
+      end
+      function SaveBest()
+        check(debug.get_callback_instruction_limit()==1000000)
+        return {score=1,best_string="1"}
+      end
+      function Render() raise_failure() end
+    "#,
+    );
+    let mut settings = spec(&source, LuaSessionKind::Game);
+    settings.save_game_enabled = true;
+    settings.save_best_enabled = true;
+    fs::write(
+      settings.entry_path.with_file_name("budget.lua"),
+      "return debug.pcall(debug.get_callback_time)",
+    )
+    .unwrap();
+    let mut session = LuaSession::load_with_api(
+      settings,
+      LuaPolicy::default(),
+      LuaApiConfig {
+        debug_enabled: true,
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    session
+      .handle_event(&LuaRuntimeEvent {
+        sequence: 1,
+        frame: 1,
+        data: LuaEventData::Action {
+          action: "jump".into(),
+          state: super::super::LuaActionState::Pressed,
+        },
+      })
+      .unwrap();
+    session.update().unwrap();
+    session.update().unwrap();
+    session.save_game().unwrap();
+    session.save_best().unwrap();
+    assert!(session.render().is_err());
+    assert!(session.api_state.borrow().active.is_none());
+  }
+
+  #[test]
+  fn resource_queries_follow_live_debug_mode() {
+    let source = valid_script(
+      r#"
+      local queries = {debug.get_memory_used, debug.get_memory_available, debug.get_memory_limit,
+        debug.get_callback_time, debug.get_callback_time_limit,
+        debug.get_callback_instructions, debug.get_callback_instruction_limit}
+      local function check(enabled)
+        for _, query in ipairs(queries) do
+          local value = query()
+          debug.assert((enabled and type(value) == "number") or (not enabled and value == nil))
+        end
+      end
+      check(false)
+      function Init() check(false) end
+      local calls = 0
+      function Update()
+        calls = calls + 1
+        check(calls == 2)
+      end
+    "#,
+    );
+    for kind in [LuaSessionKind::Game, LuaSessionKind::Screensaver] {
+      let mut session = LuaSession::load(spec(&source, kind), LuaPolicy::default()).unwrap();
+      for enabled in [false, true, false] {
+        session.configure_api(enabled, Default::default(), Default::default());
+        session.update().unwrap();
+      }
+      assert_eq!(
+        session
+          .take_host_commands()
+          .iter()
+          .filter(|command| matches!(
+            command,
+            LuaHostCommand::Ignored {
+              reason: "debug mode is disabled",
+              ..
+            }
+          ))
+          .count(),
+        7
+      );
+    }
+  }
+
+  #[test]
+  fn resource_queries_follow_vm_and_callback() {
+    for (kind, mib) in [
+      (LuaSessionKind::Game, 64),
+      (LuaSessionKind::Screensaver, 32),
+    ] {
+      let source = valid_script(&format!(
+        r#"
+    local function assert(b) if not b then failed_check() end end
+    assert(debug.get_memory_limit()=={mib}*1024*1024)
+    function Update() return debug.get_callback_time() end
+    local ok,err=debug.pcall(Update)
+    assert(not ok and err=="debug.get_callback_time: [E_PHASE] an active callback is required")
+    for _,f in ipairs({{Update,debug.get_callback_time_limit,debug.get_callback_instructions,debug.get_callback_instruction_limit}}) do
+      local ok,err=debug.pcall(f)
+      assert(not ok and string.find(err,"[E_PHASE]",{{plain=true}}))
+    end
+    function Init() assert(debug.get_callback_time_limit()==100) end
+    function Render() assert(debug.get_callback_time_limit()==75) end
+    function Update()
+      assert(debug.get_callback_instruction_limit()==200000 and debug.get_callback_time_limit()==75)
+      local n=0
+      for i=1,2000 do n=n+i end
+      assert(debug.get_callback_time()>=0 and debug.get_callback_instructions()>=1000)
+      assert(debug.get_memory_used()>0 and debug.get_memory_available()<debug.get_memory_limit())
+      assert(not debug.pcall(debug.get_memory_used,1))
+    end"#
+      ));
+      let mut session = LuaSession::load_with_api(
+        spec(&source, kind),
+        LuaPolicy::default(),
+        LuaApiConfig {
+          debug_enabled: true,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+      session.take_frame_stats();
+      session.update().unwrap();
+      session.render().unwrap();
+      assert_eq!(session.take_frame_stats().callbacks, 2);
+      assert!(session.api_state.borrow().active.is_none());
+    }
+  }
+  #[test]
   fn memory_limit_faults_only_the_current_session() {
     let source = valid_script(
       r#"
@@ -8227,17 +8576,14 @@ mod tests {
     collect_markdown_files(&docs_root.join("format"), &mut format_files);
     format_files.retain(|path| path.file_name().is_none_or(|name| name != "EVENT.md"));
     markdown_files.extend(format_files);
-    markdown_files.extend(
-      [
-        "API.md",
-        "CALLBACK.md",
-        "EVENT.md",
-        "LUA_API_MIGRATION.md",
-        "LUA_COMPATIBILITY.md",
-      ]
-      .into_iter()
-      .map(|name| docs_root.join(name)),
-    );
+    // The authoring template contains placeholders, not script examples.
+    markdown_files.retain(|path| {
+      path
+        .file_name()
+        .is_none_or(|name| name != "api文档格式规范.md")
+    });
+    markdown_files.push(docs_root.join("API.md"));
+    let mut invalid_examples = Vec::new();
     markdown_files.push(docs_root.join("education/I18N.md"));
 
     let lua = Lua::new();
@@ -8277,18 +8623,37 @@ mod tests {
         {
           if compile_example {
             example_count += 1;
+            // Reference names and literal values are expressions, not standalone statements.
             let chunk = if example.trim_start().starts_with('{') {
+              format!(
+                "return {}",
+                example.replace("= <function>", "= function() end")
+              )
+            } else if example.trim_start().starts_with('"') {
+              format!(
+                "return {}",
+                example
+                  .lines()
+                  .filter(|line| !line.trim().is_empty())
+                  .collect::<Vec<_>>()
+                  .join(",")
+              )
+            } else if example
+              .trim()
+              .chars()
+              .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_'))
+            {
               format!("return {example}")
             } else {
               example.clone()
             };
-            lua.load(&chunk).into_function().unwrap_or_else(|error| {
-              panic!(
+            if let Err(error) = lua.load(&chunk).into_function() {
+              invalid_examples.push(format!(
                 "invalid Lua example in {} starting at line {}: {error}",
                 path.display(),
                 fence_line
-              )
-            });
+              ));
+            }
           }
           in_lua_fence = false;
         } else if in_lua_fence {
@@ -8305,6 +8670,11 @@ mod tests {
       );
     }
 
+    assert!(
+      invalid_examples.is_empty(),
+      "{}",
+      invalid_examples.join("\n")
+    );
     assert!(example_count > 0, "no API documentation Lua examples found");
   }
 }

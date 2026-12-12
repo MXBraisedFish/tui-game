@@ -87,7 +87,7 @@
 
 | 字段        | 类型      | 限定值                                                                                    | 说明                                                          |
 | --------- | ------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `code`    | integer | `403` \| `404` \| `408` \| `409` \| `413` \| `415` \| `422` \| `499` \| `500` \| `503` | 错误码                                                         |
+| `code`    | integer | `403` \| `404` \| `408` \| `409` \| `413` \| `415` \| `422` \| `429` \| `499` \| `500` \| `503` | 错误码                                                         |
 | `type`    | string  | `"file"` \| `"image"` \| `"i18n"`                                                      | 请求来源                                                        |
 | `id`      | string  | -                                                                                      | 事件请求 ID，与提交时返回值一致，如 `"file_001"`、`"image_001"`、`"i18n_001"` |
 | `message` | string  | 见下方 `code` 对应 `message`                                                                | 错误码说明                                                       |
@@ -105,6 +105,7 @@
 | `413` | integer | `"resource exceeds size or count limit"`            | 超出大小或数量限制 |
 | `415` | integer | `"unsupported format or mode"`                      | 格式或模式不支持   |
 | `422` | integer | `"resource content could not be decoded or parsed"` | 内容无法解码或解析 |
+| `429` | integer | `"worker pool is busy"` | 工作线程等待超时，任务取消 |
 | `499` | integer | `"request was cancelled"`                           | 操作被取消         |
 | `500` | integer | `"internal operation failed"`                       | 内部状态异常       |
 | `503` | integer | `"I/O operation failed"`                            | 底层 I/O 失败      |

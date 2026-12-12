@@ -1,6 +1,6 @@
 # Lua 基本数据类型
 
-> 该教程文档使用的是原生 Lua 语言，语法本身完全合规，但 Tui Game 程序并非原生 Lua 运行器，因此无法直接运行该文档中的代码。
+> 该教程文档使用的是原生 Lua 语言，语法本身完全合规，但 TUI GAME 程序并非原生 Lua 运行器，因此无法直接运行该文档中的代码。
 
 ---
 
@@ -45,7 +45,7 @@ print(not a)    -- false
 
 ## number
 
-Lua 5.3 后区分 `integer` 和 `float`，但统一归类为 `number`。Tui Game 使用 5.4 版本。
+Lua 5.3 后区分 `integer` 和 `float`，但统一归类为 `number`。TUI GAME 使用 5.4 版本。
 
 ```lua
 local i, f, h, e = 10, 3.14, 0xFF, 1e3

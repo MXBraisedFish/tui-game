@@ -46,14 +46,32 @@ pub(super) fn i18n(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
 
       let mut api = create_state.borrow_mut();
       if api.i18n.created {
-        return Err(args::message(method, "i18n instance already exists"));
+        return Err(args::coded(
+          method,
+          args::Code::Conflict,
+          "i18n instance already exists",
+        ));
       }
       if api.i18n.loading {
-        return Err(args::message(method, "i18n loading is already in progress"));
+        return Err(args::coded(
+          method,
+          args::Code::Conflict,
+          "i18n loading is already in progress",
+        ));
       }
       if api.commands.len() >= MAX_HOST_COMMANDS_PER_CALLBACK {
-        return Err(args::message(method, "host command queue is full"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "host command queue is full",
+        ));
       }
+
+      let reservation = reserve_async(
+        &api,
+        method,
+        language_code.len() + callback_language_code.len(),
+      )?;
       api.i18n.created = true;
       api.i18n.loading = true;
       let request_id = api.next_i18n_request_id;
@@ -62,6 +80,7 @@ pub(super) fn i18n(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       push_host_command(
         &mut api,
         LuaHostCommand::I18nRequest {
+          reservation,
           request_id,
           task: FileTask::LuaLoadI18n {
             assets_root,
@@ -158,14 +177,32 @@ pub(super) fn i18n(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
 
       let mut api = reload_state.borrow_mut();
       if !api.i18n.created {
-        return Err(args::message(method, "i18n instance does not exist"));
+        return Err(args::coded(
+          method,
+          args::Code::NotFound,
+          "i18n instance does not exist",
+        ));
       }
       if api.i18n.loading {
-        return Err(args::message(method, "i18n loading is already in progress"));
+        return Err(args::coded(
+          method,
+          args::Code::Conflict,
+          "i18n loading is already in progress",
+        ));
       }
       if api.commands.len() >= MAX_HOST_COMMANDS_PER_CALLBACK {
-        return Err(args::message(method, "host command queue is full"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "host command queue is full",
+        ));
       }
+      let reservation = reserve_async(
+        &api,
+        method,
+        language_code.len() + callback_language_code.len(),
+      )?;
+      api.i18n.created = true;
       api.i18n.loading = true;
       let request_id = api.next_i18n_request_id;
       api.next_i18n_request_id = api.next_i18n_request_id.wrapping_add(1).max(1);
@@ -173,6 +210,7 @@ pub(super) fn i18n(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       push_host_command(
         &mut api,
         LuaHostCommand::I18nRequest {
+          reservation,
           request_id,
           task: FileTask::LuaLoadI18n {
             assets_root,

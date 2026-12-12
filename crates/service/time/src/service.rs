@@ -38,13 +38,15 @@ pub enum TimeAsyncEvent {
 }
 
 impl<E: From<TimeAsyncEvent> + Send + 'static> AsyncJob<E> for SleepTask {
+  fn delay(&self) -> Option<Duration> {
+    Some(self.duration)
+  }
   fn run(
     self: Box<Self>,
     id: TaskId,
     events: &Sender<E>,
     _cancellation: &TaskCancellation,
   ) -> Result<(), String> {
-    std::thread::sleep(self.duration);
     let _ = events.send(
       TimeAsyncEvent::SleepFinished {
         task_id: id,

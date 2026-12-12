@@ -24,6 +24,10 @@ pub struct ScreensaverService {
 }
 
 impl ScreensaverService {
+  /// Collect samples before delivering the next frame.
+  pub fn take_frame_stats(&self) -> Option<crate::LuaFrameStats> {
+    self.session.as_ref().map(LuaSession::take_frame_stats)
+  }
   /// Create a screensaver service with its initial state.
   pub fn new() -> Self {
     Self {

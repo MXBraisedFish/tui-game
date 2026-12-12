@@ -94,7 +94,7 @@ pub(super) fn scrollbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
           .scrollboxes
           .get(&id)
           .filter(|binding| binding.markdown.is_none())
-          .ok_or_else(|| args::message(method, "unknown scrollbox id"))?
+          .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "unknown scrollbox id"))?
           .surface;
         let sequence = pool
           .place_surface(surface, target, (x, y))
@@ -129,8 +129,9 @@ pub(super) fn scrollbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
           .get_mut(&id)
           .filter(|binding| binding.markdown.is_none())
         else {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::InvalidHandle,
             format!("unknown widget id '{}'", format_id(id)),
           ));
         };
@@ -187,8 +188,9 @@ pub(super) fn scrollbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
           .get_mut(&id)
           .filter(|binding| binding.markdown.is_none())
         else {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::InvalidHandle,
             format!("unknown widget id '{}'", format_id(id)),
           ));
         };
@@ -214,8 +216,9 @@ pub(super) fn scrollbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
             {
               Ok(())
             } else {
-              Err(args::message(
+              Err(args::coded(
                 &method,
+                args::Code::InvalidHandle,
                 format!("unknown widget id '{}'", format_id(id)),
               ))
             }
@@ -303,7 +306,7 @@ fn table_id(table: &Table, method: &str) -> mlua::Result<u64> {
     .strip_prefix("scrollbox_")
     .and_then(|value| value.parse().ok())
     .filter(|id| *id > 0)
-    .ok_or_else(|| args::message(method, "invalid scrollbox id"))
+    .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "invalid scrollbox id"))
 }
 fn format_id(id: u64) -> String {
   format!("scrollbox_{id:03}")

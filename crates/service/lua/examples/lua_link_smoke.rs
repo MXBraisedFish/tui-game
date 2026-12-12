@@ -194,9 +194,10 @@ pub(crate) fn main() {
   session.update().unwrap();
   flush(&mut session, &mut broker, token);
   let requests = take_requests(&mut session);
-  assert_eq!(requests.len(), 1);
-  assert_eq!(requests[0].1, "./folder");
-  assert!(!requests[0].2);
+  assert!(
+    requests.is_empty(),
+    "simulated clicks must not launch applications"
+  );
   session.update().unwrap();
   flush(&mut session, &mut broker, token);
   assert!(take_requests(&mut session).is_empty());

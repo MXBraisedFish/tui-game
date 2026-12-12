@@ -25,8 +25,9 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
       )?;
       let rich = MarkdownService::new().markdown_to_rich_text(&text);
       if rich.len() > args::MAX_API_STRING_BYTES {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::Limit,
           "converted rich text exceeds the string size limit",
         ));
       }
@@ -118,7 +119,7 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
         let binding = pool
           .markdowns
           .get(&id)
-          .ok_or_else(|| args::message(method, "unknown markdown id"))?;
+          .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "unknown markdown id"))?;
         let surface = pool.scrollboxes[&binding.scrollbox].surface;
         let sequence = pool
           .place_surface(surface, target, (x, y))
@@ -158,8 +159,9 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(binding) = pool.markdowns.get_mut(&id) else {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::InvalidHandle,
             format!("unknown widget id '{}'", format_id(id)),
           ));
         };
@@ -257,8 +259,9 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
       let horizontal = table.raw_get::<Value>("scroll_times_horizontal")?;
       with_pool_mut(&scroll_state, method, |pool| {
         let Some(binding) = pool.markdowns.get(&id) else {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::InvalidHandle,
             format!("unknown widget id '{}'", format_id(id)),
           ));
         };
@@ -297,8 +300,9 @@ pub(super) fn markdown(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
             if pool.markdowns.contains_key(&id.unwrap()) {
               Ok(())
             } else {
-              Err(args::message(
+              Err(args::coded(
                 &method,
+                args::Code::InvalidHandle,
                 format!("unknown widget id '{}'", format_id(id.unwrap())),
               ))
             }
@@ -338,7 +342,7 @@ fn table_id(table: &Table, method: &str) -> mlua::Result<u64> {
     .strip_prefix("markdown_")
     .and_then(|id| id.parse().ok())
     .filter(|id| *id > 0)
-    .ok_or_else(|| args::message(method, "invalid markdown id"))
+    .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "invalid markdown id"))
 }
 fn format_id(id: u64) -> String {
   format!("markdown_{id:03}")

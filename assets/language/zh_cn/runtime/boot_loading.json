@@ -7,5 +7,6 @@
   "boot_loading.stage.packages": "准备模组包",
   "boot_loading.stage.listeners": "注册事件监听器",
   "boot_loading.stage.runtime": "启动引擎环境",
-  "boot_loading.stage.ready": "准备完成"
+  "boot_loading.stage.ready": "准备完成",
+  "boot_loading.scan_timeout": "模组扫描超时。"
 }

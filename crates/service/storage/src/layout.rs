@@ -98,7 +98,6 @@ pub const LANGUAGE_REGISTRY_FILE: &str = "assets/language/language_registry.json
 
 /// The required directories used by this module.
 pub const REQUIRED_DIRECTORIES: &[&str] = &[
-  SYSTEM_DIR,
   DATA_DIR,
   DATA_CACHE_DIR,
   IMAGE_CACHE_DIR,

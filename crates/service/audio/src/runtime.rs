@@ -352,11 +352,16 @@ impl AudioRuntime {
   }
 
   /// Stop audio work and release its owned runtime resources.
-  pub(crate) fn shutdown(&mut self) {
-    let _ = self.command_tx.send(AudioCommand::Shutdown);
-    if let Some(thread) = self.control_thread.take() {
-      let _ = thread.join();
+  pub(crate) fn shutdown(&mut self) -> bool {
+    let Some(thread) = self.control_thread.take() else {
+      return true;
+    };
+    let _ = self.command_tx.try_send(AudioCommand::Shutdown);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !thread.is_finished() && std::time::Instant::now() < deadline {
+      thread::sleep(Duration::from_millis(5));
     }
+    thread.is_finished() && thread.join().is_ok()
   }
 }
 

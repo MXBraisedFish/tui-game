@@ -159,8 +159,9 @@ fn parse_date_fields(
   let integer = |index, name| args::integer(read(index, name)?, method, &field_name(name));
   let unsigned = |index, name| {
     u32::try_from(integer(index, name)?).map_err(|_| {
-      args::message(
+      args::coded(
         method,
+        args::Code::ArgRange,
         format!("{} must be a non-negative 32-bit integer", field_name(name)),
       )
     })

@@ -11,6 +11,18 @@
 //! assert!(render_budget.warn_duration < render_budget.hard_duration);
 //! ```
 
+/// Cumulative Lua execution samples between host frame boundaries.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct LuaFrameStats {
+  /// Total supervised execution time.
+  pub elapsed: std::time::Duration,
+  /// Sampled Lua instructions.
+  pub instructions: u64,
+  /// Number of supervised calls.
+  pub callbacks: u64,
+  /// Calls above their warning threshold.
+  pub slow_callbacks: u64,
+}
 mod api;
 mod effects;
 mod events;
@@ -33,7 +45,6 @@ pub use events::{
   LuaMarkdownEvent, LuaNetworkBody, LuaNetworkEvent, LuaNetworkOutcome, LuaRoutableEvent,
   LuaRuntimeEvent, LuaScrollBoxEvent, LuaSessionToken, LuaTaskOperation, LuaTextInputEvent,
   LuaTimerEvent, LuaTimerEventKind, LuaTimerKind, MAX_LUA_EVENTS_PER_FRAME,
-  MAX_LUA_FILE_TASKS_PER_SESSION, MAX_LUA_IMAGE_TASKS_PER_SESSION,
   MAX_LUA_NETWORK_TASKS_PER_SESSION, MAX_LUA_PENDING_EVENTS,
 };
 pub use game::{GameService, GameStartOptions, LuaSessionDiagnostics};

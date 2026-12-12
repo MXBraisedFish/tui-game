@@ -139,6 +139,7 @@ enum ScreenshotSaveState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VideoExportToastState {
+  AudioOmitted,
   Loading,
   Succeeded,
   Failed,
@@ -550,6 +551,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
   let mut input_mode_scope = None;
   let mut lua_event_router = LuaEventBroker::new();
   let mut exception_countdown_elapsed = Duration::ZERO;
+  let mut recording_stop_started = None;
   let mut game_warning_elapsed = Duration::ZERO;
 
   macro_rules! runtime_ui_context {
@@ -611,6 +613,23 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
 
   while !world.state.is_shutdown() && !world.is_stopped() {
     let frame = scheduler.begin_frame();
+    if let Some(status) = services.ffmpeg.poll_once() {
+      use tg_service_ffmpeg::DependencyStatus::*;
+      if !matches!(status, Available | Disabled) {
+        services.log.warn_message(
+          LogSource::Boot,
+          HostLogMessage::new(
+            "log_info.ffmpeg.unavailable",
+            "FFmpeg unavailable: {reason}",
+          )
+          .param("reason", format!("{status:?}")),
+        );
+      }
+    }
+    services.previous_lua_frame = [
+      services.game.take_frame_stats(),
+      services.screensaver.take_frame_stats(),
+    ];
 
     world.clock.tick();
     let frame_delta = world.clock.delta_time();
@@ -644,7 +663,13 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         .extend(services.async_runtime.poll_events());
       synchronize_lua_event_sessions(services, &mut lua_event_router);
       queue_lua_object_events(services, &mut lua_event_router, frame);
-      drain_engine_events(services, &mut lua_event_router, frame)
+      drain_engine_events(
+        services,
+        &mut lua_event_router,
+        frame,
+        export_loading.task_id,
+        &pending_screenshot_saves,
+      )
     });
 
     let batch_owner = (
@@ -697,6 +722,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       &pending_screenshot_saves,
       frame_delta,
       &mut exception_countdown_elapsed,
+      &mut recording_stop_started,
     );
     update_game_warning(world, frame_delta, &mut game_warning_elapsed);
     if game_warning_elapsed >= Duration::from_secs(5) {
@@ -977,7 +1003,8 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
   let mut remaining: u8 = 3;
   let mut elapsed = Duration::ZERO;
 
-  while remaining > 0 && !world.state.is_shutdown() {
+  let deadline = std::time::Instant::now() + Duration::from_secs(3);
+  while remaining > 0 && !world.state.is_shutdown() && std::time::Instant::now() < deadline {
     let _frame = scheduler.begin_frame();
     world.clock.tick();
     let delta = world.clock.delta_time();
@@ -1082,6 +1109,7 @@ fn update_exit_preparation(
   pending_images: &HashMap<TaskId, PendingScreenshotSave>,
   delta: Duration,
   exception_elapsed: &mut Duration,
+  recording_stop_started: &mut Option<std::time::Instant>,
 ) {
   if matches!(
     world.state.closing_state(),
@@ -1094,8 +1122,14 @@ fn update_exit_preparation(
       let _ = stop_recording(services);
     }
     if services.recording.state() != RecordingState::Stopped {
-      return;
+      let started = recording_stop_started.get_or_insert_with(std::time::Instant::now);
+      if started.elapsed() < Duration::from_secs(3) {
+        return;
+      }
+      services.important_write_failed = true;
     }
+  } else {
+    *recording_stop_started = None;
   }
   let exports_active = !pending_images.is_empty() || services.video.active_export_count() > 0;
   match world.state.closing_state() {
@@ -1315,7 +1349,11 @@ fn apply_video_events(events: &[VideoAsyncEvent], services: &mut EngineServices)
   for event in events {
     let state = match event {
       VideoAsyncEvent::Preparing { .. } => Some(VideoExportToastState::Loading),
-      VideoAsyncEvent::Saved { .. } => Some(VideoExportToastState::Succeeded),
+      VideoAsyncEvent::Saved { audio_omitted, .. } => Some(if *audio_omitted {
+        VideoExportToastState::AudioOmitted
+      } else {
+        VideoExportToastState::Succeeded
+      }),
       VideoAsyncEvent::Failed { stage, .. } => Some(if *stage == VideoExportStage::Audio {
         VideoExportToastState::AudioFailed
       } else {
@@ -1459,7 +1497,9 @@ fn popup_color(kind: ScreenshotModeToastKind) -> TextColor {
         g: 215,
         b: 105,
       },
-      VideoExportToastState::Failed | VideoExportToastState::AudioFailed => TextColor::Rgb {
+      VideoExportToastState::AudioOmitted
+      | VideoExportToastState::Failed
+      | VideoExportToastState::AudioFailed => TextColor::Rgb {
         r: 255,
         g: 76,
         b: 76,
@@ -1540,6 +1580,7 @@ fn screenshot_toast_text(services: &EngineServices, kind: ScreenshotModeToastKin
         VideoExportToastState::Loading => "recording.mode.export.loading",
         VideoExportToastState::Succeeded => "recording.mode.export.success",
         VideoExportToastState::Failed => "recording.mode.export.failed",
+        VideoExportToastState::AudioOmitted => "recording.mode.export.audio_omitted",
         VideoExportToastState::AudioFailed => "recording.mode.export.audio_failed",
       },
     ),
@@ -1647,7 +1688,8 @@ fn route_frame_input(
   }
 
   // Snapshot input ownership before executing host behavior; callbacks run after host routing.
-  let accepts_game_keyboard = world.state.is_game_mode()
+  let accepts_game_keyboard = services.input.has_confirmed_focus()
+    && world.state.is_game_mode()
     && world.state.current_overlay_kind().is_none()
     && !services.text_input.is_active();
   let notifications = services.input.notifications().to_vec();
@@ -2355,6 +2397,8 @@ fn apply_lua_host_commands(
         );
       }
       LuaHostCommand::FileRequest {
+        assets_root,
+        reservation,
         request_id,
         task,
         operation,
@@ -2367,7 +2411,11 @@ fn apply_lua_host_commands(
         let Some(token) = token else {
           continue;
         };
-        let task_id = services.async_runtime.submit(task);
+        let task = task.checked(assets_root, virtual_path.clone());
+        let Some(reservation) = reservation else {
+          continue;
+        };
+        let task_id = reservation.id();
         if let Err(error) = router.register_task(
           task_id,
           token,
@@ -2378,16 +2426,32 @@ fn apply_lua_host_commands(
           },
           LuaEventRoute::HandleEvent,
         ) {
-          services.async_runtime.cancel_task(task_id);
+          let failure = LuaEventData::Error(tg_service_lua::LuaAsyncErrorEvent {
+            source: tg_service_lua::LuaAsyncErrorSource::File,
+            request_id,
+            code: tg_service_lua::LuaAsyncErrorCode::Internal,
+            i18n_kind: None,
+          });
+          if let Err(e) = router.push_owned(
+            token,
+            router.current_frame(),
+            failure,
+            LuaEventRoute::HandleEvent,
+          ) {
+            log_lua_enqueue_error(services, e);
+          }
           log_lua_session_message(
             services,
             kind,
             "warn",
             format!("Lua file request rejected: {error:?}"),
           );
+        } else {
+          services.async_runtime.submit_reserved(reservation, task);
         }
       }
       LuaHostCommand::I18nRequest {
+        reservation,
         request_id,
         task,
         kind: event_kind,
@@ -2401,7 +2465,10 @@ fn apply_lua_host_commands(
         let Some(token) = token else {
           continue;
         };
-        let task_id = services.async_runtime.submit(task);
+        let Some(reservation) = reservation else {
+          continue;
+        };
+        let task_id = reservation.id();
         if let Err(error) = router.register_task(
           task_id,
           token,
@@ -2413,16 +2480,35 @@ fn apply_lua_host_commands(
           },
           LuaEventRoute::HandleEvent,
         ) {
-          services.async_runtime.cancel_task(task_id);
+          let failure = LuaEventData::Error(tg_service_lua::LuaAsyncErrorEvent {
+            source: tg_service_lua::LuaAsyncErrorSource::I18n,
+            request_id,
+            code: tg_service_lua::LuaAsyncErrorCode::Internal,
+            i18n_kind: Some(event_kind),
+          });
+          if let Err(e) = router.push_owned(
+            token,
+            router.current_frame(),
+            failure,
+            LuaEventRoute::HandleEvent,
+          ) {
+            log_lua_enqueue_error(services, e);
+          }
           log_lua_session_message(
             services,
             kind,
             "warn",
             format!("Lua i18n request rejected: {error:?}"),
           );
+        } else {
+          services.async_runtime.submit_reserved(reservation, task);
         }
       }
-      LuaHostCommand::ImageRequest { request_id, params } => {
+      LuaHostCommand::ImageRequest {
+        reservation,
+        request_id,
+        params,
+      } => {
         let token = match kind {
           LuaSessionKind::Game => services.game.session_token(),
           LuaSessionKind::Screensaver => services.screensaver.session_token(),
@@ -2430,22 +2516,40 @@ fn apply_lua_host_commands(
         let Some(token) = token else {
           continue;
         };
-        let task_id = services
-          .image
-          .convert_async(&services.async_runtime, params);
+        let Some(reservation) = reservation else {
+          continue;
+        };
+        let task_id = reservation.id();
         if let Err(error) = router.register_task(
           task_id,
           token,
           LuaTaskOperation::ImageConvert { request_id },
           LuaEventRoute::HandleEvent,
         ) {
-          services.async_runtime.cancel_task(task_id);
+          let failure = LuaEventData::Error(tg_service_lua::LuaAsyncErrorEvent {
+            source: tg_service_lua::LuaAsyncErrorSource::Image,
+            request_id,
+            code: tg_service_lua::LuaAsyncErrorCode::Internal,
+            i18n_kind: None,
+          });
+          if let Err(e) = router.push_owned(
+            token,
+            router.current_frame(),
+            failure,
+            LuaEventRoute::HandleEvent,
+          ) {
+            log_lua_enqueue_error(services, e);
+          }
           log_lua_session_message(
             services,
             kind,
             "warn",
             format!("Lua image request rejected: {error:?}"),
           );
+        } else {
+          services
+            .async_runtime
+            .submit_reserved(reservation, services.image.conversion_job(params));
         }
       }
       LuaHostCommand::ExitGame if kind == LuaSessionKind::Game => {
@@ -2468,10 +2572,10 @@ fn apply_lua_host_commands(
         match services.game.save_game() {
           Ok(Some(value)) => {
             if let Some(package) = identity {
-              let _ =
-                services
-                  .storage
-                  .write_game_results(&package, Some(value), None, &mut services.log);
+              services.important_write_failed |= services
+                .storage
+                .write_game_results(&package, Some(value), None, &mut services.log)
+                .is_err();
             }
           }
           Ok(None) => {}
@@ -2487,12 +2591,10 @@ fn apply_lua_host_commands(
           Ok(Some(value)) => match crate::host_engine::services::BestGameSave::try_from(value) {
             Ok(best) => {
               if let Some(package) = identity {
-                let _ = services.storage.write_game_results(
-                  &package,
-                  None,
-                  Some(best),
-                  &mut services.log,
-                );
+                services.important_write_failed |= services
+                  .storage
+                  .write_game_results(&package, None, Some(best), &mut services.log)
+                  .is_err();
               }
             }
             Err(error) => log_lua_session_message(services, LuaSessionKind::Game, "error", error),
@@ -3018,6 +3120,7 @@ fn toggle_screensaver(
     save_best_enabled: false,
   };
   let api = crate::host_engine::services::LuaApiConfig {
+    admission: Some(services.async_runtime.admission()),
     input_method: None,
     clipboard: None,
     debug_enabled: entry.debug,

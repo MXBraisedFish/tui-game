@@ -39,8 +39,9 @@ pub(super) fn game(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
           _ => None,
         };
         if let Some(callback) = invalid_state {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::Phase,
             format!("invalid_state: {method} cannot be called during {callback}"),
           ));
         }

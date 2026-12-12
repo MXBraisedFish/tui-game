@@ -15,6 +15,41 @@ use std::{
   path::{Path, PathBuf},
 };
 
+// Lock stripes serialize sibling replacement without retaining a path registry.
+fn file_lock(path: &Path) -> std::sync::MutexGuard<'static, ()> {
+  use std::hash::{Hash, Hasher};
+  static LOCKS: [std::sync::Mutex<()>; 64] = [const { std::sync::Mutex::new(()) }; 64];
+  let mut hash = std::collections::hash_map::DefaultHasher::new();
+  path
+    .file_name()
+    .unwrap_or_default()
+    .to_string_lossy()
+    .to_lowercase()
+    .hash(&mut hash);
+  LOCKS[hash.finish() as usize % LOCKS.len()]
+    .lock()
+    .unwrap_or_else(|e| e.into_inner())
+}
+/// Restore the last committed backup after interrupted replacement.
+///
+/// # Errors
+/// Return an I/O error when recovery fails.
+pub fn recover_backup(path: &Path) -> io::Result<()> {
+  let _guard = file_lock(path);
+  restore_previous(path)?;
+  let tmp = temporary_path(path);
+  if tmp.is_file() {
+    fs::remove_file(tmp)?;
+  }
+  Ok(())
+}
+fn restore_previous(path: &Path) -> io::Result<()> {
+  let backup = backup_path(path);
+  if !path.try_exists()? && backup.is_file() && !backup.is_symlink() {
+    fs::rename(backup, path)?;
+  }
+  Ok(())
+}
 /// Replace a file with the supplied bytes using a temporary sibling and backup.
 ///
 /// # Arguments
@@ -28,9 +63,30 @@ use std::{
 /// Propagate I/O errors from opening, writing, flushing, synchronizing, or renaming the
 /// replacement file.
 pub fn atomic_write(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
-  atomic_replace_with(path, durable, |temporary| {
+  atomic_write_checked(path, bytes, durable, || Ok(()))
+}
+
+/// Check cancellation after flushing the temporary file and before replacing the original.
+///
+/// # Arguments
+///
+/// * `path` - Destination file.
+/// * `bytes` - Complete replacement contents.
+/// * `durable` - Synchronize the temporary file before committing.
+/// * `before_commit` - Reject a cancelled operation without changing the destination.
+///
+/// # Errors
+///
+/// Propagate write, synchronization, cancellation and replacement failures.
+pub fn atomic_write_checked(
+  path: &Path,
+  bytes: &[u8],
+  durable: bool,
+  before_commit: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+  replace_checked(path, durable, before_commit, |temporary| {
     let mut file = OpenOptions::new()
-      .create(true)
+      .create_new(true)
       .truncate(true)
       .write(true)
       .open(temporary)?;
@@ -57,7 +113,28 @@ pub fn atomic_replace_with(
   durable: bool,
   write: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
+  replace_checked(path, durable, || Ok(()), write)
+}
+
+fn replace_checked(
+  path: &Path,
+  durable: bool,
+  before_commit: impl FnOnce() -> io::Result<()>,
+  write: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+  let _guard = file_lock(path);
+  restore_previous(path)?;
+  if path.is_dir() {
+    return Err(io::Error::from(io::ErrorKind::IsADirectory));
+  }
+  struct Cleanup(PathBuf);
+  impl Drop for Cleanup {
+    fn drop(&mut self) {
+      let _ = fs::remove_file(&self.0);
+    }
+  }
   let temporary = temporary_path(path);
+  let _cleanup = Cleanup(temporary.clone());
   let backup = backup_path(path);
   let _ = fs::remove_file(&temporary);
   if let Err(error) = write(&temporary) {
@@ -76,7 +153,8 @@ pub fn atomic_replace_with(
     }
   }
 
-  let had_original = path.exists();
+  before_commit()?;
+  let had_original = path.try_exists()?;
   if had_original {
     let _ = fs::remove_file(&backup);
     if let Err(error) = fs::rename(path, &backup) {
@@ -124,6 +202,41 @@ fn backup_path(path: &Path) -> PathBuf {
 mod tests {
   use super::*;
 
+  #[test]
+  fn cancellation_before_commit_preserves_original() {
+    let path = std::env::temp_dir().join(format!("tg-commit-{}.txt", std::process::id()));
+    std::fs::write(&path, b"original").unwrap();
+    let rejected = super::atomic_write_checked(&path, b"new", true, || {
+      Err(std::io::ErrorKind::Interrupted.into())
+    });
+    assert_eq!(
+      rejected.unwrap_err().kind(),
+      std::io::ErrorKind::Interrupted
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    assert!(!super::temporary_path(&path).exists());
+    std::fs::remove_file(path).unwrap();
+  }
+
+  #[test]
+  fn simultaneous_replacements_and_recovery() {
+    let root = std::env::temp_dir().join(format!("tg_commit_{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("save");
+    std::thread::scope(|scope| {
+      for i in 0..16 {
+        let path = &path;
+        scope.spawn(move || atomic_write(path, &[i; 8192], true).unwrap());
+      }
+    });
+    let data = fs::read(&path).unwrap();
+    assert_eq!(data, vec![data[0]; 8192]);
+    fs::rename(&path, backup_path(&path)).unwrap();
+    fs::write(temporary_path(&path), b"incomplete").unwrap();
+    recover_backup(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), data);
+    fs::remove_dir_all(root).unwrap();
+  }
   #[test]
   fn replaces_complete_file_and_removes_temporary_files() {
     let dir = std::env::temp_dir().join(format!("tg_atomic_{}", std::process::id()));

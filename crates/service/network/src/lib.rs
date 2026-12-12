@@ -523,7 +523,9 @@ impl NetworkService {
     E: From<NetworkEvent> + From<TaskStatusEvent> + Send + 'static,
   {
     let request = normalize_request(request, security::AddressPolicy::PublicOnly)?;
-    let task_id = async_runtime.submit(NetworkTask { request });
+    let task_id = async_runtime
+      .try_submit(NetworkTask { request })
+      .map_err(|_| NetworkSubmitError::new(NetworkErrorCode::TooLarge))?;
     self.active.insert(task_id, NetworkRequestStatus::Queued);
     Ok(task_id)
   }
@@ -548,6 +550,17 @@ impl NetworkService {
       .or_else(|| self.terminal.get(&task_id))
   }
 
+  /// Release an owned request if the scheduler stopped it before business completion.
+  pub fn scheduler_failed(&mut self, id: TaskId) {
+    if self.active.contains_key(&id) {
+      self.finish(
+        id,
+        NetworkRequestStatus::Failed {
+          code: NetworkErrorCode::Internal,
+        },
+      )
+    }
+  }
   /// Return the current active count.
   pub fn active_count(&self) -> usize {
     self.active.len()

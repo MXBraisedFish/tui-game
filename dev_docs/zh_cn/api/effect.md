@@ -291,10 +291,6 @@ effect.effect
 | `include_continuation_cells` | boolean      | `false`         | 占位符是否命中宽字符 |
 | `slice_id`          | string       | `"base"`        | 作用目标图层切片     |
 
-### 返回值
-
-无返回值。
-
 ### 示例
 
 ```lua
@@ -587,10 +583,6 @@ effect.apply
 | 参数名        | 类型   | 默认值   | 说明             |
 | ------------- | ------ | -------- | ---------------- |
 | `slice_id` | string | `"base"` | 绘制目标图层切片 |
-
-### 返回值
-
-无返回值。
 
 ### 示例
 

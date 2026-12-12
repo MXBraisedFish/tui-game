@@ -16,6 +16,8 @@ use tg_service_log::{LogService, LogSource};
 /// created.
 pub fn ensure_storage_layout(storage: &StorageService, log: &mut LogService) -> io::Result<()> {
   ensure_required_directories(storage, log)?;
+  let _ = fs::create_dir_all(storage.system_dir_path());
+  tg_core_atomic_fs::recover_backup(&storage.profile_game_save_path())?;
   ensure_default_files(storage, log)
 }
 

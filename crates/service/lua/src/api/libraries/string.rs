@@ -51,7 +51,11 @@ pub(super) fn string_lib(lua: &Lua, state: SharedApiState) -> mlua::Result<Table
       let output = lua.create_table()?;
       for (index, part) in text.split(&separator).enumerate() {
         if index >= 10_000 {
-          return Err(args::message(method, "result exceeds 10000 items"));
+          return Err(args::coded(
+            method,
+            args::Code::Limit,
+            "result exceeds 10000 items",
+          ));
         }
         output.raw_set(index + 1, part)?;
       }
@@ -102,17 +106,25 @@ pub(super) fn string_lib(lua: &Lua, state: SharedApiState) -> mlua::Result<Table
       )?;
       let sep = args::optional_string(options, "string.rep", "sep", Some(""))?.unwrap();
       if times < 0 {
-        return Err(args::message("string.rep", "times must be non-negative"));
+        return Err(args::coded(
+          "string.rep",
+          args::Code::ArgRange,
+          "times must be non-negative",
+        ));
       }
-      let times =
-        usize::try_from(times).map_err(|_| args::message("string.rep", "times is too large"))?;
+      let times = usize::try_from(times)
+        .map_err(|_| args::coded("string.rep", args::Code::Limit, "times is too large"))?;
       let size = text
         .len()
         .checked_mul(times)
         .and_then(|v| v.checked_add(sep.len().saturating_mul(times.saturating_sub(1))))
         .ok_or_else(|| args::message("string.rep", "output size overflow"))?;
       if size > args::MAX_API_STRING_BYTES {
-        return Err(args::message("string.rep", "output exceeds 1 MiB"));
+        return Err(args::coded(
+          "string.rep",
+          args::Code::Limit,
+          "output exceeds 1 MiB",
+        ));
       }
       if size == 0 {
         return Ok(String::new());
@@ -175,14 +187,19 @@ pub(super) fn string_lib(lua: &Lua, state: SharedApiState) -> mlua::Result<Table
         .enumerate()
       {
         if index == 10_000 {
-          return Err(args::message(
+          return Err(args::coded(
             "string.regex_split",
+            args::Code::Limit,
             "result exceeds 10000 items",
           ));
         }
         total = total.saturating_add(part.len());
         if total > args::MAX_API_STRING_BYTES {
-          return Err(args::message("string.regex_split", "output exceeds 1 MiB"));
+          return Err(args::coded(
+            "string.regex_split",
+            args::Code::Limit,
+            "output exceeds 1 MiB",
+          ));
         }
         output.raw_set(index + 1, part)?;
       }
@@ -270,7 +287,11 @@ fn relative_sub_index(index: i64, len: usize) -> i128 {
 
 fn ensure_output_size(method: &str, output: &str) -> mlua::Result<()> {
   if output.len() > args::MAX_API_STRING_BYTES {
-    Err(args::message(method, "output exceeds 1 MiB"))
+    Err(args::coded(
+      method,
+      args::Code::Limit,
+      "output exceeds 1 MiB",
+    ))
   } else {
     Ok(())
   }
@@ -462,8 +483,9 @@ fn compile_pattern(pattern: &str, method: &str, regex: bool) -> mlua::Result<Com
       .build()
       .map_err(|error| args::message(method, format!("invalid pattern: {error}")))?;
     if pattern.captures_len() > MAX_CAPTURE_GROUPS + 1 {
-      return Err(args::message(
+      return Err(args::coded(
         method,
+        args::Code::Limit,
         format!("pattern exceeds {MAX_CAPTURE_GROUPS} captures"),
       ));
     }
@@ -477,7 +499,11 @@ fn compile_pattern(pattern: &str, method: &str, regex: bool) -> mlua::Result<Com
 
 fn validate_pattern_size(pattern: &str, method: &str) -> mlua::Result<()> {
   if pattern.len() > 8 * 1024 {
-    Err(args::message(method, "pattern exceeds 8 KiB"))
+    Err(args::coded(
+      method,
+      args::Code::Limit,
+      "pattern exceeds 8 KiB",
+    ))
   } else {
     Ok(())
   }
@@ -600,7 +626,7 @@ fn string_gmatch(lua: &Lua, regex_mode: bool) -> mlua::Result<Function> {
       }
       let text = text
         .to_str()
-        .map_err(|_| args::message(method, "text must be valid UTF-8"))?;
+        .map_err(|_| args::coded(method, args::Code::Encoding, "text must be valid UTF-8"))?;
       let text = text.as_ref();
       if matches!(&pattern, CompiledPattern::Lua(_)) && state.lua_pattern_input.is_none() {
         state.lua_pattern_input = Some(LuaPatternInput::new(text));
@@ -637,7 +663,11 @@ fn string_gmatch(lua: &Lua, regex_mode: bool) -> mlua::Result<Function> {
       if state.matches >= 10_000 {
         state.exhausted = true;
         state.lua_pattern_input = None;
-        return Err(args::message(method, "result exceeds 10000 items"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "result exceeds 10000 items",
+        ));
       }
       let bytes = match capture_output_bytes(method, &captures) {
         Ok(bytes) => bytes,
@@ -654,7 +684,11 @@ fn string_gmatch(lua: &Lua, regex_mode: bool) -> mlua::Result<Function> {
       if state.output_bytes > args::MAX_API_STRING_BYTES {
         state.exhausted = true;
         state.lua_pattern_input = None;
-        return Err(args::message(method, "result exceeds 1 MiB"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "result exceeds 1 MiB",
+        ));
       }
       state.matches += 1;
       let previous_byte_start = state.byte_start;
@@ -719,10 +753,18 @@ fn string_gsub(lua: &Lua, regex_mode: bool) -> mlua::Result<Function> {
     }
     let limit = args::optional_integer(parameters.options(), method, "limit", Some(-1))?.unwrap();
     if limit < -1 {
-      return Err(args::message(method, "limit must be -1 or non-negative"));
+      return Err(args::coded(
+        method,
+        args::Code::ArgRange,
+        "limit must be -1 or non-negative",
+      ));
     }
     if limit > 10_000 {
-      return Err(args::message(method, "limit must not exceed 10000"));
+      return Err(args::coded(
+        method,
+        args::Code::ArgRange,
+        "limit must not exceed 10000",
+      ));
     }
     let unlimited = limit == -1;
     let limit = if unlimited { 10_000 } else { limit as usize };
@@ -739,7 +781,11 @@ fn string_gsub(lua: &Lua, regex_mode: bool) -> mlua::Result<Function> {
       .captures_iter_limited(&text, limit + usize::from(unlimited))
       .map_err(|message| args::message(method, message))?;
     if unlimited && captures_list.len() > 10_000 {
-      return Err(args::message(method, "result exceeds 10000 matches"));
+      return Err(args::coded(
+        method,
+        args::Code::Limit,
+        "result exceeds 10000 matches",
+      ));
     }
     for captures in captures_list {
       if count >= limit {
@@ -749,14 +795,22 @@ fn string_gsub(lua: &Lua, regex_mode: bool) -> mlua::Result<Function> {
       let value = replacement_value(lua, method, &replacement, &captures, &text, regex_mode)?;
       result.push_str(value.as_deref().unwrap_or(&text[captures.full.clone()]));
       if result.len() > args::MAX_API_STRING_BYTES {
-        return Err(args::message(method, "output exceeds 1 MiB"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "output exceeds 1 MiB",
+        ));
       }
       last = captures.full.end;
       count += 1;
     }
     result.push_str(&text[last..]);
     if result.len() > args::MAX_API_STRING_BYTES {
-      return Err(args::message(method, "output exceeds 1 MiB"));
+      return Err(args::coded(
+        method,
+        args::Code::Limit,
+        "output exceeds 1 MiB",
+      ));
     }
     Ok(MultiValue::from_vec(vec![
       Value::String(lua.create_string(result)?),
@@ -798,7 +852,11 @@ fn capture_values_table(
         })
         .ok_or_else(|| args::message(method, "result size overflow"))?;
       if output_bytes > args::MAX_API_STRING_BYTES {
-        return Err(args::message(method, "result exceeds 1 MiB"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "result exceeds 1 MiB",
+        ));
       }
       output.raw_set(output_index + 1, pattern_capture_value(lua, text, capture)?)?;
     }
@@ -921,7 +979,13 @@ fn lua_value_to_replacement(method: &str, value: Value) -> mlua::Result<Option<S
     Value::String(value) => value
       .to_str()
       .map(|value| Some(value.to_string()))
-      .map_err(|_| args::message(method, "replacement returned invalid UTF-8")),
+      .map_err(|_| {
+        args::coded(
+          method,
+          args::Code::Encoding,
+          "replacement returned invalid UTF-8",
+        )
+      }),
     Value::Integer(value) => Ok(Some(value.to_string())),
     Value::Number(value) => Ok(Some(value.to_string())),
     Value::Boolean(false) | Value::Nil => Ok(None),
@@ -1014,8 +1078,15 @@ fn safe_format(template: &str, values: &[Value]) -> mlua::Result<String> {
       }
       'c' => {
         let value = char::from_u32(
-          u32::try_from(args::integer(value.clone(), "string.format", "values")?)
-            .map_err(|_| args::message("string.format", "character code is out of range"))?,
+          u32::try_from(args::integer(value.clone(), "string.format", "values")?).map_err(
+            |_| {
+              args::coded(
+                "string.format",
+                args::Code::ArgRange,
+                "character code is out of range",
+              )
+            },
+          )?,
         )
         .ok_or_else(|| args::message("string.format", "invalid Unicode scalar value"))?
         .to_string();
@@ -1031,7 +1102,11 @@ fn safe_format(template: &str, values: &[Value]) -> mlua::Result<String> {
     let formatted = apply_format_width(formatted, &spec, numeric);
     output.push_str(&formatted);
     if output.len() > args::MAX_API_STRING_BYTES {
-      return Err(args::message("string.format", "output exceeds 1 MiB"));
+      return Err(args::coded(
+        "string.format",
+        args::Code::Limit,
+        "output exceeds 1 MiB",
+      ));
     }
   }
   ensure_output_size("string.format", &output)?;
@@ -1075,7 +1150,11 @@ impl FormatSpec {
       .width
       .is_some_and(|width| width > args::MAX_API_STRING_BYTES)
     {
-      return Err(args::message("string.format", "format width exceeds 1 MiB"));
+      return Err(args::coded(
+        "string.format",
+        args::Code::Limit,
+        "format width exceeds 1 MiB",
+      ));
     }
     Ok(output)
   }
@@ -1103,7 +1182,13 @@ where
         .unwrap_or(0)
         .checked_mul(10)
         .and_then(|value| value.checked_add(digit as usize))
-        .ok_or_else(|| args::message("string.format", "format width is too large"))?,
+        .ok_or_else(|| {
+          args::coded(
+            "string.format",
+            args::Code::Limit,
+            "format width is too large",
+          )
+        })?,
     );
   }
   Ok(value)
@@ -1343,7 +1428,11 @@ pub(super) fn rich_text_params(
   for pair in table.pairs::<String, Value>() {
     let (key, value) = pair?;
     if key.len() > args::MAX_API_STRING_BYTES {
-      return Err(args::message(method, "rich_params key exceeds 1 MiB"));
+      return Err(args::coded(
+        method,
+        args::Code::Limit,
+        "rich_params key exceeds 1 MiB",
+      ));
     }
     let value = match value {
       Value::String(value) => value.to_str()?.to_string(),
@@ -1360,7 +1449,11 @@ pub(super) fn rich_text_params(
       }
     };
     if value.len() > args::MAX_API_STRING_BYTES {
-      return Err(args::message(method, "rich_params value exceeds 1 MiB"));
+      return Err(args::coded(
+        method,
+        args::Code::Limit,
+        "rich_params value exceeds 1 MiB",
+      ));
     }
     output.values.insert(key, value);
   }

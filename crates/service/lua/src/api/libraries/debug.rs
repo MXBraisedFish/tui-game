@@ -10,7 +10,60 @@ use super::*;
 /// this library.
 pub(super) fn debug(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
   let source = lua.create_table()?;
-  source.raw_set("VERSION", "Lua 5.4 / TUI GAME API 1")?;
+  for method in [
+    "debug.get_memory_used",
+    "debug.get_memory_available",
+    "debug.get_memory_limit",
+    "debug.get_callback_time",
+    "debug.get_callback_time_limit",
+    "debug.get_callback_instructions",
+    "debug.get_callback_instruction_limit",
+  ] {
+    let name = method.strip_prefix("debug.").unwrap();
+    let state = state.clone();
+    source.raw_set(
+      name,
+      lua.create_function(move |lua, args: MultiValue| {
+        if !state.borrow().context.debug_enabled {
+          ignore_once(&mut state.borrow_mut(), method, "debug mode is disabled");
+          return Ok(Value::Nil);
+        }
+        args::no_args(method, args)?;
+        let api = state.borrow();
+        let limit = api.context.memory_limit;
+        match name {
+          "get_memory_used" => return Ok(Value::Integer(lua.used_memory() as i64)),
+          "get_memory_available" => {
+            return Ok(Value::Integer(
+              limit.saturating_sub(lua.used_memory()) as i64
+            ));
+          }
+          "get_memory_limit" => return Ok(Value::Integer(limit as i64)),
+          _ => {}
+        }
+        let (started, budget, instructions) = api
+          .active
+          .as_ref()
+          .filter(|_| !matches!(api.phase, LuaCallPhase::Idle | LuaCallPhase::Loading))
+          .ok_or_else(|| {
+            args::coded(method, args::Code::Phase, "an active callback is required")
+          })?;
+        Ok(match name {
+          "get_callback_time" => Value::Number(started.elapsed().as_secs_f64() * 1000.),
+          "get_callback_time_limit" => Value::Number(budget.hard_duration.as_secs_f64() * 1000.),
+          "get_callback_instructions" => Value::Integer(instructions.get() as i64),
+          _ => Value::Integer(budget.max_instructions as i64),
+        })
+      })?,
+    )?;
+  }
+  source.raw_set(
+    "VERSION",
+    format!(
+      "Lua 5.4 / TUI GAME API {}",
+      tg_core_version::HOST_API_RELEASE
+    ),
+  )?;
   for (name, value) in [
     ("TRACE", "trace"),
     ("DEBUG", "debug"),
@@ -169,7 +222,15 @@ fn protected(lua: &Lua, extended: bool, state: SharedApiState) -> mlua::Result<F
         {
           return Err(error);
         }
-        let mut error_value = Value::String(lua.create_string(error.to_string())?);
+        let mut cause = &error;
+        while let mlua::Error::CallbackError { cause: inner, .. } = cause {
+          cause = inner;
+        }
+        let message = match cause {
+          mlua::Error::RuntimeError(message) if message.contains(": [E_") => message.clone(),
+          _ => error.to_string(),
+        };
+        let mut error_value = Value::String(lua.create_string(message)?);
         if let Some(handler) = error_callback {
           error_value = handler.call(error_value)?;
         }

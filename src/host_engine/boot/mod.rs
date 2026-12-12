@@ -21,7 +21,7 @@ use crate::host_engine::ui::{BootLoadingUi, BootProgress, BootStage};
 /// initialized.
 pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
   let mut services = EngineServices::new(deployment_root)?;
-  let world = RuntimeWorld::new();
+  let mut world = RuntimeWorld::new();
 
   let result = catch_host_fault(HostFaultPhase::Boot, HostFaultDomain::Other, || {
     let terminal_profile = with_fault_domain(HostFaultDomain::Storage, || {
@@ -49,12 +49,15 @@ pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
     services
       .input
       .start_system_listener(&mut services.async_runtime);
-    prepare_supervised(&mut services)
+    prepare_supervised(&mut services, &mut world)
   });
   Ok(BootOutput::from_boot_result(services, world, result))
 }
 
-fn prepare_supervised(services: &mut EngineServices) -> Result<(), HostFault> {
+fn prepare_supervised(
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+) -> Result<(), HostFault> {
   present_progress(services, BootProgress::at(BootStage::Storage))?;
   present_progress(services, BootProgress::at(BootStage::Terminal))?;
   present_progress(services, BootProgress::at(BootStage::Language))?;
@@ -132,7 +135,7 @@ fn prepare_supervised(services: &mut EngineServices) -> Result<(), HostFault> {
   present_progress(services, BootProgress::at(BootStage::Services))?;
   log_stage_complete(services, BootStage::Services);
 
-  with_fault_domain(HostFaultDomain::Package, || {
+  let scanned = with_fault_domain(HostFaultDomain::Package, || {
     let root_dir = services.storage.root_dir().to_path_buf();
     let package_language = services.i18n.current_language().to_string();
     let missing_template = services
@@ -150,6 +153,10 @@ fn prepare_supervised(services: &mut EngineServices) -> Result<(), HostFault> {
     }
     wait_for_initial_package_scan(services)
   })?;
+  if !scanned {
+    world.state.enter_shutdown();
+    return Ok(());
+  }
   log_stage_complete(services, BootStage::Packages);
 
   present_progress(services, BootProgress::at(BootStage::Listeners))?;
@@ -167,14 +174,27 @@ fn prepare_supervised(services: &mut EngineServices) -> Result<(), HostFault> {
   Ok(())
 }
 
-fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<(), HostFault> {
+fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, HostFault> {
   let mut scanned = 0usize;
   let mut total = 0usize;
   let mut finished = false;
+  let deadline = std::time::Instant::now() + Duration::from_secs(30);
   while !finished {
+    if std::time::Instant::now() >= deadline {
+      return Err(HostFault::error(
+        HostFaultPhase::Boot,
+        HostFaultDomain::Async,
+        services
+          .i18n
+          .get_runtime_text("boot_loading", "boot_loading.scan_timeout"),
+      ));
+    }
     present_progress(services, BootProgress::package(scanned, total))?;
     for event in services.async_runtime.poll_events() {
       match event {
+        EngineEvent::InputKey(key) if key.key == crate::host_engine::services::Key::Fn(4) => {
+          return Ok(false);
+        }
         EngineEvent::Package(event) => {
           let Some(event) = services
             .package
@@ -195,12 +215,12 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<(), Ho
             _ => {}
           }
         }
-        EngineEvent::TaskFinished => {}
-        EngineEvent::TaskFailed { error, .. } => {
+        EngineEvent::Task(tg_service_async::TaskStatusEvent::Finished { .. }) => {}
+        EngineEvent::Task(error) => {
           return Err(HostFault::error(
             HostFaultPhase::Boot,
             HostFaultDomain::Package,
-            format!("initial package scan failed: {error}"),
+            format!("initial package scan failed: {error:?}"),
           ));
         }
         other => services.engine_events.push(other),
@@ -210,7 +230,8 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<(), Ho
       thread::sleep(Duration::from_millis(16));
     }
   }
-  present_progress(services, BootProgress::package(total, total))
+  present_progress(services, BootProgress::package(total, total))?;
+  Ok(true)
 }
 
 fn present_progress(

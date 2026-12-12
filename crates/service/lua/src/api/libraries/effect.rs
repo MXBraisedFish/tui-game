@@ -273,7 +273,7 @@ fn table_id(table: &Table, method: &str) -> mlua::Result<u64> {
   id.strip_prefix("effect_")
     .and_then(|id| id.parse::<u64>().ok())
     .filter(|id| *id > 0)
-    .ok_or_else(|| args::message(method, "invalid effect id"))
+    .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "invalid effect id"))
 }
 
 fn format_id(id: u64) -> String {
@@ -281,7 +281,11 @@ fn format_id(id: u64) -> String {
 }
 
 fn missing_effect(method: &str, id: u64) -> mlua::Error {
-  args::message(method, format!("effect '{}' does not exist", format_id(id)))
+  args::coded(
+    method,
+    args::Code::NotFound,
+    format!("effect '{}' does not exist", format_id(id)),
+  )
 }
 
 fn info(lua: &Lua, id: u64, binding: &LuaCellEffect) -> mlua::Result<Table> {

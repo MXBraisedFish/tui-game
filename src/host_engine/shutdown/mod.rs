@@ -3,7 +3,7 @@
 use crate::host_engine::app::{EngineServices, RuntimeWorld};
 use crate::host_engine::core::{ExitState, set_crash_phase};
 
-use super::services::{HostLogMessage, LogSource};
+use super::services::{HostLogMessage, LogSource, TerminalService};
 
 /// Stop script sessions, wait for pending writes, release services, and restore terminal state.
 ///
@@ -12,14 +12,95 @@ use super::services::{HostLogMessage, LogSource};
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `world` - The application-owned runtime state.
 /// * `_exit_state` - The exit state.
-pub fn close(services: &mut EngineServices, mut world: RuntimeWorld, _exit_state: ExitState) {
+pub fn close(
+  services: &mut EngineServices,
+  mut world: RuntimeWorld,
+  _exit_state: ExitState,
+) -> bool {
+  use crate::host_engine::core::{HostFaultDomain, HostFaultPhase, catch_host_fault};
+  let mut ok = !services.important_write_failed;
+  macro_rules! cleanup {
+    ($domain:ident,$operation:expr) => {
+      if let Err(error) =
+        catch_host_fault(HostFaultPhase::Shutdown, HostFaultDomain::$domain, || {
+          $operation;
+        })
+      {
+        ok = false;
+        eprintln!("Shutdown: {error}");
+      }
+    };
+  }
+  let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+  cleanup!(
+    Input,
+    services.input_method.borrow_mut().release_input_method()
+  );
+  cleanup!(
+    Terminal,
+    if !services.terminal.try_exit() {
+      ok = false;
+      TerminalService::force_restore();
+    }
+  );
+  cleanup!(
+    Lua,
+    if let Some(id) = services.screensaver.stop() {
+      services.log.close_session(id);
+    }
+  );
+  cleanup!(
+    Lua,
+    if let Some(id) = services.game.stop() {
+      services.log.close_session(id);
+    }
+  );
   let write_barrier = services.async_runtime.write_barrier();
+  services
+    .async_runtime
+    .cancel_tasks(services.video.active_task_ids());
   write_barrier.stop_new_writes();
-  services.async_runtime.stop_all_managed_threads();
-  services.audio.shutdown();
-  write_barrier.wait();
-  services.async_runtime.shutdown();
+  services.async_runtime.stop_admission();
+  cleanup!(
+    Input,
+    if !services.async_runtime.stop_all_managed_threads() {
+      ok = false;
+    }
+  );
+  cleanup!(Async, ok &= services.ffmpeg.shutdown());
+  cleanup!(Audio, ok &= services.audio.try_shutdown());
+  let writes = write_barrier.snapshot();
+  let profiles = services.storage.profiles_dir_path();
+  let important = writes
+    .writing
+    .iter()
+    .chain(&writes.queued)
+    .any(|path| path.starts_with(&profiles));
+  if !write_barrier.wait_for(
+    deadline
+      .saturating_duration_since(std::time::Instant::now())
+      .min(std::time::Duration::from_secs(if important {
+        5
+      } else {
+        3
+      })),
+  ) {
+    ok = false;
+    eprintln!("Outstanding writes: {:?}", write_barrier.snapshot());
+  }
+  cleanup!(
+    Async,
+    if !services
+      .async_runtime
+      .shutdown_until(deadline.min(std::time::Instant::now() + std::time::Duration::from_secs(2)))
+    {
+      ok = false;
+    }
+  );
   for (path, error) in write_barrier.snapshot().failed {
+    if path == services.storage.profile_game_save_path() {
+      ok = false;
+    }
     services.log.error_message(
       LogSource::Shutdown,
       HostLogMessage::new(
@@ -31,22 +112,24 @@ pub fn close(services: &mut EngineServices, mut world: RuntimeWorld, _exit_state
     );
   }
 
-  if let Some(id) = services.screensaver.stop() {
-    services.log.close_session(id);
+  if ok {
+    services.log.info_message(
+      LogSource::Shutdown,
+      HostLogMessage::new(
+        "log_info.shutdown.completed",
+        "Shutdown completed and terminal ownership was released.",
+      ),
+    );
+  } else {
+    services.log.error_message(
+      LogSource::Shutdown,
+      HostLogMessage::new(
+        "log_info.shutdown.cleanup_failed",
+        "Shutdown cleanup was incomplete.",
+      ),
+    );
   }
-  if let Some(id) = services.game.stop() {
-    services.log.close_session(id);
-  }
-  let _ = services.input_method.borrow_mut().release_input_method();
-
-  services.terminal.exit();
-  services.log.info_message(
-    LogSource::Shutdown,
-    HostLogMessage::new(
-      "log_info.shutdown.completed",
-      "Shutdown completed and terminal ownership was released.",
-    ),
-  );
   world.state.enter_stopped();
   set_crash_phase(world.state.crash_phase());
+  ok
 }

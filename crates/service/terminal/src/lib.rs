@@ -79,24 +79,30 @@ impl TerminalSurface {
 
   /// Restore cursor, capture, screen, and raw-mode state once, using best-effort cleanup for
   /// Drop.
-  fn restore(&mut self) {
+  fn restore(&mut self) -> bool {
     if !self.active {
-      return;
+      return true;
     }
 
-    // Restoration is best-effort because Drop cannot propagate terminal I/O failures.
+    let mut ok = true;
 
-    let _ = execute!(self.stdout, Show);
-    let _ = execute!(self.stdout, DisableFocusChange);
-    let _ = execute!(self.stdout, DisableBracketedPaste);
-    let _ = execute!(self.stdout, DisableMouseCapture);
-    let _ = execute!(self.stdout, LeaveAlternateScreen);
-    let _ = self.stdout.flush();
+    ok &= execute!(
+      self.stdout,
+      crossterm::style::SetAttribute(crossterm::style::Attribute::Reset)
+    )
+    .is_ok();
+    ok &= execute!(self.stdout, Show).is_ok();
+    ok &= execute!(self.stdout, DisableFocusChange).is_ok();
+    ok &= execute!(self.stdout, DisableBracketedPaste).is_ok();
+    ok &= execute!(self.stdout, DisableMouseCapture).is_ok();
+    ok &= execute!(self.stdout, LeaveAlternateScreen).is_ok();
+    ok &= self.stdout.flush().is_ok();
 
-    let _ = disable_raw_mode();
-    let _ = io::stderr().flush();
+    ok &= disable_raw_mode().is_ok();
+    ok &= io::stderr().flush().is_ok();
 
     self.active = false;
+    ok
   }
 }
 
@@ -162,7 +168,14 @@ impl TerminalService {
 
   /// Restore terminal mode and output state before releasing the active terminal session.
   pub fn exit(&mut self) {
-    self.surface = None;
+    self.try_exit();
+  }
+  /// Attempt all restoration steps and report whether every step succeeded.
+  pub fn try_exit(&mut self) -> bool {
+    self
+      .surface
+      .take()
+      .is_none_or(|mut surface| surface.restore())
   }
 
   /// Report whether this terminal service is active.
@@ -216,6 +229,10 @@ impl TerminalService {
 
     let mut stdout = stdout();
 
+    let _ = execute!(
+      stdout,
+      crossterm::style::SetAttribute(crossterm::style::Attribute::Reset)
+    );
     let _ = execute!(stdout, Show);
     let _ = execute!(stdout, DisableFocusChange);
     let _ = execute!(stdout, DisableBracketedPaste);

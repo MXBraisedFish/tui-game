@@ -42,8 +42,9 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
         };
         output.push(ch);
         if output.len() > args::MAX_API_STRING_BYTES {
-          return Err(args::message(
+          return Err(args::coded(
             "utf8.codepoint_to_char",
+            args::Code::Limit,
             "output exceeds 1 MiB",
           ));
         }
@@ -60,8 +61,9 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
       for value in values {
         let value = args::integer(value, "utf8.ascii_to_char", "values")?;
         if !(0..=127).contains(&value) {
-          return Err(args::message(
+          return Err(args::coded(
             "utf8.ascii_to_char",
+            args::Code::ArgRange,
             "ASCII values must be in 0..=127",
           ));
         }
@@ -99,8 +101,9 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
         "offset",
       )?;
       if offset < 1 {
-        return Err(args::message(
+        return Err(args::coded(
           "utf8.char_byte_position",
+          args::Code::ArgRange,
           "offset must be at least 1",
         ));
       }
@@ -132,9 +135,13 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
       )?;
       let byte_offset = std::rc::Rc::new(std::cell::Cell::new(0_usize));
       lua.create_function(move |_, _: MultiValue| {
-        let text = text
-          .to_str()
-          .map_err(|_| args::message("utf8.codepoints", "text must be valid UTF-8"))?;
+        let text = text.to_str().map_err(|_| {
+          args::coded(
+            "utf8.codepoints",
+            args::Code::Encoding,
+            "text must be valid UTF-8",
+          )
+        })?;
         let text = text.as_ref();
         let offset = byte_offset.get();
         let Some(character) = text[offset..].chars().next() else {
@@ -157,13 +164,21 @@ pub(super) fn utf8(lua: &Lua) -> mlua::Result<Table> {
         "utf8.next",
         "text",
       )?;
-      let text = text
-        .to_str()
-        .map_err(|_| args::message("utf8.next", "text must be valid UTF-8"))?;
+      let text = text.to_str().map_err(|_| {
+        args::coded(
+          "utf8.next",
+          args::Code::Encoding,
+          "text must be valid UTF-8",
+        )
+      })?;
       let text = text.as_ref();
       let position = args::optional_integer(parameters.options(), "utf8.next", "position", None)?;
       if position.is_some_and(|position| position < 1) {
-        return Err(args::message("utf8.next", "position must be at least 1"));
+        return Err(args::coded(
+          "utf8.next",
+          args::Code::ArgRange,
+          "position must be at least 1",
+        ));
       }
       let start = match position {
         Some(position) => {
@@ -280,7 +295,11 @@ pub(super) fn utf8_codes(lua: &Lua, values: MultiValue, ascii_only: bool) -> mlu
   }
   let count = finish - start + 1;
   if count > args::MAX_API_TABLE_ENTRIES {
-    return Err(args::message(method, "result exceeds 16384 entries"));
+    return Err(args::coded(
+      method,
+      args::Code::Limit,
+      "result exceeds 16384 entries",
+    ));
   }
   for (index, ch) in chars[start..=finish].iter().copied().enumerate() {
     if !ascii_only || ch.is_ascii() {

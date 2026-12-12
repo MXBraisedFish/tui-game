@@ -130,6 +130,8 @@ pub enum VideoAsyncEvent {
   },
   /// A saved notification delivered to the owning consumer.
   Saved {
+    /// Audio was omitted by the fallback encoder.
+    audio_omitted: bool,
     /// The identifier of the asynchronous task.
     task_id: TaskId,
     /// The filesystem path for source.
@@ -279,14 +281,21 @@ impl VideoService {
         &source_path,
         self.output_paths.values(),
       );
-      let task_id = async_runtime.submit(VideoExportTask {
-        source_path: source_path.clone(),
-        output_path: output_path.clone(),
-        ffmpeg: ffmpeg.installation().cloned(),
-        fonts,
-        deployment_root: storage.root_dir().to_path_buf(),
-        profile,
-      });
+      let task_id = async_runtime
+        .try_submit(VideoExportTask {
+          source_path: source_path.clone(),
+          output_path: output_path.clone(),
+          ffmpeg: ffmpeg.installation().cloned(),
+          fonts,
+          deployment_root: storage.root_dir().to_path_buf(),
+          profile,
+        })
+        .map_err(|e| {
+          VideoExportError::new(
+            VideoExportStage::Encode,
+            format!("scheduler rejected export: {e:?}"),
+          )
+        })?;
       self
         .active_exports
         .insert(task_id, VideoExportStatus::Queued);
@@ -350,6 +359,18 @@ impl VideoService {
     }
   }
 
+  /// Settle an export that could not emit a service-specific terminal event.
+  pub fn scheduler_failed(&mut self, id: TaskId, reason: &str) -> Option<VideoAsyncEvent> {
+    let event = VideoAsyncEvent::Failed {
+      task_id: id,
+      source_path: self.source_paths.get(&id)?.clone(),
+      output_path: self.output_paths.get(&id)?.clone(),
+      stage: VideoExportStage::Encode,
+      error: reason.to_owned(),
+    };
+    self.handle_engine_event(&event);
+    Some(event)
+  }
   /// Return the status for the addressed object when it is available.
   pub fn status(&self, task_id: TaskId) -> Option<&VideoExportStatus> {
     self.active_exports.get(&task_id).or_else(|| {
@@ -426,9 +447,16 @@ pub(crate) fn run_video_task<E: From<VideoAsyncEvent>>(
 ) -> Result<(), String> {
   let _ = event_tx.send(E::from(VideoAsyncEvent::Preparing { task_id }));
   let temporary_path = temporary_path(&task.output_path, task_id);
+  struct Temporary(PathBuf);
+  impl Drop for Temporary {
+    fn drop(&mut self) {
+      cleanup_temporary_file(&self.0)
+    }
+  }
+  let _cleanup = Temporary(temporary_path.clone());
   let result = export_recording(task_id, &task, &temporary_path, event_tx, cancellation);
   match result {
-    Ok(()) => {
+    Ok(audio_omitted) => {
       if cancellation.is_cancelled() {
         cleanup_temporary_file(&temporary_path);
         return Err("video export cancelled".to_string());
@@ -451,6 +479,7 @@ pub(crate) fn run_video_task<E: From<VideoAsyncEvent>>(
         return Err(export_error.to_string());
       }
       let _ = event_tx.send(E::from(VideoAsyncEvent::Saved {
+        audio_omitted,
         task_id,
         source_path: task.source_path,
         mp4_path: task.output_path,
@@ -471,7 +500,7 @@ fn export_recording<E: From<VideoAsyncEvent>>(
   temporary_path: &Path,
   event_tx: &Sender<E>,
   cancellation: &TaskCancellation,
-) -> Result<(), VideoExportError> {
+) -> Result<bool, VideoExportError> {
   let playback = load_recording_playback(&task.source_path)
     .ok_or_else(|| VideoExportError::new(VideoExportStage::Parse, "recording JSON is invalid"))?;
   let metadata = playback.metadata();
@@ -498,7 +527,14 @@ fn export_recording<E: From<VideoAsyncEvent>>(
       ffmpeg_encoders(task.profile.gpu_acceleration, audio.is_some(), ffmpeg),
       width,
       height,
+      cancellation,
     ) {
+      if cancellation.is_cancelled() {
+        return Err(VideoExportError::new(
+          VideoExportStage::Encode,
+          "video export cancelled",
+        ));
+      }
       let _ = event_tx.send(E::from(VideoAsyncEvent::Encoder {
         task_id,
         encoder: encoder.to_string(),
@@ -514,10 +550,16 @@ fn export_recording<E: From<VideoAsyncEvent>>(
         &rasterizer,
         cancellation,
       ) {
-        Ok(()) => return Ok(()),
+        Ok(()) => return Ok(false),
         Err(_) => cleanup_temporary_file(temporary_path),
       }
     }
+  }
+  if cancellation.is_cancelled() {
+    return Err(VideoExportError::new(
+      VideoExportStage::Encode,
+      "video export cancelled",
+    ));
   }
   let _ = event_tx.send(E::from(VideoAsyncEvent::Encoder {
     task_id,
@@ -532,6 +574,7 @@ fn export_recording<E: From<VideoAsyncEvent>>(
     &rasterizer,
     cancellation,
   )
+  .map(|_| audio.is_some())
 }
 
 fn export_recording_openh264<E: From<VideoAsyncEvent>>(
@@ -564,6 +607,7 @@ fn export_recording_openh264<E: From<VideoAsyncEvent>>(
   let config = encoder_config(&task.profile, frame_rate);
   let mut encoder = Encoder::with_api_config(OpenH264API::from_source(), config)
     .map_err(|error| VideoExportError::new(VideoExportStage::Encode, error.to_string()))?;
+
   let mut frame = playback.initial_frame();
   let mut previous_frame = None;
   let mut previous_rgb = None;
@@ -758,6 +802,7 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
     .take()
     .ok_or_else(|| VideoExportError::new(VideoExportStage::Encode, "FFmpeg stdin unavailable"))?;
 
+  let process = EncoderProcess::start(child, cancellation, 600);
   let mut frame = playback.initial_frame();
   let mut previous_frame = None;
   let mut previous_rgb = None;
@@ -766,8 +811,7 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
   for frame_index in 0..total_frames {
     if cancellation.is_cancelled() {
       drop(stdin);
-      let _ = child.kill();
-      let _ = child.wait();
+      drop(process);
       return Err(VideoExportError::new(
         VideoExportStage::Encode,
         "video export cancelled",
@@ -794,8 +838,7 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
         Ok(image) => image,
         Err(error) => {
           drop(stdin);
-          let _ = child.kill();
-          let _ = child.wait();
+          drop(process);
           return Err(VideoExportError::new(VideoExportStage::Rasterize, error));
         }
       };
@@ -808,8 +851,7 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
         .expect("the first timeline frame is always rasterized"),
     ) {
       drop(stdin);
-      let _ = child.kill();
-      let _ = child.wait();
+      drop(process);
       return Err(VideoExportError::new(
         VideoExportStage::Encode,
         error.to_string(),
@@ -824,11 +866,11 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
     );
   }
   drop(stdin);
-  let output = child
-    .wait_with_output()
+  let (status, stderr) = process
+    .finish()
     .map_err(|error| VideoExportError::new(VideoExportStage::Encode, error.to_string()))?;
-  if !output.status.success() {
-    let detail = String::from_utf8_lossy(&output.stderr);
+  if !status.success() {
+    let detail = String::from_utf8_lossy(&stderr);
     let detail = detail.trim();
     let detail = if detail.is_empty() {
       "no FFmpeg error detail was reported"
@@ -837,16 +879,86 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
     };
     return Err(VideoExportError::new(
       VideoExportStage::Encode,
-      format!(
-        "FFmpeg {encoder} encoder failed with {}: {detail}",
-        output.status
-      ),
+      format!("FFmpeg {encoder} encoder failed with {}: {detail}", status),
     ));
   }
   let _ = event_tx.send(E::from(VideoAsyncEvent::Finalizing { task_id }));
   Ok(())
 }
 
+// A separate owner can kill a stalled encoder even while stdin.write_all is blocked.
+type EncoderResult = std::io::Result<(std::process::ExitStatus, Vec<u8>)>;
+struct EncoderProcess {
+  stop: std::sync::mpsc::Sender<()>,
+  handle: Option<std::thread::JoinHandle<EncoderResult>>,
+}
+impl EncoderProcess {
+  fn start(mut child: std::process::Child, cancellation: &TaskCancellation, seconds: u64) -> Self {
+    use std::{
+      io::Read,
+      thread,
+      time::{Duration, Instant},
+    };
+    let stderr = child.stderr.take().map(|mut pipe| {
+      thread::spawn(move || {
+        let mut data = Vec::new();
+        let _ = pipe.by_ref().take(64 * 1024).read_to_end(&mut data);
+        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        data
+      })
+    });
+    let (stop, rx) = std::sync::mpsc::channel();
+    let token = cancellation.clone();
+    let handle = thread::spawn(move || {
+      let deadline = Instant::now() + Duration::from_secs(seconds);
+      loop {
+        match child.try_wait() {
+          Ok(Some(status)) => {
+            let until = Instant::now() + Duration::from_millis(200);
+            while stderr.as_ref().is_some_and(|h| !h.is_finished()) && Instant::now() < until {
+              thread::sleep(Duration::from_millis(2))
+            }
+            let data = stderr
+              .filter(|h| h.is_finished())
+              .and_then(|h| h.join().ok())
+              .unwrap_or_default();
+            return Ok((status, data));
+          }
+          Ok(None)
+            if !token.is_cancelled() && Instant::now() < deadline && rx.try_recv().is_err() =>
+          {
+            thread::sleep(Duration::from_millis(10))
+          }
+          _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other("encoder cancelled or timed out"));
+          }
+        }
+      }
+    });
+    Self {
+      stop,
+      handle: Some(handle),
+    }
+  }
+  fn finish(mut self) -> EncoderResult {
+    self
+      .handle
+      .take()
+      .unwrap()
+      .join()
+      .map_err(|_| std::io::Error::other("encoder monitor failed"))?
+  }
+}
+impl Drop for EncoderProcess {
+  fn drop(&mut self) {
+    if let Some(handle) = self.handle.take() {
+      let _ = self.stop.send(());
+      let _ = handle.join();
+    }
+  }
+}
 fn ffmpeg_encoders(
   mode: RecordingGpuAcceleration,
   require_audio: bool,
@@ -885,14 +997,24 @@ fn usable_encoders(
   candidates: Vec<&'static str>,
   width: u32,
   height: u32,
+  cancellation: &TaskCancellation,
 ) -> Vec<&'static str> {
   candidates
     .into_iter()
-    .filter(|encoder| ffmpeg_encoder_works(ffmpeg.executable(), encoder, width, height))
+    .take_while(|_| !cancellation.is_cancelled())
+    .filter(|encoder| {
+      ffmpeg_encoder_works(ffmpeg.executable(), encoder, width, height, cancellation)
+    })
     .collect()
 }
 
-fn ffmpeg_encoder_works(ffmpeg: &Path, encoder: &str, width: u32, height: u32) -> bool {
+fn ffmpeg_encoder_works(
+  ffmpeg: &Path,
+  encoder: &str,
+  width: u32,
+  height: u32,
+  cancellation: &TaskCancellation,
+) -> bool {
   let size = format!("{width}x{height}");
   let mut command = Command::new(ffmpeg);
   command.args([
@@ -931,11 +1053,13 @@ fn ffmpeg_encoder_works(ffmpeg: &Path, encoder: &str, width: u32, height: u32) -
     Ok(child) => child,
     Err(_) => return false,
   };
-  if let Some(mut stdin) = child.stdin.take() {
+  let stdin = child.stdin.take();
+  let process = EncoderProcess::start(child, cancellation, 3);
+  if let Some(mut stdin) = stdin {
     let frame = vec![0u8; width.saturating_mul(height).saturating_mul(3) as usize];
     let _ = stdin.write_all(&frame);
   }
-  child.wait().map(|status| status.success()).unwrap_or(false)
+  process.finish().is_ok_and(|(status, _)| status.success())
 }
 
 #[cfg(target_os = "windows")]
@@ -1304,6 +1428,7 @@ mod tests {
     service.handle_engine_event(&VideoAsyncEvent::Finalizing { task_id: first });
     assert_eq!(service.progress(first).unwrap().ratio, 0.99);
     service.handle_engine_event(&VideoAsyncEvent::Saved {
+      audio_omitted: false,
       task_id: first,
       source_path: PathBuf::from("source.json"),
       mp4_path: PathBuf::from("output.mp4"),
@@ -1663,11 +1788,47 @@ mod tests {
 
   #[test]
   #[ignore = "requires an external FFmpeg sidecar with H.264/AAC support"]
+  fn cancel_running_ffmpeg_reaps_the_encoder() {
+    let directory = test_directory("cancel-encoder");
+    let ffmpeg = FfmpegService::new(&directory, directory.join("system"));
+    let mut cmd =
+      std::process::Command::new(ffmpeg.installation().expect("FFmpeg required").executable());
+    let child = cmd
+      .args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-re",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=size=16x16:rate=1",
+        "-f",
+        "null",
+        "-",
+      ])
+      .stdin(std::process::Stdio::null())
+      .stderr(std::process::Stdio::piped())
+      .spawn()
+      .unwrap();
+    let token = TaskCancellation::new(TaskId(77));
+    let process = EncoderProcess::start(child, &token, 30);
+    std::thread::sleep(Duration::from_millis(350));
+    assert!(!process.handle.as_ref().unwrap().is_finished());
+    let start = std::time::Instant::now();
+    token.cancel();
+    assert!(process.finish().is_err());
+    assert!(start.elapsed() < Duration::from_secs(2));
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  #[ignore = "requires an external FFmpeg sidecar with H.264/AAC support"]
   fn recording_with_audio_exports_as_h264_aac_mp4() {
     let directory = test_directory("audio-encode");
     let source_path = write_recording_with_audio(&directory);
     let output_path = directory.join("recording.mp4.tmp");
-    let ffmpeg = FfmpegService::new(&directory, directory.join("ffmpeg"));
+    let ffmpeg = FfmpegService::new(&directory, directory.join("system"));
     let task = VideoExportTask {
       source_path,
       output_path: directory.join("recording.mp4"),

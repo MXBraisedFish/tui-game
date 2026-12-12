@@ -94,6 +94,10 @@ pub struct EngineServices {
   pub input: InputService,
   /// The input method service instance used by this owner.
   pub input_method: Rc<RefCell<InputMethodService>>,
+  /// A requested save failed or a final recording did not finish on time.
+  pub important_write_failed: bool,
+  /// Per-session measurements from the previous frame (game, screensaver).
+  pub previous_lua_frame: [Option<tg_service_lua::LuaFrameStats>; 2],
   /// The game service instance used by this owner.
   pub game: GameService,
   /// The image service instance used by this owner.
@@ -163,13 +167,7 @@ impl EngineServices {
         io::Error::new(error.kind(), format!("configure package log path: {error}"))
       })?;
     let image_cache_dir = storage.path("data/cache/images");
-    let ffmpeg = FfmpegService::new(storage.root_dir().to_path_buf(), storage.system_dir_path());
-    if ffmpeg.installation().is_none() {
-      log.warn_message(
-        LogSource::Boot,
-        HostLogMessage::new("log_info.boot.ffmpeg_missing", "FFmpeg was not found."),
-      );
-    }
+    let ffmpeg = FfmpegService::background(storage.system_dir_path());
     let async_runtime = AsyncRuntime::new();
     let audio = AudioService::new(tg_service_async::EventSink::new(
       async_runtime.event_sender(),
@@ -200,6 +198,8 @@ impl EngineServices {
       popup: PopupService::new(),
       input: InputService::new(),
       input_method: Rc::new(RefCell::new(InputMethodService::new())),
+      important_write_failed: false,
+      previous_lua_frame: [None; 2],
       game: GameService::new(),
       image: ImageService::new(Some(image_cache_dir)),
       screensaver: ScreensaverService::new(),

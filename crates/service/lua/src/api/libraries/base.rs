@@ -106,7 +106,11 @@ pub(super) fn base(lua: &Lua) -> mlua::Result<Table> {
       index
     };
     if start < 1 || start > values.len() as i64 + 1 {
-      return Err(args::message("base.select", "index out of range"));
+      return Err(args::coded(
+        "base.select",
+        args::Code::ArgRange,
+        "index out of range",
+      ));
     }
     Ok(MultiValue::from_vec(
       values.into_iter().skip((start - 1) as usize).collect(),
@@ -183,8 +187,9 @@ pub(super) fn base(lua: &Lua) -> mlua::Result<Table> {
         "string when a base is provided",
         &value,
       )),
-      (_, Some(_)) => Err(args::message(
+      (_, Some(_)) => Err(args::coded(
         "base.tonumber",
+        args::Code::ArgRange,
         "base must be in the range 2..36",
       )),
       _ => Ok(Value::Nil),

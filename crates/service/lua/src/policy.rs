@@ -52,6 +52,8 @@ pub struct LuaExecutionBudget {
 pub struct LuaPolicy {
   /// The memory ceiling for one isolated Lua VM in bytes.
   pub memory_limit_bytes: usize,
+  /// Independent memory ceiling for a screensaver.
+  pub screensaver_memory_limit_bytes: usize,
   /// The maximum script-source size in bytes.
   pub source_limit_bytes: usize,
   /// The maximum serialized save-data size in bytes.
@@ -65,10 +67,18 @@ pub struct LuaPolicy {
 }
 
 impl LuaPolicy {
+  /// Select the effective ceiling before loading any script.
+  pub fn memory_limit(&self, kind: crate::LuaSessionKind) -> usize {
+    match kind {
+      crate::LuaSessionKind::Game => self.memory_limit_bytes,
+      crate::LuaSessionKind::Screensaver => self.screensaver_memory_limit_bytes,
+    }
+  }
   /// Create the default Lua memory, source, save, and callback execution limits.
   pub fn balanced() -> Self {
     Self {
-      memory_limit_bytes: 32 * 1024 * 1024,
+      memory_limit_bytes: 64 * 1024 * 1024,
+      screensaver_memory_limit_bytes: 32 * 1024 * 1024,
       source_limit_bytes: 1024 * 1024,
       save_limit_bytes: 1024 * 1024,
       save_max_depth: 32,
@@ -104,7 +114,7 @@ impl LuaPolicy {
   /// Return an error for zero limits or hook intervals, non-positive callback budgets, or warning
   /// durations that do not precede hard limits.
   pub(super) fn validate(&self) -> Result<(), String> {
-    if self.memory_limit_bytes == 0 {
+    if self.screensaver_memory_limit_bytes == 0 || self.memory_limit_bytes == 0 {
       return Err("Lua memory limit must be greater than zero".to_string());
     }
     if self.source_limit_bytes == 0 {
@@ -157,7 +167,7 @@ mod tests {
   #[test]
   fn balanced_policy_matches_runtime_limits() {
     let policy = LuaPolicy::balanced();
-    assert_eq!(policy.memory_limit_bytes, 32 * 1024 * 1024);
+    assert_eq!(policy.memory_limit_bytes, 64 * 1024 * 1024);
     assert_eq!(policy.hook_interval, 1_000);
     assert_eq!(
       policy.budget(LuaBudgetKind::Render),

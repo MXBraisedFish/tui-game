@@ -196,42 +196,19 @@ impl StorageService {
     self.write_game_save_profile(profile, log)
   }
 
-  /// Remove save data that is no longer supported by the package's current declared capabilities.
-  ///
-  /// # Errors
-  ///
-  /// Return an error when capability changes require a profile update that cannot be persisted.
-  pub fn reconcile_game_save_capabilities(
-    &self,
-    games: &[GameSaveCapabilities],
-    log: &mut LogService,
-  ) -> io::Result<()> {
-    let mut profile = self.game_save.borrow().clone();
-    let original = profile.clone();
-
-    if let Some(slot) = profile.continue_slot.as_ref() {
-      let can_continue = games
-        .iter()
-        .find(|game| game.package_id == slot.package)
-        .is_some_and(|game| game.save_enabled);
-      if !can_continue {
-        profile.continue_slot = None;
-      }
-    }
-
-    for game in games {
-      if !game.score_enabled {
-        profile.best.remove(&game.package_id.storage_key());
-      }
-    }
-
-    if profile == original {
-      Ok(())
-    } else {
-      self.write_game_save_profile(profile, log)
-    }
+  /// Check whether the current slot can be used without changing persisted data.
+  pub fn continue_available(&self, games: &[GameSaveCapabilities]) -> bool {
+    self
+      .game_save
+      .borrow()
+      .continue_slot
+      .as_ref()
+      .is_some_and(|slot| {
+        games
+          .iter()
+          .any(|game| game.package_id == slot.package && game.save_enabled)
+      })
   }
-
   /// Update the persisted best score according to the package's configured score ordering.
   ///
   /// # Arguments
@@ -453,7 +430,7 @@ mod tests {
   }
 
   #[test]
-  fn package_capability_changes_remove_unsupported_save_data() {
+  fn package_capability_changes_preserve_save_data() {
     let root = std::env::temp_dir().join(format!(
       "tui-game-save-capability-profile-{}",
       std::process::id()
@@ -478,19 +455,15 @@ mod tests {
       )
       .unwrap();
 
-    storage
-      .reconcile_game_save_capabilities(
-        &[GameSaveCapabilities {
-          package_id: id.clone(),
-          save_enabled: false,
-          score_enabled: false,
-        }],
-        &mut log,
-      )
-      .unwrap();
-
-    assert!(storage.continue_game_save().is_none());
-    assert!(storage.best_game_save(&id).is_none());
+    assert!(!storage.continue_available(&[]));
+    assert!(!storage.continue_available(&[GameSaveCapabilities {
+      package_id: id.clone(),
+      save_enabled: false,
+      score_enabled: false
+    }]));
+    storage.reload_game_save_profile(&mut log);
+    assert!(storage.continue_game_save().is_some());
+    assert!(storage.best_game_save(&id).is_some());
     fs::remove_dir_all(root).unwrap();
   }
 }

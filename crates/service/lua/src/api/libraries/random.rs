@@ -53,8 +53,9 @@ fn install_direct(
         let min = args::optional_integer(&table, method, "min", Some(i32::MIN.into()))?.unwrap();
         let max = args::optional_integer(&table, method, "max", Some(i32::MAX.into()))?.unwrap();
         if min > max {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::ArgRange,
             "min must be less than or equal to max",
           ));
         }
@@ -62,14 +63,21 @@ fn install_direct(
           service
             .int_range_inclusive(&mut pool.random_generators, id, min, max)
             .map(Value::Integer)
-            .ok_or_else(|| args::message(method, "random generator is unavailable"))
+            .ok_or_else(|| {
+              args::coded(
+                method,
+                args::Code::Unavailable,
+                "random generator is unavailable",
+              )
+            })
         })
       } else {
         let min = optional_finite_number(&table, method, "min", 0.0)?;
         let max = optional_finite_number(&table, method, "max", 1.0)?;
         if min > max {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::ArgRange,
             "min must be less than or equal to max",
           ));
         }
@@ -77,7 +85,13 @@ fn install_direct(
           service
             .float_range_inclusive(&mut pool.random_generators, id, min, max)
             .map(Value::Number)
-            .ok_or_else(|| args::message(method, "random generator is unavailable"))
+            .ok_or_else(|| {
+              args::coded(
+                method,
+                args::Code::Unavailable,
+                "random generator is unavailable",
+              )
+            })
         })
       }
     })?,
@@ -312,12 +326,14 @@ fn parse_optional_range(
     }
   };
   match range {
-    RandomConfiguredRange::Integer { min, max } if min > max => Err(args::message(
+    RandomConfiguredRange::Integer { min, max } if min > max => Err(args::coded(
       method,
+      args::Code::ArgRange,
       "min must be less than or equal to max",
     )),
-    RandomConfiguredRange::Float { min, max } if min > max => Err(args::message(
+    RandomConfiguredRange::Float { min, max } if min > max => Err(args::coded(
       method,
+      args::Code::ArgRange,
       "min must be less than or equal to max",
     )),
     _ => Ok(range),
@@ -359,8 +375,9 @@ fn update_configuration(
         args::integer(max_value, method, "max")?
       };
       if min > max {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::ArgRange,
           "min must be less than or equal to max",
         ));
       }
@@ -379,8 +396,9 @@ fn update_configuration(
         finite_number(max_value, method, "max")?
       };
       if min > max {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::ArgRange,
           "min must be less than or equal to max",
         ));
       }
@@ -438,7 +456,11 @@ fn finite_number(value: Value, method: &str, name: &str) -> mlua::Result<f64> {
   if value.is_finite() {
     Ok(value)
   } else {
-    Err(args::message(method, format!("{name} must be finite")))
+    Err(args::coded(
+      method,
+      args::Code::ArgRange,
+      format!("{name} must be finite"),
+    ))
   }
 }
 
@@ -479,7 +501,8 @@ fn configuration_table(
 }
 
 fn non_negative_offset(value: i64, method: &str) -> mlua::Result<u64> {
-  u64::try_from(value).map_err(|_| args::message(method, "offset must be non-negative"))
+  u64::try_from(value)
+    .map_err(|_| args::coded(method, args::Code::ArgRange, "offset must be non-negative"))
 }
 
 fn missing_generator(method: &str, id: RandomGeneratorId) -> mlua::Error {

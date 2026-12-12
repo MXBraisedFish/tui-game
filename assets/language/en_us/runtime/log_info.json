@@ -43,5 +43,11 @@
   "log_info.export.video_failed": "Video export {id} failed during {stage}: {error}",
   "log_info.export.data_finished": "Data export {id} finished: {path}",
   "log_info.export.data_failed": "Data export {id} failed: {error}",
-  "log_info.package_log.write_failed": "Package log could not be written for {package}: {error}"
+  "log_info.package_log.write_failed": "Package log could not be written for {package}: {error}",
+  "log_info.storage.save_preserved": "Continuation is unavailable. The save was preserved.",
+  "log_info.ffmpeg.unavailable": "FFmpeg unavailable: {reason}.",
+  "log_info.async.task_failed": "Asynchronous task {id} failed: {reason}.",
+  "log_info.async.task_expired": "Asynchronous task {id} expired while waiting.",
+  "log_info.async.worker_panic": "A worker panicked while executing task {id}.",
+  "log_info.shutdown.cleanup_failed": "Shutdown cleanup was incomplete."
 }

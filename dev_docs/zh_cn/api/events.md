@@ -34,10 +34,6 @@
 events.skip_actions
 ```
 
-### 返回值
-
-无返回值。
-
 ### 示例
 
 ```lua
@@ -64,10 +60,6 @@ events.skip_actions()
 ```lua
 events.clear_actions
 ```
-
-### 返回值
-
-无返回值。
 
 ### 示例
 

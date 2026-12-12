@@ -88,7 +88,11 @@ fn positive_unary(
   lua.create_function(move |_, values: MultiValue| {
     let value = finite_number(args::one(method, "value", values)?, method, "value")?;
     if value <= 0.0 {
-      return Err(args::message(method, "value must be greater than zero"));
+      return Err(args::coded(
+        method,
+        args::Code::ArgRange,
+        "value must be greater than zero",
+      ));
     }
     finite_result(method, operation(value))
   })
@@ -116,7 +120,11 @@ fn unit_range_unary(
   lua.create_function(move |_, values: MultiValue| {
     let value = finite_number(args::one(method, "value", values)?, method, "value")?;
     if !(-1.0..=1.0).contains(&value) {
-      return Err(args::message(method, "value must be in -1..=1"));
+      return Err(args::coded(
+        method,
+        args::Code::ArgRange,
+        "value must be in -1..=1",
+      ));
     }
     finite_result(method, operation(value))
   })
@@ -153,8 +161,9 @@ fn round_to(lua: &Lua) -> mlua::Result<Function> {
       "precision",
     )?;
     if !(-308..=308).contains(&precision) {
-      return Err(args::message(
+      return Err(args::coded(
         "math.round_to",
+        args::Code::ArgRange,
         "precision must be in -308..=308",
       ));
     }
@@ -204,11 +213,16 @@ fn log(lua: &Lua) -> mlua::Result<Function> {
     )?;
     let base = finite_number(parsed.required(1, "math.log", "base")?, "math.log", "base")?;
     if value <= 0.0 {
-      return Err(args::message("math.log", "value must be greater than zero"));
+      return Err(args::coded(
+        "math.log",
+        args::Code::ArgRange,
+        "value must be greater than zero",
+      ));
     }
     if base <= 0.0 || base == 1.0 {
-      return Err(args::message(
+      return Err(args::coded(
         "math.log",
+        args::Code::ArgRange,
         "base must be greater than zero and not equal to one",
       ));
     }
@@ -229,8 +243,9 @@ fn ldexp(lua: &Lua) -> mlua::Result<Function> {
       return Ok(value);
     }
     if exponent > 2097 {
-      return Err(args::message(
+      return Err(args::coded(
         "math.ldexp",
+        args::Code::Limit,
         "result exceeds finite number range",
       ));
     }
@@ -323,14 +338,23 @@ fn extremum(lua: &Lua, maximum: bool) -> mlua::Result<Function> {
       table.raw_len()
     } else {
       let length = strict_integer(declared_length, method, "values.n")?;
-      usize::try_from(length)
-        .map_err(|_| args::message(method, "values.n must be a non-negative integer"))?
+      usize::try_from(length).map_err(|_| {
+        args::coded(
+          method,
+          args::Code::ArgRange,
+          "values.n must be a non-negative integer",
+        )
+      })?
     };
     if len == 0 {
       return Err(args::message(method, "values must not be empty"));
     }
     if len > args::MAX_API_TABLE_ENTRIES {
-      return Err(args::message(method, "values contains too many entries"));
+      return Err(args::coded(
+        method,
+        args::Code::Limit,
+        "values contains too many entries",
+      ));
     }
     for pair in table.clone().pairs::<Value, Value>() {
       let (key, _) = pair?;
@@ -484,7 +508,11 @@ fn factorial(lua: &Lua) -> mlua::Result<Function> {
       "n",
     )?;
     if !(0..=170).contains(&n) {
-      return Err(args::message("math.factorial", "n must be in 0..=170"));
+      return Err(args::coded(
+        "math.factorial",
+        args::Code::ArgRange,
+        "n must be in 0..=170",
+      ));
     }
     finite_result(
       "math.factorial",
@@ -516,8 +544,9 @@ fn combination(lua: &Lua) -> mlua::Result<Function> {
       let numerator = (n - k + index) as u128;
       result = result * numerator / index as u128;
       if result > i64::MAX as u128 {
-        return Err(args::message(
+        return Err(args::coded(
           "math.combination",
+          args::Code::Limit,
           "result exceeds integer range",
         ));
       }
@@ -538,8 +567,9 @@ fn finite_number(value: Value, method: &str, parameter: &str) -> mlua::Result<f6
   if value.is_finite() {
     Ok(value)
   } else {
-    Err(args::message(
+    Err(args::coded(
       method,
+      args::Code::ArgRange,
       format!("invalid parameter '{parameter}': expected finite number"),
     ))
   }
@@ -549,8 +579,9 @@ fn finite_result(method: &str, value: f64) -> mlua::Result<f64> {
   if value.is_finite() {
     Ok(value)
   } else {
-    Err(args::message(
+    Err(args::coded(
       method,
+      args::Code::Limit,
       "result exceeds finite number range or is undefined",
     ))
   }
@@ -560,7 +591,11 @@ fn finite_i64(method: &str, value: f64) -> mlua::Result<i64> {
   if is_exact_i64(value) {
     Ok(value as i64)
   } else {
-    Err(args::message(method, "result exceeds integer range"))
+    Err(args::coded(
+      method,
+      args::Code::Limit,
+      "result exceeds integer range",
+    ))
   }
 }
 

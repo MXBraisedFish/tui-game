@@ -279,6 +279,9 @@ pub enum ImageEvent {
 }
 
 impl<E: From<ImageEvent> + Send + 'static> AsyncJob<E> for ImageTask {
+  fn is_image_decode(&self) -> bool {
+    true
+  }
   fn run(
     self: Box<Self>,
     task_id: TaskId,
@@ -435,6 +438,13 @@ impl ImageService {
     })
   }
 
+  /// Prepare a conversion for an already registered scheduler reservation.
+  pub fn conversion_job(&self, params: ImageConvertParams) -> ImageTask {
+    ImageTask::Convert {
+      params,
+      cache_dir: self.cache_dir.clone(),
+    }
+  }
   fn disk_cache_path(&self, cache_key: &[u8; 32]) -> Option<PathBuf> {
     self.cache_dir.as_ref().map(|dir| {
       dir.join(format!(

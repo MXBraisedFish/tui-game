@@ -134,10 +134,6 @@ true
 timer.clear
 ```
 
-### 参数
-
-无。
-
 ### 返回值
 
 返回一个值。
@@ -180,10 +176,6 @@ true
 ```lua
 timer.list
 ```
-
-### 参数
-
-无。
 
 ### 返回值
 
@@ -236,7 +228,7 @@ debug.print(table.pretty(timers))
     elapsed = 0,                     -- integer（当轮计时已过时长）
     executed_count = 0,              -- integer（当前计时器已循环次数）
     remaining = 1,                   -- integer / float（距离下次触发还剩多久）
-    repeat = "inf",                  -- integer / const-math（循环次数）
+    ["repeat"] = "inf",              -- integer / const-math（循环次数）
   },
   n = 1                              -- integer（计时器数量）
 }
@@ -253,10 +245,6 @@ debug.print(table.pretty(timers))
 ```lua
 timer.count
 ```
-
-### 参数
-
-无。
 
 ### 返回值
 
@@ -543,7 +531,7 @@ debug.print(table.pretty(timer.get_info(id)))
   elapsed = 0,
   executed_count = 0,
   remaining = 5,
-  repeat = 3
+  ["repeat"] = 3
 }
 {
   id = "timer_001",
@@ -624,7 +612,7 @@ debug.print(table.pretty(timer.get_info(id)))
   elapsed = 0,                     -- integer（当轮计时已过时长）
   executed_count = 0,              -- integer（当前计时器已循环次数）
   remaining = 1,                   -- integer / float（距离下次触发还剩多久）
-  repeat = "inf",                  -- integer / const-math（循环次数）
+  ["repeat"] = "inf",              -- integer / const-math（循环次数）
 }
 ```
 

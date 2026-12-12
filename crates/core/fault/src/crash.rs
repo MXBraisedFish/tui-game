@@ -25,6 +25,7 @@ pub enum CrashPhase {
 }
 
 static CRASH_PHASE: AtomicU8 = AtomicU8::new(CrashPhase::Boot as u8);
+static WORKER_RECORDED: AtomicBool = AtomicBool::new(false);
 static CRASH_RECORDED: AtomicBool = AtomicBool::new(false);
 
 /// Record the lifecycle phase used by subsequent panic reports.
@@ -47,17 +48,14 @@ pub fn current_crash_phase() -> CrashPhase {
 /// panics.
 pub fn install_panic_hook(restore_terminal: fn(), crash_log_path: PathBuf) {
   CRASH_RECORDED.store(false, Ordering::SeqCst);
+  WORKER_RECORDED.store(false, Ordering::SeqCst);
+  let owner = std::thread::current().id();
   let previous_hook = panic::take_hook();
 
   panic::set_hook(Box::new(move |panic_info| {
     let phase = current_crash_phase();
 
-    if is_supervised()
-      && matches!(
-        phase,
-        CrashPhase::Boot | CrashPhase::Init | CrashPhase::Runtime
-      )
-    {
+    if is_supervised() {
       capture_panic(CapturedPanic {
         domain: current_fault_domain(),
         detail: panic_info
@@ -70,23 +68,29 @@ pub fn install_panic_hook(restore_terminal: fn(), crash_log_path: PathBuf) {
       return;
     }
 
-    let logged = final_restore_and_log(
-      restore_terminal,
-      &crash_log_path,
-      &format!(
-        "phase={phase:?}\nkind=Panic\nlocation={}\ndetail={}\nbacktrace={}\n",
-        panic_info
-          .location()
-          .map(ToString::to_string)
-          .unwrap_or_else(|| "unknown".to_string()),
-        panic_info
-          .payload_as_str()
-          .unwrap_or("panic with non-string payload"),
-        Backtrace::force_capture(),
-      ),
+    let host = std::thread::current().id() == owner;
+    if host {
+      restore_terminal();
+    } else if WORKER_RECORDED.swap(true, Ordering::SeqCst) {
+      return;
+    }
+    let record = format!(
+      "phase={phase:?}\nkind=Panic\nlocation={}\ndetail={}\nbacktrace={}\n",
+      panic_info
+        .location()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "unknown".to_string()),
+      panic_info
+        .payload_as_str()
+        .unwrap_or("panic with non-string payload"),
+      Backtrace::force_capture(),
     );
-
-    if !logged {
+    if !host {
+      // A recoverable worker panic must not consume the first host fault slot.
+      let _ = write_record(&crash_log_path, "WorkerFault", &record);
+      return;
+    }
+    if !append_crash_record(&crash_log_path, &record) {
       eprintln!("[Crash] {:?} phase: {}", phase, panic_info);
       previous_hook(panic_info);
     }
@@ -115,15 +119,18 @@ pub fn finalize_host_fault(run_id: &str, fault: &HostFault, crash_log_path: &Pat
   )
 }
 
-fn final_restore_and_log(restore_terminal: fn(), crash_log_path: &Path, record: &str) -> bool {
-  restore_terminal();
-  append_crash_record(crash_log_path, record)
-}
-
 fn append_crash_record(crash_log_path: &Path, record: &str) -> bool {
   if CRASH_RECORDED.swap(true, Ordering::SeqCst) {
     return true;
   }
+  let written = write_record(crash_log_path, "HostFault", record);
+  if !written {
+    CRASH_RECORDED.store(false, Ordering::SeqCst);
+  }
+  written
+}
+
+fn write_record(crash_log_path: &Path, kind: &str, record: &str) -> bool {
   let Some(log_dir) = crash_log_path.parent() else {
     return false;
   };
@@ -134,7 +141,7 @@ fn append_crash_record(crash_log_path: &Path, record: &str) -> bool {
         .append(true)
         .open(crash_log_path)
     })
-    .and_then(|mut file| writeln!(file, "[HostFault]\n{record}---"))
+    .and_then(|mut file| writeln!(file, "[{kind}]\n{record}---"))
     .is_ok()
 }
 

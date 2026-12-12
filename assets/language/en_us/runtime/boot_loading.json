@@ -7,5 +7,6 @@
   "boot_loading.stage.packages": "Preparing mod packages",
   "boot_loading.stage.listeners": "Registering event listeners",
   "boot_loading.stage.runtime": "Starting engine environment",
-  "boot_loading.stage.ready": "Ready"
+  "boot_loading.stage.ready": "Ready",
+  "boot_loading.scan_timeout": "Package scan timed out."
 }

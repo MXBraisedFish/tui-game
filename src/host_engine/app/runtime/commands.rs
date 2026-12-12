@@ -90,7 +90,13 @@ fn start_game(
       "game package was not found".to_string(),
     );
     if continuing {
-      let _ = services.storage.clear_continue_game_save(&mut services.log);
+      services.log.warn_message(
+        LogSource::Storage,
+        HostLogMessage::new(
+          "log_info.storage.save_preserved",
+          "Continuation is unavailable. The save was preserved.",
+        ),
+      );
     }
     return false;
   };
@@ -101,7 +107,13 @@ fn start_game(
       "game package has no game configuration".to_string(),
     );
     if continuing {
-      let _ = services.storage.clear_continue_game_save(&mut services.log);
+      services.log.warn_message(
+        LogSource::Storage,
+        HostLogMessage::new(
+          "log_info.storage.save_preserved",
+          "Continuation is unavailable. The save was preserved.",
+        ),
+      );
     }
     return false;
   };
@@ -111,7 +123,7 @@ fn start_game(
       LogSource::Lua,
       "Continue slot was provided for a game without save support",
     );
-    let _ = services.storage.clear_continue_game_save(&mut services.log);
+
     return false;
   }
   let entry_path = match services.package.validate_for_launch(&package) {
@@ -123,7 +135,13 @@ fn start_game(
         format!("game entry resolution failed: {error}"),
       );
       if continuing {
-        let _ = services.storage.clear_continue_game_save(&mut services.log);
+        services.log.warn_message(
+          LogSource::Storage,
+          HostLogMessage::new(
+            "log_info.storage.save_preserved",
+            "Continuation is unavailable. The save was preserved.",
+          ),
+        );
       }
       return false;
     }
@@ -148,7 +166,13 @@ fn start_game(
       format!("game user action map validation failed: {error}"),
     );
     if continuing {
-      let _ = services.storage.clear_continue_game_save(&mut services.log);
+      services.log.warn_message(
+        LogSource::Storage,
+        HostLogMessage::new(
+          "log_info.storage.save_preserved",
+          "Continuation is unavailable. The save was preserved.",
+        ),
+      );
     }
     return false;
   }
@@ -170,11 +194,18 @@ fn start_game(
       format!("game action map validation failed: {error:?}"),
     );
     if continuing {
-      let _ = services.storage.clear_continue_game_save(&mut services.log);
+      services.log.warn_message(
+        LogSource::Storage,
+        HostLogMessage::new(
+          "log_info.storage.save_preserved",
+          "Continuation is unavailable. The save was preserved.",
+        ),
+      );
     }
     return false;
   }
   let api = crate::host_engine::services::LuaApiConfig {
+    admission: Some(services.async_runtime.admission()),
     input_method: Some(services.input_method.clone()),
     clipboard: Some(services.clipboard.clone()),
     debug_enabled,
@@ -225,7 +256,13 @@ fn start_game(
         log_package_start_error(services, &package.id, message);
       }
       if continuing {
-        let _ = services.storage.clear_continue_game_save(&mut services.log);
+        services.log.warn_message(
+          LogSource::Storage,
+          HostLogMessage::new(
+            "log_info.storage.save_preserved",
+            "Continuation is unavailable. The save was preserved.",
+          ),
+        );
       }
       show_game_start_fault(services, world);
       return false;
@@ -241,7 +278,13 @@ fn start_game(
       services.log.close_session(id);
     }
     if continuing {
-      let _ = services.storage.clear_continue_game_save(&mut services.log);
+      services.log.warn_message(
+        LogSource::Storage,
+        HostLogMessage::new(
+          "log_info.storage.save_preserved",
+          "Continuation is unavailable. The save was preserved.",
+        ),
+      );
     }
     return false;
   };
@@ -868,7 +911,7 @@ pub(super) fn apply_recording_list_command(
       }
     }
     RecordingListCommand::ExportRecording { path } => {
-      services.ffmpeg.refresh_if_missing();
+      services.ffmpeg.poll();
       let profile = services
         .storage
         .read_recording_profile_or_default(&mut services.log);

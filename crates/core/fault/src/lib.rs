@@ -170,10 +170,14 @@ pub fn current_fault_domain() -> HostFaultDomain {
 
 /// Run an operation with a temporary fault domain and restore the previous domain afterward.
 pub fn with_fault_domain<T>(domain: HostFaultDomain, operation: impl FnOnce() -> T) -> T {
-  let previous = CURRENT_DOMAIN.replace(domain);
-  let result = operation();
-  CURRENT_DOMAIN.set(previous);
-  result
+  struct Restore(HostFaultDomain);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      CURRENT_DOMAIN.set(self.0);
+    }
+  }
+  let _restore = Restore(CURRENT_DOMAIN.replace(domain));
+  operation()
 }
 
 /// Store the current supervised panic report for the enclosing fault boundary.
@@ -200,15 +204,15 @@ pub fn catch_host_fault<T>(
 ) -> Result<T, HostFault> {
   let was_supervised = SUPERVISED.replace(true);
   let previous_domain = CURRENT_DOMAIN.replace(domain);
-  CAPTURED_PANIC.with_borrow_mut(|slot| *slot = None);
+  let outer = CAPTURED_PANIC.with_borrow_mut(Option::take);
   let result = panic::catch_unwind(AssertUnwindSafe(operation));
   SUPERVISED.set(was_supervised);
   CURRENT_DOMAIN.set(previous_domain);
 
+  let captured = CAPTURED_PANIC.replace(outer);
   match result {
     Ok(value) => Ok(value),
     Err(payload) => {
-      let captured = CAPTURED_PANIC.with_borrow_mut(Option::take);
       let detail = captured
         .as_ref()
         .map(|report| report.detail.clone())
@@ -242,6 +246,25 @@ pub(crate) fn panic_payload(payload: &Box<dyn std::any::Any + Send>) -> String {
 mod tests {
   use super::*;
 
+  #[test]
+  fn nested_guards_restore_domains() {
+    for phase in [
+      HostFaultPhase::Boot,
+      HostFaultPhase::Runtime,
+      HostFaultPhase::Shutdown,
+    ] {
+      let first = catch_host_fault(phase, HostFaultDomain::Storage, || {
+        let inner = catch_host_fault(phase, HostFaultDomain::Ui, || panic!("inner")).unwrap_err();
+        assert_eq!(inner.domain, HostFaultDomain::Ui);
+        assert!(is_supervised());
+        panic!("outer")
+      })
+      .unwrap_err();
+      assert_eq!(first.detail, "outer");
+      assert_eq!(first.domain, HostFaultDomain::Storage);
+      assert!(!is_supervised());
+    }
+  }
   #[test]
   fn supervised_panic_becomes_host_fault() {
     let result = catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Ui, || {

@@ -174,7 +174,11 @@ fn resolve_request_path(
       | SandboxPathError::NotFile
       | SandboxPathError::NotDirectory,
     ) => Ok(None),
-    Err(error) => Err(args::message(method, format!("unsafe asset path: {error}"))),
+    Err(error) => Err(args::coded(
+      method,
+      args::Code::PathInvalid,
+      format!("unsafe asset path: {error}"),
+    )),
   }
 }
 
@@ -189,7 +193,11 @@ fn function_value(function: Function) -> Value {
 /// Return a Lua error naming the method when the current session is a screensaver.
 fn require_game(state: &super::LuaApiState, method: &str) -> mlua::Result<()> {
   if state.context.session_kind != LuaSessionKind::Game {
-    return Err(args::message(method, "method requires a game session"));
+    return Err(args::coded(
+      method,
+      args::Code::Permission,
+      "method requires a game session",
+    ));
   }
   Ok(())
 }
@@ -200,7 +208,54 @@ fn ignore_once(state: &mut super::LuaApiState, method: &'static str, reason: &'s
   }
 }
 
+fn reserve_async(
+  api: &super::LuaApiState,
+  method: &str,
+  bytes: usize,
+) -> mlua::Result<Option<tg_service_async::Reservation>> {
+  use tg_service_async::Rejection;
+  if api.context.admission.is_none()
+    && api.pending_file_request_ids.len()
+      + api.pending_image_request_ids.len()
+      + usize::from(api.i18n.loading)
+      >= tg_service_async::DEFAULT_WORKERS + tg_service_async::WAITING_LIMIT
+  {
+    return Err(args::coded(
+      method,
+      args::Code::QueueFull,
+      "asynchronous waiting queue is full",
+    ));
+  }
+  api
+    .context
+    .admission
+    .as_ref()
+    .map(|a| a.reserve(bytes))
+    .transpose()
+    .map_err(|e| match e {
+      Rejection::Full => args::coded(
+        method,
+        args::Code::QueueFull,
+        "asynchronous waiting queue is full",
+      ),
+      Rejection::Bytes => args::coded(
+        method,
+        args::Code::Limit,
+        "asynchronous payload limit exceeded",
+      ),
+      Rejection::Closed => args::coded(method, args::Code::Unavailable, "scheduler is closed"),
+    })
+}
 pub(crate) fn push_host_command(state: &mut super::LuaApiState, command: LuaHostCommand) {
+  if matches!(command, LuaHostCommand::OpenLink { .. }) {
+    if state
+      .last_link
+      .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
+    {
+      return;
+    }
+    state.last_link = Some(std::time::Instant::now());
+  }
   if state.commands.len() >= MAX_HOST_COMMANDS_PER_CALLBACK {
     state.fatal_api_error = true;
   } else {
@@ -265,19 +320,23 @@ fn with_pool<R>(
   method: &str,
   operation: impl FnOnce(&crate::LuaObjectPool) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
-  let objects = state
-    .borrow()
-    .objects
-    .upgrade()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let objects = state.borrow().objects.upgrade().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   let objects = objects
     .try_borrow()
-    .map_err(|_| args::message(method, "session object pool is busy"))?;
-  operation(
-    objects
-      .as_ref()
-      .ok_or_else(|| args::message(method, "session object pool is unavailable"))?,
-  )
+    .map_err(|_| args::coded(method, args::Code::Internal, "session object pool is busy"))?;
+  operation(objects.as_ref().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?)
 }
 
 fn with_pool_mut<R>(
@@ -285,17 +344,21 @@ fn with_pool_mut<R>(
   method: &str,
   operation: impl FnOnce(&mut crate::LuaObjectPool) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
-  let objects = state
-    .borrow()
-    .objects
-    .upgrade()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let objects = state.borrow().objects.upgrade().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   let mut objects = objects
     .try_borrow_mut()
-    .map_err(|_| args::message(method, "session object pool is busy"))?;
-  operation(
-    objects
-      .as_mut()
-      .ok_or_else(|| args::message(method, "session object pool is unavailable"))?,
-  )
+    .map_err(|_| args::coded(method, args::Code::Internal, "session object pool is busy"))?;
+  operation(objects.as_mut().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?)
 }

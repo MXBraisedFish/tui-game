@@ -312,7 +312,13 @@ pub(super) fn optional_positive_u16(
       u16::try_from(value)
         .ok()
         .filter(|value| *value > 0)
-        .ok_or_else(|| args::message(method, format!("{name} must be in 1..=65535")))
+        .ok_or_else(|| {
+          args::coded(
+            method,
+            args::Code::ArgRange,
+            format!("{name} must be in 1..=65535"),
+          )
+        })
     })
     .transpose()
 }
@@ -334,7 +340,13 @@ pub(super) fn positive_u16(table: &Table, method: &str, name: &str) -> mlua::Res
   u16::try_from(value)
     .ok()
     .filter(|value| *value > 0)
-    .ok_or_else(|| args::message(method, format!("{name} must be in 1..=65535")))
+    .ok_or_else(|| {
+      args::coded(
+        method,
+        args::Code::ArgRange,
+        format!("{name} must be in 1..=65535"),
+      )
+    })
 }
 
 /// Resolve an optional Lua drawing destination into a base, slice, or scroll-box target.
@@ -385,20 +397,27 @@ pub(super) fn parse_draw_target(
     });
   }
   let id = slice::parse_id(&slice_id, method, "slice_id")?;
-  let objects = state
-    .borrow()
-    .objects
-    .upgrade()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let objects = state.borrow().objects.upgrade().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   let objects = objects.borrow();
-  let pool = objects
-    .as_ref()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let pool = objects.as_ref().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   if tg_service_widget::SliceService::new().exists(pool.ui(), id) {
     Ok(LuaDrawTarget::Slice(id))
   } else {
-    Err(args::message(
+    Err(args::coded(
       method,
+      args::Code::InvalidHandle,
       format!("unknown or inaccessible slice id '{slice_id}'"),
     ))
   }
@@ -429,15 +448,21 @@ pub(super) fn draw_target_size(
     unreachable!();
   };
   let base = state.borrow().context.base_size;
-  let objects = state
-    .borrow()
-    .objects
-    .upgrade()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let objects = state.borrow().objects.upgrade().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   let objects = objects.borrow();
-  let pool = objects
-    .as_ref()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let pool = objects.as_ref().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   if let Some(binding) = pool
     .scrollboxes
     .values()

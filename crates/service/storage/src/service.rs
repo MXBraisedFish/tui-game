@@ -79,6 +79,13 @@ impl StorageService {
   /// return PermissionDenied for links outside the resolved system root and InvalidInput for
   /// paths that do not identify a regular file.
   pub fn resolve_system_file(&self, relative: &Path) -> io::Result<PathBuf> {
+    Self::resolve_in_system(&self.system_dir_path(), relative)
+  }
+  /// Resolve a regular file below the supplied deployment tool directory.
+  ///
+  /// # Errors
+  /// Reject traversal, escaped links and inaccessible files.
+  pub fn resolve_in_system(system: &Path, relative: &Path) -> io::Result<PathBuf> {
     if relative.as_os_str().is_empty()
       || !relative
         .components()
@@ -89,8 +96,8 @@ impl StorageService {
         "system file path must be a nonempty relative path without traversal",
       ));
     }
-    let root = self.system_dir_path().canonicalize()?;
-    let file = self.system_dir_path().join(relative).canonicalize()?;
+    let root = system.canonicalize()?;
+    let file = system.join(relative).canonicalize()?;
     if !file.starts_with(&root) {
       return Err(io::Error::new(
         io::ErrorKind::PermissionDenied,

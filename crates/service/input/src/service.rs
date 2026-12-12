@@ -177,17 +177,20 @@ impl InputService {
       return;
     }
 
-    async_runtime.spawn_managed_listener(false, |sender, _stop| {
+    let active = self.key_listener_started.clone();
+    async_runtime.spawn_managed_listener(false, move |sender, stop| {
       thread::spawn(move || {
         let sender_for_callback = sender.clone();
         let callback = move |event: Event| {
-          if let Some(key_event) = key_event_from_rdev(event)
+          if !stop.load(Ordering::Acquire)
+            && let Some(key_event) = key_event_from_rdev(event)
             && sender_for_callback.send(E::from(key_event)).is_err()
           {
             // Stop the listener when the application no longer receives keyboard events.
           }
         };
         if let Err(error) = listen(callback) {
+          active.store(false, Ordering::Release);
           let _ = sender.send(E::from(InputListenerError(format!(
             "Global key listener failed to start: {err:?}",
             err = error
@@ -200,7 +203,8 @@ impl InputService {
   /// Start the terminal listener for key, mouse, resize, and focus events.
   pub fn start_system_listener<E>(&self, async_runtime: &mut AsyncRuntime<E>)
   where
-    E: From<SystemEvent>
+    E: From<KeyEvent>
+      + From<SystemEvent>
       + From<CommittedTextEvent>
       + From<InputListenerError>
       + From<tg_service_async::TaskStatusEvent>
@@ -211,7 +215,8 @@ impl InputService {
       return;
     }
 
-    async_runtime.spawn_managed_listener(true, |sender, stop| {
+    let global = self.key_listener_started.clone();
+    async_runtime.spawn_managed_listener(true, move |sender, stop| {
       thread::spawn(move || {
         let poll_interval = Duration::from_millis(50);
         while !stop.load(Ordering::SeqCst) {
@@ -229,6 +234,25 @@ impl InputService {
             if let Ok(ct_event) = ct_event::read() {
               match ct_event {
                 CtEvent::Key(key_event) => {
+                  if key_event.kind != CtKeyEventKind::Release
+                    && (!global.load(Ordering::Acquire) || key_event.code == CtKeyCode::F(4))
+                  {
+                    let key = match key_event.code {
+                      CtKeyCode::F(4) => Some(Key::Fn(4)),
+                      CtKeyCode::Enter => Some(Key::Enter),
+                      CtKeyCode::Esc => Some(Key::Esc),
+                      CtKeyCode::Up => Some(Key::Up),
+                      CtKeyCode::Down => Some(Key::Down),
+                      CtKeyCode::Left => Some(Key::Left),
+                      CtKeyCode::Right => Some(Key::Right),
+                      _ => None,
+                    };
+                    if let Some(key) = key {
+                      for kind in [KeyEventKind::Press, KeyEventKind::Release] {
+                        let _ = sender.send(E::from(KeyEvent { key, kind }));
+                      }
+                    }
+                  }
                   if let Some(event) = committed_text_from_crossterm(key_event)
                     && sender.send(E::from(event)).is_err()
                   {

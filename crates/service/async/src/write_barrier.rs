@@ -107,6 +107,9 @@ impl WriteBarrier {
       .remove(&task_id)
       .or_else(|| state.queued.remove(&task_id))
     {
+      if state.failed.len() >= 64 {
+        state.failed.remove(0);
+      }
       state.failed.push((path, error));
     }
     state.pending_commits.remove(&task_id);
@@ -122,6 +125,18 @@ impl WriteBarrier {
       .accepting_writes = false;
   }
 
+  /// Wait for outstanding writes up to the remaining shutdown budget.
+  pub fn wait_for(&self, budget: std::time::Duration) -> bool {
+    let (lock, wake) = &*self.shared;
+    let (state, _) = wake
+      .wait_timeout_while(
+        lock.lock().unwrap_or_else(|e| e.into_inner()),
+        budget,
+        |s| !s.queued.is_empty() || !s.writing.is_empty(),
+      )
+      .unwrap_or_else(|e| e.into_inner());
+    state.queued.is_empty() && state.writing.is_empty()
+  }
   /// Wait until every queued or active tracked write finishes or fails.
   pub fn wait(&self) {
     let (lock, wake) = &*self.shared;

@@ -19,7 +19,16 @@ pub(super) fn ime(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       if text.contains('\0') {
         return Err(args::message(method, "parameter 'text' cannot contain NUL"));
       }
-      let service = clipboard_state.borrow().context.clipboard.clone();
+      let mut api = clipboard_state.borrow_mut();
+      if api
+        .last_clipboard
+        .is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+      {
+        return Ok(false);
+      }
+      api.last_clipboard = Some(std::time::Instant::now());
+      let service = api.context.clipboard.clone();
+      drop(api);
       Ok(service.is_some_and(|service| service.borrow_mut().write_text(&text)))
     })?,
   )?;

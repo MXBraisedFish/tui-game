@@ -33,10 +33,14 @@ pub(super) struct RuntimeEngineEvents {
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `lua_events` - The Lua events.
 /// * `frame` - The composed terminal-cell frame.
+/// * `export` - Archive export awaiting a terminal event.
+/// * `screenshots` - Pending screenshot jobs.
 pub(super) fn drain_engine_events(
   services: &mut EngineServices,
   lua_events: &mut LuaEventBroker,
   frame: u64,
+  export: Option<TaskId>,
+  screenshots: &HashMap<TaskId, PendingScreenshotSave>,
 ) -> RuntimeEngineEvents {
   let mut package_events = Vec::new();
   let mut export_events = Vec::new();
@@ -154,6 +158,7 @@ pub(super) fn drain_engine_events(
             task_id,
             source_path: _,
             mp4_path,
+            ..
           } => services.log.info_message(
             LogSource::Storage,
             HostLogMessage::new(
@@ -242,13 +247,57 @@ pub(super) fn drain_engine_events(
           | AudioAsyncEvent::CaptureSaved { .. } => {}
         }
       }
-      EngineEvent::File(_)
-      | EngineEvent::Image(_)
-      | EngineEvent::Time(_)
-      | EngineEvent::TaskFinished => {}
-      // Service-specific completion already includes business context; do not log the generic
-      // failure again.
-      EngineEvent::TaskFailed { .. } => {}
+      EngineEvent::File(_) | EngineEvent::Image(_) | EngineEvent::Time(_) => {}
+      EngineEvent::Task(status) => {
+        use tg_service_async::TaskStatusEvent::*;
+        use tg_service_lua::LuaAsyncErrorCode as Code;
+        let (id, code) = match &status {
+          Finished { id } => (*id, Code::Internal),
+          Failed { id, .. } | Panicked { id } => (*id, Code::Internal),
+          Expired { id } => (*id, Code::Busy),
+          Cancelled { id } => (*id, Code::Cancelled),
+        };
+        if !matches!(status, Finished { .. }) {
+          let reason = format!("{status:?}");
+          // A scheduler rejection or panic can preempt the service completion.
+          if export == Some(id) && !export_events.iter().any(|event|matches!(event,ExportAsyncEvent::Failed{task_id,..}|ExportAsyncEvent::Finished{task_id,..} if *task_id==id)) {
+            export_events.push(ExportAsyncEvent::Failed {task_id:id,error:reason.clone()});
+          }
+          if screenshots.contains_key(&id) && !screenshot_events.iter().any(|event|matches!(event,ScreenshotAsyncEvent::Failed{task_id,..}|ScreenshotAsyncEvent::Saved{task_id,..} if *task_id==id)) {
+            let failed=ScreenshotAsyncEvent::Failed{task_id:id,error:reason.clone()};
+            services.screenshot.handle_engine_event(&failed);
+            screenshot_events.push(failed);
+          }
+          services.network.scheduler_failed(id);
+          services.recording.handle_engine_event(
+            &tg_service_recording::RecordingAsyncEvent::Failed {
+              task_id: id,
+              error: reason.clone(),
+            },
+          );
+          if let Some(event) = services.video.scheduler_failed(id, &reason) {
+            video_events.push(event);
+          }
+          let message = match status {
+            Expired { .. } => {
+              HostLogMessage::new("log_info.async.task_expired", "Task {id} expired.")
+            }
+            Panicked { .. } => {
+              HostLogMessage::new("log_info.async.worker_panic", "Worker panic in task {id}.")
+            }
+            _ => HostLogMessage::new("log_info.async.task_failed", "Task {id} failed: {reason}")
+              .param("reason", reason),
+          };
+          if !matches!(status, Cancelled { .. }) {
+            services
+              .log
+              .warn_message(LogSource::Engine, message.param("id", id.0.to_string()));
+          }
+        }
+        if let Err(error) = lua_events.fail_task(id, code) {
+          log_lua_enqueue_error(services, error);
+        }
+      }
       EngineEvent::Log { source, message } => {
         services
           .log
@@ -265,7 +314,7 @@ pub(super) fn drain_engine_events(
   }
 }
 
-/// Reconcile stored continue/best results with the scanned games' declared save capabilities.
+/// Report unavailable saves without changing the profile.
 pub(super) fn reconcile_game_save_profile(services: &mut EngineServices) {
   let games = services
     .package
@@ -280,19 +329,14 @@ pub(super) fn reconcile_game_save_profile(services: &mut EngineServices) {
       })
     })
     .collect::<Vec<_>>();
-  if let Err(error) = services
-    .storage
-    .reconcile_game_save_capabilities(&games, &mut services.log)
+  if services.storage.continue_game_save().is_some() && !services.storage.continue_available(&games)
   {
-    services.log.error_message(
+    services.log.warn_message(
       LogSource::Storage,
       HostLogMessage::new(
-        "log_info.storage.operation_failed",
-        "Storage operation {operation} failed for {path}: {error}",
-      )
-      .param("operation", "reconcile-game-save")
-      .param("path", "data/profiles/game_save.json")
-      .param("error", error.to_string()),
+        "log_info.storage.save_preserved",
+        "Continuation is unavailable. The save was preserved.",
+      ),
     );
   }
 }

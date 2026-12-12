@@ -10,12 +10,13 @@
 
 ### 目录与文件
 
-| 章节               | 说明                                       | 索引                                      |
-| ------------------ | ------------------------------------------ | ----------------------------------------- |
-| 目录结构           | 屏保包的目录结构规范             | [目录结构](#目录结构)                     |
-| `package.json`     | 声明模组包元信息             | [`package.json`](#packagejson)            |
-| `display.json`     | 声明模组包在模组列表的展示信息   | [`display.json`](#displayjson)            |
-| `screensaver.json` | 声明屏保的元信息与在屏保列表的展示信息 | [`screensaver.json`](#screensaverjson)    |
+| 章节                 | 说明                   | 索引                                     |
+| ------------------ | -------------------- | -------------------------------------- |
+| 目录结构               | 屏保包的目录结构规范           | [目录结构](#目录结构)                          |
+| `package.json`     | 声明模组包元信息             | [`package.json`](#packagejson)         |
+| `display.json`     | 声明模组包在模组列表的展示信息      | [`display.json`](#displayjson)         |
+| `screensaver.json` | 声明屏保的元信息与在屏保列表的展示信息  | [`screensaver.json`](#screensaverjson) |
+| i18n 文件            | 配置 i18n 类型的语言配置表语言内容 | [i18n 文件](#i18n-文件)                    |
 
 ### 附录
 
@@ -250,6 +251,27 @@ screensaver.json
 
 - `truecolor` 仅起开关界面提示作用。
 - `name` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
+
+---
+
+## i18n 文件
+
+### 目录结构
+
+```text
+<game_package>/
+└── assets/
+    └── language/
+        └── <语言代码>/
+            └── package/
+                ├── display.json
+                └── screensaver.json
+```
+
+| 文件                 | 说明          |
+| ------------------ | ----------- |
+| `display.json`     | 应用于模组列表展示信息 |
+| `screensaver.json` | 应用于屏保展示信息   |
 
 ---
 

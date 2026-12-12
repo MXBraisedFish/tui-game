@@ -93,8 +93,9 @@ pub(super) fn input(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(mut binding) = pool.inputs.get(&id).cloned() else {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::InvalidHandle,
             format!("unknown widget id '{}'", format_id(id)),
           ));
         };
@@ -137,7 +138,11 @@ pub(super) fn input(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       };
       with_pool(&draw_state, method, |pool| {
         if !pool.inputs.contains_key(&id) {
-          return Err(args::message(method, "unknown input id"));
+          return Err(args::coded(
+            method,
+            args::Code::InvalidHandle,
+            "unknown input id",
+          ));
         }
         Ok(())
       })?;
@@ -161,8 +166,9 @@ pub(super) fn input(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
             if pool.inputs.contains_key(&id) {
               Ok(())
             } else {
-              Err(args::message(
+              Err(args::coded(
                 method,
+                args::Code::InvalidHandle,
                 format!("unknown widget id '{}'", format_id(id)),
               ))
             }
@@ -385,7 +391,7 @@ fn table_id(table: &Table, method: &str) -> mlua::Result<u64> {
     .strip_prefix("input_")
     .and_then(|value| value.parse().ok())
     .filter(|id| *id > 0)
-    .ok_or_else(|| args::message(method, "invalid input id"))
+    .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "invalid input id"))
 }
 fn format_id(id: u64) -> String {
   format!("input_{id:03}")

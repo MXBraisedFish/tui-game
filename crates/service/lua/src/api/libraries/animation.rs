@@ -226,7 +226,13 @@ pub(super) fn animation(lua: &Lua, state: SharedApiState) -> mlua::Result<Table>
           .ok_or_else(|| missing_animation(method, id))?;
         let info = TimeService::new()
           .scheduled_timer_info(&pool.runtime().time, binding.timer)
-          .ok_or_else(|| args::message(method, "animation schedule is unavailable"))?;
+          .ok_or_else(|| {
+            args::coded(
+              method,
+              args::Code::Unavailable,
+              "animation schedule is unavailable",
+            )
+          })?;
         Ok((binding.clone(), info))
       })?;
       let (binding, info) = snapshot;
@@ -303,7 +309,11 @@ fn binding_options(
           .ok()
           .filter(|value| *value > 0)
           .ok_or_else(|| {
-            args::message(method, "repeat must be 1..=4294967295 or positive infinity")
+            args::coded(
+              method,
+              args::Code::ArgRange,
+              "repeat must be 1..=4294967295 or positive infinity",
+            )
           })?,
       );
     }
@@ -338,8 +348,9 @@ fn seconds_number(value: Value, method: &str, name: &str) -> mlua::Result<f64> {
 
 fn seconds(value: f64, method: &str, name: &str) -> mlua::Result<Duration> {
   Duration::try_from_secs_f64(value).map_err(|_| {
-    args::message(
+    args::coded(
       method,
+      args::Code::ArgRange,
       format!("{name} must be finite, non-negative and fit the duration range"),
     )
   })
@@ -483,7 +494,13 @@ fn info_table(
 ) -> mlua::Result<Table> {
   let info = TimeService::new()
     .scheduled_timer_info(&pool.runtime().time, binding.timer)
-    .ok_or_else(|| args::message("animation.get_info", "animation schedule is unavailable"))?;
+    .ok_or_else(|| {
+      args::coded(
+        "animation.get_info",
+        args::Code::Unavailable,
+        "animation schedule is unavailable",
+      )
+    })?;
   let output = lua.create_table()?;
   output.raw_set("id", format_id(id))?;
   output.raw_set("duration", binding.duration)?;
@@ -557,8 +574,9 @@ fn format_id(id: u64) -> String {
 }
 
 fn missing_animation(method: &str, id: u64) -> mlua::Error {
-  args::message(
+  args::coded(
     method,
+    args::Code::NotFound,
     format!("animation '{}' does not exist", format_id(id)),
   )
 }

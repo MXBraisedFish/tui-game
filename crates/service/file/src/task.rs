@@ -10,7 +10,7 @@ use std::{
 use chardetng::{Iso2022JpDetection, Utf8Detection};
 use crossbeam_channel::Sender;
 use encoding_rs::Encoding;
-use tg_core_atomic_fs::{atomic_write, temporary_path};
+use tg_core_atomic_fs::{atomic_write_checked, temporary_path};
 use tg_core_sandbox_path::{
   SafeRelativePath, SandboxPathError, SandboxPathKind, resolve_sandbox_path,
 };
@@ -60,6 +60,7 @@ impl From<io::Error> for FileFailure {
     let code = match error.kind() {
       ErrorKind::NotFound => FileErrorCode::NotFound,
       ErrorKind::PermissionDenied => FileErrorCode::PermissionDenied,
+      ErrorKind::Interrupted => FileErrorCode::Cancelled,
       ErrorKind::TimedOut => FileErrorCode::Timeout,
       ErrorKind::DirectoryNotEmpty
       | ErrorKind::NotADirectory
@@ -300,14 +301,73 @@ pub enum FileEvent {
   },
 }
 
+/// File work whose caller validated the virtual path before waiting.
+pub struct AssetJob {
+  task: FileTask,
+  root: PathBuf,
+  relative: String,
+}
+impl<E: From<FileEvent> + Send + 'static> AsyncJob<E> for AssetJob {
+  fn run(
+    self: Box<Self>,
+    id: TaskId,
+    events: &Sender<E>,
+    cancel: &TaskCancellation,
+  ) -> Result<(), String> {
+    let check = match &self.task {
+      FileTask::LuaReadText { path, .. } | FileTask::LuaReadBytes { path } => {
+        Some((path, SandboxPathKind::File))
+      }
+      FileTask::LuaWriteText { path, .. } | FileTask::LuaWriteBytes { path, .. } => {
+        Some((path, SandboxPathKind::WritableFile))
+      }
+      FileTask::LuaListDir { path, .. } => Some((path, SandboxPathKind::Directory)),
+      _ => None,
+    };
+    if let Some((path, kind)) = check
+      && let Err(error) = revalidate_lua_path(&self.root, path, &self.relative, kind)
+    {
+      return Err(send_file_error(events, id, path.clone(), error));
+    }
+    run_cancellable(id, self.task, events, Some(cancel))
+  }
+  fn write_target(&self, id: TaskId) -> Option<(PathBuf, PathBuf)> {
+    <FileTask as AsyncJob<E>>::write_target(&self.task, id)
+  }
+  fn retained_bytes(&self) -> usize {
+    self.task.payload_bytes() + self.relative.len()
+  }
+}
+impl FileTask {
+  /// Recheck the original path against the asset sandbox when execution starts.
+  pub fn checked(self, root: PathBuf, relative: String) -> AssetJob {
+    AssetJob {
+      task: self,
+      root,
+      relative,
+    }
+  }
+  /// Estimate queued input including owned strings and binary contents.
+  pub fn payload_bytes(&self) -> usize {
+    std::mem::size_of_val(self)
+      + match self {
+        Self::WriteText { text, .. } | Self::LuaWriteText { text, .. } => text.len(),
+        Self::WriteBytes { bytes, .. } | Self::LuaWriteBytes { bytes, .. } => bytes.len(),
+        _ => 0,
+      }
+  }
+}
 impl<E: From<FileEvent> + Send + 'static> AsyncJob<E> for FileTask {
+  fn retained_bytes(&self) -> usize {
+    self.payload_bytes()
+  }
   fn run(
     self: Box<Self>,
     id: TaskId,
     events: &Sender<E>,
     _cancellation: &TaskCancellation,
   ) -> Result<(), String> {
-    run_file_task(id, *self, events)
+    run_cancellable(id, *self, events, Some(_cancellation))
   }
 
   fn write_target(&self, _id: TaskId) -> Option<(PathBuf, PathBuf)> {
@@ -328,11 +388,32 @@ impl<E: From<FileEvent> + Send + 'static> AsyncJob<E> for FileTask {
   }
 }
 
+#[cfg(test)]
 fn run_file_task<E: From<FileEvent>>(
+  id: TaskId,
+  task: FileTask,
+  tx: &Sender<E>,
+) -> Result<(), String> {
+  run_cancellable(id, task, tx, None)
+}
+fn write_checked(path: &Path, bytes: &[u8], cancel: Option<&TaskCancellation>) -> io::Result<()> {
+  atomic_write_checked(path, bytes, true, || {
+    if cancel.is_some_and(TaskCancellation::is_cancelled) {
+      return Err(io::ErrorKind::Interrupted.into());
+    }
+    Ok(())
+  })
+}
+
+fn run_cancellable<E: From<FileEvent>>(
   task_id: TaskId,
   task: FileTask,
   event_tx: &Sender<E>,
+  cancel: Option<&TaskCancellation>,
 ) -> Result<(), String> {
+  if cancel.is_some_and(TaskCancellation::is_cancelled) {
+    return Err("cancelled".into());
+  }
   match task {
     FileTask::ReadText { path } => match fs::read_to_string(&path) {
       Ok(text) => {
@@ -348,7 +429,7 @@ fn run_file_task<E: From<FileEvent>>(
       }
       Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
-    FileTask::WriteText { path, text } => match atomic_write(&path, text.as_bytes(), true) {
+    FileTask::WriteText { path, text } => match write_checked(&path, text.as_bytes(), cancel) {
       Ok(()) => {
         let _ = event_tx.send(FileEvent::WriteTextFinished { task_id, path }.into());
         Ok(())
@@ -369,7 +450,7 @@ fn run_file_task<E: From<FileEvent>>(
       }
       Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
-    FileTask::WriteBytes { path, bytes } => match atomic_write(&path, &bytes, true) {
+    FileTask::WriteBytes { path, bytes } => match write_checked(&path, &bytes, cancel) {
       Ok(()) => {
         let _ = event_tx.send(FileEvent::WriteBytesFinished { task_id, path }.into());
         Ok(())
@@ -409,7 +490,7 @@ fn run_file_task<E: From<FileEvent>>(
       text,
       encoding,
       end_of_line,
-    } => match write_lua_text(&path, &text, &encoding, &end_of_line) {
+    } => match write_lua_text(&path, &text, &encoding, &end_of_line, cancel) {
       Ok(()) => {
         let _ = event_tx.send(FileEvent::LuaWriteTextFinished { task_id, path }.into());
         Ok(())
@@ -423,7 +504,7 @@ fn run_file_task<E: From<FileEvent>>(
           "file exceeds 1 MiB",
         ))
       } else {
-        atomic_write(&path, &bytes, true).map_err(FileFailure::from)
+        write_checked(&path, &bytes, cancel).map_err(FileFailure::from)
       };
       match result {
         Ok(()) => {
@@ -437,7 +518,7 @@ fn run_file_task<E: From<FileEvent>>(
       path,
       recursive,
       file_type,
-    } => match list_lua_files(&path, recursive, file_type.as_deref()) {
+    } => match list_checked(&path, recursive, file_type.as_deref(), cancel) {
       Ok(entries) => {
         let _ = event_tx.send(
           FileEvent::LuaListDirFinished {
@@ -509,6 +590,30 @@ fn run_file_task<E: From<FileEvent>>(
 
 const LUA_FILE_LIMIT: usize = 1024 * 1024;
 const LUA_DIRECTORY_LIMIT: usize = 4096;
+const VISIT_LIMIT: usize = 16384;
+const RESULT_BYTES: usize = 4 * 1024 * 1024;
+#[derive(Default)]
+struct Traversal<'a> {
+  visited: std::collections::HashSet<PathBuf>,
+  entries: usize,
+  bytes: usize,
+  cancel: Option<&'a TaskCancellation>,
+}
+impl Traversal<'_> {
+  fn step(&mut self) -> Result<(), FileFailure> {
+    if self.cancel.is_some_and(TaskCancellation::is_cancelled) {
+      return Err(FileFailure::new(FileErrorCode::Cancelled, "cancelled"));
+    }
+    self.entries += 1;
+    if self.entries > VISIT_LIMIT {
+      return Err(FileFailure::new(
+        FileErrorCode::TooLarge,
+        "directory scan limit exceeded",
+      ));
+    }
+    Ok(())
+  }
+}
 const LUA_DIRECTORY_DEPTH_LIMIT: usize = 32;
 const LUA_I18N_NAMESPACE_LIMIT: usize = 256;
 const LUA_I18N_TOTAL_LIMIT: usize = 4 * 1024 * 1024;
@@ -586,7 +691,13 @@ fn load_lua_language(
     Err(error) => return Err(error.into()),
   };
   let mut paths = Vec::new();
-  for entry in fs::read_dir(&canonical_directory)? {
+  for (index, entry) in fs::read_dir(&canonical_directory)?.enumerate() {
+    if index >= VISIT_LIMIT || paths.len() > LUA_I18N_NAMESPACE_LIMIT {
+      return Err(FileFailure::new(
+        FileErrorCode::TooLarge,
+        "language traversal limit exceeded",
+      ));
+    }
     let entry = entry?;
     let path = entry.path();
     let metadata = fs::symlink_metadata(&path)?;
@@ -714,7 +825,11 @@ fn revalidate_lua_path(
   match fs::symlink_metadata(&candidate) {
     Ok(_) => {}
     Err(error)
-      if error.kind() == io::ErrorKind::NotFound && kind == SandboxPathKind::WritableDirectory => {}
+      if error.kind() == io::ErrorKind::NotFound
+        && matches!(
+          kind,
+          SandboxPathKind::WritableDirectory | SandboxPathKind::WritableFile
+        ) => {}
     Err(error) => return Err(error.into()),
   }
   let resolved = resolve_sandbox_path(&canonical_root, &relative, kind)?;
@@ -846,6 +961,7 @@ fn write_lua_text(
   text: &str,
   encoding: &str,
   end_of_line: &str,
+  cancel: Option<&TaskCancellation>,
 ) -> Result<(), FileFailure> {
   validate_lua_text(text)?;
   let normalized = normalize_lua_newlines(text);
@@ -897,7 +1013,7 @@ fn write_lua_text(
       "encoded file exceeds 1 MiB",
     ));
   }
-  atomic_write(path, &bytes, true).map_err(FileFailure::from)
+  write_checked(path, &bytes, cancel).map_err(FileFailure::from)
 }
 
 fn decode_lua_text(bytes: &[u8], encoding: &str) -> Result<String, FileFailure> {
@@ -1039,10 +1155,19 @@ fn normalize_lua_newlines(text: &str) -> String {
   text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+#[cfg(test)]
 fn list_lua_files(
   path: &Path,
   recursive: bool,
   file_type: Option<&str>,
+) -> Result<Vec<FileListEntry>, FileFailure> {
+  list_checked(path, recursive, file_type, None)
+}
+fn list_checked(
+  path: &Path,
+  recursive: bool,
+  file_type: Option<&str>,
+  cancel: Option<&TaskCancellation>,
 ) -> Result<Vec<FileListEntry>, FileFailure> {
   let root = path.canonicalize()?;
   if !root.metadata()?.is_dir() {
@@ -1052,7 +1177,18 @@ fn list_lua_files(
     ));
   }
   let mut entries = Vec::new();
-  collect_lua_files(&root, &root, recursive, file_type, 0, &mut entries)?;
+  collect_lua_files(
+    &root,
+    &root,
+    recursive,
+    file_type,
+    0,
+    &mut entries,
+    &mut Traversal {
+      cancel,
+      ..Default::default()
+    },
+  )?;
   entries.sort_by(|left, right| left.path.cmp(&right.path));
   Ok(entries)
 }
@@ -1064,6 +1200,7 @@ fn collect_lua_files(
   file_type: Option<&str>,
   depth: usize,
   output: &mut Vec<FileListEntry>,
+  scan: &mut Traversal,
 ) -> Result<(), FileFailure> {
   if depth > LUA_DIRECTORY_DEPTH_LIMIT {
     return Err(FileFailure::new(
@@ -1071,7 +1208,17 @@ fn collect_lua_files(
       "directory recursion exceeds 32 levels",
     ));
   }
+  if !scan.visited.insert(directory.into()) {
+    return Ok(());
+  }
+  if scan.visited.len() > LUA_DIRECTORY_LIMIT {
+    return Err(FileFailure::new(
+      FileErrorCode::TooLarge,
+      "directory count exceeded",
+    ));
+  }
   for entry in fs::read_dir(directory)? {
+    scan.step()?;
     let entry = entry?;
     let canonical = entry.path().canonicalize()?;
     if !canonical.starts_with(root) {
@@ -1083,7 +1230,7 @@ fn collect_lua_files(
     let metadata = canonical.metadata()?;
     if metadata.is_dir() {
       if recursive {
-        collect_lua_files(root, &canonical, true, file_type, depth + 1, output)?;
+        collect_lua_files(root, &canonical, true, file_type, depth + 1, output, scan)?;
       }
       continue;
     }
@@ -1108,6 +1255,13 @@ fn collect_lua_files(
       .map_err(|_| FileFailure::new(FileErrorCode::PermissionDenied, "invalid directory entry"))?
       .to_string_lossy()
       .replace('\\', "/");
+    scan.bytes += relative.len() + extension.len() + std::mem::size_of::<FileListEntry>();
+    if scan.bytes > RESULT_BYTES {
+      return Err(FileFailure::new(
+        FileErrorCode::TooLarge,
+        "directory data exceeds 4 MiB",
+      ));
+    }
     output.push(FileListEntry {
       path: relative,
       file_type: extension.to_ascii_lowercase(),
@@ -1423,6 +1577,14 @@ mod tests {
   }
 
   #[test]
+  fn traversal_counts_filtered_entries() {
+    let mut scan = Traversal::default();
+    for _ in 0..VISIT_LIMIT {
+      scan.step().unwrap()
+    }
+    assert!(scan.step().is_err());
+  }
+  #[test]
   fn lua_directory_listing_returns_only_matching_files() {
     let directory = file_test_directory();
     let nested = directory.join("nested");
@@ -1620,9 +1782,9 @@ mod tests {
   fn lua_text_write_is_strict_and_preserves_requested_eol() {
     let directory = file_test_directory();
     let path = directory.join("output.txt");
-    write_lua_text(&path, "one\r\ntwo\rthree", "utf-8", "crlf").unwrap();
+    write_lua_text(&path, "one\r\ntwo\rthree", "utf-8", "crlf", None).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"one\r\ntwo\r\nthree");
-    assert!(write_lua_text(&path, "bad\0text", "utf-8", "lf").is_err());
+    assert!(write_lua_text(&path, "bad\0text", "utf-8", "lf", None).is_err());
     fs::remove_dir_all(directory).unwrap();
   }
 

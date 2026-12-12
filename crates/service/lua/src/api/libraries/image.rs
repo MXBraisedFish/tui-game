@@ -1,7 +1,6 @@
 //! Lua image library bindings with validated arguments and session-owned host access.
 
 use super::*;
-use crate::MAX_LUA_IMAGE_TASKS_PER_SESSION;
 use crate::path::{SafeRelativePath, SandboxPathKind};
 use tg_service_image::{ImageConvertMode, ImageConvertParams, MAX_ANTI_ALIAS_RADIUS};
 
@@ -57,8 +56,9 @@ pub(super) fn image(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
         value => args::number(value, method, "scale")?,
       };
       if !scale.is_finite() || scale <= 0.0 {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::ArgRange,
           "scale must be a finite positive number",
         ));
       }
@@ -67,8 +67,9 @@ pub(super) fn image(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
         value => args::number(value, method, "anti_alias")?,
       };
       if !anti_alias.is_finite() || !(0.0..=MAX_ANTI_ALIAS_RADIUS).contains(&anti_alias) {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::ArgRange,
           format!("anti_alias must be a finite number in 0..={MAX_ANTI_ALIAS_RADIUS}"),
         ));
       }
@@ -88,8 +89,9 @@ pub(super) fn image(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       };
       let background = parse_background_color(table, method)?;
       let Some(resolved) = resolve_image_path(&assets_root, &relative)? else {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::NotFound,
           "image file was not found or is unavailable",
         ));
       };
@@ -108,28 +110,37 @@ pub(super) fn image(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
         anti_alias,
         cache,
       };
-      tg_service_image::validate_request(&params).map_err(|error| {
-        args::message(
+      tg_service_image::validate_request(&params).map_err(|_| {
+        args::coded(
           method,
-          error
-            .replace("output_width", "block_width")
-            .replace("output_height", "block_height"),
+          args::Code::ArgRange,
+          "block_width and block_height must not exceed 2048 each or 16384 cells in total",
         )
       })?;
 
       let mut api = load_state.borrow_mut();
-      if api.pending_image_request_ids.len() >= MAX_LUA_IMAGE_TASKS_PER_SESSION {
-        return Err(args::message(method, "image request limit was reached"));
-      }
       if api.commands.len() >= MAX_HOST_COMMANDS_PER_CALLBACK {
-        return Err(args::message(method, "host command queue is full"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "host command queue is full",
+        ));
       }
+      let reservation = reserve_async(
+        &api,
+        method,
+        std::mem::size_of_val(&params) + params.image_path.len(),
+      )?;
       let request_id = api.next_image_request_id;
       api.next_image_request_id = api.next_image_request_id.wrapping_add(1).max(1);
       api.pending_image_request_ids.insert(request_id);
       push_host_command(
         &mut api,
-        LuaHostCommand::ImageRequest { request_id, params },
+        LuaHostCommand::ImageRequest {
+          reservation,
+          request_id,
+          params,
+        },
       );
       Ok(crate::LuaAsyncErrorSource::Image.format_request_id(request_id))
     })?,
@@ -139,8 +150,13 @@ pub(super) fn image(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
 
 fn image_path(parameters: &args::PositionalArgs, method: &str) -> mlua::Result<SafeRelativePath> {
   let path = args::string(parameters.required(0, method, "path")?, method, "path")?;
-  let relative = SafeRelativePath::parse(&path)
-    .map_err(|error| args::message(method, format!("unsafe asset path: {error}")))?;
+  let relative = SafeRelativePath::parse(&path).map_err(|error| {
+    args::coded(
+      method,
+      args::Code::PathInvalid,
+      format!("unsafe asset path: {error}"),
+    )
+  })?;
   if relative
     .extension()
     .is_some_and(|extension| !is_supported_image_extension(extension))
@@ -159,7 +175,13 @@ fn optional_positive_u32(table: &Table, method: &str, name: &str) -> mlua::Resul
       u32::try_from(value)
         .ok()
         .filter(|value| *value > 0)
-        .ok_or_else(|| args::message(method, format!("{name} must be in 1..=4294967295")))
+        .ok_or_else(|| {
+          args::coded(
+            method,
+            args::Code::ArgRange,
+            format!("{name} must be in 1..=4294967295"),
+          )
+        })
     })
     .transpose()
 }
@@ -170,8 +192,9 @@ fn optional_crop_offset(table: &Table, method: &str, name: &str) -> mlua::Result
     .ok()
     .filter(|value| *value >= 0)
     .ok_or_else(|| {
-      args::message(
+      args::coded(
         method,
+        args::Code::ArgRange,
         format!("{name} must be a non-negative 32-bit integer"),
       )
     })

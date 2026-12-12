@@ -137,8 +137,9 @@ pub(super) fn enqueue_draw(
   let mut state = state.borrow_mut();
   if state.draw_command_count >= 4096 {
     state.fatal_api_error = true;
-    return Err(args::message(
+    return Err(args::coded(
       method,
+      args::Code::Limit,
       "draw command buffer exceeds 4096 commands",
     ));
   }
@@ -146,8 +147,9 @@ pub(super) fn enqueue_draw(
     state.draw_text_bytes = state.draw_text_bytes.saturating_add(text_bytes);
     if state.draw_text_bytes > args::MAX_API_STRING_BYTES {
       state.fatal_api_error = true;
-      return Err(args::message(
+      return Err(args::coded(
         method,
+        args::Code::Limit,
         "draw text exceeds 1 MiB in one frame",
       ));
     }

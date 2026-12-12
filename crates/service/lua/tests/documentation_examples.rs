@@ -42,6 +42,9 @@ fn api_examples_execute_with_fixture_assets() {
   }
   fs::write(fixture.0.join("scripts/value.lua"), "return \"ready\", nil").unwrap();
   image::RgbImage::new(2, 2)
+    .save(fixture.0.join("assets/test.png"))
+    .unwrap();
+  image::RgbImage::new(2, 2)
     .save(fixture.0.join("assets/ui/title.png"))
     .unwrap();
   let libraries = [
@@ -109,7 +112,11 @@ fn api_examples_execute_with_fixture_assets() {
         in_example = false;
         count += 1;
         let result = run_snippet(&entry, &source);
-        if let Err(error) = result {
+        if library == "debug"
+          && source.contains("debug.assert(nil, { message = \"score is required\" })")
+        {
+          assert!(result.unwrap_err().message.contains("score is required"));
+        } else if let Err(error) = result {
           failures.push(format!("{library}.md:{start}: {error}"));
         }
       } else if in_example {
@@ -250,9 +257,16 @@ fn assert_documented_members(library: &str, docs: &std::path::Path, entry: &std:
   let value_pattern = regex::Regex::new(r"(?s)### 等值\s+```(?:lua|text)\n(.*?)```").unwrap();
   let markdown = fs::read_to_string(docs.join(format!("{library}.md"))).unwrap();
   let library = library.replace('/', ".");
-  let members = markdown
-    .lines()
-    .filter_map(|line| line.strip_prefix("## `").and_then(|s| s.strip_suffix('`')));
+  let members = markdown.lines().filter_map(|line| {
+    line
+      .strip_prefix("## `")
+      .and_then(|s| s.strip_suffix('`'))
+      .or_else(|| {
+        line
+          .strip_prefix("- 别名 `")
+          .and_then(|s| s.strip_suffix("`。"))
+      })
+  });
   let fields = members
     .map(|name| format!("[\"{name}\"] = true"))
     .collect::<Vec<_>>()

@@ -3559,6 +3559,11 @@ dependencies = [
 [[package]]
 name = "tg-service-ffmpeg"
 version = "2.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tg-service-storage",
+]
 
 [[package]]
 name = "tg-service-file"

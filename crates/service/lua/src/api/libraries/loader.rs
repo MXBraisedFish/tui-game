@@ -141,8 +141,9 @@ fn with_loader_frame<T>(
   {
     let mut api = state.borrow_mut();
     if api.loader_stack.len() >= MAX_MODULE_NESTING {
-      return Err(args::message(
+      return Err(args::coded(
         method,
+        args::Code::Limit,
         format!("module nesting exceeds {MAX_MODULE_NESTING} levels"),
       ));
     }
@@ -155,7 +156,11 @@ fn with_loader_frame<T>(
       api.loader_source_bytes.saturating_add(source_bytes)
     };
     if accumulated > MAX_MODULE_CHAIN_SOURCE_BYTES {
-      return Err(args::message(method, "module chain source exceeds 4 MiB"));
+      return Err(args::coded(
+        method,
+        args::Code::Limit,
+        "module chain source exceeds 4 MiB",
+      ));
     }
     api.loader_source_bytes = accumulated;
     api.loader_stack.push(path.to_path_buf());
@@ -181,20 +186,52 @@ fn read_module(
   let value = parameters.required(0, method, "path")?;
   let virtual_path = args::string(value, method, "path")?;
   if virtual_path.is_empty() || virtual_path.len() > 8192 || virtual_path.contains('\0') {
-    return Err(args::message(method, "invalid module path"));
+    return Err(args::coded(
+      method,
+      args::Code::PathInvalid,
+      "invalid module path",
+    ));
   }
   let scripts_root = state.borrow().context.scripts_root.clone();
   let (path, virtual_path) = resolve_loader_path(&scripts_root, &virtual_path, method)?;
-  let bytes = fs::read(&path).map_err(|_| args::message(method, "module could not be read"))?;
+  use std::io::Read;
+  let fail = |_| args::coded(method, args::Code::NotFound, "module could not be read");
+  let meta = fs::metadata(&path).map_err(fail)?;
+  if !meta.is_file() || meta.len() > MAX_MODULE_SOURCE_BYTES as u64 {
+    return Err(args::coded(
+      method,
+      args::Code::Limit,
+      "module source exceeds 1 MiB or is not a regular file",
+    ));
+  }
+  let mut bytes = Vec::new();
+  fs::File::open(&path)
+    .map_err(fail)?
+    .take(MAX_MODULE_SOURCE_BYTES as u64 + 1)
+    .read_to_end(&mut bytes)
+    .map_err(fail)?;
   if bytes.len() > MAX_MODULE_SOURCE_BYTES {
-    return Err(args::message(method, "module source exceeds 1 MiB"));
+    return Err(args::coded(
+      method,
+      args::Code::Limit,
+      "module source exceeds 1 MiB",
+    ));
   }
   if bytes.first() == Some(&0x1b) {
-    return Err(args::message(method, "Lua bytecode is not allowed"));
+    return Err(args::coded(
+      method,
+      args::Code::Permission,
+      "Lua bytecode is not allowed",
+    ));
   }
   let source_bytes = bytes.len();
-  let source = String::from_utf8(bytes)
-    .map_err(|_| args::message(method, "module source must be UTF-8 text"))?;
+  let source = String::from_utf8(bytes).map_err(|_| {
+    args::coded(
+      method,
+      args::Code::Encoding,
+      "module source must be UTF-8 text",
+    )
+  })?;
   let display_name = format!("@scripts/{}", virtual_path.replace('\\', "/"));
   Ok(LoadedModule {
     path,
@@ -234,8 +271,13 @@ struct LoadedModule {
 }
 
 fn resolve_loader_path(root: &Path, input: &str, method: &str) -> mlua::Result<(PathBuf, String)> {
-  let mut relative = SafeRelativePath::parse(input)
-    .map_err(|error| args::message(method, format!("unsafe module path: {error}")))?;
+  let mut relative = SafeRelativePath::parse(input).map_err(|error| {
+    args::coded(
+      method,
+      args::Code::PathInvalid,
+      format!("unsafe module path: {error}"),
+    )
+  })?;
   if relative.extension().is_none() {
     relative.set_extension("lua");
   }
@@ -243,9 +285,18 @@ fn resolve_loader_path(root: &Path, input: &str, method: &str) -> mlua::Result<(
     .extension()
     .is_some_and(|value| value.eq_ignore_ascii_case("lua"))
   {
-    return Err(args::message(method, "module path must use .lua"));
+    return Err(args::coded(
+      method,
+      args::Code::PathInvalid,
+      "module path must use .lua",
+    ));
   }
-  let path = resolve_sandbox_path(root, &relative, SandboxPathKind::File)
-    .map_err(|error| args::message(method, format!("unsafe module path: {error}")))?;
+  let path = resolve_sandbox_path(root, &relative, SandboxPathKind::File).map_err(|error| {
+    args::coded(
+      method,
+      args::Code::PathInvalid,
+      format!("unsafe module path: {error}"),
+    )
+  })?;
   Ok((path, relative.virtual_path().to_string()))
 }

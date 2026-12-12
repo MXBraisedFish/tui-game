@@ -36,12 +36,7 @@ pub enum EngineEvent {
   /// A time notification delivered to the owning consumer.
   Time(TimeAsyncEvent),
   /// A task finished notification delivered to the owning consumer.
-  TaskFinished,
-  /// A task failed notification delivered to the owning consumer.
-  TaskFailed {
-    /// The error.
-    error: String,
-  },
+  Task(TaskStatusEvent),
   /// A log notification delivered to the owning consumer.
   Log {
     /// The log source carried by this engine event.
@@ -58,10 +53,7 @@ pub type AsyncRuntime = tg_service_async::AsyncRuntime<EngineEvent>;
 
 impl From<TaskStatusEvent> for EngineEvent {
   fn from(event: TaskStatusEvent) -> Self {
-    match event {
-      TaskStatusEvent::Finished { .. } => Self::TaskFinished,
-      TaskStatusEvent::Failed { error, .. } => Self::TaskFailed { error },
-    }
+    Self::Task(event)
   }
 }
 
@@ -182,7 +174,7 @@ mod tests {
       if runtime
         .poll_events()
         .into_iter()
-        .any(|event| matches!(event, EngineEvent::TaskFailed { .. }))
+        .any(|event| matches!(event, EngineEvent::Task(TaskStatusEvent::Failed { .. })))
       {
         found = true;
         break;

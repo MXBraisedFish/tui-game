@@ -60,6 +60,10 @@ fn main() {
   let scripts = root.0.join("scripts");
   fs::create_dir_all(&assets).unwrap();
   fs::create_dir_all(&scripts).unwrap();
+  let system = root.0.join("system");
+  fs::create_dir(&system).unwrap();
+  let config = system.join("dependencies.json");
+  fs::write(&config, "{}").unwrap();
   fs::write(assets.join("input.txt"), "hello").unwrap();
   fs::write(assets.join("broken.txt"), [0xff]).unwrap();
   fs::write(assets.join("remove.txt"), "remove").unwrap();
@@ -81,6 +85,9 @@ fn main() {
   fs::write(
     &entry,
     r#"
+    local phase_ok, phase_error = debug.pcall(debug.get_callback_time)
+    debug.assert(not phase_ok and string.find(phase_error,"[E_PHASE]",{plain=true}))
+    debug.assert(debug.get_memory_limit()==67108864 and debug.get_memory_used()>0 and debug.get_memory_available()>0)
     local pending = {file={}, image={}, i18n={}}
     local files, images, languages = 0, 0, 0
     local failed_files, failed_images, failed_languages = 0, 0, 0
@@ -93,7 +100,13 @@ fn main() {
       pending[kind][id] = true
     end
     function Init(ctx)
+      debug.assert(debug.get_callback_time_limit()==100 and debug.get_callback_instruction_limit()==1000000)
+      debug.assert(debug.get_callback_instructions()>=0 and debug.get_callback_time()>=0)
       debug.assert(file.ANY == "any" and file.ALL == nil)
+      debug.assert(not debug.pcall(file.read,"../system/dependencies.json"))
+      debug.assert(not debug.pcall(file.write,"../system/dependencies.json","changed"))
+      debug.assert(not debug.pcall(file.list_dir,"../system"))
+      debug.assert(not debug.pcall(file.remove,"../system/dependencies.json"))
       debug.assert(not debug.pcall(function() return file.read("missing.txt") end))
       debug.assert(not debug.pcall(function() return image.load("missing.png") end))
       for _, path in ipairs({"missing_dir/sample.png", "folder.png", "unsupported.gif"}) do
@@ -112,13 +125,13 @@ fn main() {
       remember("file", file.list_dir(".", {extension=file.ANY}))
       remember("file", file.remove("remove.txt"))
       remember("file", file.read("broken.txt", {encoding="utf-8"}))
-      debug.assert(not debug.pcall(function() return file.read("input.txt") end))
-      debug.assert(not debug.pcall(function() return file.write("rejected.txt", "must not exist") end))
+      remember("file",file.read("input.txt"))
+
       local broken = image.load("broken.png")
       remember("image", broken)
       expected_image_codes[broken] = 422
       for i = 1, 3 do remember("image", image.load("sample.png")) end
-      debug.assert(not debug.pcall(function() return image.load("sample.png") end))
+      remember("image",image.load("sample.png"))
       remember("i18n", i18n.create({language_code="zh_cn", callback_language_code="en_us"}))
       debug.assert(not debug.pcall(i18n.create) and not debug.pcall(i18n.reload))
     end
@@ -162,7 +175,7 @@ fn main() {
         if files == 1 then
           filtered_request = file.list_dir(".", {extension="TXT"})
           remember("file", filtered_request)
-          debug.assert(not debug.pcall(function() return file.read("input.txt") end))
+          remember("file",file.read("input.txt"))
         end
       elseif source == "image" then
         if e.type == "image" then
@@ -197,23 +210,32 @@ fn main() {
   "#,
   )
   .unwrap();
-  let mut session = LuaService::new()
-    .create_session(LuaSessionSpec {
-      package_id: "async_smoke".into(),
-      session_kind: LuaSessionKind::Game,
-      entry_path: entry,
-      fixed_delta: Duration::from_secs_f64(1.0 / 60.0),
-      base_size: Size {
-        width: 80,
-        height: 24,
-      },
-      continue_data: None,
-      best_data: None,
-      save_game_enabled: true,
-      save_best_enabled: false,
-    })
-    .unwrap();
   let runtime = AsyncRuntime::<Event>::with_worker_count(1);
+  let mut session = LuaService::new()
+    .create_session_with_api(
+      LuaSessionSpec {
+        package_id: "async_smoke".into(),
+        session_kind: LuaSessionKind::Game,
+        entry_path: entry,
+        fixed_delta: Duration::from_secs_f64(1.0 / 60.0),
+        base_size: Size {
+          width: 80,
+          height: 24,
+        },
+        continue_data: None,
+        best_data: None,
+        save_game_enabled: true,
+        save_best_enabled: false,
+      },
+      tg_service_lua::LuaApiConfig {
+        debug_enabled: true,
+        admission: Some(runtime.admission()),
+        ..Default::default()
+      },
+    )
+    .unwrap();
+
+  assert_eq!(fs::read_to_string(config).unwrap(), "{}");
   let images = ImageService::new(None);
   let mut broker = LuaEventBroker::new();
   let token = LuaSessionToken {
@@ -223,17 +245,24 @@ fn main() {
   broker.synchronize_sessions(Some(token), None);
   let deadline = Instant::now() + Duration::from_secs(10);
   let mut completed = 0;
-  let expected_completions = 20;
+  let expected_completions = 23;
   while completed < expected_completions && Instant::now() < deadline {
     for command in session.take_host_commands() {
-      let (task_id, operation) = match command {
+      let mut file = None;
+      let mut image = None;
+      let (lease, operation) = match command {
         LuaHostCommand::FileRequest {
+          assets_root: _,
+          reservation: Some(lease),
           request_id,
           task,
           operation,
           virtual_path,
         } => (
-          runtime.submit(task),
+          {
+            file = Some(task);
+            lease
+          },
           LuaTaskOperation::File {
             request_id,
             kind: operation,
@@ -241,6 +270,7 @@ fn main() {
           },
         ),
         LuaHostCommand::I18nRequest {
+          reservation: Some(lease),
           request_id,
           task,
           kind,
@@ -254,7 +284,10 @@ fn main() {
           };
           fs::write(&primary, content).unwrap();
           (
-            runtime.submit(task),
+            {
+              file = Some(task);
+              lease
+            },
             LuaTaskOperation::I18n {
               request_id,
               kind,
@@ -263,20 +296,32 @@ fn main() {
             },
           )
         }
-        LuaHostCommand::ImageRequest { request_id, params } => {
+        LuaHostCommand::ImageRequest {
+          reservation: Some(lease),
+          request_id,
+          params,
+        } => {
           if std::path::Path::new(&params.image_path).ends_with("vanishing.png") {
             fs::remove_file(&params.image_path).unwrap();
           }
           (
-            images.convert_async(&runtime, params),
+            {
+              image = Some(images.conversion_job(params));
+              lease
+            },
             LuaTaskOperation::ImageConvert { request_id },
           )
         }
         _ => panic!("unexpected host command"),
       };
       broker
-        .register_task(task_id, token, operation, LuaEventRoute::HandleEvent)
+        .register_task(lease.id(), token, operation, LuaEventRoute::HandleEvent)
         .unwrap();
+      if let Some(job) = file {
+        runtime.submit_reserved(lease, job)
+      } else {
+        runtime.submit_reserved(lease, image.unwrap())
+      }
     }
     for event in runtime.poll_events() {
       let event = match &event {
@@ -299,8 +344,8 @@ fn main() {
     "every admitted request must receive a terminal event"
   );
   let saved = session.save_game().unwrap().unwrap();
-  assert_eq!(saved["files"], 9);
-  assert_eq!(saved["images"], 7);
+  assert_eq!(saved["files"], 11);
+  assert_eq!(saved["images"], 8);
   assert_eq!(saved["languages"], 2);
   assert_eq!(saved["failed_languages"], 2);
   assert_eq!(saved["failed_files"], 1);
@@ -314,6 +359,56 @@ fn main() {
   assert!(!assets.join("remove.txt").exists());
   assert!(!assets.join("rejected.txt").exists());
   session.stop();
+  drop(runtime);
+
+  // An exception after reservation must release the lease before the host sees any work.
+  let runtime = AsyncRuntime::<Event>::new();
+  let entry = scripts.join("aborted.lua");
+  fs::write(&entry,r#"
+    function Init() file.write("aborted.txt","never committed") debug.assert(false,{message="after reservation"}) end
+    function Update() end
+    function UpdateFrame() end
+    function HandleEvent() end
+    function Render() end
+  "#).unwrap();
+  let result = LuaService::new().create_session_with_api(
+    LuaSessionSpec {
+      package_id: "abort_smoke".into(),
+      session_kind: LuaSessionKind::Game,
+      entry_path: entry,
+      fixed_delta: Duration::from_secs_f64(1.0 / 60.0),
+      base_size: Size {
+        width: 80,
+        height: 24,
+      },
+      continue_data: None,
+      best_data: None,
+      save_game_enabled: false,
+      save_best_enabled: false,
+    },
+    tg_service_lua::LuaApiConfig {
+      admission: Some(runtime.admission()),
+      ..Default::default()
+    },
+  );
+  assert!(result.err().unwrap().message.contains("after reservation"));
+  assert!(!assets.join("aborted.txt").exists());
+  let admission = runtime.admission();
+  let reserved = admission.reserve(tg_service_async::BYTE_LIMIT).unwrap();
+  broker.synchronize_sessions(None, None);
+  assert!(
+    broker
+      .register_task(
+        reserved.id(),
+        token,
+        LuaTaskOperation::ImageConvert { request_id: 1 },
+        LuaEventRoute::HandleEvent
+      )
+      .is_err()
+  );
+  drop(reserved);
+  assert!(admission.reserve(tg_service_async::BYTE_LIMIT).is_ok());
+  assert!(runtime.poll_events().is_empty());
   drop(runtime);
   println!(
     "Lua async ok: string IDs, admission errors, shared quotas, terminal failures and capacity reuse"

@@ -163,7 +163,11 @@ fn format_id(id: u64) -> String {
 }
 
 fn missing_id(method: &str, id: u64) -> mlua::Error {
-  args::message(method, format!("table '{}' does not exist", format_id(id)))
+  args::coded(
+    method,
+    args::Code::NotFound,
+    format!("table '{}' does not exist", format_id(id)),
+  )
 }
 
 fn build_grid(
@@ -235,14 +239,16 @@ fn indexed<T>(
   for pair in table.pairs::<Value, Value>() {
     let (key, value) = pair?;
     let Value::Integer(index) = key else {
-      return Err(args::message(
+      return Err(args::coded(
         method,
+        args::Code::ArgRange,
         format!("{name} indices must be integers"),
       ));
     };
     if !(1..=args::MAX_API_TABLE_ENTRIES as i64).contains(&index) {
-      return Err(args::message(
+      return Err(args::coded(
         method,
+        args::Code::ArgRange,
         format!("{name} indices must be in 1..=16384"),
       ));
     }
@@ -258,12 +264,20 @@ fn parse_content(value: Value, method: &str) -> mlua::Result<(Vec<Vec<String>>, 
     indexed(row, method, "content row", |value| {
       count += 1;
       if count > args::MAX_API_TABLE_ENTRIES {
-        return Err(args::message(method, "content exceeds 16384 cells"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "content exceeds 16384 cells",
+        ));
       }
       let text = args::dynamic_text(value, method, "content cell")?;
       bytes += text.len();
       if bytes > args::MAX_API_STRING_BYTES {
-        return Err(args::message(method, "table content exceeds 1 MiB"));
+        return Err(args::coded(
+          method,
+          args::Code::Limit,
+          "table content exceeds 1 MiB",
+        ));
       }
       Ok(text)
     })
@@ -307,8 +321,9 @@ fn finite_limit(value: Value, method: &str, name: &str) -> mlua::Result<Option<N
     .and_then(NonZeroU16::new)
     .map(Some)
     .ok_or_else(|| {
-      args::message(
+      args::coded(
         method,
+        args::Code::ArgRange,
         format!("{name} must be in 1..=65535 or positive infinity"),
       )
     })
@@ -392,7 +407,11 @@ fn parse_alignment(value: Value, method: &str) -> mlua::Result<GridAlignment> {
           indexed(value, method, "align.cells row", |value| {
             count += 1;
             if count > args::MAX_API_TABLE_ENTRIES {
-              return Err(args::message(method, "align.cells exceeds 16384 entries"));
+              return Err(args::coded(
+                method,
+                args::Code::Limit,
+                "align.cells exceeds 16384 entries",
+              ));
             }
             parse_align(value, method)
           })

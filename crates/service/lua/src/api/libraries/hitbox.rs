@@ -67,8 +67,9 @@ pub(super) fn hitbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(binding) = pool.hitboxes.get(&id).copied() else {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::InvalidHandle,
             format!("unknown widget id '{}'", format_id(id)),
           ));
         };
@@ -102,7 +103,11 @@ pub(super) fn hitbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       };
       with_pool(&draw_state, method, |pool| {
         if !pool.hitboxes.contains_key(&id) {
-          return Err(args::message(method, "unknown hitbox id"));
+          return Err(args::coded(
+            method,
+            args::Code::InvalidHandle,
+            "unknown hitbox id",
+          ));
         }
         Ok(())
       })?;
@@ -126,8 +131,9 @@ pub(super) fn hitbox(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
             if pool.hitboxes.contains_key(&id) {
               Ok(())
             } else {
-              Err(args::message(
+              Err(args::coded(
                 method,
+                args::Code::InvalidHandle,
                 format!("unknown widget id '{}'", format_id(id)),
               ))
             }
@@ -217,7 +223,7 @@ fn table_id(table: &Table, method: &str) -> mlua::Result<u64> {
     .strip_prefix("hitbox_")
     .and_then(|value| value.parse().ok())
     .filter(|id| *id > 0)
-    .ok_or_else(|| args::message(method, "invalid hitbox id"))
+    .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "invalid hitbox id"))
 }
 
 fn format_id(id: u64) -> String {

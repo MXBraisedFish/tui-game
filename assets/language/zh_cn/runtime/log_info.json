@@ -43,5 +43,11 @@
   "log_info.export.video_failed": "视频导出 {id} 在 {stage} 阶段失败：{error}",
   "log_info.export.data_finished": "数据导出 {id} 已完成：{path}",
   "log_info.export.data_failed": "数据导出 {id} 失败：{error}",
-  "log_info.package_log.write_failed": "无法写入包 {package} 的日志：{error}"
+  "log_info.package_log.write_failed": "无法写入包 {package} 的日志：{error}",
+  "log_info.storage.save_preserved": "当前游戏无法续玩，已保留原有存档。",
+  "log_info.ffmpeg.unavailable": "FFmpeg 不可用，原因为 {reason}。",
+  "log_info.async.task_failed": "异步任务 {id} 失败，原因为 {reason}。",
+  "log_info.async.task_expired": "异步任务 {id} 等待超时。",
+  "log_info.async.worker_panic": "异步任务 {id} 执行时工作线程发生异常。",
+  "log_info.shutdown.cleanup_failed": "关闭期间未完成全部清理。"
 }

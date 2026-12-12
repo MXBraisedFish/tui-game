@@ -934,12 +934,18 @@ impl AudioService {
 
   /// Stop audio work and release its owned runtime resources.
   pub fn shutdown(&mut self) {
+    self.try_shutdown();
+  }
+
+  /// Report whether the audio controller stopped within two seconds.
+  pub fn try_shutdown(&mut self) -> bool {
     if self.closed {
-      return;
+      return true;
     }
     self.closed = true;
-    self.runtime.shutdown();
+    let stopped = self.runtime.shutdown();
     self.pools.clear();
+    stopped
   }
 
   fn ensure_pool(&mut self, pool: &mut AudioObjectPool) -> Result<(), AudioError> {

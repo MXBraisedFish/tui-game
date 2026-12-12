@@ -147,6 +147,7 @@ fn main() {
       assert_eq!(commands.len(), 1, "one i18n request per round");
       for command in commands {
         let LuaHostCommand::I18nRequest {
+          reservation: _,
           request_id,
           task,
           kind,

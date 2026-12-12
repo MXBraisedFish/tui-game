@@ -1,7 +1,6 @@
 //! Lua file library bindings with validated arguments and session-owned host access.
 
 use super::*;
-use crate::MAX_LUA_FILE_TASKS_PER_SESSION;
 use crate::path::{SafeRelativePath, SandboxPathKind, resolve_sandbox_path, sandbox_path_exists};
 
 /// Build and register the Lua file API in the supplied VM and host context.
@@ -191,8 +190,15 @@ pub(super) fn file(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       let value = parameters.required(0, method, "path")?;
       let path = args::string(value, method, "path")?;
       let relative_path = parse_file_path(&path, method)?;
-      sandbox_path_exists(&exists_state.borrow().context.assets_root, &relative_path)
-        .map_err(|error| args::message(method, format!("unsafe asset path: {error}")))
+      sandbox_path_exists(&exists_state.borrow().context.assets_root, &relative_path).map_err(
+        |error| {
+          args::coded(
+            method,
+            args::Code::PathInvalid,
+            format!("unsafe asset path: {error}"),
+          )
+        },
+      )
     })?,
   )?;
   let remove_state = state.clone();
@@ -310,8 +316,14 @@ fn resolve_file_path(
   method: &str,
 ) -> mlua::Result<PathBuf> {
   let path = resolve_sandbox_path(root, relative, kind).map_err(|error| {
-    args::message(
+    args::coded(
       method,
+      match error {
+        crate::path::SandboxPathError::NotFound
+        | crate::path::SandboxPathError::ParentUnavailable => args::Code::NotFound,
+        crate::path::SandboxPathError::EscapesRoot => args::Code::Permission,
+        _ => args::Code::PathInvalid,
+      },
       format!(
         "cannot resolve asset path '{}': {error}",
         relative.virtual_path()
@@ -325,8 +337,13 @@ fn resolve_file_path(
 }
 
 fn parse_file_path(path: &str, method: &str) -> mlua::Result<SafeRelativePath> {
-  SafeRelativePath::parse(path)
-    .map_err(|error| args::message(method, format!("unsafe asset path: {error}")))
+  SafeRelativePath::parse(path).map_err(|error| {
+    args::coded(
+      method,
+      args::Code::PathInvalid,
+      format!("unsafe asset path: {error}"),
+    )
+  })
 }
 
 /// Resolve the requested text encoding to one of the supported encoding names.
@@ -344,7 +361,11 @@ pub(super) fn file_encoding(table: &Table, method: &str) -> mlua::Result<String>
     || encoding == "utf-16be"
     || encoding_rs::Encoding::for_label(encoding.as_bytes()).is_some();
   if !valid {
-    return Err(args::message(method, "unsupported text encoding"));
+    return Err(args::coded(
+      method,
+      args::Code::Encoding,
+      "unsupported text encoding",
+    ));
   }
   Ok(encoding)
 }
@@ -372,7 +393,11 @@ fn file_bytes(value: Value, method: &str) -> mlua::Result<Vec<u8>> {
     return Err(args::invalid(method, "text", "string", &value));
   };
   if value.as_bytes().len() > args::MAX_API_STRING_BYTES {
-    return Err(args::message(method, "parameter 'text' exceeds 1 MiB"));
+    return Err(args::coded(
+      method,
+      args::Code::Limit,
+      "parameter 'text' exceeds 1 MiB",
+    ));
   }
   Ok(value.as_bytes().to_vec())
 }
@@ -398,18 +423,23 @@ fn enqueue_file_request(
   method: &str,
 ) -> mlua::Result<String> {
   let mut state = state.borrow_mut();
-  if state.pending_file_request_ids.len() >= MAX_LUA_FILE_TASKS_PER_SESSION {
-    return Err(args::message(method, "file request limit was reached"));
-  }
   if state.commands.len() >= MAX_HOST_COMMANDS_PER_CALLBACK {
-    return Err(args::message(method, "host command queue is full"));
+    return Err(args::coded(
+      method,
+      args::Code::Limit,
+      "host command queue is full",
+    ));
   }
+  let reservation = reserve_async(&state, method, task.payload_bytes() + virtual_path.len())?;
   let request_id = state.next_file_request_id;
   state.next_file_request_id = state.next_file_request_id.wrapping_add(1).max(1);
   state.pending_file_request_ids.insert(request_id);
+  let assets_root = state.context.assets_root.clone();
   push_host_command(
     &mut state,
     LuaHostCommand::FileRequest {
+      reservation,
+      assets_root,
       request_id,
       task,
       operation,

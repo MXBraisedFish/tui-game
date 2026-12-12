@@ -13,5 +13,6 @@
   "exit_warning.title.exception": "Unexpected Exit",
   "exit_warning.exception.tip": "The application encountered an unexpected error and needs to close.\nCheck the log for more details.\nIf you report this issue, please include the relevant log files.",
   "exit_warning.exception.countdown": "Exiting in {value:second} seconds",
-  "exit_warning.exception.exit": "{key:exit_warning.tip_export_exit} Exit Now"
+  "exit_warning.exception.exit": "{key:exit_warning.tip_export_exit} Exit Now",
+  "exit_warning.write_failed": "Some data could not be saved. Check the log for details."
 }

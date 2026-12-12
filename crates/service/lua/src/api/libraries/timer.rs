@@ -208,8 +208,9 @@ fn binding_options(
           .ok()
           .filter(|count| *count > 0)
           .ok_or_else(|| {
-            args::message(
+            args::coded(
               method,
+              args::Code::ArgRange,
               "repeat must be an integer from 1 to 4294967295 or positive infinity",
             )
           })?,
@@ -222,15 +223,20 @@ fn binding_options(
 fn number(value: Value, method: &str, name: &str) -> mlua::Result<f64> {
   let value = args::number(value, method, name)?;
   if !value.is_finite() {
-    return Err(args::message(method, format!("{name} must be finite")));
+    return Err(args::coded(
+      method,
+      args::Code::ArgRange,
+      format!("{name} must be finite"),
+    ));
   }
   Ok(value)
 }
 
 fn seconds(value: f64, method: &str, name: &str) -> mlua::Result<Duration> {
   Duration::try_from_secs_f64(value).map_err(|_| {
-    args::message(
+    args::coded(
       method,
+      args::Code::ArgRange,
       format!("{name} must be non-negative and fit the duration range"),
     )
   })
@@ -315,7 +321,11 @@ fn parse_id(value: String, method: &str) -> mlua::Result<ScheduledTimerId> {
 }
 
 fn missing_timer(method: &str, id: ScheduledTimerId) -> mlua::Error {
-  args::message(method, format!("unknown timer id '{}'", format_id(id)))
+  args::coded(
+    method,
+    args::Code::InvalidHandle,
+    format!("unknown timer id '{}'", format_id(id)),
+  )
 }
 
 fn format_id(id: ScheduledTimerId) -> String {

@@ -778,8 +778,7 @@ impl PackageService {
     let Some(request) = self.prepare_scan_request(None) else {
       return false;
     };
-    async_runtime.submit(PackageTask::Scan(request));
-    true
+    async_runtime.try_submit(PackageTask::Scan(request)).is_ok()
   }
 
   /// Start the manifest watcher that requests rescans without mutating snapshots off the host
@@ -825,8 +824,7 @@ impl PackageService {
     let Some(request) = self.prepare_scan_request(Some((language_code, missing_template))) else {
       return false;
     };
-    async_runtime.submit(PackageTask::Scan(request));
-    true
+    async_runtime.try_submit(PackageTask::Scan(request)).is_ok()
   }
 
   fn prepare_scan_request(&mut self, language: Option<(&str, &str)>) -> Option<ScanRequest> {

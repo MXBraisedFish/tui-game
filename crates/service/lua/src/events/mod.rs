@@ -11,7 +11,6 @@ use tg_service_network::{NetworkError, NetworkErrorCode, NetworkMethod};
 pub use broker::{
   LuaEnqueueError, LuaEventBroker, LuaEventCallbackId, LuaEventDelivery, LuaEventRoute,
   LuaRoutableEvent, LuaSessionToken, LuaTaskOperation, MAX_LUA_EVENTS_PER_FRAME,
-  MAX_LUA_FILE_TASKS_PER_SESSION, MAX_LUA_IMAGE_TASKS_PER_SESSION,
   MAX_LUA_NETWORK_TASKS_PER_SESSION, MAX_LUA_PENDING_EVENTS,
 };
 /// The retained state of Lua action.
@@ -325,6 +324,8 @@ impl LuaAsyncErrorSource {
 /// The stable error categories for asynchronous Lua requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LuaAsyncErrorCode {
+  /// The worker queue deadline expired.
+  Busy,
   /// Access was denied.
   PermissionDenied,
   /// A required resource was missing.
@@ -353,6 +354,7 @@ impl LuaAsyncErrorCode {
     match self {
       Self::PermissionDenied => 403,
       Self::NotFound => 404,
+      Self::Busy => 429,
       Self::Timeout => 408,
       Self::Conflict => 409,
       Self::TooLarge => 413,
@@ -369,6 +371,7 @@ impl LuaAsyncErrorCode {
     match self {
       Self::PermissionDenied => "permission denied",
       Self::NotFound => "resource not found",
+      Self::Busy => "worker pool is busy",
       Self::Timeout => "request timed out",
       Self::Conflict => "resource state conflict",
       Self::TooLarge => "resource exceeds size or count limit",

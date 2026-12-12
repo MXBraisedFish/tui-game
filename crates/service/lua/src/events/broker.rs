@@ -48,10 +48,6 @@ pub const MAX_LUA_EVENTS_PER_FRAME: usize = 128;
 pub const MAX_LUA_PENDING_EVENTS: usize = 1_024;
 /// The max Lua network tasks per session used by this module.
 pub const MAX_LUA_NETWORK_TASKS_PER_SESSION: usize = 4;
-/// The max Lua file tasks per session used by this module.
-pub const MAX_LUA_FILE_TASKS_PER_SESSION: usize = 8;
-/// The max Lua image tasks per session used by this module.
-pub const MAX_LUA_IMAGE_TASKS_PER_SESSION: usize = 4;
 
 /// A session kind and generation that reject completions from replaced sessions.
 ///
@@ -187,10 +183,6 @@ pub enum LuaEnqueueError {
   AudioAlreadyRegistered(AudioId),
   /// The network task limit failure condition.
   NetworkTaskLimit(LuaSessionToken),
-  /// The file task limit failure condition.
-  FileTaskLimit(LuaSessionToken),
-  /// The image task limit failure condition.
-  ImageTaskLimit(LuaSessionToken),
   /// The invalid virtual path failure condition.
   InvalidVirtualPath,
   /// The stale task completion failure condition.
@@ -463,30 +455,6 @@ impl LuaEventBroker {
     {
       return Err(LuaEnqueueError::NetworkTaskLimit(token));
     }
-    if matches!(operation, LuaTaskOperation::File { .. })
-      && self
-        .tasks
-        .values()
-        .filter(|task| {
-          task.token == token && matches!(task.operation, LuaTaskOperation::File { .. })
-        })
-        .count()
-        >= MAX_LUA_FILE_TASKS_PER_SESSION
-    {
-      return Err(LuaEnqueueError::FileTaskLimit(token));
-    }
-    if matches!(operation, LuaTaskOperation::ImageConvert { .. })
-      && self
-        .tasks
-        .values()
-        .filter(|task| {
-          task.token == token && matches!(task.operation, LuaTaskOperation::ImageConvert { .. })
-        })
-        .count()
-        >= MAX_LUA_IMAGE_TASKS_PER_SESSION
-    {
-      return Err(LuaEnqueueError::ImageTaskLimit(token));
-    }
     if self.tasks.contains_key(&task_id) {
       return Err(LuaEnqueueError::TaskAlreadyRegistered(task_id));
     }
@@ -569,6 +537,41 @@ impl LuaEventBroker {
     std::mem::take(&mut self.orphaned_audio)
   }
 
+  /// Resolve scheduler failures once, ignoring already settled business events.
+  ///
+  /// # Errors
+  /// Return an error when the owning event queue overflows.
+  pub fn fail_task(
+    &mut self,
+    id: TaskId,
+    code: LuaAsyncErrorCode,
+  ) -> Result<Option<u64>, LuaEnqueueError> {
+    self.discarded_tasks.remove(&id);
+    let Some(task) = self.tasks.remove(&id) else {
+      return Ok(None);
+    };
+    let (source, request_id, i18n_kind) = match task.operation {
+      LuaTaskOperation::File { request_id, .. } => (LuaAsyncErrorSource::File, request_id, None),
+      LuaTaskOperation::ImageConvert { request_id } => {
+        (LuaAsyncErrorSource::Image, request_id, None)
+      }
+      LuaTaskOperation::I18n {
+        request_id, kind, ..
+      } => (LuaAsyncErrorSource::I18n, request_id, Some(kind)),
+      _ => return Ok(None),
+    };
+    self.push_owned(
+      task.token,
+      self.current_frame(),
+      LuaEventData::Error(LuaAsyncErrorEvent {
+        source,
+        request_id,
+        i18n_kind,
+        code,
+      }),
+      task.route,
+    )
+  }
   /// Translate owned asynchronous completion events into session-local Lua events.
   ///
   /// # Errors
@@ -2200,12 +2203,12 @@ mod tests {
   }
 
   #[test]
-  fn image_task_limit_is_per_session_and_released_on_completion() {
+  fn image_requests_can_wait_and_settle_once() {
     let game = token(LuaSessionKind::Game, 1);
     let saver = token(LuaSessionKind::Screensaver, 1);
     let mut broker = LuaEventBroker::new();
     broker.synchronize_sessions(Some(game), Some(saver));
-    for index in 0..MAX_LUA_IMAGE_TASKS_PER_SESSION {
+    for index in 0..4 {
       broker
         .register_task(
           TaskId(index as u64 + 1),
@@ -2217,16 +2220,26 @@ mod tests {
         )
         .unwrap();
     }
-    assert!(matches!(
-      broker.register_task(
-        TaskId(99),
+    broker
+      .register_task(
+        TaskId(98),
         game,
-        LuaTaskOperation::ImageConvert { request_id: 99 },
+        LuaTaskOperation::ImageConvert { request_id: 98 },
         LuaEventRoute::HandleEvent,
-      ),
-      Err(LuaEnqueueError::ImageTaskLimit(actual)) if actual == game
-    ));
-
+      )
+      .unwrap();
+    assert!(
+      broker
+        .fail_task(TaskId(98), LuaAsyncErrorCode::Busy)
+        .unwrap()
+        .is_some()
+    );
+    assert!(
+      broker
+        .fail_task(TaskId(98), LuaAsyncErrorCode::Busy)
+        .unwrap()
+        .is_none()
+    );
     broker
       .register_task(
         TaskId(99),

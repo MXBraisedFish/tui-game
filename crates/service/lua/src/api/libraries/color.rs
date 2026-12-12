@@ -42,8 +42,13 @@ pub(super) fn color(lua: &Lua) -> mlua::Result<Table> {
         let parsed = args::positional(lua, method, values, &["red", "green", "blue"], &[])?;
         let channel = |index, name| -> mlua::Result<u8> {
           let value = args::integer(parsed.required(index, method, name)?, method, name)?;
-          u8::try_from(value)
-            .map_err(|_| args::message(method, format!("{name} must be in 0..=255")))
+          u8::try_from(value).map_err(|_| {
+            args::coded(
+              method,
+              args::Code::ArgRange,
+              format!("{name} must be in 0..=255"),
+            )
+          })
         };
         let red = channel(0, "red")?;
         let green = channel(1, "green")?;

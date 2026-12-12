@@ -38,97 +38,293 @@ impl FfmpegInstallation {
   }
 }
 
-/// The public entry point for FFmpeg operations.
-pub struct FfmpegService {
-  deployment_root: PathBuf,
-  managed_directory: PathBuf,
-  installation: Option<FfmpegInstallation>,
+use std::{
+  io::Read,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::{Duration, Instant},
+};
+use tg_service_storage::StorageService;
+/// Result of resolving and probing the configured dependency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyStatus {
+  /// Disabled by the deployment.
+  Disabled,
+  /// No candidate was found.
+  NotFound,
+  /// Invalid configuration or explicit path.
+  InvalidConfiguration,
+  /// Access to the tool was denied.
+  PermissionDenied,
+  /// The probe exceeded its deadline.
+  ProbeTimeout,
+  /// The executable lacks H.264 encoding support.
+  Unsupported,
+  /// The executable passed the probe.
+  Available,
+  /// The tool failed to run.
+  Failed,
 }
-
+use DependencyStatus as Status;
+type Discovery = Result<FfmpegInstallation, Status>;
+#[derive(serde::Deserialize, Default)]
+struct Dependencies {
+  #[serde(default)]
+  ffmpeg: Config,
+}
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+  enabled: bool,
+  path: Option<PathBuf>,
+  allow_system_path: bool,
+}
+impl Default for Config {
+  fn default() -> Self {
+    Self {
+      enabled: true,
+      path: None,
+      allow_system_path: true,
+    }
+  }
+}
+/// Deployment-specific probe state.
+pub struct FfmpegService {
+  reported: bool,
+  system: PathBuf,
+  result: Option<Discovery>,
+  stop: Arc<AtomicBool>,
+  probe: Option<std::thread::JoinHandle<Discovery>>,
+}
 impl FfmpegService {
-  /// Search deployment/system first, followed by compatible bundle and system locations.
-  pub fn new(deployment_root: impl Into<PathBuf>, managed_directory: impl Into<PathBuf>) -> Self {
-    let mut service = Self {
-      deployment_root: deployment_root.into(),
-      managed_directory: managed_directory.into(),
-      installation: None,
-    };
+  /// Probe synchronously for standalone consumers.
+  pub fn new(_root: impl Into<PathBuf>, system: impl Into<PathBuf>) -> Self {
+    let mut service = Self::idle(system.into());
     service.refresh();
     service
   }
-
-  /// Repeat executable and encoder discovery, replacing the cached result and returning success.
+  fn idle(system: PathBuf) -> Self {
+    Self {
+      reported: false,
+      system,
+      result: None,
+      stop: Arc::new(AtomicBool::new(false)),
+      probe: None,
+    }
+  }
+  /// Start a cancellable probe without delaying boot.
+  pub fn background(system: PathBuf) -> Self {
+    let mut service = Self::idle(system.clone());
+    let stop = service.stop.clone();
+    match std::thread::Builder::new()
+      .name("ffmpeg-probe".into())
+      .spawn(move || discover(&system, &stop))
+    {
+      Ok(handle) => service.probe = Some(handle),
+      Err(_) => service.result = Some(Err(Status::Failed)),
+    }
+    service
+  }
+  /// Report the completed startup result once.
+  pub fn poll_once(&mut self) -> Option<Status> {
+    if self.reported {
+      return None;
+    }
+    let result = self.poll()?;
+    self.reported = true;
+    Some(result)
+  }
+  /// Collect a completed probe without waiting.
+  pub fn poll(&mut self) -> Option<Status> {
+    if self.probe.as_ref().is_some_and(|h| h.is_finished()) {
+      self.result = Some(self.probe.take()?.join().unwrap_or(Err(Status::Failed)));
+    }
+    self.result.as_ref().map(|r| match r {
+      Ok(_) => Status::Available,
+      Err(status) => *status,
+    })
+  }
+  /// Repeat synchronous discovery outside the application loop.
   pub fn refresh(&mut self) -> bool {
-    self.installation = discover(
-      &self.deployment_root,
-      &self.managed_directory,
-      std::env::current_exe().ok().as_deref(),
-      std::env::var_os("PATH").as_deref(),
-      Platform::current(),
-    );
-    self.installation.is_some()
+    if self.probe.is_some() {
+      return self.poll() == Some(Status::Available);
+    }
+    self.result = Some(discover(&self.system, &self.stop));
+    self.installation().is_some()
   }
-
-  /// Repeat FFmpeg discovery only when no usable installation is cached.
-  pub fn refresh_if_missing(&mut self) -> bool {
-    self.installation.is_some() || self.refresh()
-  }
-
-  /// Return the cached FFmpeg installation and its advertised encoders, if available.
+  /// Return a validated executable only after successful probing.
   pub fn installation(&self) -> Option<&FfmpegInstallation> {
-    self.installation.as_ref()
+    self.result.as_ref()?.as_ref().ok()
+  }
+  /// Cancel and reap an outstanding probe within the teardown budget.
+  pub fn shutdown(&mut self) -> bool {
+    self.stop.store(true, Ordering::Release);
+    if let Some(handle) = self.probe.take() {
+      let until = Instant::now() + Duration::from_secs(2);
+      while !handle.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+      }
+      return handle.is_finished() && handle.join().is_ok();
+    }
+    true
   }
 }
-
-fn discover(
-  deployment_root: &Path,
-  managed_directory: &Path,
-  current_executable: Option<&Path>,
-  path: Option<&OsStr>,
-  platform: Platform,
-) -> Option<FfmpegInstallation> {
-  build_candidates(
-    deployment_root,
-    managed_directory,
-    current_executable,
-    path,
-    platform,
+impl Drop for FfmpegService {
+  fn drop(&mut self) {
+    self.shutdown();
+  }
+}
+fn config(system: &Path) -> Result<Config, Status> {
+  let name = Path::new("dependencies.json");
+  let invalid = Status::InvalidConfiguration;
+  match system.join(name).symlink_metadata() {
+    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+    Err(_) => return Err(Status::PermissionDenied),
+    _ => {}
+  }
+  let path = StorageService::resolve_in_system(system, name).map_err(|_| invalid)?;
+  let mut data = Vec::new();
+  std::fs::File::open(path)
+    .and_then(|f| f.take(65537).read_to_end(&mut data))
+    .map_err(|_| Status::PermissionDenied)?;
+  if data.len() > 65536 {
+    return Err(invalid);
+  }
+  Ok(
+    serde_json::from_slice::<Dependencies>(&data)
+      .map_err(|_| invalid)?
+      .ffmpeg,
   )
-  .into_iter()
-  .find_map(|candidate| probe(&candidate))
 }
-
-fn probe(candidate: &Path) -> Option<FfmpegInstallation> {
-  let mut version = Command::new(candidate);
-  version
-    .args(["-hide_banner", "-version"])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-  suppress_command_window(&mut version);
-  if !version.status().ok()?.success() {
-    return None;
+fn candidate(system: &Path, path: Option<&OsStr>) -> Result<PathBuf, Status> {
+  if !system.is_absolute() {
+    return Err(Status::InvalidConfiguration);
   }
-
-  let mut encoders = Command::new(candidate);
-  encoders
+  let cfg = config(system)?;
+  if !cfg.enabled {
+    return Err(Status::Disabled);
+  }
+  let name = Platform::current().file_name();
+  let selected = if let Some(p) = cfg.path {
+    if p.is_absolute() {
+      p.canonicalize()
+    } else {
+      StorageService::resolve_in_system(system, &p)
+    }
+    .map_err(|_| Status::InvalidConfiguration)?
+  } else {
+    match StorageService::resolve_in_system(system, Path::new(name)) {
+      Ok(file) => file,
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        if !cfg.allow_system_path {
+          return Err(Status::NotFound);
+        }
+        let cwd = std::env::current_dir().and_then(|p| p.canonicalize()).ok();
+        let cache = system
+          .parent()
+          .map(|p| p.join("data"))
+          .and_then(|p| p.canonicalize().ok());
+        std::env::split_paths(path.ok_or(Status::NotFound)?)
+          .filter(|p| p.is_absolute())
+          .filter_map(|p| p.join(name).canonicalize().ok())
+          .find(|p| {
+            p.is_file()
+              && p.parent() != cwd.as_deref()
+              && !cache.as_ref().is_some_and(|root| p.starts_with(root))
+          })
+          .ok_or(Status::NotFound)?
+      }
+      Err(_) => return Err(Status::PermissionDenied),
+    }
+  };
+  if !selected.is_file() {
+    return Err(Status::InvalidConfiguration);
+  }
+  #[cfg(windows)]
+  if !selected
+    .extension()
+    .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+  {
+    return Err(Status::InvalidConfiguration);
+  }
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    if selected
+      .metadata()
+      .map_err(|_| Status::PermissionDenied)?
+      .permissions()
+      .mode()
+      & 0o111
+      == 0
+    {
+      return Err(Status::PermissionDenied);
+    }
+  }
+  Ok(selected)
+}
+fn discover(system: &Path, stop: &AtomicBool) -> Discovery {
+  let executable = candidate(system, std::env::var_os("PATH").as_deref())?;
+  if stop.load(Ordering::Acquire) {
+    return Err(Status::Failed);
+  }
+  let mut cmd = Command::new(&executable);
+  cmd
     .args(["-hide_banner", "-encoders"])
     .stdin(Stdio::null())
+    .stdout(Stdio::piped())
     .stderr(Stdio::null());
-  suppress_command_window(&mut encoders);
-  let output = encoders.output().ok()?;
-  if !output.status.success() {
-    return None;
+  suppress_command_window(&mut cmd);
+  let mut child = cmd.spawn().map_err(|e| {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+      Status::PermissionDenied
+    } else {
+      Status::Failed
+    }
+  })?;
+  let out = child.stdout.take().unwrap();
+  let reader = std::thread::spawn(move || {
+    let mut bytes = Vec::new();
+    let _ = out.take(256 * 1024).read_to_end(&mut bytes);
+    bytes
+  });
+  let deadline = Instant::now() + Duration::from_secs(3);
+  loop {
+    match child.try_wait() {
+      Ok(Some(status)) if status.success() => break,
+      Ok(Some(_)) => return Err(Status::Failed),
+      Ok(None) if Instant::now() < deadline && !stop.load(Ordering::Acquire) => {
+        std::thread::sleep(Duration::from_millis(10))
+      }
+      _ => {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Status::ProbeTimeout);
+      }
+    }
   }
-
-  Some(FfmpegInstallation {
-    executable: candidate
-      .canonicalize()
-      .unwrap_or_else(|_| candidate.to_path_buf()),
-    encoders: parse_encoders(&String::from_utf8_lossy(&output.stdout)),
+  while !reader.is_finished() {
+    if Instant::now() >= deadline {
+      return Err(Status::ProbeTimeout);
+    }
+    std::thread::sleep(Duration::from_millis(2));
+  }
+  let encoders = parse_encoders(&String::from_utf8_lossy(
+    &reader.join().map_err(|_| Status::Failed)?,
+  ));
+  if !encoders
+    .iter()
+    .any(|e| e.starts_with("h264_") || e == "libx264")
+  {
+    return Err(Status::Unsupported);
+  }
+  Ok(FfmpegInstallation {
+    executable,
+    encoders,
   })
 }
-
 fn parse_encoders(output: &str) -> HashSet<String> {
   output
     .lines()
@@ -143,68 +339,6 @@ fn parse_encoders(output: &str) -> HashSet<String> {
       .then(|| name.to_string())
     })
     .collect()
-}
-
-fn build_candidates(
-  deployment_root: &Path,
-  managed_directory: &Path,
-  current_executable: Option<&Path>,
-  path: Option<&OsStr>,
-  platform: Platform,
-) -> Vec<PathBuf> {
-  let file_name = platform.file_name();
-  let mut candidates = Vec::new();
-
-  push_unique(
-    &mut candidates,
-    deployment_root.join("system").join(file_name),
-  );
-
-  if let Some(executable_directory) = current_executable.and_then(Path::parent) {
-    push_unique(&mut candidates, executable_directory.join(file_name));
-    push_unique(
-      &mut candidates,
-      executable_directory.join("bin").join(file_name),
-    );
-    if platform == Platform::MacOs
-      && let Some(contents_directory) = executable_directory.parent()
-    {
-      push_unique(
-        &mut candidates,
-        contents_directory.join("Resources").join(file_name),
-      );
-    }
-  }
-
-  push_unique(&mut candidates, deployment_root.join(file_name));
-  push_unique(&mut candidates, deployment_root.join("bin").join(file_name));
-  push_unique(&mut candidates, managed_directory.join(file_name));
-  // Keep tools installed by earlier releases discoverable after moving the managed location.
-  push_unique(
-    &mut candidates,
-    deployment_root.join("data/cache/ffmpeg").join(file_name),
-  );
-
-  if let Some(path) = path {
-    for directory in std::env::split_paths(path) {
-      push_unique(&mut candidates, directory.join(file_name));
-    }
-  }
-
-  for candidate in platform.common_candidates() {
-    push_unique(&mut candidates, candidate);
-  }
-
-  // Delegate the last lookup to the operating system to retain its executable search rules.
-
-  push_unique(&mut candidates, PathBuf::from(file_name));
-  candidates
-}
-
-fn push_unique(candidates: &mut Vec<PathBuf>, candidate: PathBuf) {
-  if !candidates.iter().any(|existing| existing == &candidate) {
-    candidates.push(candidate);
-  }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,51 +369,7 @@ impl Platform {
       "ffmpeg"
     }
   }
-
-  fn common_candidates(self) -> Vec<PathBuf> {
-    match self {
-      Self::Windows => {
-        let mut candidates = Vec::new();
-        for directory in [
-          std::env::var_os("ProgramFiles"),
-          std::env::var_os("ProgramFiles(x86)"),
-          std::env::var_os("LOCALAPPDATA"),
-        ]
-        .into_iter()
-        .flatten()
-        {
-          candidates.push(
-            PathBuf::from(directory)
-              .join("ffmpeg")
-              .join("bin")
-              .join(self.file_name()),
-          );
-        }
-        candidates
-      }
-      Self::Linux => [
-        "/usr/local/bin/ffmpeg",
-        "/usr/bin/ffmpeg",
-        "/snap/bin/ffmpeg",
-        "/home/linuxbrew/.linuxbrew/bin/ffmpeg",
-      ]
-      .into_iter()
-      .map(PathBuf::from)
-      .collect(),
-      Self::MacOs => [
-        "/opt/homebrew/bin/ffmpeg",
-        "/usr/local/bin/ffmpeg",
-        "/opt/local/bin/ffmpeg",
-        "/usr/bin/ffmpeg",
-      ]
-      .into_iter()
-      .map(PathBuf::from)
-      .collect(),
-      Self::Other => Vec::new(),
-    }
-  }
 }
-
 #[cfg(windows)]
 fn suppress_command_window(command: &mut Command) {
   use std::os::windows::process::CommandExt;
@@ -293,7 +383,6 @@ fn suppress_command_window(_command: &mut Command) {}
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::ffi::OsString;
 
   #[test]
   fn platform_file_names_are_correct() {
@@ -303,50 +392,53 @@ mod tests {
   }
 
   #[test]
-  fn candidates_cover_bundle_root_cache_and_path_without_working_directory() {
-    let separator = if cfg!(windows) { ";" } else { ":" };
-    let path = OsString::from(format!("path-a{separator}path-b"));
-    let candidates = build_candidates(
-      Path::new("deployment"),
-      Path::new("cache/ffmpeg"),
-      Some(Path::new("application/bin/tg")),
-      Some(&path),
-      Platform::Linux,
-    );
-
+  fn configuration_controls_discovery() {
+    let root = std::env::temp_dir().join(format!("tg 中文 dependency {}", std::process::id()));
+    let system = root.join("system");
+    let name = Platform::current().file_name();
+    assert_eq!(candidate(&system, None), Err(Status::NotFound));
+    std::fs::create_dir_all(&system).unwrap();
+    let path = root.join(name);
+    std::fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
     assert_eq!(
-      candidates.first(),
-      Some(&PathBuf::from("deployment/system/ffmpeg"))
+      candidate(&system, Some(root.as_os_str())).unwrap(),
+      path.canonicalize().unwrap()
     );
-
-    for expected in [
-      PathBuf::from("application/bin/ffmpeg"),
-      PathBuf::from("deployment/ffmpeg"),
-      PathBuf::from("deployment/data/cache/ffmpeg/ffmpeg"),
-      PathBuf::from("cache/ffmpeg/ffmpeg"),
-      PathBuf::from("path-a/ffmpeg"),
-      PathBuf::from("path-b/ffmpeg"),
+    let local = system.join(name);
+    std::fs::copy(&path, &local).unwrap();
+    assert_eq!(
+      candidate(&system, Some(root.as_os_str())).unwrap(),
+      local.canonicalize().unwrap()
+    );
+    let config = system.join("dependencies.json");
+    for data in [
+      "",
+      "{",
+      "{\"ffmpeg\":{\"path\":\"../tool\"}}",
+      "{\"ffmpeg\":{\"enabled\":1}}",
     ] {
-      assert!(
-        candidates.contains(&expected),
-        "missing {}",
-        expected.display()
-      );
+      std::fs::write(&config, data).unwrap();
+      assert_eq!(candidate(&system, None), Err(Status::InvalidConfiguration));
     }
-  }
-
-  #[test]
-  fn macos_bundle_resources_are_scanned() {
-    let candidates = build_candidates(
-      Path::new("deployment"),
-      Path::new("cache"),
-      Some(Path::new("TuiGame.app/Contents/MacOS/tg")),
-      None,
-      Platform::MacOs,
+    std::fs::write(&config, r#"{"ffmpeg":{"enabled":false}}"#).unwrap();
+    assert_eq!(candidate(&system, None), Err(Status::Disabled));
+    std::fs::write(
+      &config,
+      serde_json::json!({"ffmpeg":{"path":path}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+      candidate(&system, None).unwrap(),
+      path.canonicalize().unwrap()
     );
-    assert!(candidates.contains(&PathBuf::from("TuiGame.app/Contents/Resources/ffmpeg")));
+    std::fs::remove_file(local).unwrap();
+    std::fs::write(&config, r#"{"ffmpeg":{"allow_system_path":false}}"#).unwrap();
+    assert_eq!(
+      candidate(&system, Some(root.as_os_str())),
+      Err(Status::NotFound)
+    );
+    std::fs::remove_dir_all(root).unwrap();
   }
-
   #[test]
   fn encoder_output_is_parsed_by_exact_name() {
     let encoders = parse_encoders(

@@ -356,9 +356,13 @@ pub(super) fn route_render(
               .map(|game| services.rich_text.visible_text(&game.name, None))
           })
       });
-      if continue_name.is_none() && services.storage.continue_game_save().is_some() {
-        let _ = services.storage.clear_continue_game_save(&mut services.log);
-      }
+      let continue_name = continue_name.or_else(|| {
+        services.storage.continue_game_save().map(|_| {
+          services
+            .i18n
+            .get_runtime_text("home", "home.continue_unavailable")
+        })
+      });
       home_ui.set_continue_game_name(continue_name);
       home_ui.render(
         &mut services.render,

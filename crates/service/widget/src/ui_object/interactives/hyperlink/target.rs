@@ -47,6 +47,37 @@ pub fn resolve_link_target(assets_root: &Path, target: &str) -> Option<OsString>
   if !path.is_file() && !path.is_dir() {
     return None;
   }
+  if path.is_file() {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(
+      extension.as_str(),
+      "txt"
+        | "md"
+        | "pdf"
+        | "png"
+        | "jpg"
+        | "jpeg"
+        | "gif"
+        | "webp"
+        | "bmp"
+        | "wav"
+        | "mp3"
+        | "ogg"
+        | "mp4"
+        | "webm"
+        | "json"
+        | "csv"
+    ) {
+      return None;
+    }
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      if path.metadata().ok()?.permissions().mode() & 0o111 != 0 {
+        return None;
+      }
+    }
+  }
   Some(dunce::simplified(&path).as_os_str().to_owned())
 }
 

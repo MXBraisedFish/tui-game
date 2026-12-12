@@ -65,6 +65,8 @@ pub enum LuaCallPhase {
 /// * `clipboard` - The shared system clipboard.
 #[derive(Clone, Debug)]
 pub struct LuaApiConfig {
+  /// Optional host scheduler capability.
+  pub admission: Option<tg_service_async::Admission>,
   /// The debug enabled.
   pub debug_enabled: bool,
   /// The key actions indexed by their declared keys.
@@ -84,6 +86,7 @@ pub struct LuaApiConfig {
 impl Default for LuaApiConfig {
   fn default() -> Self {
     Self {
+      admission: None,
       input_method: None,
       clipboard: None,
       debug_enabled: false,
@@ -113,6 +116,10 @@ impl Default for LuaApiConfig {
 /// * `clipboard` - The shared system clipboard.
 #[derive(Clone, Debug)]
 pub struct LuaApiContext {
+  /// Optional host scheduler capability.
+  pub admission: Option<tg_service_async::Admission>,
+  /// Effective VM memory ceiling.
+  pub memory_limit: usize,
   /// The stable source, type, and name of the package.
   pub package_id: String,
   /// The session kind.
@@ -338,6 +345,10 @@ pub enum LuaHostCommand {
   ClearActions,
   /// The file request setting for Lua host command.
   FileRequest {
+    /// Canonical package assets used to revalidate deferred work.
+    assets_root: PathBuf,
+    /// Capacity held until ownership is registered.
+    reservation: Option<tg_service_async::Reservation>,
     /// The identifier of the request.
     request_id: u64,
     /// The task.
@@ -349,6 +360,8 @@ pub enum LuaHostCommand {
   },
   /// The i18n request setting for Lua host command.
   I18nRequest {
+    /// Capacity held until ownership is registered.
+    reservation: Option<tg_service_async::Reservation>,
     /// The identifier of the request.
     request_id: u64,
     /// The task.
@@ -362,6 +375,8 @@ pub enum LuaHostCommand {
   },
   /// The image request setting for Lua host command.
   ImageRequest {
+    /// Capacity held until ownership is registered.
+    reservation: Option<tg_service_async::Reservation>,
     /// The identifier of the request.
     request_id: u64,
     /// The formatting or rendering parameters.
@@ -435,7 +450,11 @@ pub(crate) struct LuaApiState {
   /// The ignored methods.
   pub ignored_methods: HashSet<&'static str>,
   /// The fatal budget exceeded.
+  pub last_clipboard: Option<Instant>,
+  pub last_link: Option<Instant>,
   pub fatal_budget_exceeded: bool,
+  pub active: Option<(Instant, crate::LuaExecutionBudget, Rc<std::cell::Cell<u64>>)>,
+  pub frame_stats: crate::LuaFrameStats,
   /// The fatal api error.
   pub fatal_api_error: bool,
   /// The debug log window started.
@@ -508,6 +527,10 @@ pub(crate) fn build_environment(
     input: super::input::LuaInputState::default(),
     direct_random_id: None,
     ignored_methods: HashSet::new(),
+    active: None,
+    frame_stats: Default::default(),
+    last_clipboard: None,
+    last_link: None,
     fatal_budget_exceeded: false,
     fatal_api_error: false,
     debug_log_window_started: Instant::now(),

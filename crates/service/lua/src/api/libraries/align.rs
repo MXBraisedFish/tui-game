@@ -121,8 +121,9 @@ fn positive_dimension(value: Value, method: &str, name: &str) -> mlua::Result<i6
   if (1..=65535).contains(&value) {
     Ok(value)
   } else {
-    Err(args::message(
+    Err(args::coded(
       method,
+      args::Code::ArgRange,
       format!("{name} must be in 1..=65535"),
     ))
   }
@@ -158,5 +159,11 @@ fn resolve_alignment_axis(
     value if value == end => i128::from(anchor) - i128::from(size) + i128::from(offset),
     _ => return Err(args::message(method, "invalid alignment constant")),
   };
-  i64::try_from(result).map_err(|_| args::message(method, "resolved coordinate is out of range"))
+  i64::try_from(result).map_err(|_| {
+    args::coded(
+      method,
+      args::Code::ArgRange,
+      "resolved coordinate is out of range",
+    )
+  })
 }

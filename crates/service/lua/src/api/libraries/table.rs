@@ -83,7 +83,11 @@ pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
       if let Some(table) = table_argument_at(arguments, 0) {
         let length = checked_table_length(&remove_length, &table, "table.remove")?;
         if length > args::MAX_API_TABLE_ENTRIES as i64 {
-          return Err(args::message("table.remove", "array exceeds 16384 entries"));
+          return Err(args::coded(
+            "table.remove",
+            args::Code::Limit,
+            "array exceeds 16384 entries",
+          ));
         }
       }
       Ok(())
@@ -98,7 +102,11 @@ pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
       if let Some(table) = table_argument_at(arguments, 0) {
         let length = checked_table_length(&sort_length, &table, "table.sort")?;
         if length > 4096 {
-          return Err(args::message("table.sort", "array exceeds 4096 items"));
+          return Err(args::coded(
+            "table.sort",
+            args::Code::Limit,
+            "array exceeds 4096 items",
+          ));
         }
       }
       Ok(())
@@ -218,8 +226,9 @@ pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
         {
           array_entries.push((index, value));
           if array_entries.len() > args::MAX_API_TABLE_ENTRIES {
-            return Err(args::message(
+            return Err(args::coded(
               "table.compact",
+              args::Code::Limit,
               "table exceeds 16384 entries",
             ));
           }
@@ -353,7 +362,11 @@ fn bounded_concat(lua: &Lua, function: Function, length: Function) -> mlua::Resu
     if let Some(Value::String(value)) = results.front()
       && value.as_bytes().len() > args::MAX_API_STRING_BYTES
     {
-      return Err(args::message("table.concat", "output exceeds 1 MiB"));
+      return Err(args::coded(
+        "table.concat",
+        args::Code::Limit,
+        "output exceeds 1 MiB",
+      ));
     }
     Ok(results)
   })
@@ -410,8 +423,9 @@ fn integer_argument(arguments: &MultiValue, index: usize) -> Option<i64> {
 
 fn reject_large_span(method: &str, start: i64, finish: i64, limit: usize) -> mlua::Result<()> {
   if finish >= start && (finish as i128 - start as i128 + 1) > limit as i128 {
-    return Err(args::message(
+    return Err(args::coded(
       method,
+      args::Code::Limit,
       format!("range exceeds {limit} entries"),
     ));
   }
@@ -469,7 +483,11 @@ fn inspect_table_shape(method: &str, input: &Table) -> mlua::Result<TableShape> 
     let (key, _) = pair?;
     total_count = total_count.saturating_add(1);
     if total_count > args::MAX_API_TABLE_ENTRIES {
-      return Err(args::message(method, "table exceeds 16384 entries"));
+      return Err(args::coded(
+        method,
+        args::Code::Limit,
+        "table exceeds 16384 entries",
+      ));
     }
     if let Value::Integer(index) = key
       && index >= 1
@@ -494,7 +512,11 @@ fn deep_copy_table(
   copied: &mut HashMap<usize, Table>,
 ) -> mlua::Result<Table> {
   if depth >= 32 {
-    return Err(args::message("table.deepcopy", "table exceeds 32 levels"));
+    return Err(args::coded(
+      "table.deepcopy",
+      args::Code::Limit,
+      "table exceeds 32 levels",
+    ));
   }
   let input = readonly::backing(input)?;
   let pointer = input.to_pointer() as usize;
@@ -507,8 +529,9 @@ fn deep_copy_table(
     let (key, value) = pair?;
     *entries = entries.saturating_add(1);
     if *entries > args::MAX_API_TABLE_ENTRIES {
-      return Err(args::message(
+      return Err(args::coded(
         "table.deepcopy",
+        args::Code::Limit,
         "table exceeds 16384 entries",
       ));
     }
@@ -545,7 +568,11 @@ impl PrettyWriter {
       .checked_add(value.len())
       .ok_or_else(|| args::message("table.pretty", "output size overflow"))?;
     if next_len > args::MAX_API_STRING_BYTES {
-      return Err(args::message("table.pretty", "output exceeds 1 MiB"));
+      return Err(args::coded(
+        "table.pretty",
+        args::Code::Limit,
+        "output exceeds 1 MiB",
+      ));
     }
     self.output.push_str(value);
     Ok(())
@@ -564,7 +591,11 @@ fn pretty_table(
   active: &mut HashSet<usize>,
 ) -> mlua::Result<()> {
   if depth >= 32 {
-    return Err(args::message("table.pretty", "table exceeds 32 levels"));
+    return Err(args::coded(
+      "table.pretty",
+      args::Code::Limit,
+      "table exceeds 32 levels",
+    ));
   }
   let input = readonly::backing(input)?;
   let pointer = input.to_pointer() as usize;
@@ -577,7 +608,11 @@ fn pretty_table(
   *entries = entries.saturating_add(values.len());
   if *entries > args::MAX_API_TABLE_ENTRIES {
     active.remove(&pointer);
-    return Err(args::message("table.pretty", "table exceeds 16384 entries"));
+    return Err(args::coded(
+      "table.pretty",
+      args::Code::Limit,
+      "table exceeds 16384 entries",
+    ));
   }
   values.sort_by(|(left, _), (right, _)| pretty_key_order(left, right));
 

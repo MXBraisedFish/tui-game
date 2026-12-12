@@ -32,10 +32,6 @@
 game.exit_game
 ```
 
-### 返回值
-
-无返回值。
-
 ### 示例
 
 ```lua
@@ -69,10 +65,6 @@ game.exit_game()
 game.save_game
 ```
 
-### 返回值
-
-无返回值。
-
 ### 示例
 
 ```lua
@@ -104,10 +96,6 @@ game.save_game()
 ```lua
 game.save_best
 ```
-
-### 返回值
-
-无返回值。
 
 ### 示例
 

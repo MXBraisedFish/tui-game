@@ -63,10 +63,6 @@ draw.text
 | `dim`              | boolean              | `false`                  | 暗淡                               |
 | `slice_id`      | string               | `"base"`                 | 绘制目标图层切片                   |
 
-### 返回值
-
-无返回值。
-
 ### 示例
 
 ```lua
@@ -110,10 +106,6 @@ draw.fill_rect
 | `bg`          | string / const-color | `color.NONE` | 背景色           |
 | `slice_id` | string               | `"base"`     | 绘制目标图层切片 |
 
-### 返回值
-
-无返回值。
-
 ### 示例
 
 ```lua
@@ -156,10 +148,6 @@ draw.stroke_rect
 | `bg`          | string / const-color | `color.NONE` | 边框背景色       |
 | `border_chars` | table / const-char   | `char.LINE`  | 边框字符对象表   |
 | `slice_id` | string               | `"base"`     | 绘制目标图层切片 |
-
-### 返回值
-
-无返回值。
 
 ### 示例
 
@@ -228,10 +216,6 @@ draw.erase_rect
 | 参数名        | 类型   | 默认值   | 说明             |
 | ------------- | ------ | -------- | ---------------- |
 | `slice_id` | string | `"base"` | 绘制目标图层切片 |
-
-### 返回值
-
-无返回值。
 
 ### 示例
 

@@ -14,5 +14,6 @@
   "exit_warning.title.exception": "异常退出",
   "exit_warning.exception.tip": "程序发生异常并即将退出。\n可查看日志了解详细信息。\n如需提交 Bug，请附上相关日志。",
   "exit_warning.exception.countdown": "{value:second} 秒后自动退出",
-  "exit_warning.exception.exit": "{key:exit_warning.tip_export_exit} 立即退出"
+  "exit_warning.exception.exit": "{key:exit_warning.tip_export_exit} 立即退出",
+  "exit_warning.write_failed": "部分数据未能保存，请检查日志。"
 }

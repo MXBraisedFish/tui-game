@@ -341,7 +341,13 @@ fn length(value: Value, method: &str, name: &str) -> mlua::Result<SliceLength> {
     .ok()
     .filter(|value| *value > 0)
     .map(SliceLength::Fixed)
-    .ok_or_else(|| args::message(method, format!("{name} must be in 1..=65535")))
+    .ok_or_else(|| {
+      args::coded(
+        method,
+        args::Code::ArgRange,
+        format!("{name} must be in 1..=65535"),
+      )
+    })
 }
 
 fn optional_length(table: &Table, method: &str, name: &str) -> mlua::Result<Option<SliceLength>> {
@@ -357,7 +363,11 @@ fn optional_layer(table: &Table, method: &str) -> mlua::Result<Option<i32>> {
   };
   let layer = checked_i32(layer, method, "layer")?;
   if layer < 1 {
-    return Err(args::message(method, "layer must be a positive integer"));
+    return Err(args::coded(
+      method,
+      args::Code::ArgRange,
+      "layer must be a positive integer",
+    ));
   }
   Ok(Some(layer))
 }
@@ -411,12 +421,22 @@ pub(super) fn parse_id(value: &str, method: &str, name: &str) -> mlua::Result<Sl
     .strip_prefix("slice_")
     .and_then(|value| value.parse::<u64>().ok())
     .filter(|value| *value > 0)
-    .ok_or_else(|| args::message(method, format!("invalid {name} slice id")))?;
+    .ok_or_else(|| {
+      args::coded(
+        method,
+        args::Code::InvalidHandle,
+        format!("invalid {name} slice id"),
+      )
+    })?;
   Ok(SliceId(raw))
 }
 
 fn missing_slice(method: &str, id: SliceId) -> mlua::Error {
-  args::message(method, format!("unknown slice id '{}'", format_id(id)))
+  args::coded(
+    method,
+    args::Code::InvalidHandle,
+    format!("unknown slice id '{}'", format_id(id)),
+  )
 }
 
 fn format_id(id: SliceId) -> String {
@@ -461,19 +481,23 @@ fn with_pool<R>(
   method: &str,
   operation: impl FnOnce(&LuaObjectPool) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
-  let objects = state
-    .borrow()
-    .objects
-    .upgrade()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let objects = state.borrow().objects.upgrade().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   let objects = objects
     .try_borrow()
     .map_err(|_| args::message(method, "session object pool is busy"))?;
-  operation(
-    objects
-      .as_ref()
-      .ok_or_else(|| args::message(method, "session object pool is unavailable"))?,
-  )
+  operation(objects.as_ref().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?)
 }
 
 fn with_pool_mut<R>(
@@ -481,17 +505,21 @@ fn with_pool_mut<R>(
   method: &str,
   operation: impl FnOnce(&mut LuaObjectPool) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
-  let objects = state
-    .borrow()
-    .objects
-    .upgrade()
-    .ok_or_else(|| args::message(method, "session object pool is unavailable"))?;
+  let objects = state.borrow().objects.upgrade().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?;
   let mut objects = objects
     .try_borrow_mut()
     .map_err(|_| args::message(method, "session object pool is busy"))?;
-  operation(
-    objects
-      .as_mut()
-      .ok_or_else(|| args::message(method, "session object pool is unavailable"))?,
-  )
+  operation(objects.as_mut().ok_or_else(|| {
+    args::coded(
+      method,
+      args::Code::Unavailable,
+      "session object pool is unavailable",
+    )
+  })?)
 }

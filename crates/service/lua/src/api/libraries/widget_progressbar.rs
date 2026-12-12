@@ -60,8 +60,9 @@ pub(super) fn progressbar(lua: &Lua, state: SharedApiState) -> mlua::Result<Tabl
       let id = table_id(&table, method)?;
       with_pool_mut(&set_state, method, |pool| {
         let Some(binding) = pool.progressbars.get(&id).cloned() else {
-          return Err(args::message(
+          return Err(args::coded(
             method,
+            args::Code::InvalidHandle,
             format!("unknown widget id '{}'", format_id(id)),
           ));
         };
@@ -107,7 +108,11 @@ pub(super) fn progressbar(lua: &Lua, state: SharedApiState) -> mlua::Result<Tabl
         if pool.progressbars.contains_key(&id) {
           Ok(())
         } else {
-          Err(args::message(method, "unknown progressbar id"))
+          Err(args::coded(
+            method,
+            args::Code::InvalidHandle,
+            "unknown progressbar id",
+          ))
         }
       })?;
       draw::enqueue_draw(&draw_state, method, command)
@@ -133,8 +138,9 @@ pub(super) fn progressbar(lua: &Lua, state: SharedApiState) -> mlua::Result<Tabl
             if pool.progressbars.contains_key(&id.unwrap()) {
               Ok(())
             } else {
-              Err(args::message(
+              Err(args::coded(
                 &method,
+                args::Code::InvalidHandle,
                 format!("unknown widget id '{}'", format_id(id.unwrap())),
               ))
             }
@@ -210,8 +216,9 @@ fn options(
     if !matches!(value, Value::Nil) {
       let ratio = args::number(value, method, name)?;
       if !ratio.is_finite() || !(0.0..=1.0).contains(&ratio) {
-        return Err(args::message(
+        return Err(args::coded(
           method,
+          args::Code::ArgRange,
           format!("{name} must be a finite number in 0..=1"),
         ));
       }
@@ -270,7 +277,7 @@ fn table_id(table: &Table, method: &str) -> mlua::Result<u64> {
     .strip_prefix("progressbar_")
     .and_then(|id| id.parse().ok())
     .filter(|id| *id > 0)
-    .ok_or_else(|| args::message(method, "invalid progressbar id"))
+    .ok_or_else(|| args::coded(method, args::Code::InvalidHandle, "invalid progressbar id"))
 }
 fn format_id(id: u64) -> String {
   format!("progressbar_{id:03}")

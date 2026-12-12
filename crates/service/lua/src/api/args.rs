@@ -33,8 +33,9 @@ impl PositionalArgs {
   /// Return a Lua argument error when the required position is absent or contains nil.
   pub fn required(&self, index: usize, method: &str, name: &str) -> mlua::Result<Value> {
     if !self.was_supplied(index) {
-      return Err(message(
+      return Err(coded(
         method,
+        Code::ArgCount,
         format!(
           "missing required parameter '{name}' at position {}",
           index + 1
@@ -85,8 +86,9 @@ pub fn positional(
   let required_count = required_names.len();
   if values.len() < required_count {
     let index = values.len();
-    return Err(message(
+    return Err(coded(
       method,
+      Code::ArgCount,
       format!(
         "missing required parameter '{}' at position {}",
         required_names[index],
@@ -98,8 +100,9 @@ pub fn positional(
   let mut options = lua.create_table()?;
   if values.len() > required_count {
     if option_fields.is_empty() {
-      return Err(message(
+      return Err(coded(
         method,
+        Code::ArgCount,
         format!(
           "expected {required_count} argument(s), got {}",
           values.len()
@@ -107,8 +110,9 @@ pub fn positional(
       ));
     }
     if values.len() != required_count + 1 {
-      return Err(message(
+      return Err(coded(
         method,
+        Code::ArgCount,
         format!(
           "expected {required_count} positional argument(s) and at most one trailing options table, got {} arguments",
           values.len()
@@ -155,8 +159,9 @@ pub fn variadic(
   let values = arguments.into_iter().collect::<Vec<_>>();
   if values.len() < required_names.len() {
     let index = values.len();
-    return Err(message(
+    return Err(coded(
       method,
+      Code::ArgCount,
       format!(
         "missing required parameter '{}' at position {}",
         required_names[index],
@@ -185,7 +190,11 @@ fn copy_options(
     };
     let key = key.to_str()?;
     if !allowed.iter().any(|field| *field == key.as_ref()) {
-      return Err(message(method, format!("unknown option '{key}'")));
+      return Err(coded(
+        method,
+        Code::ArgUnknown,
+        format!("unknown option '{key}'"),
+      ));
     }
     output.raw_set(key.as_ref(), value)?;
   }
@@ -220,15 +229,59 @@ pub fn type_name(value: &Value) -> &'static str {
 /// * `expected` - The expected.
 /// * `value` - The value to store or convert.
 pub fn invalid(method: &str, name: &str, expected: &str, value: &Value) -> mlua::Error {
-  mlua::Error::RuntimeError(format!(
-    "{method}: invalid parameter '{name}': expected {expected}, got {}",
-    type_name(value)
-  ))
+  coded(
+    method,
+    Code::ArgType,
+    format!(
+      "invalid parameter '{name}': expected {expected}, got {}",
+      type_name(value)
+    ),
+  )
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Code {
+  ArgCount,
+  ArgType,
+  ArgRange,
+  ArgValue,
+  ArgUnknown,
+  Encoding,
+  Permission,
+  Phase,
+  PathInvalid,
+  NotFound,
+  InvalidHandle,
+  Conflict,
+  Limit,
+  QueueFull,
+  Unavailable,
+  Internal,
+}
+pub(crate) fn coded(method: &str, code: Code, text: impl Into<String>) -> mlua::Error {
+  let label = match code {
+    Code::ArgCount => "E_ARG_COUNT",
+    Code::ArgType => "E_ARG_TYPE",
+    Code::ArgRange => "E_ARG_RANGE",
+    Code::ArgValue => "E_ARG_VALUE",
+    Code::ArgUnknown => "E_ARG_UNKNOWN",
+    Code::Encoding => "E_ENCODING",
+    Code::Permission => "E_PERMISSION",
+    Code::Phase => "E_PHASE",
+    Code::PathInvalid => "E_PATH_INVALID",
+    Code::NotFound => "E_NOT_FOUND",
+    Code::InvalidHandle => "E_INVALID_HANDLE",
+    Code::Conflict => "E_CONFLICT",
+    Code::Limit => "E_LIMIT",
+    Code::QueueFull => "E_QUEUE_FULL",
+    Code::Unavailable => "E_UNAVAILABLE",
+    Code::Internal => "E_INTERNAL",
+  };
+  mlua::Error::RuntimeError(format!("{method}: [{label}] {}", text.into()))
+}
 /// Create a method-qualified Lua runtime error from the supplied diagnostic text.
 pub fn message(method: &str, text: impl Into<String>) -> mlua::Error {
-  mlua::Error::RuntimeError(format!("{method}: {}", text.into()))
+  coded(method, Code::ArgValue, text)
 }
 
 /// Reject supplied values when the Lua API expects no arguments.
@@ -240,8 +293,9 @@ pub fn no_args(method: &str, arguments: MultiValue) -> mlua::Result<()> {
   if arguments.is_empty() {
     Ok(())
   } else {
-    Err(message(
+    Err(coded(
       method,
+      Code::ArgCount,
       format!("expected no arguments, got {}", arguments.len()),
     ))
   }
@@ -260,8 +314,9 @@ pub fn no_args(method: &str, arguments: MultiValue) -> mlua::Result<()> {
 /// Return a Lua argument error when the supplied positional argument count is not exactly one.
 pub fn one(method: &str, parameter: &str, args: MultiValue) -> mlua::Result<Value> {
   if args.len() != 1 {
-    return Err(message(
+    return Err(coded(
       method,
+      Code::ArgCount,
       format!("expected one parameter '{parameter}'"),
     ));
   }
@@ -322,16 +377,19 @@ pub fn lua_string(value: Value, method: &str, name: &str) -> mlua::Result<LuaStr
   let length = value
     .to_str()
     .map_err(|_| {
-      invalid(
+      coded(
         method,
-        name,
-        "valid UTF-8 string",
-        &Value::String(value.clone()),
+        Code::Encoding,
+        format!("parameter '{name}' must be a valid UTF-8 string"),
       )
     })?
     .len();
   if length > MAX_API_STRING_BYTES {
-    return Err(message(method, format!("parameter '{name}' exceeds 1 MiB")));
+    return Err(coded(
+      method,
+      Code::Limit,
+      format!("parameter '{name}' exceeds 1 MiB"),
+    ));
   }
   Ok(value)
 }
@@ -372,7 +430,11 @@ pub fn dynamic_text(value: Value, method: &str, name: &str) -> mlua::Result<Stri
     value => type_name(&value).to_string(),
   };
   if text.len() > MAX_API_STRING_BYTES {
-    return Err(message(method, format!("parameter '{name}' exceeds 1 MiB")));
+    return Err(coded(
+      method,
+      Code::Limit,
+      format!("parameter '{name}' exceeds 1 MiB"),
+    ));
   }
   Ok(text)
 }

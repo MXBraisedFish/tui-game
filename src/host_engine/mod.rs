@@ -14,8 +14,6 @@ pub mod services;
 
 pub mod ui;
 
-use std::io;
-
 use crate::host_engine::app::EngineServices;
 use crate::host_engine::core::{
   CrashPhase, HostFaultDomain, HostFaultPhase, catch_host_fault, finalize_host_fault,
@@ -29,62 +27,75 @@ use crate::host_engine::services::{HostLogMessage, LogSource, TerminalService};
 ///
 /// Propagate boot preparation errors before the runtime and normal shutdown phases can be
 /// entered.
-pub fn run() -> io::Result<()> {
-  let deployment_root = crate::host_engine::app::current_deployment_root()?;
-  let crash_log_path = deployment_root.join("data/log/tui_crash.log");
-  install_panic_hook(TerminalService::force_restore, crash_log_path.clone());
-
+pub fn run() -> Result<(), (u8, String)> {
+  let root = app::current_deployment_root().map_err(|e| (3, e.to_string()))?;
+  let path = root.join("data/log/tui_crash.log");
+  install_panic_hook(TerminalService::force_restore, path.clone());
   set_crash_phase(CrashPhase::Init);
-  let boot_output = boot::prepare(deployment_root)?;
-
-  let mut services = boot_output.services;
-  let mut world = boot_output.world;
-
-  if let Some(fault) = boot_output.fault {
-    let run_id = services.log.run_id().to_string();
-    let _ = finalize_host_fault(&run_id, &fault, &crash_log_path);
-    services.log.error_message(
-      LogSource::Crash,
-      HostLogMessage::new(
-        "log_info.crash.summary",
-        "A host fault occurred during {phase}; details were written to tui_crash.log.",
-      )
-      .param("phase", format!("{:?}", fault.phase)),
-    );
-    set_crash_phase(CrashPhase::Runtime);
-    log_lifecycle(&mut services, "runtime");
-    let exit_state = runtime::run_exception(&mut services, &mut world);
-    set_crash_phase(CrashPhase::Shutdown);
-    log_lifecycle(&mut services, "shutdown");
-    shutdown::close(&mut services, world, exit_state);
-    return Ok(());
-  }
-
-  set_crash_phase(CrashPhase::Runtime);
-  log_lifecycle(&mut services, "runtime");
-  let exit_state = match catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Other, || {
-    runtime::run(&mut services, &mut world)
-  }) {
-    Ok(exit_state) => exit_state,
+  let output = catch_host_fault(HostFaultPhase::Boot, HostFaultDomain::Other, || {
+    boot::prepare(root)
+  })
+  .map_err(|e| (3, e.to_string()))?
+  .map_err(|e| (5, e.to_string()))?;
+  let mut services = output.services;
+  let mut world = output.world;
+  let result = match output.fault {
+    Some(fault) => Err(fault),
+    None if world.state.is_shutdown() => Ok(core::ExitState::new()),
+    None => catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Other, || {
+      set_crash_phase(CrashPhase::Runtime);
+      log_lifecycle(&mut services, "runtime");
+      runtime::run(&mut services, &mut world)
+    }),
+  };
+  let original = result.as_ref().err().map(|fault| {
+    let code = match fault.domain {
+      HostFaultDomain::Terminal | HostFaultDomain::Render => 4,
+      HostFaultDomain::Storage => 5,
+      HostFaultDomain::Async => 7,
+      _ if fault.phase == HostFaultPhase::Boot => 3,
+      _ => 6,
+    };
+    (code, fault.to_string())
+  });
+  let exit = match result {
+    Ok(exit) => exit,
     Err(fault) => {
-      let run_id = services.log.run_id().to_string();
-      let _ = finalize_host_fault(&run_id, &fault, &crash_log_path);
-      services.log.error_message(
-        LogSource::Crash,
-        HostLogMessage::new(
-          "log_info.crash.summary",
-          "A host fault occurred during {phase}; details were written to tui_crash.log.",
-        )
-        .param("phase", format!("{:?}", fault.phase)),
-      );
-      runtime::run_exception(&mut services, &mut world)
+      let page = catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Ui, || {
+        services.input_method.borrow_mut().release_input_method();
+        let _ = finalize_host_fault(&services.log.run_id().to_string(), &fault, &path);
+        services.log.error_message(
+          LogSource::Crash,
+          HostLogMessage::new("log_info.crash.summary", "Host fault during {phase}.")
+            .param("phase", format!("{:?}", fault.phase)),
+        );
+        if services.terminal.is_active()
+          && !matches!(
+            fault.domain,
+            HostFaultDomain::Render | HostFaultDomain::Terminal | HostFaultDomain::Ui
+          )
+        {
+          runtime::run_exception(&mut services, &mut world)
+        } else {
+          core::ExitState::new()
+        }
+      });
+      page.unwrap_or_else(|secondary| {
+        TerminalService::force_restore();
+        eprintln!("{fault}; exception UI failed: {secondary}");
+        core::ExitState::new()
+      })
     }
   };
-
   set_crash_phase(CrashPhase::Shutdown);
-  log_lifecycle(&mut services, "shutdown");
-  shutdown::close(&mut services, world, exit_state);
-  Ok(())
+  let closed = catch_host_fault(HostFaultPhase::Shutdown, HostFaultDomain::Other, || {
+    shutdown::close(&mut services, world, exit)
+  });
+  if !matches!(closed, Ok(true)) {
+    TerminalService::force_restore();
+    return Err(original.unwrap_or((8, "shutdown incomplete".into())));
+  }
+  original.map_or(Ok(()), Err)
 }
 
 fn log_lifecycle(services: &mut EngineServices, phase: &'static str) {
