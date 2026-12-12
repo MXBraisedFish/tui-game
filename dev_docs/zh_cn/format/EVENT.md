@@ -2,7 +2,7 @@
 
 ## 前言
 
-为保证脚本与外界输入进行统一交互，程序会将外界输入转换为固定结构的事件表，并传递给脚本的 `HandleEvent` 回调进行处理。本文档将详细说明各类事件表的结构及发送限制。
+程序会将各类外部输入与异步结果转换为统一结构的事件表，传递给脚本的 `HandleEvent` 回调处理。本文档列出所有事件的结构与触发规则。
 
 ---
 
@@ -16,7 +16,7 @@
 | `key` 事件             | 物理按键触发事件      | [`key` 事件](#key-事件)                         |
 | `input` 事件           | 文本输入事件        | [`input` 事件](#input-事件)                     |
 | `mouse` 事件           | 鼠标事件          | [`mouse` 事件](#mouse-事件)                     |
-| `resize` 事件          | 终端尺寸变化事件      | [`resize` 事件](#resize-事件)                   |
+| `resize` 事件          | 画布尺寸变化事件      | [`resize` 事件](#resize-事件)                   |
 | `focus` 事件           | 终端窗口焦点变化事件    | [`focus` 事件](#focus-事件)                     |
 | `overlay_started` 事件 | 覆盖屏开始接管交互事件   | [`overlay_started` 事件](#overlay_started-事件) |
 | `overlay_stopped` 事件 | 覆盖屏结束接管交互事件   | [`overlay_stopped` 事件](#overlay_stopped-事件) |
@@ -29,6 +29,26 @@
 | `markdown` 事件        | Markdown 文档事件 | [`markdown` 事件](#markdown-事件)               |
 | `widget_input` 事件    | 输入框事件         | [`widget_input` 事件](#widget_input-事件)       |
 | `scrollbox` 事件       | 滚动框事件         | [`scrollbox` 事件](#scrollbox-事件)             |
+
+## 链接
+
+| 说明                            | 链接                                             |
+| ------------------------------- | ------------------------------------------------ |
+| 脚本的生命周期循环与回调函数    | [脚本的生命周期循环与回调函数](./LIFECYCLE.md)   |
+| 物理按键与代码字符串对照表      | [物理按键与代码字符串对照表](./KEY.md)           |
+| `lifecycle` 库 API 使用文档     | [lifecycle](../api/lifecycle.md)                 |
+| `keyboard` 库 API 使用文档      | [keyboard](../api/keyboard.md)                   |
+| `mouse` 库 API 使用文档         | [mouse](../api/mouse.md)                         |
+| `ime` 库 API 使用文档           | [ime](../api/ime.md)                             |
+| `timer` 库 API 使用文档         | [timer](../api/timer.md)                         |
+| `file` 库 API 使用文档          | [file](../api/file.md)                           |
+| `i18n` 库 API 使用文档          | [i18n](../api/i18n.md)                           |
+| `image` 库 API 使用文档         | [image](../api/image.md)                         |
+| `widget.hitbox` 库 API 使用文档 | [widget.hitbox](../api/widget/hitbox.md)         |
+| `widget.link` 库 API 使用文档   | [widget.link](../api/widget/link.md)             |
+| `widget.markdown` 库 API 使用文档 | [widget.markdown](../api/widget/markdown.md)   |
+| `widget.input` 库 API 使用文档  | [widget.input](../api/widget/input.md)           |
+| `widget.scrollbox` 库 API 使用文档 | [widget.scrollbox](../api/widget/scrollbox.md) |
 
 ---
 
@@ -402,7 +422,7 @@ end
 
 ### 触发条件
 
-当终端有焦点且玩家在游戏 Base 可视范围内操作鼠标时触发。命中的切片从上到下各发送一次，遇到不允许穿透的切片时停止。若穿透到 Base，Base 也发送一次。命中目标包含 Base 和 `slice` 库创建的切片。游戏默认接收此事件，可通过 [`mouse` 库](../api/mouse.md) 独立开关。
+当终端有焦点且玩家在画布可视范围内操作鼠标时触发。命中的图层切片从上到下各发送一次，遇到不允许穿透的图层切片时停止；若穿透到画布，画布也会发送一次。命中目标包含画布和通过 `slice` 创建的图层切片。游戏默认接收此事件，开关见文档⌊[mouse 库](../api/mouse.md)⌉。
 
 ### 接收会话
 
@@ -417,11 +437,11 @@ end
     kind = ...,       -- string（鼠标事件类型）
     button = ...,     -- string / nil（鼠标按键名称）
     scroll = ...,     -- string / nil（鼠标滚轮滚动方向）
-    x = ...,          -- integer（指针相对目标画布左上角的水平坐标）
-    y = ...,          -- integer（指针相对目标画布左上角的垂直坐标）
-    relative_x = ..., -- integer（指针相对 Base 画布左上角的水平坐标）
-    relative_y = ..., -- integer（指针相对 Base 画布左上角的垂直坐标）
-    slice_id = ...,   -- string（命中的图层切片 ID）
+    x = ...,          -- integer（指针相对目标画布或图层切片左上角的水平坐标）
+    y = ...,          -- integer（指针相对目标画布或图层切片左上角的垂直坐标）
+    relative_x = ..., -- integer（指针相对画布左上角的水平坐标）
+    relative_y = ..., -- integer（指针相对画布左上角的垂直坐标）
+    slice_id = ...,   -- string（命中的目标 ID，画布为 "base"）
     dx = ...,         -- integer / nil（拖动时的水平位移）
     dy = ...,         -- integer / nil（拖动时的垂直位移）
   }
@@ -435,11 +455,11 @@ end
 | `kind`       | string        | `"pressed"` \| `"released"` \| `"moved"` \| `"dragged"` \| `"held"` \| `"scrolled"` | 鼠标事件类型               |
 | `button`     | string / nil  | `"left"` \| `"middle"` \| `"right"`                                                 | 鼠标按键名称（仅按键操作包含）      |
 | `scroll`     | string / nil  | `"up"` \| `"down"` \| `"left"` \| `"right"`                                         | 滚轮滚动方向（仅滚轮操作包含）      |
-| `x`          | integer       | -                                                                                   | 指针相对目标画布左上角的水平坐标     |
-| `y`          | integer       | -                                                                                   | 指针相对目标画布左上角的垂直坐标     |
-| `relative_x` | integer       | -                                                                                   | 指针相对 Base 画布左上角的水平坐标 |
-| `relative_y` | integer       | -                                                                                   | 指针相对 Base 画布左上角的垂直坐标 |
-| `slice_id`   | string        | -                                                                                   | 命中的图层切片 ID           |
+| `x`          | integer       | -                                                                                   | 指针相对目标画布或图层切片左上角的水平坐标 |
+| `y`          | integer       | -                                                                                   | 指针相对目标画布或图层切片左上角的垂直坐标 |
+| `relative_x` | integer       | -                                                                                   | 指针相对画布左上角的水平坐标               |
+| `relative_y` | integer       | -                                                                                   | 指针相对画布左上角的垂直坐标               |
+| `slice_id`   | string        | -                                                                                   | 命中的目标 ID（画布为 `"base"`）           |
 | `dx`         | integer / nil | -                                                                                   | 拖动时的水平位移（仅拖动操作包含）    |
 | `dy`         | integer / nil | -                                                                                   | 拖动时的垂直位移（仅拖动操作包含）    |
 
@@ -527,7 +547,7 @@ end
 
 ### 触发条件
 
-当终端尺寸变化时发送。
+当画布尺寸变化时发送。
 
 ### 接收会话
 
@@ -540,18 +560,18 @@ end
 {
   type = "resize",
   data = {
-    width = ...,  -- integer（当前终端可用宽度）
-    height = ..., -- integer（当前终端可用高度）
+    width = ...,  -- integer（当前画布宽度）
+    height = ..., -- integer（当前画布高度）
   }
 }
 ```
 
 **`data` 字段表：**
 
-| 字段       | 类型      | 限定值 | 说明       |
-| -------- | ------- | --- | -------- |
-| `width`  | integer | -   | 当前终端可用宽度 |
-| `height` | integer | -   | 当前终端可用高度 |
+| 字段     | 类型    | 限定值 | 说明         |
+| -------- | ------- | ------ | ------------ |
+| `width`  | integer | -      | 当前画布宽度 |
+| `height` | integer | -      | 当前画布高度 |
 
 ### 示例
 
@@ -1102,8 +1122,8 @@ end
   data = {
     id = ...,         -- string（鼠标响应区域 ID）
     kind = ...,       -- string（鼠标事件类型）
-    x = ...,          -- integer（指针相对所属画布左上角的水平坐标）
-    y = ...,          -- integer（指针相对所属画布左上角的垂直坐标）
+    x = ...,          -- integer（指针相对所属画布或图层切片左上角的水平坐标）
+    y = ...,          -- integer（指针相对所属画布或图层切片左上角的垂直坐标）
     relative_x = ..., -- integer（指针相对鼠标响应区域左上角的水平坐标）
     relative_y = ..., -- integer（指针相对鼠标响应区域左上角的垂直坐标）
     button = ...,     -- string / nil（鼠标按键名称）
@@ -1120,8 +1140,8 @@ end
 | ------------ | ------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | `id`         | string        | -                                                                                                                                | 鼠标响应区域 ID          |
 | `kind`       | string        | `"hover_entered"` \| `"hover_moved"` \| `"hover_left"` \| `"pressed"` \| `"released"` \| `"held"` \| `"dragged"` \| `"scrolled"` | 鼠标事件类型             |
-| `x`          | integer       | -                                                                                                                                | 指针相对所属画布左上角的水平坐标   |
-| `y`          | integer       | -                                                                                                                                | 指针相对所属画布左上角的垂直坐标   |
+| `x`          | integer       | -                                                                                                                                | 指针相对所属画布或图层切片左上角的水平坐标 |
+| `y`          | integer       | -                                                                                                                                | 指针相对所属画布或图层切片左上角的垂直坐标 |
 | `relative_x` | integer       | -                                                                                                                                | 指针相对鼠标响应区域左上角的水平坐标 |
 | `relative_y` | integer       | -                                                                                                                                | 指针相对鼠标响应区域左上角的垂直坐标 |
 | `button`     | string / nil  | `"left"` \| `"middle"` \| `"right"`                                                                                              | 鼠标按键名称（仅按键操作包含）    |

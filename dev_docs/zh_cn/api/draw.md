@@ -61,7 +61,7 @@ draw.text
 | `reverse`          | boolean              | `false`                  | 反显                               |
 | `hidden`           | boolean              | `false`                  | 隐藏                               |
 | `dim`              | boolean              | `false`                  | 暗淡                               |
-| `slice_id`      | string               | `"base"`                 | 绘制目标图层切片                   |
+| `slice_id`      | string               | `"base"`                 | 绘制目标画布或图层切片                   |
 
 ### 示例
 
@@ -104,7 +104,7 @@ draw.fill_rect
 | `char`        | string               | `" "`         | 填充字符         |
 | `fg`          | string / const-color | `color.NONE` | 前景色           |
 | `bg`          | string / const-color | `color.NONE` | 背景色           |
-| `slice_id` | string               | `"base"`     | 绘制目标图层切片 |
+| `slice_id` | string               | `"base"`     | 绘制目标画布或图层切片 |
 
 ### 示例
 
@@ -147,7 +147,7 @@ draw.stroke_rect
 | `fg`          | string / const-color | `color.NONE` | 边框前景色       |
 | `bg`          | string / const-color | `color.NONE` | 边框背景色       |
 | `border_chars` | table / const-char   | `char.LINE`  | 边框字符对象表   |
-| `slice_id` | string               | `"base"`     | 绘制目标图层切片 |
+| `slice_id` | string               | `"base"`     | 绘制目标画布或图层切片 |
 
 ### 示例
 
@@ -215,7 +215,7 @@ draw.erase_rect
 
 | 参数名        | 类型   | 默认值   | 说明             |
 | ------------- | ------ | -------- | ---------------- |
-| `slice_id` | string | `"base"` | 绘制目标图层切片 |
+| `slice_id` | string | `"base"` | 绘制目标画布或图层切片 |
 
 ### 示例
 

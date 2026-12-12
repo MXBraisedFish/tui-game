@@ -49,7 +49,7 @@ Lua 5.3 后区分 `integer` 和 `float`，但统一归类为 `number`。TUI GAME
 
 ```lua
 local i, f, h, e = 10, 3.14, 0xFF, 1e3
-print(type(i))      -- number
+print(type(i))        -- number
 print(math.type(3))   -- integer
 print(math.type(3.0)) -- float
 print("10" + 5)       -- 15（字符串自动转数字）
@@ -116,10 +116,14 @@ end)(3, 5)
 
 ## 注释
 
-Lua 注释使用 `--` 开头。
+单行注释使用 `--` 开头，多行注释使用 `--[[ ... ]]` 包裹。
 
 ```lua
-print("Hello Lua") -- 打印语句
+print("Hello Lua") -- 单行注释
+
+--[[
+  多行注释
+]]
 ```
 
 ---

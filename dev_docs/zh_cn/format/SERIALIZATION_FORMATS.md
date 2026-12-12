@@ -2,7 +2,7 @@
 
 ## 前言
 
-序列化与反序列化是数据持久化与跨环境交换的基础机制，负责在 Lua 值与存储格式之间建立双向映射。本文档旨在定义上述转换过程中所遵循的数据格式规范，确保序列化与反序列化行为的一致性和兼容性。
+本文档列出 `serialization` 库支持的各类数据格式，以及与 Lua 数据结构之间的映射规范。
 
 ---
 
@@ -24,7 +24,8 @@
 | 说明                            | 链接                                  |
 | ------------------------------- | ------------------------------------- |
 | `lifecycle` 库 API 使用文档     | [lifecycle](../api/lifecycle.md)         |
-| `serialization` 库 API 使用文档 | [serialization](../api/serialization.md) |
+| `serialization` 库 API 使用文档 | [serialization](../api/serialization.md)                     |
+| Lua 二进制格式字符串的语法规范  | [Lua 二进制格式字符串的语法规范](./BINARY_FORMAT_STRING.md)  |
 
 ---
 

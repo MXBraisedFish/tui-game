@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 420" width="820" height="420" role="img" aria-label="组件构成与层级交互示意图">
+  <defs>
+    <filter id="sh" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="3" dy="6" stdDeviation="5" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+    <marker id="arw" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+  </defs>
+
+  <rect width="820" height="420" rx="14" fill="#0f172a"/>
+  <text x="28" y="34" fill="#f8fafc" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">组件构成三要素与层级命中关系</text>
+
+  <!-- Left panel: 3 Widget Composition Types -->
+  <text x="28" y="64" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="600">① 三类组件构成</text>
+
+  <!-- Card 1: Pure Draw -->
+  <rect x="28" y="78" width="356" height="86" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.6"/>
+  <rect x="42" y="92" width="76" height="22" rx="5" fill="#064e3b" stroke="#34d399" stroke-width="1"/>
+  <text x="80" y="107" text-anchor="middle" fill="#6ee7b7" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700">绘制组件</text>
+  <text x="130" y="108" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="12.5" font-weight="700">progressbar / table</text>
+  <text x="42" y="134" fill="#cbd5e1" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="12">只负责展示画面，不产生交互事件</text>
+  <text x="42" y="152" fill="#94a3b8" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11.5">游戏与屏保均可直接使用</text>
+
+  <!-- Card 2: Draw + Interactive -->
+  <rect x="28" y="178" width="356" height="96" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.6"/>
+  <rect x="42" y="192" width="76" height="22" rx="5" fill="#064e3b" stroke="#34d399" stroke-width="1"/>
+  <text x="80" y="207" text-anchor="middle" fill="#6ee7b7" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700">绘制组件</text>
+  <text x="125" y="207" fill="#64748b" font-family="ui-monospace, monospace" font-size="12">+</text>
+  <rect x="138" y="192" width="76" height="22" rx="5" fill="#082f49" stroke="#38bdf8" stroke-width="1"/>
+  <text x="176" y="207" text-anchor="middle" fill="#7dd3fc" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11" font-weight="700">交互组件</text>
+  <text x="42" y="234" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="12.5" font-weight="700">hitbox / input / link</text>
+  <text x="42" y="254" fill="#cbd5e1" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11.5">接收键鼠交互并通过 HandleEvent 回调（支持事件穿透）</text>
+
+  <!-- Card 3: Draw + Interactive + Slice -->
+  <rect x="28" y="288" width="356" height="106" rx="10" fill="#1e293b" stroke="#fb923c" stroke-width="1.6"/>
+  <rect x="42" y="302" width="68" height="22" rx="5" fill="#064e3b" stroke="#34d399" stroke-width="1"/>
+  <text x="76" y="317" text-anchor="middle" fill="#6ee7b7" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700">绘制组件</text>
+  <text x="115" y="317" fill="#64748b" font-family="ui-monospace, monospace" font-size="11">+</text>
+  <rect x="125" y="302" width="68" height="22" rx="5" fill="#082f49" stroke="#38bdf8" stroke-width="1"/>
+  <text x="159" y="317" text-anchor="middle" fill="#7dd3fc" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700">交互组件</text>
+  <text x="198" y="317" fill="#64748b" font-family="ui-monospace, monospace" font-size="11">+</text>
+  <rect x="208" y="302" width="90" height="22" rx="5" fill="#431407" stroke="#fb923c" stroke-width="1"/>
+  <text x="253" y="317" text-anchor="middle" fill="#fdba74" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="10.5" font-weight="700">图层切片组件</text>
+  <text x="42" y="346" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="12.5" font-weight="700">scrollbox / markdown</text>
+  <text x="42" y="366" fill="#cbd5e1" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11.5">自带独立可滚动表面，自动裁剪超出视口的内容</text>
+  <text x="42" y="384" fill="#fdba74" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11">scrollbox 还可作为 slice_id 嵌套其他绘制与组件</text>
+
+  <!-- Right panel: Isometric Layer & Hit-test Order -->
+  <text x="416" y="64" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="600">② 层级归属与鼠标自顶向下命中</text>
+
+  <!-- Base plane -->
+  <g filter="url(#sh)">
+    <polygon points="440,260 660,224 776,274 556,310" fill="#111827" stroke="#64748b" stroke-width="1.8"/>
+    <text x="466" y="286" fill="#94a3b8" font-family="ui-monospace, Consolas, monospace" font-size="11.5">画布 "base"（底层组件）</text>
+  </g>
+
+  <!-- Slice plane with widgets -->
+  <g filter="url(#sh)">
+    <polygon points="468,188 666,156 762,198 564,230" fill="#1e3a5f" fill-opacity="0.92" stroke="#38bdf8" stroke-width="1.8"/>
+    <text x="492" y="210" fill="#bae6fd" font-family="ui-monospace, Consolas, monospace" font-size="11.5">图层切片 slice_001（弹窗 + 按钮）</text>
+  </g>
+
+  <!-- Scrollbox plane on top -->
+  <g filter="url(#sh)">
+    <polygon points="502,118 676,90 756,125 582,153" fill="#7c2d12" fill-opacity="0.92" stroke="#fb923c" stroke-width="1.8"/>
+    <text x="526" y="137" fill="#ffedd5" font-family="ui-monospace, Consolas, monospace" font-size="11.5">滚动框 scrollbox（子组件）</text>
+  </g>
+
+  <!-- Top-down mouse ray -->
+  <line x1="628" y1="74" x2="628" y2="274" stroke="#38bdf8" stroke-width="2.4" stroke-dasharray="5,4" marker-end="url(#arw)"/>
+  <circle cx="628" cy="74" r="4.5" fill="#38bdf8"/>
+  <text x="640" y="80" fill="#7dd3fc" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11.5" font-weight="700">鼠标命中检测方向</text>
+
+  <!-- Rules box at bottom right -->
+  <rect x="416" y="322" width="376" height="72" rx="10" fill="#0b1220" stroke="#334155" stroke-width="1.2"/>
+  <text x="430" y="344" fill="#e2e8f0" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11.5">• 组件随所属表面（画布 / 切片 / 滚动框）决定层级与裁剪</text>
+  <text x="430" y="364" fill="#e2e8f0" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11.5">• 同表面内：后 draw 的组件显示在上方，并优先命中鼠标</text>
+  <text x="430" y="384" fill="#94a3b8" font-family="system-ui, 'Microsoft YaHei', sans-serif" font-size="11.5">• event_passthrough = false（默认）命中即停，true 则继续穿透</text>
+</svg>

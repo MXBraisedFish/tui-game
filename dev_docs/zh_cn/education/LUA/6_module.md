@@ -97,6 +97,8 @@ m:inc()
 print(m.count)  -- 1
 ```
 
+> 在 TUI GAME 中加载模块请使用 `loader.require`，详见文档⌊[loader 库](../../api/loader.md)⌉。
+
 ---
 
 | 上一篇                       | 下一篇                               |

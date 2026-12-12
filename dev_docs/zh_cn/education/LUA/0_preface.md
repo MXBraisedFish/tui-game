@@ -21,6 +21,8 @@ Lua 以轻量、可嵌入、易扩展为设计目标，采用 ANSI C 实现并�
 - 官方手册：[lua.org](https://www.lua.org)
 - 在线体验：[Lua DEMO](https://www.lua.org/demo.html)
 
+> 本系列展示的是原生 Lua 语法，便于快速认识语言本身。正式编写 TUI GAME 脚本时，部分原生标准库方法已做重定向，详情见文档⌊[Lua 原生方法与常量重定向速查表](../../format/OVERRIDE.md)⌉。
+
 ---
 
 | 下一篇                                    |

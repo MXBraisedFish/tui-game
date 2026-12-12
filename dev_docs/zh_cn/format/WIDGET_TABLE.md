@@ -22,6 +22,7 @@
 | ------------------------------ | ---------------------------------------- |
 | `widget.table` 库 API 使用文档 | [widget.table](../api/widget/table.md)   |
 | `align` 库 API 使用文档        | [align](../api/align.md)                 |
+| 富文本语法                     | [富文本语法](./RICH_TEXT.md)             |
 
 ---
 

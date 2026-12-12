@@ -2,7 +2,7 @@
 
 ## 前言
 
-为保证脚本的运行可由程序稳定控制，需要通过特定的回调函数接收程序在循环中发送的相关信息。本文档将详细列出脚本的生命周期循环及回调函数的使用方法。
+本文档列出脚本的生命周期运行流程，以及各回调函数的参数、返回值与调用时机。
 
 ---
 
@@ -18,6 +18,16 @@
 | `Render`           | 提交当前可见画面的绘制命令               | [`Render`](#render)                       |
 | `SaveGame`         | 返回用于继续游戏槽位的存档数据           | [`SaveGame`](#savegame)                   |
 | `SaveBest`         | 返回最佳记录数据与游戏列表展示文本       | [`SaveBest`](#savebest)                   |
+
+## 链接
+
+| 说明                             | 链接                                                        |
+| -------------------------------- | ----------------------------------------------------------- |
+| `lifecycle` 库 API 使用文档      | [lifecycle](../api/lifecycle.md)                            |
+| 事件协议规范                     | [事件协议规范](./EVENT.md)                                  |
+| 模组游戏包文件结构与配置文件规范 | [模组游戏包文件结构与配置文件规范](./PACKAGE_GAME.md)       |
+| 模组屏保包文件结构与配置文件规范 | [模组屏保包文件结构与配置文件规范](./PACKAGE_SCREENSAVER.md) |
+| `game` 库 API 使用文档           | [game](../api/game.md)                                      |
 
 ---
 
@@ -126,9 +136,9 @@ end
 {
   package_id = ...,    -- string（当前模组包的 mod_id）
   package_type = ...,  -- string（模组包类型）
-  base = {             -- table（启动时的终端可用尺寸）
-    width = ...,       -- integer（可用宽度）
-    height = ...,      -- integer（可用高度）
+  base = {             -- table（启动时的画布尺寸）
+    width = ...,       -- integer（画布宽度）
+    height = ...,      -- integer（画布高度）
   },
   start_mode = ...,    -- string（启动模式）
   api_version = ...,   -- float（当前系统 API 版本号）
@@ -143,9 +153,9 @@ end
 | --------------- | ----------- | --------------------------- | --------------------- |
 | `package_id`    | string      | -                           | 当前模组包的 `mod_id` |
 | `package_type`  | string      | `"game"` \| `"screensaver"` | 模组包类型            |
-| `base`          | table       | -                           | 启动时的终端可用尺寸  |
-| `base.width`    | integer     | -                           | 可用宽度              |
-| `base.height`   | integer     | -                           | 可用高度              |
+| `base`          | table       | -                           | 启动时的画布尺寸      |
+| `base.width`    | integer     | -                           | 画布宽度              |
+| `base.height`   | integer     | -                           | 画布高度              |
 | `start_mode`    | string      | `"new"` \| `"continue"`     | 启动模式              |
 | `api_version`   | float       | -                           | 当前系统 API 版本号   |
 | `continue_data` | any / nil   | -                           | 继续游戏存档数据      |
@@ -218,7 +228,7 @@ end
 
 #### `event`
 
-- 具体结构请查看⌊[事件协议规范](./EVENT.md)⌉。
+- 具体结构见文档⌊[事件协议规范](./EVENT.md)⌉。
 
 ### 示例
 
@@ -468,4 +478,4 @@ end
 
 ### 额外说明
 
-- 语言配置表写法见⌊[模组游戏包文件结构与配置文件规范-附录-语言配置表](./PACKAGE_GAME.md#语言配置表)⌉。
+- 语言配置表写法见文档⌊[模组游戏包文件结构与配置文件规范-附录-语言配置表](./PACKAGE_GAME.md#语言配置表)⌉。

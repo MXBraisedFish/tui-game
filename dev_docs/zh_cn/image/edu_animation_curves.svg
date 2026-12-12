@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 816 440" width="816" height="440" role="img" aria-label="animation 内置插值曲线示意图">
+  <rect width="816" height="440" rx="14" fill="#0f172a"/>
+  <text x="28" y="36" fill="#f8fafc" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">内置 6 种插值函数曲线（横轴：时间进度 0 → 1，纵轴：插值进度 0 → 1）</text>
+  
+  <g>
+    <rect x="28" y="56" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
+    <text x="40" y="77" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">STEP</text>
+    <text x="40" y="93" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">步进（末端跳变）</text>
+    <!-- grid & axes -->
+    <line x1="62" y1="102" x2="246" y2="102" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="62" y1="150.0" x2="246" y2="150.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="154.0" y1="102" x2="154.0" y2="198" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="62" y1="102" x2="62" y2="198" stroke="#64748b" stroke-width="1.5"/>
+    <line x1="62" y1="198" x2="246" y2="198" stroke="#64748b" stroke-width="1.5"/>
+    <!-- axis labels -->
+    <text x="56" y="202" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
+    <text x="56" y="107" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
+    <text x="246" y="211" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
+    <!-- curve -->
+    <path d="M 62.0,198.0 L 246.0,198.0 L 246.0,102.0" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="62" cy="198" r="3.2" fill="#f59e0b"/>
+    <circle cx="246" cy="102" r="3.2" fill="#f59e0b"/>
+  </g>
+  <g>
+    <rect x="288" y="56" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
+    <text x="300" y="77" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">LINEAR</text>
+    <text x="300" y="93" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">线性（匀速变化）</text>
+    <!-- grid & axes -->
+    <line x1="322" y1="102" x2="506" y2="102" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="322" y1="150.0" x2="506" y2="150.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="414.0" y1="102" x2="414.0" y2="198" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="322" y1="102" x2="322" y2="198" stroke="#64748b" stroke-width="1.5"/>
+    <line x1="322" y1="198" x2="506" y2="198" stroke="#64748b" stroke-width="1.5"/>
+    <!-- axis labels -->
+    <text x="316" y="202" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
+    <text x="316" y="107" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
+    <text x="506" y="211" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
+    <!-- curve -->
+    <path d="M 322.0,198.0 L 325.1,196.4 L 328.1,194.8 L 331.2,193.2 L 334.3,191.6 L 337.3,190.0 L 340.4,188.4 L 343.5,186.8 L 346.5,185.2 L 349.6,183.6 L 352.7,182.0 L 355.7,180.4 L 358.8,178.8 L 361.9,177.2 L 364.9,175.6 L 368.0,174.0 L 371.1,172.4 L 374.1,170.8 L 377.2,169.2 L 380.3,167.6 L 383.3,166.0 L 386.4,164.4 L 389.5,162.8 L 392.5,161.2 L 395.6,159.6 L 398.7,158.0 L 401.7,156.4 L 404.8,154.8 L 407.9,153.2 L 410.9,151.6 L 414.0,150.0 L 417.1,148.4 L 420.1,146.8 L 423.2,145.2 L 426.3,143.6 L 429.3,142.0 L 432.4,140.4 L 435.5,138.8 L 438.5,137.2 L 441.6,135.6 L 444.7,134.0 L 447.7,132.4 L 450.8,130.8 L 453.9,129.2 L 456.9,127.6 L 460.0,126.0 L 463.1,124.4 L 466.1,122.8 L 469.2,121.2 L 472.3,119.6 L 475.3,118.0 L 478.4,116.4 L 481.5,114.8 L 484.5,113.2 L 487.6,111.6 L 490.7,110.0 L 493.7,108.4 L 496.8,106.8 L 499.9,105.2 L 502.9,103.6 L 506.0,102.0" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="322" cy="198" r="3.2" fill="#38bdf8"/>
+    <circle cx="506" cy="102" r="3.2" fill="#38bdf8"/>
+  </g>
+  <g>
+    <rect x="548" y="56" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
+    <text x="560" y="77" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_IN_QUAD</text>
+    <text x="560" y="93" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">缓入快出（先慢后快）</text>
+    <!-- grid & axes -->
+    <line x1="582" y1="102" x2="766" y2="102" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="582" y1="150.0" x2="766" y2="150.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="674.0" y1="102" x2="674.0" y2="198" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="582" y1="102" x2="582" y2="198" stroke="#64748b" stroke-width="1.5"/>
+    <line x1="582" y1="198" x2="766" y2="198" stroke="#64748b" stroke-width="1.5"/>
+    <!-- axis labels -->
+    <text x="576" y="202" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
+    <text x="576" y="107" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
+    <text x="766" y="211" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
+    <!-- curve -->
+    <path d="M 582.0,198.0 L 585.1,198.0 L 588.1,197.9 L 591.2,197.8 L 594.3,197.6 L 597.3,197.3 L 600.4,197.0 L 603.5,196.7 L 606.5,196.3 L 609.6,195.8 L 612.7,195.3 L 615.7,194.8 L 618.8,194.2 L 621.9,193.5 L 624.9,192.8 L 628.0,192.0 L 631.1,191.2 L 634.1,190.3 L 637.2,189.4 L 640.3,188.4 L 643.3,187.3 L 646.4,186.2 L 649.5,185.1 L 652.5,183.9 L 655.6,182.6 L 658.7,181.3 L 661.7,180.0 L 664.8,178.6 L 667.9,177.1 L 670.9,175.6 L 674.0,174.0 L 677.1,172.4 L 680.1,170.7 L 683.2,169.0 L 686.3,167.2 L 689.3,165.3 L 692.4,163.4 L 695.5,161.5 L 698.5,159.5 L 701.6,157.4 L 704.7,155.3 L 707.7,153.2 L 710.8,151.0 L 713.9,148.7 L 716.9,146.4 L 720.0,144.0 L 723.1,141.6 L 726.1,139.1 L 729.2,136.6 L 732.3,134.0 L 735.3,131.3 L 738.4,128.6 L 741.5,125.9 L 744.5,123.1 L 747.6,120.2 L 750.7,117.3 L 753.7,114.4 L 756.8,111.4 L 759.9,108.3 L 762.9,105.2 L 766.0,102.0" fill="none" stroke="#a78bfa" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="582" cy="198" r="3.2" fill="#a78bfa"/>
+    <circle cx="766" cy="102" r="3.2" fill="#a78bfa"/>
+  </g>
+  <g>
+    <rect x="28" y="241" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
+    <text x="40" y="262" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_OUT_QUAD</text>
+    <text x="40" y="278" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">快入缓出（先快后慢）</text>
+    <!-- grid & axes -->
+    <line x1="62" y1="287" x2="246" y2="287" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="62" y1="335.0" x2="246" y2="335.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="154.0" y1="287" x2="154.0" y2="383" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="62" y1="287" x2="62" y2="383" stroke="#64748b" stroke-width="1.5"/>
+    <line x1="62" y1="383" x2="246" y2="383" stroke="#64748b" stroke-width="1.5"/>
+    <!-- axis labels -->
+    <text x="56" y="387" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
+    <text x="56" y="292" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
+    <text x="246" y="396" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
+    <!-- curve -->
+    <path d="M 62.0,383.0 L 65.1,379.8 L 68.1,376.7 L 71.2,373.6 L 74.3,370.6 L 77.3,367.7 L 80.4,364.8 L 83.5,361.9 L 86.5,359.1 L 89.6,356.4 L 92.7,353.7 L 95.7,351.0 L 98.8,348.4 L 101.9,345.9 L 104.9,343.4 L 108.0,341.0 L 111.1,338.6 L 114.1,336.3 L 117.2,334.0 L 120.3,331.8 L 123.3,329.7 L 126.4,327.6 L 129.5,325.5 L 132.5,323.5 L 135.6,321.6 L 138.7,319.7 L 141.7,317.8 L 144.8,316.0 L 147.9,314.3 L 150.9,312.6 L 154.0,311.0 L 157.1,309.4 L 160.1,307.9 L 163.2,306.4 L 166.3,305.0 L 169.3,303.7 L 172.4,302.4 L 175.5,301.1 L 178.5,299.9 L 181.6,298.8 L 184.7,297.7 L 187.7,296.6 L 190.8,295.6 L 193.9,294.7 L 196.9,293.8 L 200.0,293.0 L 203.1,292.2 L 206.1,291.5 L 209.2,290.8 L 212.3,290.2 L 215.3,289.7 L 218.4,289.2 L 221.5,288.7 L 224.5,288.3 L 227.6,288.0 L 230.7,287.7 L 233.7,287.4 L 236.8,287.2 L 239.9,287.1 L 242.9,287.0 L 246.0,287.0" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="62" cy="383" r="3.2" fill="#34d399"/>
+    <circle cx="246" cy="287" r="3.2" fill="#34d399"/>
+  </g>
+  <g>
+    <rect x="288" y="241" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
+    <text x="300" y="262" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_IN_OUT_CUBIC</text>
+    <text x="300" y="278" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">慢 — 快 — 慢</text>
+    <!-- grid & axes -->
+    <line x1="322" y1="287" x2="506" y2="287" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="322" y1="335.0" x2="506" y2="335.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="414.0" y1="287" x2="414.0" y2="383" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="322" y1="287" x2="322" y2="383" stroke="#64748b" stroke-width="1.5"/>
+    <line x1="322" y1="383" x2="506" y2="383" stroke="#64748b" stroke-width="1.5"/>
+    <!-- axis labels -->
+    <text x="316" y="387" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
+    <text x="316" y="292" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
+    <text x="506" y="396" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
+    <!-- curve -->
+    <path d="M 322.0,383.0 L 325.1,383.0 L 328.1,383.0 L 331.2,383.0 L 334.3,382.9 L 337.3,382.8 L 340.4,382.6 L 343.5,382.4 L 346.5,382.1 L 349.6,381.7 L 352.7,381.2 L 355.7,380.6 L 358.8,379.9 L 361.9,379.1 L 364.9,378.1 L 368.0,377.0 L 371.1,375.7 L 374.1,374.3 L 377.2,372.6 L 380.3,370.8 L 383.3,368.8 L 386.4,366.5 L 389.5,364.1 L 392.5,361.4 L 395.6,358.4 L 398.7,355.2 L 401.7,351.8 L 404.8,348.0 L 407.9,344.0 L 410.9,339.6 L 414.0,335.0 L 417.1,330.4 L 420.1,326.0 L 423.2,322.0 L 426.3,318.2 L 429.3,314.8 L 432.4,311.6 L 435.5,308.6 L 438.5,305.9 L 441.6,303.5 L 444.7,301.2 L 447.7,299.2 L 450.8,297.4 L 453.9,295.7 L 456.9,294.3 L 460.0,293.0 L 463.1,291.9 L 466.1,290.9 L 469.2,290.1 L 472.3,289.4 L 475.3,288.8 L 478.4,288.3 L 481.5,287.9 L 484.5,287.6 L 487.6,287.4 L 490.7,287.2 L 493.7,287.1 L 496.8,287.0 L 499.9,287.0 L 502.9,287.0 L 506.0,287.0" fill="none" stroke="#fb7185" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="322" cy="383" r="3.2" fill="#fb7185"/>
+    <circle cx="506" cy="287" r="3.2" fill="#fb7185"/>
+  </g>
+  <g>
+    <rect x="548" y="241" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
+    <text x="560" y="262" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_IN_OUT_REVERSE_CUBIC</text>
+    <text x="560" y="278" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">快 — 慢 — 快</text>
+    <!-- grid & axes -->
+    <line x1="582" y1="287" x2="766" y2="287" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="582" y1="335.0" x2="766" y2="335.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="674.0" y1="287" x2="674.0" y2="383" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="582" y1="287" x2="582" y2="383" stroke="#64748b" stroke-width="1.5"/>
+    <line x1="582" y1="383" x2="766" y2="383" stroke="#64748b" stroke-width="1.5"/>
+    <!-- axis labels -->
+    <text x="576" y="387" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
+    <text x="576" y="292" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
+    <text x="766" y="396" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
+    <!-- curve -->
+    <path d="M 582.0,383.0 L 585.1,378.4 L 588.1,374.0 L 591.2,370.0 L 594.3,366.2 L 597.3,362.8 L 600.4,359.6 L 603.5,356.6 L 606.5,353.9 L 609.6,351.5 L 612.7,349.2 L 615.7,347.2 L 618.8,345.4 L 621.9,343.7 L 624.9,342.3 L 628.0,341.0 L 631.1,339.9 L 634.1,338.9 L 637.2,338.1 L 640.3,337.4 L 643.3,336.8 L 646.4,336.3 L 649.5,335.9 L 652.5,335.6 L 655.6,335.4 L 658.7,335.2 L 661.7,335.1 L 664.8,335.0 L 667.9,335.0 L 670.9,335.0 L 674.0,335.0 L 677.1,335.0 L 680.1,335.0 L 683.2,335.0 L 686.3,334.9 L 689.3,334.8 L 692.4,334.6 L 695.5,334.4 L 698.5,334.1 L 701.6,333.7 L 704.7,333.2 L 707.7,332.6 L 710.8,331.9 L 713.9,331.1 L 716.9,330.1 L 720.0,329.0 L 723.1,327.7 L 726.1,326.3 L 729.2,324.6 L 732.3,322.8 L 735.3,320.8 L 738.4,318.5 L 741.5,316.1 L 744.5,313.4 L 747.6,310.4 L 750.7,307.2 L 753.7,303.8 L 756.8,300.0 L 759.9,296.0 L 762.9,291.6 L 766.0,287.0" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="582" cy="383" r="3.2" fill="#2dd4bf"/>
+    <circle cx="766" cy="287" r="3.2" fill="#2dd4bf"/>
+  </g>
+</svg>

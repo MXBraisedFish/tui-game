@@ -165,7 +165,7 @@ effect.cells
 | ---------------------- | ------------ | --------------- | -------------------- |
 | `include_continuation_cells` | boolean      | `false`         | 占位符是否命中宽字符 |
 | `scope`                | const-effect | `effect.CANVAS` | 作用层级             |
-| `slice_id`          | string       | `"base"`        | 作用目标图层切片     |
+| `slice_id`          | string       | `"base"`        | 作用目标画布或图层切片     |
 
 ### 返回值
 
@@ -289,7 +289,7 @@ effect.effect
 | `process`              | function     | `function(char) return char end` | 处理函数             |
 | `scope`                | const-effect | `effect.CANVAS` | 作用层级             |
 | `include_continuation_cells` | boolean      | `false`         | 占位符是否命中宽字符 |
-| `slice_id`          | string       | `"base"`        | 作用目标图层切片     |
+| `slice_id`          | string       | `"base"`        | 作用目标画布或图层切片     |
 
 ### 示例
 
@@ -582,7 +582,7 @@ effect.apply
 
 | 参数名        | 类型   | 默认值   | 说明             |
 | ------------- | ------ | -------- | ---------------- |
-| `slice_id` | string | `"base"` | 绘制目标图层切片 |
+| `slice_id` | string | `"base"` | 作用目标画布或图层切片 |
 
 ### 示例
 

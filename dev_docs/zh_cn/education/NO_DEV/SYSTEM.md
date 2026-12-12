@@ -2,53 +2,60 @@
 
 ## 前言
 
-为保证系统能够稳定扫描并使用外部依赖，需在对应目录下进行配置。本文档将对此进行详细说明。
+TUI GAME 的部分扩展功能需要调用外部工具（例如视频导出功能需要 FFmpeg）。本文档介绍如何放置外部依赖以及如何按需修改配置文件。
 
-> 此文档为使用教程，非开发文档。
+> 此文档面向普通玩家，非开发文档。
 
 ---
 
 ## 目录
 
+| 章节               | 说明                           | 索引                                      |
+| ------------------ | ------------------------------ | ----------------------------------------- |
+| 快速使用（免配置） | 直接放置工具或使用系统已有工具 | [快速使用（免配置）](#快速使用免配置)     |
+| 配置文件位置与结构 | `dependencies.json` 的目录位置 | [配置文件位置与结构](#配置文件位置与结构) |
+| 配置项说明与示例   | 手动指定路径或禁用依赖的写法   | [配置项说明与示例](#配置项说明与示例)     |
+| 注意事项           | 跨平台要求与生效方式           | [注意事项](#注意事项)                     |
+
 ---
 
-## 配置目录与文件
+## 快速使用（免配置）
 
-外部依赖需放在程序根目录的 `system/` 目录中，同时配置 `dependencies.json`。
+大多数情况下，你**不需要**手动编写配置文件，满足以下任意一种方式即可自动识别外部依赖（以下均以 FFmpeg 为例）：
+
+1. **放到程序目录中**：将外部工具的可执行文件（例如 Windows 下的 `ffmpeg.exe`，或 Linux / macOS 下的 `ffmpeg`）直接放入程序根目录下的 `system/` 文件夹。
+2. **使用系统已安装的版本**：如果你的电脑已经安装过对应工具并加入了系统环境变量 `PATH`，程序会自动识别。
+
+---
+
+## 配置文件位置与结构
+
+如需手动指定工具路径、禁止扫描系统环境变量或禁用某项外部依赖，可在 `system/` 目录下创建或编辑 `dependencies.json`：
 
 ```text
-[root]/
+[程序根目录]/
 └── system/
-    ├── 外部依赖
-    └── dependencies.json
+    ├── 外部工具可执行文件  # 例如 ffmpeg.exe 或 ffmpeg（可选）
+    └── dependencies.json   # 外部依赖配置文件（可选）
 ```
 
 ---
 
-## `dependencies.json`
+## 配置项说明与示例
 
-外部依赖配置。
+`dependencies.json` 顶层为一个 JSON 对象，可同时登记多个外部依赖（以依赖名作为键，例如 `"ffmpeg"`）。每个依赖包含以下三个选项：
 
-### 字段表
+| 选项                | 可填内容            | 默认值 | 说明                                                             |
+| ------------------- | ------------------- | ------ | ---------------------------------------------------------------- |
+| `enabled`           | `true` / `false`    | `true` | 是否启用该依赖；设为 `false` 可彻底关闭                          |
+| `path`              | 路径字符串 / `null` | `null` | 手动指定可执行文件路径；填 `null` 则按默认规则自动查找           |
+| `allow_system_path` | `true` / `false`    | `true` | 在 `system/` 中未找到时，是否允许自动搜索系统环境变量 `PATH`     |
 
-| 字段                                  | 类型          | 作用                         |
-| ------------------------------------- | ------------- | ---------------------------- |
-| `<dependency_name>`                   | object        | 依赖名称                     |
-| `<dependency_name>.enabled`           | boolean       | 是否启用该外部依赖           |
-| `<dependency_name>.path`              | string / null | 手动指定外部依赖路径         |
-| `<dependency_name>.allow_system_path` | boolean       | 是否允许缺失时扫描 PATH 路径 |
+> `path` 支持填写绝对路径（如 `"D:/Tools/ffmpeg/bin/ffmpeg.exe"`），也支持填写相对于 `system/` 目录的路径（如 `"tools/ffmpeg.exe"`）。
 
-**树形图**
+### 常见示例（以 `ffmpeg` 为例）
 
-```text
-dependencies.json
-└── <dependency_name>     (object)
-    ├── enabled           (boolean)
-    ├── path              (string / null)
-    └── allow_system_path (boolean)
-```
-
-### 示例
+**自动查找（与不写配置效果相同）**
 
 ```json
 {
@@ -60,7 +67,35 @@ dependencies.json
 }
 ```
 
-### 额外说明
+**指定自定义路径（不搜索系统 `PATH`）**
 
-- 文件顶层为 `{}` 对象结构。
-- `<dependency_name>` 可在对象结构中注册多个。
+```json
+{
+  "ffmpeg": {
+    "enabled": true,
+    "path": "D:/Tools/ffmpeg/bin/ffmpeg.exe",
+    "allow_system_path": false
+  }
+}
+```
+
+**禁用该外部依赖**
+
+```json
+{
+  "ffmpeg": {
+    "enabled": false,
+    "path": null,
+    "allow_system_path": false
+  }
+}
+```
+
+---
+
+## 注意事项
+
+- **文件要求**：Windows 下须为 `.exe` 可执行文件；Linux / macOS 下须具备可执行权限（可执行 `chmod +x <工具名>`）。
+- **功能要求**：部分外部工具对内置能力有额外要求（例如用于视频导出的 FFmpeg 需支持 H.264 编码器）。
+- **文件格式**：`dependencies.json` 须保存为 UTF-8 编码的合法 JSON，大小不超过 64 KiB。
+- **生效方式**：修改文件或配置后，重启 TUI GAME 即可生效。

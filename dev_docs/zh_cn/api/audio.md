@@ -1,3 +1,3 @@
 # audio 库
 
-`audio` 当前未开放给 Lua 包脚本调用；目前没有可供脚本使用的常量或方法。查看⌊[LUA_COMPATIBILITY.md](../LUA_COMPATIBILITY.md)⌉。
+`audio` 当前未开放给 Lua 包脚本调用；目前没有可供脚本使用的常量或方法。可用库列表见文档⌊[API 文档](../API.md)⌉。

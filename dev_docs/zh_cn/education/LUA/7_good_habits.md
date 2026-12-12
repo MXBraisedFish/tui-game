@@ -15,7 +15,6 @@ y = 1       -- 坏，全局变量
 local function helper() end -- 好
 function helper() end       -- 坏，全局函数
 
-
 local M = {} -- 避免引用后污染全局
 return M
 ```
