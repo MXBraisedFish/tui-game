@@ -1715,7 +1715,7 @@ mod tests {
         *task_id,
         operation.clone(),
         LuaRoutableEvent::File(event),
-        *source,
+        source,
         *code,
       );
     }

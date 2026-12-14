@@ -12,7 +12,7 @@
 | ---------------------------- | ------------------------------------------ | ------------------------------------------------- |
 | 与原生 Lua 的主要差异        | Unicode 字符索引、内置正则与选项表传参     | [与原生-lua-的主要差异](#与原生-lua-的主要差异)   |
 | 示例一：基础文本截取与格式化 | 逐步骤演示 `sub`、`split`、`rep` 与 `format` | [示例一：基础文本截取与格式化](#示例一基础文本截取与格式化) |
-| 示例二：模式匹配与正则校验   | 使用 Lua 模式替换与 `regex_*` 校验指令格式 | [示例二：模式匹配与正则校验](#示例二模式匹配与正则校验) |
+| 示例二：模式匹配与正则校验   | 使用 Lua 模式、自定义替换函数与 `regex_*` 校验 | [示例二：模式匹配、自定义替换函数与正则校验](#示例二模式匹配自定义替换函数与正则校验) |
 | 示例三：提取标签与剥离富文本 | 使用 `gmatch` 与 `rich_text_to_plain_text` | [示例三：提取标签与剥离富文本](#示例三提取标签与剥离富文本) |
 | 常见注意点                   | 禁止冒号调用、空分隔符与长度上限           | [常见注意点](#常见注意点)                         |
 
@@ -55,23 +55,48 @@ local hud = string.format("HP %03d/%03d | 金币 %d | %s", 45, 100, 320, stars)
 debug.info(hud)
 ```
 
----
-
-## 示例二：模式匹配与正则校验
-
-简单提取与替换可用 Lua 模式；复杂格式校验可使用正则表达式，配合 Lua 长字符串 `[[...]]` 避免双重反斜杠转义：
+**输出：**
 
 ```lua
--- 1. Lua 模式：为文本中的所有整数加上中括号
-local tagged, count = string.gsub("Lv12 HP340", "%d+", "[%0]")
-debug.info(tagged .. "（共替换 " .. tostring(count) .. " 处）")
+```
 
--- 2. 正则表达式：校验玩家输入的指令是否符合 "/tp x y" 格式
+---
+
+## 示例二：模式匹配、自定义替换函数与正则校验
+
+简单提取与替换可用 Lua 模式；需要动态计算替换文本时，可在 `string.gsub` 或 `string.regex_gsub` 的 `repl` 参数传入自定义函数；复杂格式校验则可使用 `regex_*` 系列接口，配合 Lua 长字符串 `[[...]]` 避免双重反斜杠转义：
+
+> **自定义替换函数（`repl`）约定**：
+> - **传入参数数量**：若模式/正则中声明了 $n$ 个捕获组，按顺序传入 $n$ 个捕获值（未命中的可选捕获传 `nil`）；若未声明任何捕获组，则固定传入 **1 个参数**（完整匹配到的子串）。
+> - **返回值（1 个）**：返回 `string` 或数字作为替换文本；返回 `nil` 或 `false` 表示保留原匹配文本不做替换（返回其他类型会抛出异常）。
+
+```lua
+-- 1. Lua 模式：传入自定义替换函数，将数值翻倍（无捕获组时传入 1 个完整匹配串）
+local doubled, count = string.gsub("Lv12 HP340", "%d+", function(num_str)
+  return tostring(tonumber(num_str) * 2)
+end)
+debug.info(doubled .. "（共替换 " .. tostring(count) .. " 处）")
+
+-- 2. 带多个捕获组的自定义替换函数：依次接收 2 个捕获值 (key, val)
+local masked = string.regex_gsub("atk=10 def=5", [[(\w+)=(\d+)]], function(key, val)
+  if key == "def" then
+    return false -- 返回 false/nil 保留原匹配 "def=5"
+  end
+  return key .. ":" .. tostring(tonumber(val) + 5)
+end)
+debug.info(masked)
+
+-- 3. 正则表达式：校验玩家输入的指令是否符合 "/tp x y" 格式
 local cmd = "/tp 12 34"
 if string.regex_test(cmd, [[^/tp\s+\d+\s+\d+$]]) then
   local captures = string.regex_match(cmd, [[^/tp\s+(\d+)\s+(\d+)$]])
   debug.info("传送目标：(" .. captures[1] .. ", " .. captures[2] .. ")")
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---
@@ -92,7 +117,12 @@ local rich = "f%得分：<fg:bright_green>{value:score}</fg>  状态：<b>通关
 local plain = string.rich_text_to_plain_text(rich, {
   rich_params = { score = 1280 },
 })
-debug.info(plain) -- "得分：1280  状态：通关"
+debug.info(plain)
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

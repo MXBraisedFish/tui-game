@@ -97,6 +97,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_frame_example_1.gif)
+
 ---
 
 ## 示例二：按场景动态切换与恢复帧率
@@ -141,6 +143,8 @@ function Render()
   end
 end
 ```
+
+【需展示图】![示例二效果](../../image/edu_frame_example_2.gif)
 
 ---
 
@@ -188,6 +192,8 @@ function Render()
   draw.text(math.max({ 0, x }), 0, hud, { fg = color.BRIGHT_GREEN })
 end
 ```
+
+【需展示图】![示例三效果](../../image/edu_frame_example_3.gif)
 
 ---
 

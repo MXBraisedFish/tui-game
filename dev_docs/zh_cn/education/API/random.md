@@ -55,6 +55,11 @@ local damage = (roll < 0.25) and 40 or 20
 debug.info("本次伤害：" .. tostring(damage))
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：按固定种子生成地图
@@ -113,6 +118,11 @@ local function draw_loot(rng)
 end
 
 debug.info("续接掉落：" .. draw_loot(restored_rng))
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

@@ -74,6 +74,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_date_example_1.gif)
+
 ---
 
 ## 示例二：统计单局游玩耗时
@@ -122,6 +124,11 @@ if target_ms >= now_ms then
   local remain_days = math.floor(remain_ms / (1000 * 60 * 60 * 24))
   debug.info("距离目标日期还剩 " .. tostring(remain_days) .. " 天")
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

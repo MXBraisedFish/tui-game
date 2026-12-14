@@ -65,6 +65,8 @@ local function draw_divider(x, y, width)
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_char_example_1.png)
+
 ---
 
 ## 示例二：使用字符集生成随机内容
@@ -85,6 +87,11 @@ local function generate_code(length)
 end
 
 debug.info("房间号：" .. generate_code(6))
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

@@ -71,6 +71,11 @@ else
 end
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：解析 CSV 数值配置表
@@ -94,6 +99,11 @@ end
 debug.info(items.sword.name .. " 售价：" .. tostring(items.sword.price))
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例三：紧凑二进制打包与解包
@@ -112,6 +122,11 @@ debug.info(string.format(
   "总字节=%d, 解包=(%d, %d, %d), 下一起始位置=%d",
   size, values[1], values[2], values[3], next_pos
 ))
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

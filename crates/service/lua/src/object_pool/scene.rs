@@ -5,12 +5,24 @@ use crate::{LuaDrawCommand, LuaDrawTarget};
 use tg_service_canvas::{CanvasService, SliceId};
 use tg_service_layout::Size;
 use tg_service_render::RenderService;
+use tg_service_text_layout::{self as text_layout, LayoutLine, TextAlign};
 use tg_service_widget::{SliceLength, SliceService, clip_rect};
 
-type Commands = HashMap<LuaDrawTarget, Vec<LuaDrawCommand>>;
+type Commands = HashMap<LuaDrawTarget, Vec<SceneCommand>>;
 
+// Bound the temporary layout memory independently of the script's submission quota.
+const MAX_RETAINED_LAYOUT_ITEMS: usize = 16_384;
+
+struct SceneCommand {
+  draw: LuaDrawCommand,
+  layout: Option<Vec<LayoutLine>>,
+}
+
+// Keep commands inline to avoid one heap allocation per draw in the frame loop.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum ReplayStep {
   Draw(LuaDrawCommand),
+  SliceText(SliceId, (i32, i32), TextAlign, Vec<LayoutLine>),
   Begin(SliceId),
   End(SliceId),
   Effect(crate::LuaEffectRequest),
@@ -51,6 +63,7 @@ impl LuaObjectPool {
     for step in steps {
       self.replay_step(render, canvas, step, &mut skipped);
     }
+    self.finish_pointer_frame();
     Ok(())
   }
 
@@ -62,16 +75,22 @@ impl LuaObjectPool {
     let mut grouped = Commands::new();
     let mut canvas_effects = Vec::new();
     for command in commands {
-      if let LuaDrawCommand::Effect(request) = &command
-        && request.effect.scope == crate::LuaEffectScope::Canvas
-      {
-        canvas_effects.push(ReplayStep::Effect(request.clone()));
-        continue;
-      }
+      let command = match command {
+        LuaDrawCommand::Effect(request)
+          if request.effect.scope == crate::LuaEffectScope::Canvas =>
+        {
+          canvas_effects.push(ReplayStep::Effect(request));
+          continue;
+        }
+        command => command,
+      };
       grouped
         .entry(command_target(&command))
         .or_default()
-        .push(command);
+        .push(SceneCommand {
+          draw: command,
+          layout: None,
+        });
     }
     for binding in self.scrollboxes.values_mut() {
       binding.widget.begin_frame();
@@ -81,7 +100,15 @@ impl LuaObjectPool {
       height: canvas.viewport().height,
     };
     let mut measured = std::collections::HashSet::new();
-    self.measure_surface(LuaDrawTarget::Base, size, &grouped, &mut measured, 0);
+    let mut layout_budget = MAX_RETAINED_LAYOUT_ITEMS;
+    self.measure_surface(
+      LuaDrawTarget::Base,
+      size,
+      &mut grouped,
+      &mut measured,
+      &mut layout_budget,
+      0,
+    );
     // Undrawn containers still retain the bounds of content submitted to them this frame.
     for surface in self
       .scrollboxes
@@ -92,8 +119,9 @@ impl LuaObjectPool {
       self.measure_surface(
         LuaDrawTarget::Slice(surface),
         size,
-        &grouped,
+        &mut grouped,
         &mut measured,
+        &mut layout_budget,
         0,
       );
     }
@@ -103,15 +131,28 @@ impl LuaObjectPool {
       }
     }
     self.ui.refresh_pointer_surfaces(canvas);
+    let ordered_slices = SliceService::new().ids_by_layer(&self.ui);
     let mut steps = Vec::new();
-    self.plan_surface(LuaDrawTarget::Base, &grouped, &mut steps, 0);
-    for id in SliceService::new().ids_by_layer(&self.ui) {
+    self.plan_surface(
+      LuaDrawTarget::Base,
+      &mut grouped,
+      &ordered_slices,
+      &mut steps,
+      0,
+    );
+    for &id in &ordered_slices {
       if self
         .surface_placements
         .get(&id)
         .is_none_or(|placement| placement.parent == LuaDrawTarget::Base)
       {
-        self.plan_surface(LuaDrawTarget::Slice(id), &grouped, &mut steps, 0);
+        self.plan_surface(
+          LuaDrawTarget::Slice(id),
+          &mut grouped,
+          &ordered_slices,
+          &mut steps,
+          0,
+        );
       }
     }
     steps.extend(canvas_effects);
@@ -122,8 +163,9 @@ impl LuaObjectPool {
     &mut self,
     target: LuaDrawTarget,
     parent_size: Size,
-    commands: &Commands,
+    commands: &mut Commands,
     measured: &mut std::collections::HashSet<SliceId>,
+    layout_budget: &mut usize,
     depth: usize,
   ) -> Size {
     if depth > 32 {
@@ -156,8 +198,9 @@ impl LuaObjectPool {
       parent_size
     };
     let mut extent = Size::default();
-    for command in commands.get(&target).into_iter().flatten() {
-      let (x, y, size) = match command {
+    let mut local_commands = commands.remove(&target).unwrap_or_default();
+    for command in &mut local_commands {
+      let (x, y, size) = match &command.draw {
         LuaDrawCommand::Surface {
           id, x, y, sequence, ..
         } => {
@@ -176,14 +219,22 @@ impl LuaObjectPool {
               available,
               commands,
               measured,
+              layout_budget,
               depth + 1,
             ),
           )
         }
-        LuaDrawCommand::Text { x, y, params, .. } => {
-          let (width, height) = tg_service_text_layout::measure_draw_text(params);
+        LuaDrawCommand::Text { x, y, params, .. } if scrollbox.is_some() => {
+          let layout = text_layout::layout_text_lines(params);
+          let (width, height) = text_layout::measure_lines(&layout);
+          let items = layout.len() + layout.iter().map(|line| line.items.len()).sum::<usize>();
+          if items <= *layout_budget {
+            *layout_budget -= items;
+            command.layout = Some(layout);
+          }
           (*x, *y, Size { width, height })
         }
+        LuaDrawCommand::Text { .. } => continue,
         LuaDrawCommand::FillRect {
           x,
           y,
@@ -274,6 +325,9 @@ impl LuaObjectPool {
           .max((i64::from(y) + i64::from(size.height)).clamp(0, i64::from(u16::MAX)) as u16);
       }
     }
+    if !local_commands.is_empty() {
+      commands.insert(target, local_commands);
+    }
     if let Some(markdown) = scrollbox.and_then(|id| self.scrollboxes[&id].markdown) {
       extent = self.prepare_markdown(markdown, extent);
     }
@@ -328,49 +382,62 @@ impl LuaObjectPool {
   fn plan_surface(
     &self,
     target: LuaDrawTarget,
-    commands: &Commands,
+    commands: &mut Commands,
+    ordered_slices: &[SliceId],
     steps: &mut Vec<ReplayStep>,
     depth: usize,
   ) {
     if depth > 32 {
       return;
     }
-    for command in commands.get(&target).into_iter().flatten() {
-      if let LuaDrawCommand::Surface { id, sequence, .. } = command {
-        if self.scrollbox_id_for_surface(*id).is_some()
-          && self
-            .surface_placements
-            .get(id)
-            .is_some_and(|placement| placement.sequence == *sequence)
-        {
-          self.plan_embedded(*id, commands, steps, depth + 1);
+    let mut effects = Vec::new();
+    for SceneCommand { draw, layout } in commands.remove(&target).into_iter().flatten() {
+      match (draw, layout) {
+        (
+          LuaDrawCommand::Text {
+            target: LuaDrawTarget::Slice(id),
+            x,
+            y,
+            params,
+          },
+          Some(lines),
+        ) => {
+          steps.push(ReplayStep::SliceText(id, (x, y), params.line_align, lines));
         }
-      } else if !matches!(command, LuaDrawCommand::Effect(_)) {
-        steps.push(ReplayStep::Draw(command.clone()));
+        (LuaDrawCommand::Surface { id, sequence, .. }, _) => {
+          if self.scrollbox_id_for_surface(id).is_some()
+            && self
+              .surface_placements
+              .get(&id)
+              .is_some_and(|placement| placement.sequence == sequence)
+          {
+            self.plan_embedded(id, commands, ordered_slices, steps, depth + 1);
+          }
+        }
+        (LuaDrawCommand::Effect(request), _) => effects.push(request),
+        (command, _) => steps.push(ReplayStep::Draw(command)),
       }
     }
     // User slices keep their explicit layer order above ordinary parent drawing.
-    for id in SliceService::new().ids_by_layer(&self.ui) {
-      if target != LuaDrawTarget::Base
-        && self
+    if target != LuaDrawTarget::Base {
+      for &id in ordered_slices {
+        if self
           .surface_placements
           .get(&id)
           .is_some_and(|placement| placement.parent == target)
-      {
-        self.plan_embedded(id, commands, steps, depth + 1);
+        {
+          self.plan_embedded(id, commands, ordered_slices, steps, depth + 1);
+        }
       }
     }
-    for command in commands.get(&target).into_iter().flatten() {
-      if let LuaDrawCommand::Effect(request) = command {
-        steps.push(ReplayStep::Effect(request.clone()));
-      }
-    }
+    steps.extend(effects.into_iter().map(ReplayStep::Effect));
   }
 
   fn plan_embedded(
     &self,
     id: SliceId,
-    commands: &Commands,
+    commands: &mut Commands,
+    ordered_slices: &[SliceId],
     steps: &mut Vec<ReplayStep>,
     depth: usize,
   ) {
@@ -378,8 +445,18 @@ impl LuaObjectPool {
       return;
     }
     steps.push(ReplayStep::Begin(id));
-    self.plan_surface(LuaDrawTarget::Slice(id), commands, steps, depth);
+    self.plan_surface(
+      LuaDrawTarget::Slice(id),
+      commands,
+      ordered_slices,
+      steps,
+      depth,
+    );
     steps.push(ReplayStep::End(id));
+  }
+
+  pub(crate) fn finish_pointer_frame(&mut self) {
+    self.ui.finish_pointer_frame(&mut self.text_input);
   }
 
   pub(crate) fn replay_step(
@@ -410,6 +487,9 @@ impl LuaObjectPool {
           canvas.composite_embedded_slice(id, parent);
           self.ui.end_pointer_scope();
         }
+      }
+      ReplayStep::SliceText(id, origin, align, lines) if *skipped == 0 => {
+        canvas.text_layout_at_on(id, origin, align, || lines);
       }
       ReplayStep::Draw(command) if *skipped == 0 => self.replay_command(render, canvas, command),
       _ => {}

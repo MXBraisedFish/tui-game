@@ -17,12 +17,17 @@ pub fn display_width(text: &str) -> usize {
 
 /// Split text into graphemes and retain each grapheme's text and terminal column width.
 pub fn graphemes(text: &str) -> Vec<GraphemeInfo> {
-  UnicodeSegmentation::graphemes(text, true)
-    .map(|g| GraphemeInfo {
-      display_width: UnicodeWidthStr::width(g),
-      text: g.to_string(),
+  grapheme_columns(text)
+    .map(|(grapheme, display_width)| GraphemeInfo {
+      display_width,
+      text: grapheme.to_owned(),
     })
     .collect()
+}
+
+/// Iterate over borrowed grapheme clusters and their terminal column widths.
+pub fn grapheme_columns(text: &str) -> impl Iterator<Item = (&str, usize)> {
+  UnicodeSegmentation::graphemes(text, true).map(|grapheme| (grapheme, display_width(grapheme)))
 }
 
 #[cfg(test)]

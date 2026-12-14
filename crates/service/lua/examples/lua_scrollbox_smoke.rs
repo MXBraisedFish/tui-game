@@ -163,6 +163,8 @@ pub(crate) fn main() {
   fixed_slice_order();
   lifecycle_and_order();
   nested_and_occlusion();
+  render_releases_hidden_controls();
+  surface_depth_rolls_back();
   content_shrink_and_limits();
 }
 fn passing_container_keeps_child_policy() {
@@ -561,6 +563,83 @@ pub(crate) fn nested_and_occlusion() {
       .iter()
       .any(|event| matches!(event,LuaEventData::ScrollBox(data) if data.id==1))
   );
+}
+
+fn render_releases_hidden_controls() {
+  let mut harness = Harness::new(
+    r#"
+    function Init(ctx)
+      parent=slice.create(10,4,{event_passthrough=true})
+      box=widget.scrollbox.create(10,4,{mouse=false,event_passthrough=true})
+      cover=slice.create(10,4,{layer=10})
+      input=widget.input.create(2,1,{text="ok"})
+      link=widget.link.create("Link","https://example.com")
+      phase=0
+    end
+    function Render()
+      slice.draw(parent,0,0)
+      widget.scrollbox.draw(box,0,0,{slice_id=parent})
+      widget.input.draw(input,0,0,{slice_id=box})
+      widget.link.draw(link,3,0,{slice_id=box})
+      if phase==1 then slice.draw(cover,0,0) end
+    end
+    function Update(dt)
+      phase=phase+1
+      if phase==1 then debug.assert(widget.input.focus(input)) end
+    end
+    function HandleEvent(event) end
+    function UpdateFrame(dt,alpha) end
+  "#,
+  );
+  harness.render();
+  harness.mouse(4, 2, MouseEventKind::Press, None);
+  harness.update();
+  harness.render();
+  assert!(
+    harness
+      .events()
+      .iter()
+      .any(|event| { matches!(event, LuaEventData::TextInput(input) if input.kind == "blurred") })
+  );
+
+  harness.update();
+  harness.render();
+  let release = harness.mouse(4, 2, MouseEventKind::Release, None);
+  assert!(
+    !release
+      .iter()
+      .any(|event| matches!(event, LuaEventData::Hyperlink(_)))
+  );
+}
+
+fn surface_depth_rolls_back() {
+  let mut harness = Harness::new(
+    r#"
+    function Init(ctx)
+      boxes={}
+      for index=1,33 do
+        boxes[index]=widget.scrollbox.create(2,2,{mouse=false,event_passthrough=true})
+      end
+      hit=widget.hitbox.create(1,1)
+    end
+    function Render()
+      widget.scrollbox.draw(boxes[1],0,0)
+      for index=2,32 do
+        widget.scrollbox.draw(boxes[index],0,0,{slice_id=boxes[index-1]})
+      end
+      debug.assert(not debug.pcall(widget.scrollbox.draw,boxes[33],0,0,{slice_id=boxes[32]}))
+      debug.assert(not debug.pcall(widget.scrollbox.draw,boxes[1],0,0,{slice_id=boxes[32]}))
+      draw.text(0,0,"D",{slice_id=boxes[32]})
+      widget.hitbox.draw(hit,0,0,{slice_id=boxes[32]})
+    end
+    function Update(dt) end
+    function HandleEvent(event) end
+    function UpdateFrame(dt,alpha) end
+  "#,
+  );
+  harness.render();
+  assert_eq!(harness.cell(0, 2), "D");
+  assert!(hit(&harness.mouse(0, 2, MouseEventKind::Press, None), 1));
 }
 
 pub(crate) fn content_shrink_and_limits() {

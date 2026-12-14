@@ -83,6 +83,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_file_example_1.png)
+
 ---
 
 ## 示例二：创建目录并写入配置
@@ -106,6 +108,11 @@ function HandleEvent(event)
     debug.warn("写入失败：" .. tostring(event.data.code) .. " " .. event.data.message)
   end
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---
@@ -140,6 +147,11 @@ function HandleEvent(event)
     end
   end
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

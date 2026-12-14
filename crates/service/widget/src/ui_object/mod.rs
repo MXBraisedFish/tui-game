@@ -227,8 +227,10 @@ impl UiObjectPool {
   pub(crate) fn pointer_parent_contains(&self, rank: usize, order: u64, x: u16, y: u16) -> bool {
     // Captured drags may cross sibling controls, but a later embedded layer still occludes them.
     if let Some((top_rank, top_order)) = self.pointer_order_at(x, y)
-      && (top_rank, top_order) > (rank, order)
-      && self.order_scopes.get(&top_order) != self.order_scopes.get(&order)
+      && (top_rank > rank
+        || (top_rank == rank
+          && top_order > order
+          && self.order_scopes.get(&top_order) != self.order_scopes.get(&order)))
     {
       return false;
     }

@@ -43,7 +43,9 @@
 核心机制：
 1. **`effect.SLICE` 先于合成，`effect.CANVAS` 后于合成**：只影响单个弹窗就用 `SLICE`，影响整片最终画面就用 `CANVAS`（默认）。
 2. **先全量读原格、算完统一写回**：修改某个字符的坐标不会把同一批里尚未处理到的邻居提前覆盖掉。
-3. **增量返回**：`process(cell)` 只需返回想修改的字段，省略的字段自动保留原格内容。
+3. **`process` 自定义函数约定**：
+   - **传入参数（固定 1 个）**：`(cell)` —— 当前字符格属性表（含 `char`、`x`、`y`、`relative_x`、`relative_y`、`fg`、`bg` 与 8 个样式布尔字段）。
+   - **返回值（1 个）**：须返回 **1 个不带元表的纯表**（拒绝未知字段）；省略的字段自动保留原格内容，也可直接原地修改传入的 `cell` 后返回。
 
 ---
 
@@ -76,6 +78,8 @@ function Render()
   })
 end
 ```
+
+【需展示图】![示例一效果](../../image/edu_effect_example_1.png)
 
 ---
 
@@ -113,6 +117,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例二效果](../../image/edu_effect_example_2.png)
+
 ---
 
 ## 示例三：字符位移与读取帧快照
@@ -145,6 +151,13 @@ function Render()
     debug.print("首个快照字符：" .. cells[1].char)
   end
 end
+```
+
+【需展示图】![示例三效果](../../image/edu_effect_example_3.gif)
+
+**输出：**
+
+```lua
 ```
 
 > **坐标修改优先级**：在 `process` 返回字符格表时，x 轴（`x` / `relative_x`）与 y 轴（`y` / `relative_y`）会分别独立判定。若同一轴同时修改了绝对坐标和相对坐标，**以绝对坐标（`x` / `y`）的变化值为准**，该轴的 `relative_x` / `relative_y` 会被忽略；仅当对应轴的绝对坐标省略或保持原值未变时，相对坐标的改动才会生效。因此原地修改 `cell.relative_y` 而不改动 `cell.y` 时，`relative_y` 可以正常生效。

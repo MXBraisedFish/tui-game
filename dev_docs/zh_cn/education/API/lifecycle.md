@@ -100,6 +100,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_lifecycle_example_1.gif)
+
 ---
 
 ## 示例二：分离逻辑帧与渲染帧
@@ -132,6 +134,8 @@ function Render()
   draw.text(draw_x, 4, ">>>", { fg = color.BRIGHT_GREEN })
 end
 ```
+
+【需展示图】![示例二效果](../../image/edu_lifecycle_example_2.gif)
 
 ---
 

@@ -11,18 +11,17 @@ pub use exit::{ExitWarningCommand, ExitWarningMode, ExitWarningUi};
 pub(crate) use home::GameListRenderContext;
 pub(crate) use home::PackageListRenderContext;
 pub use home::{
-  DisplaySettingsCommand, DisplaySettingsUi, GameKeyBindingsCommand, GameKeyBindingsUi,
+  AboutUi, DisplaySettingsCommand, DisplaySettingsUi, GameKeyBindingsCommand, GameKeyBindingsUi,
   GameListCommand, GameListUi, GamePackageCommand, GamePackageUi, GlobalKeyBindingsCommand,
-  GlobalKeyBindingsUi, HomeUi, HomeUiCommand, InputDemoCommand, InputDemoUi, KeyBindingsCommand,
-  KeyBindingsUi, LanguageSelectCommand, LanguageSelectUi, MediaListNotice, MediaRenameError,
-  ModsCommand, ModsUi, RecordingListCommand, RecordingListUi, RecordingSettingsCommand,
-  RecordingSettingsUi, ScreensaverListCommand, ScreensaverListUi, ScreensaverPackageCommand,
-  ScreensaverPackageUi, ScreenshotListCommand, ScreenshotListUi, ScreenshotRecordingCommand,
-  ScreenshotRecordingUi, ScreenshotSettingsCommand, ScreenshotSettingsUi, SecuritySettingsCommand,
-  SecuritySettingsUi, SettingsUi, SettingsUiCommand, StorageManagementClearCommand,
-  StorageManagementClearUi, StorageManagementCommand, StorageManagementExportCommand,
-  StorageManagementExportUi, StorageManagementUi, StorageManagementViewCommand,
-  StorageManagementViewUi, ToolbarCustomCommand,
+  GlobalKeyBindingsUi, HomeUi, HomeUiCommand, KeyBindingsCommand, KeyBindingsUi,
+  LanguageSelectCommand, LanguageSelectUi, MediaListNotice, MediaRenameError, ModsCommand, ModsUi,
+  RecordingListCommand, RecordingListUi, RecordingSettingsCommand, RecordingSettingsUi,
+  ScreensaverListCommand, ScreensaverListUi, ScreensaverPackageCommand, ScreensaverPackageUi,
+  ScreenshotListCommand, ScreenshotListUi, ScreenshotRecordingCommand, ScreenshotRecordingUi,
+  ScreenshotSettingsCommand, ScreenshotSettingsUi, SecuritySettingsCommand, SecuritySettingsUi,
+  SettingsUi, SettingsUiCommand, StorageManagementClearCommand, StorageManagementClearUi,
+  StorageManagementCommand, StorageManagementExportCommand, StorageManagementExportUi,
+  StorageManagementUi, StorageManagementViewCommand, StorageManagementViewUi, ToolbarCustomCommand,
 };
 pub use overlay::{
   ClearWarningCommand, ClearWarningTarget, ClearWarningUi, CoverContinueCommand, CoverContinueUi,

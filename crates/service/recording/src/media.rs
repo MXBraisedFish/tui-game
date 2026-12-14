@@ -2,6 +2,44 @@
 use super::load_recording_playback_metadata;
 use std::{fs, io, path::Path};
 
+/// File identity and timestamps for one cached media document.
+pub struct MediaFile {
+  /// Absolute or deployment-relative path from the requested directory.
+  pub path: std::path::PathBuf,
+  /// Length and creation time used for stale-result detection.
+  pub version: (u64, Option<std::time::SystemTime>),
+  /// Modification time used for sorting and change detection.
+  pub modified: std::time::SystemTime,
+}
+
+/// Enumerate regular JSON files, discarding partial results on cancellation.
+///
+/// # Errors
+///
+/// Return an I/O error when reading a directory or metadata fails, or the operation is cancelled.
+pub fn scan(directory: &Path, cancelled: impl Fn() -> bool) -> io::Result<Vec<MediaFile>> {
+  let mut entries = Vec::new();
+  for item in fs::read_dir(directory)? {
+    if cancelled() {
+      return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+    }
+    let item = item?;
+    let path = item.path();
+    if !item.file_type()?.is_file() || path.extension().and_then(|v| v.to_str()) != Some("json") {
+      continue;
+    }
+    let metadata = item.metadata()?;
+    entries.push(MediaFile {
+      path,
+      version: (metadata.len(), metadata.created().ok()),
+      modified: metadata
+        .modified()
+        .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
+    });
+  }
+  Ok(entries)
+}
+
 fn check(directory: &Path, path: &Path) -> io::Result<()> {
   if path.parent() != Some(directory)
     || path.extension().and_then(|v| v.to_str()) != Some("json")
@@ -206,6 +244,19 @@ mod tests {
 
     assert!(delete(&directory.0, &source, true).unwrap());
     assert!(audio_path.exists());
+  }
+
+  #[test]
+  fn scan_ignores_companions_and_never_returns_partial_results() {
+    let directory = TestDirectory::new();
+    fs::write(directory.0.join("one.json"), b"{}").unwrap();
+    fs::write(directory.0.join("one.wav"), b"sound").unwrap();
+    fs::create_dir(directory.0.join("nested.json")).unwrap();
+    assert!(scan(&directory.0, || true).is_err());
+    let files = scan(&directory.0, || false).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, directory.0.join("one.json"));
+    assert_eq!(files[0].version.0, 2);
   }
 
   #[test]

@@ -14,5 +14,5 @@
 mod measure;
 mod types;
 
-pub use measure::{char_width, display_width, graphemes};
+pub use measure::{char_width, display_width, grapheme_columns, graphemes};
 pub use types::GraphemeInfo;

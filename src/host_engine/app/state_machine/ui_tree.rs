@@ -79,8 +79,8 @@ pub enum UiNodeKind {
   GamePackage,
   /// The screensaver package setting for UI node kind.
   ScreensaverPackage,
-  /// The input demo setting for UI node kind.
-  InputDemo,
+  /// The About setting for UI node kind.
+  About,
   /// The exit warning setting for UI node kind.
   ExitWarning,
 }
@@ -310,10 +310,10 @@ impl UiNodeState {
     }
   }
 
-  /// Create retained navigation state for the input demo program page.
-  pub fn input_demo() -> Self {
+  /// Create retained navigation state for the About program page.
+  pub fn about() -> Self {
     Self {
-      kind: UiNodeKind::InputDemo,
+      kind: UiNodeKind::About,
       logic: UiNodeLogicState,
       render: UiNodeRenderState,
     }
@@ -359,5 +359,22 @@ impl UiTreeState {
     }
 
     self.path.pop()
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn about_round_trips_preserve_the_home_root() {
+    let mut tree = UiTreeState::new();
+    for _ in 0..100 {
+      tree.enter(UiNodeState::about());
+      assert_eq!(tree.current().unwrap().kind, UiNodeKind::About);
+      assert_eq!(tree.back().unwrap().kind, UiNodeKind::About);
+      assert_eq!(tree.current().unwrap().kind, UiNodeKind::Home);
+      assert!(tree.back().is_none());
+    }
   }
 }

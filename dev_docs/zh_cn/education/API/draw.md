@@ -76,6 +76,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_draw_example_1.png)
+
 ---
 
 ## 示例二：富文本与限宽自动换行
@@ -98,6 +100,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例二效果](../../image/edu_draw_example_2.png)
+
 ---
 
 ## 示例三：局部擦除与指定切片绘制
@@ -113,6 +117,8 @@ draw.stroke_rect(8, 3, 12, 4, { border_chars = char.LINE })
 -- 2. 将内容绘制到指定图层切片 hud（坐标以 hud 左上角为 (0, 0)）
 draw.text(1, 0, "SCORE: 900", { slice_id = hud, fg = color.BRIGHT_WHITE })
 ```
+
+【需展示图】![示例三效果](../../image/edu_draw_example_3.png)
 
 ---
 

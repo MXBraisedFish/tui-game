@@ -32,7 +32,7 @@ pub(super) fn apply_home_command(
       }
     }
     HomeUiCommand::OpenSettings => world.state.enter_ui_node(UiNodeState::settings()),
-    HomeUiCommand::OpenAbout => world.state.enter_ui_node(UiNodeState::input_demo()),
+    HomeUiCommand::OpenAbout => world.state.enter_ui_node(UiNodeState::about()),
   }
 }
 
@@ -427,41 +427,6 @@ pub(super) fn log_package_start_error(
     .param("package", package_id.to_string())
     .param("path", path),
   );
-}
-
-/// Apply the input demo view command to application state and its services.
-///
-/// # Arguments
-///
-/// * `command` - The command.
-/// * `input_demo_ui` - The input demo ui.
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-pub(super) fn apply_input_demo_command(
-  command: InputDemoCommand,
-  input_demo_ui: &mut InputDemoUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
-  match command {
-    InputDemoCommand::Back => {
-      input_demo_ui.leave(&mut services.audio);
-      world.state.pop_ui_node();
-      reset_input_demo_ui(input_demo_ui, services);
-    }
-    InputDemoCommand::TogglePlayback => input_demo_ui.toggle_playback(&mut services.audio),
-    InputDemoCommand::Stop => input_demo_ui.stop(&mut services.audio),
-    InputDemoCommand::Restart => input_demo_ui.restart(&mut services.audio),
-    InputDemoCommand::VolumeDown => {
-      input_demo_ui.adjust_volume(&mut services.audio, -0.1);
-    }
-    InputDemoCommand::VolumeUp => {
-      input_demo_ui.adjust_volume(&mut services.audio, 0.1);
-    }
-    InputDemoCommand::ToggleLoop => input_demo_ui.toggle_loop(&mut services.audio),
-  }
-  services.canvas.request_render();
-  services.presenter.request_render();
 }
 
 /// Apply the settings view command to application state and its services.
@@ -1058,7 +1023,6 @@ pub(super) fn apply_recording_settings_command(
         .is_err()
       {
         storage_notice(services, "save_failed");
-        return;
       }
     }
     RecordingSettingsCommand::ChangedFonts(fonts) => {
@@ -1072,7 +1036,6 @@ pub(super) fn apply_recording_settings_command(
         .is_err()
       {
         storage_notice(services, "save_failed");
-        return;
       }
     }
     RecordingSettingsCommand::ExportFontPreview(fonts) => {
@@ -1117,7 +1080,6 @@ pub(super) fn apply_screenshot_settings_command(
         .is_err()
       {
         storage_notice(services, "save_failed");
-        return;
       }
     }
     ScreenshotSettingsCommand::ExportFontPreview(fonts) => {
@@ -1191,7 +1153,6 @@ pub(super) fn apply_display_settings_command(
         .is_err()
       {
         storage_notice(services, "save_failed");
-        return;
       }
     }
     DisplaySettingsCommand::OpenToolbarCustom => {
@@ -1304,7 +1265,6 @@ pub(super) fn apply_screensaver_list_command(
       {
         ui.invalidate_rotation();
         storage_notice(services, "save_failed");
-        return;
       }
     }
     ScreensaverListCommand::SaveOrder(ids) => {
@@ -1331,7 +1291,6 @@ pub(super) fn apply_screensaver_list_command(
       {
         ui.invalidate_rotation();
         storage_notice(services, "save_failed");
-        return;
       }
     }
   }
@@ -2222,11 +2181,6 @@ fn reset_language_select_ui(ui: &mut LanguageSelectUi, services: &mut EngineServ
     &mut services.log,
     &services.hit_area,
   );
-}
-
-fn reset_input_demo_ui(ui: &mut InputDemoUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = InputDemoUi::init(&services.hit_area, &services.progress_bar);
 }
 
 /// Apply the export settings view command to application state and its services.

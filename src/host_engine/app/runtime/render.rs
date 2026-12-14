@@ -35,7 +35,7 @@ pub(super) fn route_render(
     game_list_ui,
     game_package_ui,
     screensaver_package_ui,
-    input_demo_ui,
+    about_ui,
     window_size_ui,
     game_warning_ui,
     clear_warning_ui,
@@ -334,7 +334,7 @@ pub(super) fn route_render(
       game_list_ui,
       game_package_ui,
       screensaver_package_ui,
-      input_demo_ui,
+      about_ui,
     )
   {
     objects.begin_render();
@@ -617,15 +617,7 @@ pub(super) fn route_render(
         &services.i18n,
       );
     }
-    Some(UiNodeKind::InputDemo) => {
-      input_demo_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.hit_area,
-        &services.progress_bar,
-      );
-    }
+    Some(UiNodeKind::About) => {}
     Some(UiNodeKind::ExitWarning) => {
       if let Some(mode @ (ExitWarningMode::ExportWarning | ExitWarningMode::WaitingForExports)) =
         exit_warning_mode(world)

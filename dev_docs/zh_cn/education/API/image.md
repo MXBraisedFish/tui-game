@@ -88,6 +88,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_image_example_1.png)
+
 ---
 
 ## 示例二：裁剪精灵表与混合底色
@@ -146,6 +148,11 @@ function HandleEvent(event)
     end
   end
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

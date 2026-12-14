@@ -69,6 +69,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../../image/edu_widget_progressbar_example_1.png)
+
 ---
 
 ## 示例二：预览段与自定义外观
@@ -130,6 +132,8 @@ function Render()
   widget.progressbar.draw(boss_bar, 4, 2)
 end
 ```
+
+【需展示图】![示例三效果](../../../image/edu_widget_progressbar_example_3.gif)
 
 ---
 

@@ -42,12 +42,12 @@ use crate::host_engine::services::{
   VideoExportStage, translate_action_map,
 };
 use crate::host_engine::ui::{
-  ClearWarningCommand, ClearWarningTarget, ClearWarningUi, CoverContinueCommand, CoverContinueUi,
-  DisplaySettingsCommand, DisplaySettingsUi, ExitWarningCommand, ExitWarningMode, ExitWarningUi,
-  ExportFormat, ExportLoadingUi, ExportSettingsCommand, ExportSettingsUi, ExportType,
-  GameKeyBindingsCommand, GameKeyBindingsUi, GameListCommand, GameListRenderContext, GameListUi,
-  GamePackageCommand, GamePackageUi, GameWarningCommand, GameWarningUi, GlobalKeyBindingsCommand,
-  GlobalKeyBindingsUi, HomeUi, HomeUiCommand, InputDemoCommand, InputDemoUi, KeyBindingsCommand,
+  AboutUi, ClearWarningCommand, ClearWarningTarget, ClearWarningUi, CoverContinueCommand,
+  CoverContinueUi, DisplaySettingsCommand, DisplaySettingsUi, ExitWarningCommand, ExitWarningMode,
+  ExitWarningUi, ExportFormat, ExportLoadingUi, ExportSettingsCommand, ExportSettingsUi,
+  ExportType, GameKeyBindingsCommand, GameKeyBindingsUi, GameListCommand, GameListRenderContext,
+  GameListUi, GamePackageCommand, GamePackageUi, GameWarningCommand, GameWarningUi,
+  GlobalKeyBindingsCommand, GlobalKeyBindingsUi, HomeUi, HomeUiCommand, KeyBindingsCommand,
   KeyBindingsUi, LanguageLoadingUi, LanguageSelectCommand, LanguageSelectUi, MediaListNotice,
   MediaRenameError, ModsCommand, ModsUi, PackageListRenderContext, RecordingListCommand,
   RecordingListUi, RecordingSettingsCommand, RecordingSettingsUi, ScreensaverListCommand,
@@ -254,7 +254,7 @@ struct RuntimeUiContext<'a> {
   game_list_ui: &'a mut GameListUi,
   game_package_ui: &'a mut GamePackageUi,
   screensaver_package_ui: &'a mut ScreensaverPackageUi,
-  input_demo_ui: &'a mut InputDemoUi,
+  about_ui: &'a mut AboutUi,
   window_size_ui: &'a mut WindowSizeWarningUi,
   game_warning_ui: &'a mut GameWarningUi,
   clear_warning_ui: &'a mut ClearWarningUi,
@@ -293,7 +293,7 @@ struct RuntimePageContext<'a> {
   game_list_ui: &'a mut GameListUi,
   game_package_ui: &'a mut GamePackageUi,
   screensaver_package_ui: &'a mut ScreensaverPackageUi,
-  input_demo_ui: &'a mut InputDemoUi,
+  about_ui: &'a mut AboutUi,
   window_size_ui: &'a mut WindowSizeWarningUi,
   clear_warning_ui: &'a mut ClearWarningUi,
   cover_continue_ui: &'a mut CoverContinueUi,
@@ -322,7 +322,7 @@ impl RuntimePageContext<'_> {
       game_list_ui: &mut *self.game_list_ui,
       game_package_ui: &mut *self.game_package_ui,
       screensaver_package_ui: &mut *self.screensaver_package_ui,
-      input_demo_ui: &mut *self.input_demo_ui,
+      about_ui: &mut *self.about_ui,
       window_size_ui: &mut *self.window_size_ui,
       clear_warning_ui: &mut *self.clear_warning_ui,
       cover_continue_ui: &mut *self.cover_continue_ui,
@@ -353,7 +353,7 @@ impl RuntimeUiContext<'_> {
       game_list_ui: &mut *self.game_list_ui,
       game_package_ui: &mut *self.game_package_ui,
       screensaver_package_ui: &mut *self.screensaver_package_ui,
-      input_demo_ui: &mut *self.input_demo_ui,
+      about_ui: &mut *self.about_ui,
       window_size_ui: &mut *self.window_size_ui,
       clear_warning_ui: &mut *self.clear_warning_ui,
       cover_continue_ui: &mut *self.cover_continue_ui,
@@ -492,7 +492,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     &services.text_input,
     &services.scroll_box,
   );
-  let mut input_demo_ui = InputDemoUi::init(&services.hit_area, &services.progress_bar);
+  let mut about_ui = AboutUi::init();
   let mut window_size_ui = WindowSizeWarningUi::init(&services.hit_area);
   let mut game_warning_ui = GameWarningUi::init();
   let mut language_loading_ui = LanguageLoadingUi::init(&services.progress_bar, &services.time);
@@ -550,7 +550,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         game_list_ui: &mut game_list_ui,
         game_package_ui: &mut game_package_ui,
         screensaver_package_ui: &mut screensaver_package_ui,
-        input_demo_ui: &mut input_demo_ui,
+        about_ui: &mut about_ui,
         window_size_ui: &mut window_size_ui,
         game_warning_ui: &mut game_warning_ui,
         clear_warning_ui: &mut clear_warning_ui,
@@ -684,7 +684,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         Some(_) => services.input.load_key_bindings(Vec::new()),
         None if reuse => {}
         None if world.state.is_game_mode() => load_game_action_map(services),
-        None => load_current_action_map(services, &world),
+        None => load_current_action_map(services, world),
       }
       if previous_bindings.is_some_and(|previous| previous != services.input.key_bindings()) {
         let releases = services.game.close_input(true, false);

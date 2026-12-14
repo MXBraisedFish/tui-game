@@ -83,6 +83,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../../image/edu_widget_input_example_1.png)
+
 ---
 
 ## 示例二：多行输入与内容重置

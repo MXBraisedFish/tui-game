@@ -6,7 +6,6 @@ mod global;
 pub use game::{GameKeyBindingsCommand, GameKeyBindingsUi};
 pub use global::{GlobalKeyBindingsCommand, GlobalKeyBindingsUi};
 
-use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
@@ -161,9 +160,6 @@ impl KeyBindingsUi {
       KeyBindingsCommand::OpenGame
     })
   }
-
-  /// Advance the key bindings view's transient state for this host frame.
-  pub fn update(&mut self, _dt: Duration) {}
 
   /// Draw the key bindings view and register interaction regions in its assigned surfaces.
   ///

@@ -62,6 +62,11 @@ local safe_x = clamp(draw_x, 0, 79) -- 保证结果落在 [0, 79]
 debug.info("绘制列坐标：" .. tostring(safe_x))
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：计算追踪方向与速度
@@ -104,6 +109,11 @@ end
 
 -- 3. 计算从 10 张牌中抽取 3 张的组合数 C(10, 3)
 local ways = math.combination(10, 3) -- 120
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

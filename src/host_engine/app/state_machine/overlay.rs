@@ -74,9 +74,9 @@ pub struct OverlayLogicState;
 /// # Fields
 ///
 /// * `required_width` - The required physical terminal width in columns including host
-/// reservations.
+///   reservations.
 /// * `required_height` - The required physical terminal height in rows including host
-/// reservations.
+///   reservations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlayRenderState {
   /// The required physical terminal width in columns including host reservations.

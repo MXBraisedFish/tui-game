@@ -234,7 +234,7 @@ impl StorageManagementViewUi {
     self.scroll_elapsed = Duration::ZERO;
 
     let positions = self.compute_positions(layout, i18n);
-    let max_scroll = self.root_max_scroll(layout, positions.path_col);
+    let max_scroll = self.root_max_scroll(positions.path_col);
     if max_scroll == 0 {
       self.root_scroll_x = 0;
       self.root_scroll_forward = true;
@@ -271,7 +271,7 @@ impl StorageManagementViewUi {
     table: &TableService,
   ) {
     let positions = self.compute_positions(layout, i18n);
-    self.draw_content(render, canvas, layout, &positions, i18n, table);
+    self.draw_content(render, canvas, &positions, i18n, table);
 
     let viewport = layout.developer_viewport_rect();
     hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
@@ -464,7 +464,6 @@ impl StorageManagementViewUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
-    layout: &LayoutService,
     positions: &StorageManagementViewLayout,
     i18n: &I18nService,
     table: &TableService,
@@ -479,7 +478,7 @@ impl StorageManagementViewUi {
         i18n.get_runtime_text(NS, "storage_management_view.title")
       ),
     );
-    self.draw_table(canvas, layout, positions, i18n, table);
+    self.draw_table(canvas, positions, i18n, table);
     self.draw_text(
       render,
       canvas,
@@ -503,7 +502,6 @@ impl StorageManagementViewUi {
   fn draw_table(
     &mut self,
     canvas: &mut CanvasService,
-    layout: &LayoutService,
     positions: &StorageManagementViewLayout,
     i18n: &I18nService,
     table: &TableService,
@@ -524,7 +522,11 @@ impl StorageManagementViewUi {
             i18n.get_runtime_text(NS, row.label_key)
           ),
           self.format_size(row.bytes, i18n),
-          self.visible_path(index, row, layout, positions.path_col),
+          tg_service_rich_text::RichTextService::new().literal_markup(&self.visible_path(
+            index,
+            row,
+            positions.path_col,
+          )),
         ])
       })
       .collect::<Vec<_>>();
@@ -543,27 +545,22 @@ impl StorageManagementViewUi {
     );
   }
 
-  fn visible_path(
-    &self,
-    index: usize,
-    row: &StorageRow,
-    layout: &LayoutService,
-    width: u16,
-  ) -> String {
+  fn visible_path(&self, index: usize, row: &StorageRow, width: u16) -> String {
     if index != 0 {
       return row.display_path.clone();
     }
     let content_width = width.saturating_sub(1);
-    scroll_window(&row.display_path, self.root_scroll_x, content_width, layout)
+    scroll_window(&row.display_path, self.root_scroll_x, content_width)
   }
 
-  fn root_max_scroll(&self, layout: &LayoutService, width: u16) -> u16 {
+  fn root_max_scroll(&self, width: u16) -> u16 {
     let Some(row) = self.rows.first() else {
       return 0;
     };
-    layout
-      .get_text_width(&row.display_path, None)
-      .saturating_sub(width.saturating_sub(1))
+    let columns: usize = tg_core_unicode::grapheme_columns(&row.display_path)
+      .map(|(_, columns)| columns)
+      .sum();
+    u16::try_from(columns.saturating_sub(usize::from(width.saturating_sub(1)))).unwrap_or(u16::MAX)
   }
 
   fn format_size(&self, bytes: Option<u64>, i18n: &I18nService) -> String {
@@ -659,25 +656,52 @@ fn strip_windows_verbatim_prefix(path: &str) -> String {
   path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
 }
 
-fn scroll_window(text: &str, offset: u16, width: u16, layout: &LayoutService) -> String {
+fn scroll_window(text: &str, offset: u16, width: u16) -> String {
   if width == 0 {
     return String::new();
   }
-  let mut skipped = 0u16;
-  let mut taken = 0u16;
+  let start = usize::from(offset);
+  let end = start + usize::from(width);
+  let mut current = 0;
   let mut result = String::new();
-  for ch in text.chars() {
-    let s = ch.to_string();
-    let w = layout.get_text_width(&s, None).max(1);
-    if skipped.saturating_add(w) <= offset {
-      skipped = skipped.saturating_add(w);
-      continue;
-    }
-    if taken.saturating_add(w) > width {
+  for (grapheme, columns) in tg_core_unicode::grapheme_columns(text) {
+    let next = current + columns;
+    if next > end {
       break;
     }
-    taken = taken.saturating_add(w);
-    result.push(ch);
+    if columns != 0 && next > start {
+      if current < start {
+        // Leave the clipped portion blank so following glyphs keep their columns.
+        result.push_str(&" ".repeat(next - start));
+      } else {
+        result.push_str(grapheme);
+      }
+    }
+    current = next;
   }
   result
+}
+
+#[cfg(test)]
+mod tests {
+  use super::scroll_window;
+
+  #[test]
+  fn path_window_keeps_clusters_and_columns_at_both_edges() {
+    for wide in [
+      "\u{4e2d}",
+      "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+      "\u{1f1e8}\u{1f1f3}",
+      "\u{1f44d}\u{1f3fd}",
+      "\u{2708}\u{fe0f}",
+    ] {
+      let path = format!("e\u{0301}{wide}z");
+      assert_eq!(scroll_window(&path, 0, 0), "");
+      assert_eq!(scroll_window(&path, 0, 1), "e\u{0301}");
+      assert_eq!(scroll_window(&path, 0, 2), "e\u{0301}");
+      assert_eq!(scroll_window(&path, 0, 3), format!("e\u{0301}{wide}"));
+      assert_eq!(scroll_window(&path, 2, 2), " z");
+    }
+    assert_eq!(scroll_window("a\u{200b}bc", 1, 2), "bc");
+  }
 }

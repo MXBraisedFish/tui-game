@@ -116,6 +116,7 @@ pub(crate) fn main() {
   completed_frame_queries();
   nested_source_queries();
   wide_character_queries();
+  retained_cell_tables_are_independent();
   callback_failures();
 }
 
@@ -490,6 +491,33 @@ fn nested_containers() {
   let frame = harness.render().unwrap();
   assert_eq!(text(&frame, 3, 2), "X");
   assert_eq!(text(&frame, 7, 2), "C");
+}
+
+fn retained_cell_tables_are_independent() {
+  let mut harness = Harness::new(
+    r#"
+    function Init(ctx) retained={} end
+    function Render()
+      draw.text(0,0,"AB")
+      effect.effect(0,0,2,1,{process=function(cell)
+        if #retained==1 then
+          debug.assert(retained[1] ~= cell and retained[1].char == "A")
+          retained[1].char="Z"
+        end
+        retained[#retained+1]=cell
+        return cell
+      end})
+    end
+    function Update(dt)
+      debug.assert(retained[1].char == "Z" and retained[2].char == "B")
+    end
+  "#,
+    LuaSessionKind::Game,
+  );
+  let frame = harness.render().unwrap();
+  assert_eq!(text(&frame, 0, 0), "A");
+  assert_eq!(text(&frame, 1, 0), "B");
+  harness.session.update().unwrap();
 }
 
 fn callback_failures() {

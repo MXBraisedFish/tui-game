@@ -289,7 +289,8 @@ pub fn measure_rich_text_segments(
   measure_lines(&lines)
 }
 
-fn measure_lines(lines: &[LayoutLine]) -> (u16, u16) {
+/// Measure text lines previously resolved by the layout service.
+pub fn measure_lines(lines: &[LayoutLine]) -> (u16, u16) {
   let width = lines
     .iter()
     .map(|line| line.width)

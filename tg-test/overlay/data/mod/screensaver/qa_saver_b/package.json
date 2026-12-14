@@ -1,0 +1,10 @@
+{
+  "mod_id": "qa_saver_b",
+  "manifest_version": [
+    1
+  ],
+  "type": "screensaver",
+  "version": "1.0.0",
+  "version_code": 1,
+  "api_version": "1.0"
+}

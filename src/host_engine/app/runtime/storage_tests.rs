@@ -80,8 +80,10 @@ fn opening_settings_is_read_only_and_failed_toolbar_submit_can_retry() {
   ] {
     fs::remove_file(path).unwrap();
   }
-  let mut capture = crate::host_engine::services::ScreenshotProfile::default();
-  capture.auto_exit = true;
+  let capture = crate::host_engine::services::ScreenshotProfile {
+    auto_exit: true,
+    ..Default::default()
+  };
   apply_screenshot_settings_command(
     ScreenshotSettingsCommand::Changed(capture),
     &mut settings,
@@ -95,8 +97,10 @@ fn opening_settings_is_read_only_and_failed_toolbar_submit_can_retry() {
     &mut services,
     &mut world,
   );
-  let mut recording = crate::host_engine::services::RecordingProfile::default();
-  recording.auto_recording = AutoRecordingMode::Host;
+  let recording = crate::host_engine::services::RecordingProfile {
+    auto_recording: AutoRecordingMode::Host,
+    ..Default::default()
+  };
   apply_recording_settings_command(
     RecordingSettingsCommand::Changed(recording.clone()),
     &mut settings,

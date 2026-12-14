@@ -467,6 +467,66 @@ impl CanvasService {
     self.text_at(i32::from(params.x), i32::from(params.y), params);
   }
 
+  /// Fill a clipped developer rectangle with a printable ASCII glyph.
+  ///
+  /// * `surface` - The target slice or scrollbox, or `None` for the base.
+  /// * `origin` - The signed top-left position in the target's coordinates.
+  /// * `size` - The fill dimensions in terminal cells.
+  /// * `character` - A space or printable ASCII glyph. Other values are rejected.
+  /// * `style` - The cell style, including transparent background inheritance.
+  pub fn fill_ascii_rect(
+    &mut self,
+    surface: Option<SurfaceId>,
+    origin: (i32, i32),
+    size: (u16, u16),
+    character: char,
+    style: TextStyle,
+  ) -> bool {
+    if character != ' ' && !character.is_ascii_graphic() {
+      return false;
+    }
+    let (buffer, x, y) = match surface {
+      None => (&mut self.base, origin.0, origin.1),
+      Some(SurfaceId::Slice(id)) => {
+        let Some(slice) = self.slices.get_mut(&id).filter(|slice| slice.visible) else {
+          return false;
+        };
+        (
+          &mut slice.buffer,
+          origin.0.saturating_sub(i32::from(slice.source_x)),
+          origin.1.saturating_sub(i32::from(slice.source_y)),
+        )
+      }
+      Some(SurfaceId::ScrollBox(id)) => {
+        let Some(scrollbox) = self
+          .scroll_boxes
+          .get_mut(&id)
+          .filter(|scrollbox| scrollbox.visible)
+        else {
+          return false;
+        };
+        (&mut scrollbox.buffer, origin.0, origin.1)
+      }
+    };
+    let left = x.clamp(0, i32::from(buffer.width())) as u16;
+    let top = y.clamp(0, i32::from(buffer.height())) as u16;
+    let right = x
+      .saturating_add(i32::from(size.0))
+      .clamp(0, i32::from(buffer.width())) as u16;
+    let bottom = y
+      .saturating_add(i32::from(size.1))
+      .clamp(0, i32::from(buffer.height())) as u16;
+    let mut encoded = [0; 4];
+    let glyph = character.encode_utf8(&mut encoded);
+    for row in top..bottom {
+      for column in left..right {
+        let style = resolve_background(style.clone(), buffer, column, row);
+        buffer.set(column, row, CanvasCell::styled(&*glyph, style));
+      }
+    }
+    true
+  }
+
   /// Write styled text to the base buffer with grapheme-width and surface clipping rules.
   ///
   /// # Arguments
@@ -519,16 +579,33 @@ impl CanvasService {
   /// * `y` - The vertical coordinate in terminal cells.
   /// * `params` - The formatting or rendering parameters.
   pub fn text_at_on(&mut self, id: SliceId, x: i32, y: i32, params: &DrawTextParams) -> bool {
+    self.text_layout_at_on(id, (x, y), params.line_align, || {
+      text_layout::layout_text_lines(params)
+    })
+  }
+
+  /// Write resolved text lines to a visible slice, building them only if it exists.
+  ///
+  /// * `id` - The target slice.
+  /// * `origin` - The signed top-left position in the slice's coordinates.
+  /// * `align` - Horizontal alignment within the resolved text block.
+  /// * `layout` - The resolved lines, prepared before replay or built on demand.
+  pub fn text_layout_at_on(
+    &mut self,
+    id: SliceId,
+    origin: (i32, i32),
+    align: TextAlign,
+    layout: impl FnOnce() -> Vec<LayoutLine>,
+  ) -> bool {
     let Some(slice) = self.slices.get_mut(&id).filter(|slice| slice.visible) else {
       return false;
     };
-    let lines = text_layout::layout_text_lines(params);
     Self::draw_layout_lines(
       &mut slice.buffer,
-      x.saturating_sub(i32::from(slice.source_x)),
-      y.saturating_sub(i32::from(slice.source_y)),
-      params.line_align,
-      &lines,
+      origin.0.saturating_sub(i32::from(slice.source_x)),
+      origin.1.saturating_sub(i32::from(slice.source_y)),
+      align,
+      &layout(),
     );
     true
   }
@@ -939,6 +1016,10 @@ impl CanvasService {
   /// Return the shader-processed developer canvas for the current frame, when supplied.
   pub fn composed_canvas(&self) -> Option<&CanvasBuffer> {
     self.composed_canvas.as_ref()
+  }
+  /// Move the developer composition out of the current frame for snapshot processing.
+  pub fn take_composed_canvas(&mut self) -> Option<CanvasBuffer> {
+    self.composed_canvas.take()
   }
 
   /// Replace the developer canvas's visual composition while retaining interaction surfaces.
@@ -1554,6 +1635,46 @@ mod tests {
       (0..canvas.base_width()).all(|x| !canvas.base.get(x, 0).unwrap().is_continuation()),
       "a clipped wide grapheme must not leave a continuation cell"
     );
+  }
+
+  #[test]
+  fn ascii_fill_matches_row_layout_with_clipping_and_source_tracking() {
+    let mut reference = CanvasService::new();
+    reference.begin_cell_source_tracking();
+    reference.text_at(
+      0,
+      0,
+      &DrawTextParams {
+        text: "\u{4e2d}abc".into(),
+        bg: Some(TextColor::Rgb {
+          r: 10,
+          g: 20,
+          b: 30,
+        }),
+        ..Default::default()
+      },
+    );
+    let mut direct = reference.clone();
+    fill_rect(
+      &mut reference,
+      -1,
+      0,
+      4,
+      2,
+      ' ',
+      Some(TextColor::Transparent),
+    );
+    assert!(direct.fill_ascii_rect(
+      None,
+      (-1, 0),
+      (4, 2),
+      ' ',
+      TextStyle {
+        background: Some(TextColor::Transparent),
+        ..Default::default()
+      }
+    ));
+    assert_eq!(direct.base, reference.base);
   }
 
   #[test]

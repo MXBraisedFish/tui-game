@@ -84,6 +84,13 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../../image/edu_widget_hitbox_example_1.gif)
+
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：实现可拖拽的面板标题栏
@@ -113,6 +120,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例二效果](../../../image/edu_widget_hitbox_example_2.gif)
+
 ---
 
 ## 示例三：管理重叠区域与事件穿透
@@ -132,6 +141,8 @@ function Render()
   widget.hitbox.draw(badge_zone, 15, 2)
 end
 ```
+
+【需展示图】![示例三效果](../../../image/edu_widget_hitbox_example_3.png)
 
 ---
 

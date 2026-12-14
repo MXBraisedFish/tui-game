@@ -74,6 +74,13 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../../image/edu_widget_link_example_1.png)
+
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：打开模组包内文档资源
@@ -109,6 +116,11 @@ function HandleEvent(event)
     debug.info("链接被激活：" .. event.data.text .. " -> " .. event.data.link)
   end
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

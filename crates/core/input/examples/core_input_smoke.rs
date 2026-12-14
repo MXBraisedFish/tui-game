@@ -1,3 +1,4 @@
+//! Run with `cargo run -p tg-core-input --example core_input_smoke --locked`.
 //! Independent input smoke entry exercising the public API and checking its results.
 
 use tg_core_input::{

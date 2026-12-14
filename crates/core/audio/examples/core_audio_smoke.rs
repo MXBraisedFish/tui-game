@@ -1,3 +1,4 @@
+//! Run with `cargo run -p tg-core-audio --example core_audio_smoke --locked`.
 //! Independent audio smoke entry exercising the public API and checking its results.
 
 use tg_core_audio::{AudioAsyncEvent, AudioError, AudioErrorCode, AudioId, AudioPoolId};

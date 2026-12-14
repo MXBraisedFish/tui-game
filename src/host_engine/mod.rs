@@ -63,7 +63,7 @@ pub fn run() -> Result<(), (u8, String)> {
     Err(fault) => {
       let page = catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Ui, || {
         services.input_method.borrow_mut().release_input_method();
-        let _ = finalize_host_fault(&services.log.run_id().to_string(), &fault, &path);
+        let _ = finalize_host_fault(services.log.run_id(), &fault, &path);
         services.log.error_message(
           LogSource::Crash,
           HostLogMessage::new("log_info.crash.summary", "Host fault during {phase}.")

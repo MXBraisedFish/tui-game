@@ -415,6 +415,20 @@ impl TextInputService {
     true
   }
 
+  pub(crate) fn release_hidden_focus(&mut self, pool: &mut UiObjectPool) {
+    if let TextInputActive::Focused(active) = self.active
+      && active.pool_id == pool.id()
+      && !pool
+        .text_inputs
+        .inputs
+        .get(&active.input_id)
+        .and_then(|state| state.hit)
+        .is_some_and(|hit| pool.pointer_rect_is_visible(hit.rect, hit.surface_rank, hit.order))
+    {
+      self.blur(pool);
+    }
+  }
+
   /// Report whether this text input service is active.
   pub fn is_active(&self) -> bool {
     self.active != TextInputActive::Inactive

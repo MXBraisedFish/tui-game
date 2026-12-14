@@ -210,7 +210,7 @@ pub(super) fn load_current_action_map(services: &mut EngineServices, world: &Run
     Some(UiNodeKind::GamePackage) => load_game_package_action_map(services),
     Some(UiNodeKind::ScreensaverPackage) => load_screensaver_package_action_map(services),
     Some(UiNodeKind::TerminalCheck) => load_terminal_check_action_map(services),
-    Some(UiNodeKind::InputDemo) => load_input_demo_action_map(services),
+    Some(UiNodeKind::About) => load_about_action_map(services),
     Some(UiNodeKind::ExitWarning) => load_exit_warning_action_map(
       services,
       world.state.closing_state() == Some(RuntimeClosingState::WaitingForExports),
@@ -404,8 +404,8 @@ fn load_terminal_check_action_map(services: &mut EngineServices) {
   load_action_map(services, &TerminalCheckUi::action_map(), "TerminalCheckUi");
 }
 
-fn load_input_demo_action_map(services: &mut EngineServices) {
-  load_action_map(services, &InputDemoUi::action_map(), "InputDemoUi");
+fn load_about_action_map(services: &mut EngineServices) {
+  load_action_map(services, &AboutUi::action_map(), "AboutUi");
 }
 
 fn load_action_map(

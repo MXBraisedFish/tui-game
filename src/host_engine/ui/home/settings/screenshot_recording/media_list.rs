@@ -13,7 +13,9 @@ use std::{
 
 use crate::host_engine::app::AsyncRuntime;
 use serde_json::Value;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use tg_core_unicode::grapheme_columns;
+use tg_service_rich_text::TextMode;
+use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
   ActionMapEntry, AudioId, AudioService, AudioSource, AudioState, BorderStyle, CanvasCell,
@@ -201,13 +203,12 @@ fn truncate_text(text: &str, width: u16) -> String {
   }
   let mut output = String::new();
   let mut used = 0;
-  for ch in text.chars() {
-    let ch_width = ch.width().unwrap_or(0);
-    if used + ch_width > width - 3 {
+  for (grapheme, columns) in grapheme_columns(text) {
+    if used + columns > width - 3 {
       break;
     }
-    output.push(ch);
-    used += ch_width;
+    output.push_str(grapheme);
+    used += columns;
   }
   output.push_str("...");
   output
@@ -878,38 +879,28 @@ impl<S: MediaListSpec> MediaListUi<S> {
     if runtime
       .try_submit_read(move |cancel| {
         let _reader = reader;
-        let result = (|| {
-          let mut entries = Vec::new();
-          for item in fs::read_dir(directory)? {
-            if cancel.is_cancelled() {
-              return Err(io::Error::other("cancelled"));
-            }
-            let item = item?;
-            let path = item.path();
-            if !item.file_type()?.is_file()
-              || path.extension().and_then(|v| v.to_str()) != Some("json")
-            {
-              continue;
-            }
-            let metadata = item.metadata()?;
-            entries.push(MediaEntry {
-              name: path
-                .file_stem()
-                .and_then(|v| v.to_str())
-                .unwrap_or_default()
-                .to_string(),
-              path,
-              version: (metadata.len(), metadata.created().ok()),
-              modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-              duration_us: 0,
-              info: None,
-              preview: None,
-              recording: None,
-              valid: None,
-            });
-          }
-          Ok(entries)
-        })();
+        let result =
+          tg_service_recording::media::scan(&directory, || cancel.is_cancelled()).map(|files| {
+            files
+              .into_iter()
+              .map(|file| MediaEntry {
+                name: file
+                  .path
+                  .file_stem()
+                  .and_then(|value| value.to_str())
+                  .unwrap_or_default()
+                  .to_owned(),
+                path: file.path,
+                version: file.version,
+                modified: file.modified,
+                duration_us: 0,
+                info: None,
+                preview: None,
+                recording: None,
+                valid: None,
+              })
+              .collect()
+          });
         let _ = tx.send(result);
       })
       .is_ok()
@@ -2189,6 +2180,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
           x: 2,
           y: index as u16,
           text: entry.name.clone(),
+          text_mode: TextMode::Plain,
           max_width: Some(pos.list.width.saturating_sub(4)),
           max_height: Some(1),
           overflow_marker: Some("...".to_string()),
@@ -2399,6 +2391,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
           x,
           y: rect.y.saturating_add(1),
           text: text.to_string(),
+          text_mode: TextMode::Plain,
           max_width: Some(width),
           max_height: Some(1),
           ..Default::default()
@@ -3207,6 +3200,23 @@ mod tests {
     ] {
       assert!(!valid_media_name(name), "expected invalid name: {name}");
     }
+  }
+
+  #[test]
+  fn media_names_keep_complete_graphemes_before_the_marker() {
+    let combined = "e\u{301}";
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    assert_eq!(truncate_text(combined, 1), combined);
+    assert_eq!(truncate_text("abc", 0), "");
+    assert_eq!(truncate_text("abcdef", 3), "...");
+    assert_eq!(
+      truncate_text(&format!("{combined}{family}xyz"), 4),
+      format!("{combined}...")
+    );
+    assert_eq!(
+      truncate_text(&format!("{family}abcd"), 5),
+      format!("{family}...")
+    );
   }
 
   #[test]

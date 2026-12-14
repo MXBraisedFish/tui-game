@@ -5,7 +5,7 @@ mod game_list;
 mod logo;
 mod settings;
 
-pub use about::{InputDemoCommand, InputDemoUi};
+pub use about::AboutUi;
 pub(crate) use game_list::GameListRenderContext;
 pub use game_list::{GameListCommand, GameListUi};
 pub(crate) use settings::PackageListRenderContext;

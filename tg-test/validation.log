@@ -1,0 +1,17 @@
+games=1 savers=2
+qa_lab pass 0
+qa_lab pass 1
+qa_saver_a pass 0
+qa_saver_b pass 0
+screenshot 1 ok
+recording 3 ok
+games=500 savers=20
+qa_game_000 pass 0
+qa_game_001 pass 0
+qa_game_002 pass 0
+qa_screensaver_000 pass 0
+qa_screensaver_001 pass 0
+qa_screensaver_002 pass 0
+games=0 savers=0
+screenshot 1000 ok
+recording 100 ok

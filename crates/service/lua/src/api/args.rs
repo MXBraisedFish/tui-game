@@ -122,9 +122,6 @@ pub fn positional(
     match &values[required_count] {
       Value::Nil => {}
       Value::Table(input) => {
-        if input.metatable().is_some() {
-          return Err(message(method, "options table must not have a metatable"));
-        }
         copy_options(method, input, &mut options, option_fields)?;
       }
       value => {
@@ -178,9 +175,23 @@ fn copy_options(
   output: &mut Table,
   allowed: &[&str],
 ) -> mlua::Result<()> {
+  visit_options(method, input, allowed, |key, value| {
+    output.raw_set(key, value)
+  })
+}
+
+/// Validate the options schema against raw fields without copying the input table.
+pub(crate) fn visit_options(
+  method: &str,
+  input: &Table,
+  allowed: &[&str],
+  mut visit: impl FnMut(&str, Value) -> mlua::Result<()>,
+) -> mlua::Result<()> {
+  if input.metatable().is_some() {
+    return Err(message(method, "options table must not have a metatable"));
+  }
   let mut count = 0_usize;
-  for pair in input.clone().pairs::<Value, Value>() {
-    let (key, value) = pair?;
+  input.for_each::<Value, Value>(|key, value| {
     count = count.saturating_add(1);
     if count > MAX_API_TABLE_ENTRIES {
       return Err(message(method, "options table exceeds 16384 entries"));
@@ -196,9 +207,8 @@ fn copy_options(
         format!("unknown option '{key}'"),
       ));
     }
-    output.raw_set(key.as_ref(), value)?;
-  }
-  Ok(())
+    visit(key.as_ref(), value)
+  })
 }
 
 /// Return the stable type label used in Lua argument diagnostics.

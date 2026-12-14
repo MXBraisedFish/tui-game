@@ -92,6 +92,41 @@ impl UiObjectPool {
     consumed
   }
 
+  /// Release pointer captures invalidated by the just-completed drawing pass.
+  pub fn finish_pointer_frame(&mut self, text_input: &mut crate::TextInputService) {
+    let mut pressed = std::mem::take(&mut self.hit_areas.pressed);
+    pressed.retain(|_, capture| {
+      self
+        .hit_areas
+        .areas
+        .get(&capture.id)
+        .and_then(|state| state.hit)
+        .is_some_and(|hit| {
+          self.pointer_parent_contains(hit.surface_rank, hit.order, capture.last_x, capture.last_y)
+        })
+    });
+    self.hit_areas.pressed = pressed;
+
+    let mut pressed_links = std::mem::take(&mut self.hyperlinks.pressed);
+    pressed_links.retain(|id| {
+      self
+        .hyperlinks
+        .links
+        .get(id)
+        .and_then(|state| state.hit)
+        .is_some_and(|hit| self.pointer_rect_is_visible(hit.rect, hit.surface_rank, hit.order))
+    });
+    self.hyperlinks.pressed = pressed_links;
+    text_input.release_hidden_focus(self);
+  }
+
+  pub(crate) fn pointer_rect_is_visible(&self, rect: Rect, rank: usize, order: u64) -> bool {
+    (rect.y..rect.y.saturating_add(rect.height)).any(|y| {
+      (rect.x..rect.x.saturating_add(rect.width))
+        .any(|x| self.pointer_parent_contains(rank, order, x, y))
+    })
+  }
+
   /// Allocate a pointer scope independent of user widget identities.
   pub fn allocate_pointer_scope(&mut self) -> PointerScopeId {
     self.next_pointer_scope += 1;

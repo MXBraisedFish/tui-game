@@ -4,7 +4,6 @@ use super::key::Key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)] // Platform-injected tests construct variants that the current target cannot produce.
-
 enum KeyDisplayPlatform {
   Windows,
   MacOs,

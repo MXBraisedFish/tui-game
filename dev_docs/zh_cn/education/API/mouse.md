@@ -74,6 +74,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_mouse_example_1.gif)
+
 ---
 
 ## 示例二：按切片区分坐标与按需关闭
@@ -101,6 +103,11 @@ local function set_mouse_enabled(enabled)
     mouse.disable_mouse_event()
   end
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

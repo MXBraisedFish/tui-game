@@ -718,39 +718,8 @@ impl GamePackageUi {
     let hint_lines = self.action_hint_lines(i18n, text_input, viewport.width);
     let hint_h = hint_lines.len().max(1) as u16;
     let content_h = viewport.height.saturating_sub(hint_h);
-    let left_w = viewport
-      .width
-      .saturating_mul(33)
-      .saturating_div(100)
-      .max(20);
-    let right_w = viewport.width.saturating_sub(left_w).max(20);
-
-    let left_rect = Rect {
-      x: viewport.x,
-      y: viewport.y,
-      width: left_w,
-      height: content_h,
-    };
-    let right_rect = Rect {
-      x: viewport.x.saturating_add(left_w),
-      y: viewport.y,
-      width: right_w,
-      height: content_h,
-    };
-
-    let left_inner = Rect {
-      x: left_rect.x.saturating_add(1),
-      y: left_rect.y.saturating_add(1),
-      width: left_rect.width.saturating_sub(2).max(1),
-      height: left_rect.height.saturating_sub(2).max(1),
-    };
-    let right_inner = Rect {
-      x: right_rect.x.saturating_add(1),
-      y: right_rect.y.saturating_add(1),
-      width: right_rect.width.saturating_sub(2).max(1),
-      height: right_rect.height.saturating_sub(2).max(1),
-    };
-
+    let (left_rect, right_rect, left_inner, right_inner) =
+      super::package_columns(viewport, content_h);
     let search_rect = Rect {
       x: left_inner.x,
       y: left_inner.y,
@@ -2068,22 +2037,12 @@ impl GamePackageUi {
   }
 
   fn total_pages_for(&self, per_page: usize) -> usize {
-    if per_page == 0 {
-      return 1;
-    }
-    self.filtered_indices().len().div_ceil(per_page).max(1)
+    super::page_count(self.filtered_indices().len(), per_page)
   }
 
   fn page_entries(&self) -> Vec<PackageListEntry> {
-    if self.per_page == 0 {
-      return vec![];
-    }
-    let start = (self.page.saturating_sub(1)).saturating_mul(self.per_page);
-    self
-      .filtered_indices()
+    super::page_indices(&self.filtered_indices(), self.page, self.per_page)
       .iter()
-      .skip(start)
-      .take(self.per_page)
       .map(|&index| self.entries[index].clone())
       .collect()
   }
@@ -2095,19 +2054,9 @@ impl GamePackageUi {
       self.sort_field,
       self.ascending,
       || {
-        let query = self.search_text.trim().to_lowercase();
-        let mut indices = self
-          .entries
-          .iter()
-          .enumerate()
-          .filter(|(_, entry)| {
-            query.is_empty()
-              || Self::package_visible_text(entry, &entry.title)
-                .to_lowercase()
-                .contains(&query)
-          })
-          .map(|(index, _)| index)
-          .collect::<Vec<_>>();
+        let mut indices = super::matching_titles(&self.entries, &self.search_text, |entry| {
+          Self::package_visible_text(entry, &entry.title)
+        });
         indices.sort_by(|&a, &b| self.compare_entries(&self.entries[a], &self.entries[b]));
         indices
       },

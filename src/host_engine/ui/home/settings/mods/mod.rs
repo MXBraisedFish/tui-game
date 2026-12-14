@@ -681,3 +681,94 @@ mod tests {
     std::fs::remove_dir_all(dir).expect("test directory should be removed");
   }
 }
+
+fn package_columns(viewport: Rect, content_h: u16) -> (Rect, Rect, Rect, Rect) {
+  let left_w = viewport
+    .width
+    .saturating_mul(33)
+    .saturating_div(100)
+    .max(20);
+  let right_w = viewport.width.saturating_sub(left_w).max(20);
+
+  let left_rect = Rect {
+    x: viewport.x,
+    y: viewport.y,
+    width: left_w,
+    height: content_h,
+  };
+  let right_rect = Rect {
+    x: viewport.x.saturating_add(left_w),
+    y: viewport.y,
+    width: right_w,
+    height: content_h,
+  };
+
+  let left_inner = Rect {
+    x: left_rect.x.saturating_add(1),
+    y: left_rect.y.saturating_add(1),
+    width: left_rect.width.saturating_sub(2).max(1),
+    height: left_rect.height.saturating_sub(2).max(1),
+  };
+  let right_inner = Rect {
+    x: right_rect.x.saturating_add(1),
+    y: right_rect.y.saturating_add(1),
+    width: right_rect.width.saturating_sub(2).max(1),
+    height: right_rect.height.saturating_sub(2).max(1),
+  };
+
+  (left_rect, right_rect, left_inner, right_inner)
+}
+
+fn page_count(count: usize, capacity: usize) -> usize {
+  if capacity == 0 {
+    1
+  } else {
+    count.div_ceil(capacity).max(1)
+  }
+}
+
+fn page_indices(order: &[usize], page: usize, capacity: usize) -> &[usize] {
+  let start = page
+    .saturating_sub(1)
+    .saturating_mul(capacity)
+    .min(order.len());
+  &order[start..start.saturating_add(capacity).min(order.len())]
+}
+
+fn matching_titles<T>(entries: &[T], search: &str, title: impl Fn(&T) -> String) -> Vec<usize> {
+  let query = search.trim().to_lowercase();
+  entries
+    .iter()
+    .enumerate()
+    .filter(|(_, entry)| query.is_empty() || title(entry).to_lowercase().contains(&query))
+    .map(|(index, _)| index)
+    .collect()
+}
+
+#[cfg(test)]
+mod shared_list_tests {
+  use super::*;
+  #[test]
+  fn filtered_pages_handle_empty_and_partial_results() {
+    let order = matching_titles(&["ABC", "other", "Ab", "ab"], " AB ", |s| s.to_string());
+    assert_eq!(order, [0, 2, 3]);
+    assert_eq!(page_count(order.len(), 2), 2);
+    assert_eq!(page_indices(&order, 2, 2), [3]);
+    assert_eq!(page_count(order.len(), 0), 1);
+    assert!(page_indices(&order, 1, 0).is_empty());
+    assert!(page_indices(&order, usize::MAX, 2).is_empty());
+    let (left, right, inner, _) = package_columns(
+      Rect {
+        x: 2,
+        y: 3,
+        width: 100,
+        height: 30,
+      },
+      28,
+    );
+    assert_eq!(
+      (left.width, right.x, right.width, inner.height),
+      (33, 35, 67, 26)
+    );
+  }
+}

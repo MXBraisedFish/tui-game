@@ -261,7 +261,8 @@ pub struct LuaSession {
   #[cfg(test)]
   next_event_callback_id: u64,
   api_state: SharedApiState,
-  slow_callback_warnings: HashMap<&'static str, SlowCallbackWarning>,
+  slow_callback_warnings: HashMap<(&'static str, Option<&'static str>), SlowCallbackWarning>,
+  event_diagnostic: Option<(&'static str, Duration)>,
 }
 
 impl LuaSession {
@@ -386,6 +387,7 @@ impl LuaSession {
       next_event_callback_id: 1,
       api_state,
       slow_callback_warnings: HashMap::new(),
+      event_diagnostic: None,
     };
     let load_budget = session.policy.budget(LuaBudgetKind::Load);
     session.record_slow_callback("Load", load_budget, load_stats);
@@ -494,6 +496,8 @@ impl LuaSession {
   /// Return a session error for invalid session state, callback failures, invalid script data, or
   /// execution/memory budget exhaustion.
   pub fn handle_event(&mut self, event: &LuaRuntimeEvent) -> Result<(), LuaSessionError> {
+    let event_type = event.data.event_type();
+    let conversion_started = Instant::now();
     let event = match self.event_table(event, LuaErrorStage::Callback, "HandleEvent") {
       Ok(event) => event,
       Err(error) => {
@@ -501,7 +505,10 @@ impl LuaSession {
         return Err(error);
       }
     };
-    self.invoke_hot(Callback::HandleEvent, event, LuaBudgetKind::HandleEvent)
+    self.event_diagnostic = Some((event_type, conversion_started.elapsed()));
+    let result = self.invoke_hot(Callback::HandleEvent, event, LuaBudgetKind::HandleEvent);
+    self.event_diagnostic = None;
+    result
   }
 
   /// Deliver one owned event to its callback or HandleEvent under the session budget.
@@ -892,6 +899,7 @@ impl LuaSession {
     if result.is_err() {
       self.mark_faulted();
     } else {
+      self.with_objects_mut(|pool| pool.finish_pointer_frame());
       self.record_completed_frame(canvas);
     }
     result
@@ -899,8 +907,7 @@ impl LuaSession {
 
   fn record_completed_frame(&self, canvas: &mut tg_service_canvas::CanvasService) {
     let buffer = canvas
-      .composed_canvas()
-      .cloned()
+      .take_composed_canvas()
       .unwrap_or_else(|| tg_service_render_pipeline::FrameCompositor::new().compose_canvas(canvas));
     let snapshot = canvas.snapshot_cells(&buffer);
     self.api_state.borrow_mut().completed_frame = Some(Rc::new(snapshot));
@@ -955,15 +962,14 @@ impl LuaSession {
   /// Drain the structured drawing commands produced for the current frame.
   pub fn take_draw_commands(&mut self) -> Vec<LuaDrawCommand> {
     let mut state = self.api_state.borrow_mut();
-    let mut draw = Vec::new();
-    state.commands.retain(|command| {
-      if let LuaHostCommand::Draw(command) = command {
-        draw.push(command.clone());
-        false
-      } else {
-        true
-      }
-    });
+    let draw = state
+      .commands
+      .extract_if(.., |command| matches!(command, LuaHostCommand::Draw(_)))
+      .map(|command| match command {
+        LuaHostCommand::Draw(draw) => draw,
+        _ => unreachable!("only drawing commands are extracted"),
+      })
+      .collect();
     state.draw_command_count = 0;
     state.draw_text_bytes = 0;
     draw
@@ -1408,7 +1414,7 @@ impl LuaSession {
     }
     let warning = self
       .slow_callback_warnings
-      .entry(callback)
+      .entry((callback, self.event_diagnostic.map(|(kind, _)| kind)))
       .or_insert(SlowCallbackWarning {
         last_logged: now.checked_sub(LOG_INTERVAL).unwrap_or(now),
         suppressed: 0,
@@ -1420,14 +1426,24 @@ impl LuaSession {
     let suppressed = warning.suppressed;
     warning.last_logged = now;
     warning.suppressed = 0;
-    let message = format!(
-      "slow Lua callback: callback={callback}; elapsed_ms={:.3}; warn_ms={:.3}; hard_ms={:.3}; instructions={}; instruction_limit={}; suppressed={suppressed}",
+    let mut message = format!(
+      "slow Lua callback: callback={callback}; elapsed_ms={:.3}; warn_ms={:.3}; hard_ms={:.3}; instructions={}; instruction_limit={}; hook_interval={}; memory_bytes={}; suppressed={suppressed}",
       duration_millis(stats.elapsed),
       duration_millis(budget.warn_duration),
       duration_millis(budget.hard_duration),
       stats.instructions,
       budget.max_instructions,
+      self.policy.hook_interval,
+      stats.memory_bytes,
     );
+    if let Some((event_type, conversion)) = self.event_diagnostic {
+      use std::fmt::Write;
+      let _ = write!(
+        message,
+        "; event={event_type}; event_conversion_ms={:.3}",
+        duration_millis(conversion)
+      );
+    }
     self
       .api_state
       .borrow_mut()

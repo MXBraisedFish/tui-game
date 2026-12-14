@@ -95,6 +95,11 @@ function HandleEvent(event)
 end
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 常见注意点

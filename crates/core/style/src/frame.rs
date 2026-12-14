@@ -1,5 +1,7 @@
 //! Composed terminal-cell grids and blank-cell initialization.
 
+use std::sync::Arc;
+
 use crate::CanvasCell;
 
 /// An empty composition slot or a styled terminal text cell.
@@ -12,11 +14,13 @@ pub enum ComposedCell {
 }
 
 /// A rectangular grid of cells ready for terminal presentation or structured capture.
+///
+/// Clones share the completed grid. A later write copies the cells before mutation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComposedFrame {
   width: u16,
   height: u16,
-  cells: Vec<ComposedCell>,
+  cells: Arc<Vec<ComposedCell>>,
 }
 
 impl ComposedFrame {
@@ -26,7 +30,7 @@ impl ComposedFrame {
     Self {
       width,
       height,
-      cells: vec![ComposedCell::Empty; len],
+      cells: Arc::new(vec![ComposedCell::Empty; len]),
     }
   }
 
@@ -57,9 +61,15 @@ impl ComposedFrame {
     let Some(index) = self.index(x, y) else {
       return;
     };
-    if let Some(target) = self.cells.get_mut(index) {
-      *target = cell;
-    }
+    Arc::make_mut(&mut self.cells)[index] = cell;
+  }
+
+  /// Borrow all frame cells mutably in row-major order.
+  ///
+  /// Acquire the borrow once when updating many cells to avoid per-cell uniqueness checks.
+  /// Any shared snapshots retain their original grid.
+  pub fn cells_mut(&mut self) -> &mut [ComposedCell] {
+    Arc::make_mut(&mut self.cells).as_mut_slice()
   }
 
   /// Return the default styled space used to initialize a composed frame.
@@ -78,6 +88,24 @@ impl ComposedFrame {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn frame_clones_share_cells_until_mutation() {
+    let mut current = ComposedFrame::new(2, 1);
+    current.set(0, 0, ComposedCell::Text(CanvasCell::new("A")));
+    let frozen = current.clone();
+    assert!(Arc::ptr_eq(&current.cells, &frozen.cells));
+
+    current.set(0, 0, ComposedCell::Text(CanvasCell::new("B")));
+    assert_eq!(
+      frozen.get(0, 0),
+      Some(&ComposedCell::Text(CanvasCell::new("A")))
+    );
+    assert_eq!(
+      current.get(0, 0),
+      Some(&ComposedCell::Text(CanvasCell::new("B")))
+    );
+  }
 
   #[test]
   fn out_of_bounds_access_is_ignored_and_cells_start_empty() {

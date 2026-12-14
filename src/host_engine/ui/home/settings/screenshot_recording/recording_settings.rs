@@ -1,7 +1,5 @@
 //! Recording settings page state, user commands, and terminal-cell presentation.
 
-use std::time::Duration;
-
 use crate::host_engine::services::{
   ActionMapEntry, AutoRecordingMode, AutoSplitDuration, CanvasService, DrawTextParams,
   HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService, I18nService, KeyState, LayoutService,
@@ -231,9 +229,6 @@ impl RecordingSettingsUi {
       _ => None,
     }
   }
-
-  /// Advance the recording settings view's transient state for this host frame.
-  pub fn update(&mut self, _dt: Duration) {}
 
   /// Open the font-preference editor with a copy of the current shared preferences.
   pub fn open_fonts(&mut self) {

@@ -57,6 +57,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_align_example_1.png)
+
 ---
 
 ## 示例二：贴边布局与边距偏移
@@ -77,6 +79,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例二效果](../../image/edu_align_example_2.png)
+
 ---
 
 ## 示例三：在切片内对齐与自定义锚点
@@ -96,6 +100,8 @@ local lw = measurement.get_text_width(label)
 local lx = align.resolve_x(lw, align.CENTER, { anchor_x = player_x })
 draw.text(lx, player_y - 1, label, { fg = color.BRIGHT_CYAN })
 ```
+
+【需展示图】![示例三效果](../../image/edu_align_example_3.png)
 
 ---
 

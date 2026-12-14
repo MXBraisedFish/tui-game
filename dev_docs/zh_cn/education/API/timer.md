@@ -76,6 +76,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_timer_example_1.gif)
+
 ---
 
 ## 示例二：带延迟与次数的循环计时
@@ -104,6 +106,11 @@ function HandleEvent(event)
     debug.info("刷新第 " .. tostring(current_wave) .. " 波敌人")
   end
 end
+```
+
+**输出：**
+
+```lua
 ```
 
 ---
@@ -141,6 +148,8 @@ function Render()
   end
 end
 ```
+
+【需展示图】![示例三效果](../../image/edu_timer_example_3.gif)
 
 ---
 

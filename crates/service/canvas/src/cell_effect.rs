@@ -1,7 +1,7 @@
 //! Atomic, row-ordered cell transformations over clipped drawing buffers.
 
 use tg_core_style::CanvasCell;
-use tg_core_unicode::graphemes;
+use tg_core_unicode::grapheme_columns;
 
 use crate::CellSource;
 use crate::buffer::CanvasBuffer;
@@ -91,7 +91,9 @@ impl CanvasBuffer {
       (i64::from(region.x) + i64::from(region.width)).clamp(0, i64::from(self.width())) as u16;
     let end_y =
       (i64::from(region.y) + i64::from(region.height)).clamp(0, i64::from(self.height())) as u16;
-    let mut originals = Vec::new();
+    let mut originals = Vec::with_capacity(
+      usize::from(end_x.saturating_sub(start_x)) * usize::from(end_y.saturating_sub(start_y)),
+    );
     for y in start_y..end_y {
       let mut previous = None;
       for x in start_x..end_x {
@@ -215,9 +217,9 @@ impl CanvasBuffer {
 }
 
 fn cell_width(text: &str) -> usize {
-  graphemes(text)
-    .first()
-    .map_or(1, |grapheme| grapheme.display_width.max(1))
+  grapheme_columns(text)
+    .next()
+    .map_or(1, |(_, width)| width.max(1))
 }
 
 #[cfg(test)]

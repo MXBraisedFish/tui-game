@@ -28,6 +28,21 @@ impl RichTextService {
     parser::parse_auto(text, params)
   }
 
+  /// Encode literal text for a field that accepts automatic rich-text markup.
+  ///
+  /// Preserve delimiters, escapes, and parameter-looking text as visible characters.
+  pub fn literal_markup(&self, text: &str) -> String {
+    let mut markup = String::with_capacity(text.len() + 2);
+    markup.push_str("f%");
+    for character in text.chars() {
+      if matches!(character, '<' | '>' | '{' | '}' | '\\') {
+        markup.push('\\');
+      }
+      markup.push(character);
+    }
+    markup
+  }
+
   /// Parse literal or tagged text according to the explicitly selected mode.
   ///
   /// # Arguments
@@ -100,6 +115,38 @@ mod tests {
       service.visible_text(r"\f%<b>A</b>", Some(&RichTextParams::default())),
       "f%<b>A</b>"
     );
+  }
+
+  #[test]
+  fn literal_markup_preserves_delimiters_and_parameter_spelling() {
+    let service = RichTextService::new();
+    let text = r"f%<b>name</b>\folder\{value:name}{key:confirm}<unknown>";
+    let markup = service.literal_markup(text);
+    let mut params = RichTextParams::default();
+    params.values.insert("name".into(), "replacement".into());
+    let parsed = service.parse(&markup, Some(&params));
+    assert_eq!(parsed.segments.len(), 1);
+    assert_eq!(parsed.segments[0].text, text);
+    assert!(!parsed.segments[0].style.bold);
+  }
+
+  #[test]
+  fn repeated_colors_and_reset_keep_existing_close_semantics() {
+    let service = RichTextService::new();
+    let parsed = service.parse("f%<fg:red>A<fg:blue>B</fg>C<b>D<reset>E", None);
+    let segments = parsed.segments;
+    assert_eq!(
+      segments
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<String>(),
+      "ABCDE"
+    );
+    assert!(segments[0].style.foreground.is_some());
+    assert_ne!(segments[0].style.foreground, segments[1].style.foreground);
+    assert!(segments[2].style.foreground.is_none());
+    assert!(segments[3].style.bold);
+    assert!(!segments[4].style.bold);
   }
 
   #[test]

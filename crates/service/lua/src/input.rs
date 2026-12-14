@@ -138,9 +138,11 @@ mod tests {
 
   #[test]
   fn silent_focus_cleanup_preserves_pending_releases_from_rejection() {
-    let mut input = LuaInputState::default();
-    input.keys = true;
-    input.focus_release = false;
+    let mut input = LuaInputState {
+      keys: true,
+      focus_release: false,
+      ..Default::default()
+    };
     let action = LuaEventData::Action {
       action: "pause".into(),
       state: LuaActionState::Pressed,

@@ -93,6 +93,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_slice_example_1.png)
+
 ---
 
 ## 示例二：多层界面叠加与置顶
@@ -150,6 +152,8 @@ function Render()
   slice.draw(sidebar, math.round(sidebar_x), 2)
 end
 ```
+
+【需展示图】![示例三效果](../../image/edu_slice_example_3.gif)
 
 ---
 

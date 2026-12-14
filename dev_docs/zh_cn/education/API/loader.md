@@ -83,6 +83,11 @@ function Init(ctx)
 end
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：按需编译与传参执行
@@ -101,6 +106,11 @@ return { name = "第一关", enemy_hp = enemy_hp }
 local build_stage = loader.loadfile("levels/stage_1") -- 仅编译，此时尚未执行
 local stage = build_stage("hard")                     -- 传入难度参数并执行
 debug.info(stage.name .. " 敌人血量：" .. tostring(stage.enemy_hp))
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

@@ -35,7 +35,8 @@ TUI GAME 支持开发者使用 Lua 制作游戏与屏保模组包。本文档汇
 | [Lua 函数](./education/LUA/4_function.md)                       | 函数定义、多返回值与闭包 |
 | [Lua 关键字](./education/LUA/5_keyword.md)                      | 关键字速查与注意事项     |
 | [Lua 模块](./education/LUA/6_module.md)                         | 模块划分与复用           |
-| [Lua 好习惯建议](./education/LUA/7_good_habits.md)              | 日常编码建议             |
+| [Lua 元表与伪面向对象](./education/LUA/7_metatable.md)          | 元表原理与伪面向对象（进阶可选） |
+| [Lua 好习惯建议](./education/LUA/8_good_habits.md)              | 日常编码建议             |
 
 ---
 

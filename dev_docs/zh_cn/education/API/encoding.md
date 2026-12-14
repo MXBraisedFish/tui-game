@@ -66,6 +66,11 @@ local function import_share_code(code_text)
 end
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：查看二进制数据的十六进制
@@ -86,6 +91,11 @@ local values = serialization.binary_unpack("<I2 I2", raw)
 debug.info("解包结果：" .. tostring(values[1]) .. ", " .. tostring(values[2]))
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例三：编码与解析 URL 查询参数
@@ -100,6 +110,11 @@ local url = "https://example.com/search?q=" .. encoded
 -- 需要还原展示原始查询词时执行 url_decode
 local restored = encoding.url_decode(encoded)
 debug.info("外链：" .. url .. " | 原词：" .. restored)
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

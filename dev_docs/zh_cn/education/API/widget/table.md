@@ -71,6 +71,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../../image/edu_widget_table_example_1.png)
+
 ---
 
 ## 示例二：配置分级对齐与列宽换行

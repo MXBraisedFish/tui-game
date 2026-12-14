@@ -77,6 +77,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../../image/edu_widget_markdown_example_1.png)
+
 ---
 
 ## 示例二：响应文档内链接与键盘翻页
@@ -101,6 +103,11 @@ function HandleEvent(event)
 end
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例三：将 Markdown 转为富文本
@@ -114,6 +121,8 @@ function Render()
   draw.text(4, 3, rich_tip, { max_width = 36 })
 end
 ```
+
+【需展示图】![示例三效果](../../../image/edu_widget_markdown_example_3.png)
 
 ---
 

@@ -12,9 +12,22 @@ trait CompositionTarget {
   fn write(&mut self, x: u16, y: u16, cell: CanvasCell, source: Option<CellSource>);
 }
 
-impl CompositionTarget for ComposedFrame {
+struct PresentationGrid<'a> {
+  cells: &'a mut [ComposedCell],
+  width: u16,
+  height: u16,
+}
+
+impl PresentationGrid<'_> {
+  fn index(&self, x: u16, y: u16) -> Option<usize> {
+    (x < self.width && y < self.height)
+      .then(|| usize::from(y) * usize::from(self.width) + usize::from(x))
+  }
+}
+
+impl CompositionTarget for PresentationGrid<'_> {
   fn background(&self, x: u16, y: u16) -> Option<Option<TextColor>> {
-    self.get(x, y).map(|cell| match cell {
+    self.index(x, y).map(|index| match &self.cells[index] {
       ComposedCell::Text(cell) => cell.style.background.clone(),
       ComposedCell::Empty => None,
     })
@@ -24,7 +37,9 @@ impl CompositionTarget for ComposedFrame {
     if cell.text.is_empty() && !cell.is_continuation() {
       cell.text.push(' ');
     }
-    self.set(x, y, ComposedCell::Text(cell));
+    if let Some(index) = self.index(x, y) {
+      self.cells[index] = ComposedCell::Text(cell);
+    }
   }
 }
 
@@ -55,12 +70,16 @@ impl FrameCompositor {
   /// Combine prepared drawing surfaces into the frame presented to the physical terminal.
   pub fn compose(&self, canvas: &CanvasService) -> ComposedFrame {
     let host = canvas.host_buffer();
-    let mut frame = ComposedFrame::new(host.width(), host.height());
-    for y in 0..host.height() {
-      for x in 0..host.width() {
-        frame.set(x, y, ComposedCell::Text(CanvasCell::blank()));
-      }
-    }
+    let width = host.width();
+    let height = host.height();
+    let mut composed = ComposedFrame::new(width, height);
+    let cells = composed.cells_mut();
+    cells.fill(ComposedCell::Text(CanvasCell::blank()));
+    let mut frame = PresentationGrid {
+      cells,
+      width,
+      height,
+    };
 
     let viewport = canvas.viewport();
     if let Some(buffer) = canvas.composed_canvas() {
@@ -91,7 +110,7 @@ impl FrameCompositor {
     overlay(&mut frame, host, 0, 0, false);
     overlay(&mut frame, canvas.top_buffer(), 0, 0, false);
 
-    frame
+    composed
   }
 
   /// Compose developer surfaces in base coordinates before host and top-layer overlays.

@@ -71,6 +71,11 @@ local final_level = level or 1
 debug.info("解析结果：" .. tostring(final_level) .. ", R=" .. tostring(color_r))
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：使用元表提供默认值
@@ -96,6 +101,11 @@ rawset(player, "mp", 30)
 debug.print(rawget(player, "mp")) -- 30
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例三：使用 `select` 处理变参
@@ -117,6 +127,11 @@ local function sum_all(...)
 end
 
 debug.print(sum_all(10, 20, nil, 5)) -- 35
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

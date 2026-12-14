@@ -31,9 +31,7 @@ pub use animation::{
   AnimationRepeatMode, AnimationRepeatOptions, AnimationService, AnimationSource, AnimationTarget,
   AnimationValue, TweenDefinition,
 };
-pub use audio::{
-  AudioAsyncEvent, AudioError, AudioId, AudioObjectPool, AudioService, AudioSource, AudioState,
-};
+pub use audio::{AudioAsyncEvent, AudioId, AudioObjectPool, AudioService, AudioSource, AudioState};
 pub use canvas::{CanvasCell, CanvasService};
 pub use export::{ExportAsyncEvent, ExportService, ExportTask};
 pub use file::FileEvent;

@@ -50,50 +50,82 @@ pub(crate) fn process_buffer(
     let Value::Table(output) = returned else {
       return Err(args::invalid(METHOD, "return value", "table", &returned));
     };
-    let output = positional_table(
-      lua,
-      METHOD,
-      MultiValue::from_vec(vec![Value::Table(output)]),
-      &[],
-      FIELDS,
-    )?;
-    let new_x = position(&output, "x", "relative_x", x, relative_x, request.x)?;
-    let new_y = position(&output, "y", "relative_y", y, relative_y, request.y)?;
-    let mut cell = original.cell.clone();
-    if !matches!(output.raw_get::<Value>("char")?, Value::Nil) {
-      cell.text = args::string(output.raw_get("char")?, METHOD, "char")?;
-      let graphemes = tg_core_unicode::graphemes(&cell.text);
-      if !cell.text.is_empty()
-        && (cell.text.chars().any(char::is_control)
-          || graphemes.len() != 1
-          || graphemes[0].display_width == 0)
-      {
-        return Err(args::message(
-          METHOD,
-          "char must be empty or contain one visible grapheme",
-        ));
+    let mut position_values = [Value::Nil, Value::Nil, Value::Nil, Value::Nil];
+    let mut cell = original.cell;
+    let mut characters = Value::Nil;
+    let mut foreground = Value::Nil;
+    let mut background = Value::Nil;
+    args::visit_options(METHOD, &output, FIELDS, |name, value| {
+      match name {
+        "x" => position_values[0] = value,
+        "relative_x" => position_values[1] = value,
+        "y" => position_values[2] = value,
+        "relative_y" => position_values[3] = value,
+        "char" => characters = value,
+        "fg" => foreground = value,
+        "bg" => background = value,
+        _ => {
+          let flag = match name {
+            "bold" => &mut cell.style.bold,
+            "italic" => &mut cell.style.italic,
+            "underline" => &mut cell.style.underline,
+            "strike" => &mut cell.style.strike,
+            "blink" => &mut cell.style.blink,
+            "reverse" => &mut cell.style.reverse,
+            "hidden" => &mut cell.style.hidden,
+            "dim" => &mut cell.style.dim,
+            _ => unreachable!("validated effect field"),
+          };
+          *flag = args::boolean(value, METHOD, name)?;
+        }
       }
-    }
-    for (name, stored, background) in [
-      ("fg", &mut cell.style.foreground, false),
-      ("bg", &mut cell.style.background, true),
-    ] {
-      let value = output.raw_get::<Value>(name)?;
-      if !matches!(value, Value::Nil) {
-        let text = args::string(value.clone(), METHOD, name)?;
-        if text != slice::background_name(stored.clone()) {
-          *stored = parse_color(value, METHOD, name, background)?;
+      Ok(())
+    })?;
+    let [absolute_x, relative_x_value, absolute_y, relative_y_value] = position_values;
+    let new_x = position(
+      (absolute_x, relative_x_value),
+      ("x", "relative_x"),
+      x,
+      relative_x,
+      request.x,
+    )?;
+    let new_y = position(
+      (absolute_y, relative_y_value),
+      ("y", "relative_y"),
+      y,
+      relative_y,
+      request.y,
+    )?;
+
+    if !matches!(characters, Value::Nil) {
+      let original_is_simple =
+        cell.text.is_empty() || matches!(cell.text.as_bytes(), [b' '..=b'~']);
+      let unchanged = original_is_simple && has_bytes(&characters, cell.text.as_bytes());
+      if !unchanged {
+        cell.text = args::string(characters, METHOD, "char")?;
+        let mut graphemes = tg_core_unicode::grapheme_columns(&cell.text);
+        if !cell.text.is_empty()
+          && (cell.text.chars().any(char::is_control)
+            || graphemes.next().is_none_or(|(_, width)| width == 0)
+            || graphemes.next().is_some())
+        {
+          return Err(args::message(
+            METHOD,
+            "char must be empty or contain one visible grapheme",
+          ));
         }
       }
     }
-    cell.style.bold = args::optional_bool(&output, METHOD, "bold", cell.style.bold)?;
-    cell.style.italic = args::optional_bool(&output, METHOD, "italic", cell.style.italic)?;
-    cell.style.underline = args::optional_bool(&output, METHOD, "underline", cell.style.underline)?;
-    cell.style.strike = args::optional_bool(&output, METHOD, "strike", cell.style.strike)?;
-    cell.style.blink = args::optional_bool(&output, METHOD, "blink", cell.style.blink)?;
-    cell.style.reverse = args::optional_bool(&output, METHOD, "reverse", cell.style.reverse)?;
-    cell.style.hidden = args::optional_bool(&output, METHOD, "hidden", cell.style.hidden)?;
-    cell.style.dim = args::optional_bool(&output, METHOD, "dim", cell.style.dim)?;
+    for (name, stored, value, is_background) in [
+      ("fg", &mut cell.style.foreground, foreground, false),
+      ("bg", &mut cell.style.background, background, true),
+    ] {
+      if !matches!(value, Value::Nil)
+        && !has_bytes(&value, slice::background_name(stored.clone()).as_bytes())
+      {
+        *stored = parse_color(value, METHOD, name, is_background)?;
+      }
+    }
     // Transparent unwritten cells must not become opaque simply by passing through a shader.
     let written = original.written || !cell.text.is_empty() || cell.style != TextStyle::default();
     Ok(CellEffectCell {
@@ -111,7 +143,7 @@ pub(super) fn cell_table(
   original: &CellEffectCell,
   offset: (i32, i32),
 ) -> mlua::Result<Table> {
-  let result = lua.create_table()?;
+  let result = lua.create_table_with_capacity(0, FIELDS.len())?;
   result.raw_set("char", original.cell.text.as_str())?;
   result.raw_set("x", original.x + offset.0)?;
   result.raw_set("y", original.y + offset.1)?;
@@ -129,16 +161,19 @@ pub(super) fn cell_table(
   Ok(result)
 }
 
+fn has_bytes(value: &Value, bytes: &[u8]) -> bool {
+  matches!(value, Value::String(text) if text.as_bytes().as_ref() == bytes)
+}
+
 fn position(
-  table: &Table,
-  absolute: &str,
-  relative: &str,
+  values: (Value, Value),
+  names: (&str, &str),
   original: i32,
   original_relative: i64,
   origin: i32,
 ) -> mlua::Result<i32> {
-  let absolute_value = table.raw_get::<Value>(absolute)?;
-  let relative_value = table.raw_get::<Value>(relative)?;
+  let (absolute_value, relative_value) = values;
+  let (absolute, relative) = names;
   let absolute_value = if matches!(absolute_value, Value::Nil) {
     i64::from(original)
   } else {

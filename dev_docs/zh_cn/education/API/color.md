@@ -65,6 +65,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_color_example_1.png)
+
 ---
 
 ## 示例二：绘制动态 RGB 渐变与透明叠加
@@ -88,6 +90,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例二效果](../../image/edu_color_example_2.gif)
+
 ---
 
 ## 示例三：使用 `color.hex` 拼接富文本
@@ -105,6 +109,8 @@ local function draw_hp_label(x, y, ratio)
   draw.text(x, y, text)
 end
 ```
+
+【需展示图】![示例三效果](../../image/edu_color_example_3.png)
 
 ---
 

@@ -64,6 +64,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_measurement_example_1.png)
+
 ---
 
 ## 示例二：测量自动换行的富文本
@@ -84,6 +86,8 @@ local w, h = measurement.get_text_size(story, text_opts)
 draw.stroke_rect(2, 1, w + 4, h + 2, { border_chars = char.LINE })
 draw.text(4, 2, story, text_opts)
 ```
+
+【需展示图】![示例二效果](../../image/edu_measurement_example_2.png)
 
 ---
 

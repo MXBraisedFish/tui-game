@@ -91,6 +91,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../image/edu_animation_example_1.gif)
+
 ---
 
 ## 示例二：多参数同步驱动位置、颜色与字符帧
@@ -124,14 +126,20 @@ function Render()
 end
 ```
 
+【需展示图】![示例二效果](../../image/edu_animation_example_2.gif)
+
 ---
 
 ## 示例三：自定义弹跳曲线与动态控制
 
-可将自定义 Lua 函数直接作为缓动函数传入，并在运行时通过 `pause`、`play`、`replay` 控制播放状态：
+可在 `easing`、`reverse_easing`、`callback_easing` 或 `callback_reverse_easing` 中传入自定义 Lua 函数，并在运行时通过 `pause`、`play`、`replay` 控制播放状态。
+
+> **自定义插值函数约定**：
+> - **传入参数（固定 5 个）**：`(current_time, start_time, end_time, start_value, end_value)`，依次为当前时间（秒）、当前区段起始时间（秒）、当前区段结束时间（秒）、区段起始值、区段结束值。
+> - **返回值（1 个）**：返回当前时间点的插值结果（任意类型），该返回值将直接作为 `animation.sample` 中对应参数的值。
 
 ```lua
--- 自定义过冲（Ease Out Back）插值函数
+-- 自定义过冲（Ease Out Back）插值函数：接收固定 5 个参数，返回 1 个插值结果
 local function ease_out_back(current_time, start_time, end_time, start_val, end_val)
   local denom = end_time - start_time
   local p = (denom == 0) and 1 or ((current_time - start_time) / denom)
@@ -153,6 +161,8 @@ local function open_popup()
   animation.replay(pop_anim)
 end
 ```
+
+【需展示图】![示例三效果](../../image/edu_animation_example_3.gif)
 
 ---
 

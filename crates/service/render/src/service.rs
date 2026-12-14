@@ -323,6 +323,29 @@ impl RenderService {
       _ => ' ',
     };
 
+    let developer_surface = match target {
+      Target::Base => Some(None),
+      Target::Slice(id) => Some(Some(SurfaceId::Slice(id))),
+      Target::ScrollBox(id) => Some(Some(SurfaceId::ScrollBox(id))),
+      Target::Host | Target::Top => None,
+    };
+    if let Some(surface) = developer_surface
+      && (ch == ' ' || ch.is_ascii_graphic())
+    {
+      canvas.fill_ascii_rect(
+        surface,
+        (x, y),
+        (width, height),
+        ch,
+        TextStyle {
+          foreground: fill_fg,
+          background: fill_bg,
+          ..Default::default()
+        },
+      );
+      return;
+    }
+
     let fill_str: String = std::iter::repeat_n(ch, width as usize).collect();
     for row in 0..height {
       self.draw_text_target_at(

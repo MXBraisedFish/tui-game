@@ -26,7 +26,7 @@ use crate::host_engine::services::{
 /// * `game_list_ui` - The game list ui.
 /// * `game_package_ui` - The game package ui.
 /// * `screensaver_package_ui` - The screensaver package ui.
-/// * `input_demo_ui` - The input demo ui.
+/// * `about_ui` - The About ui.
 #[expect(
   clippy::too_many_arguments,
   reason = "The active page pool is selected from mutually exclusive UI states."
@@ -48,7 +48,7 @@ pub(super) fn current_objects_mut<'a>(
   game_list_ui: &'a mut GameListUi,
   game_package_ui: &'a mut GamePackageUi,
   screensaver_package_ui: &'a mut ScreensaverPackageUi,
-  input_demo_ui: &'a mut InputDemoUi,
+  about_ui: &'a mut AboutUi,
 ) -> Option<&'a mut UiObjectPool> {
   match world.state.current_ui_kind() {
     Some(UiNodeKind::Home) => Some(home_ui.objects_mut()),
@@ -101,7 +101,7 @@ pub(super) fn current_objects_mut<'a>(
     Some(UiNodeKind::GameList) => Some(game_list_ui.objects_mut()),
     Some(UiNodeKind::GamePackage) => Some(game_package_ui.objects_mut()),
     Some(UiNodeKind::ScreensaverPackage) => Some(screensaver_package_ui.objects_mut()),
-    Some(UiNodeKind::InputDemo) => Some(input_demo_ui.objects_mut()),
+    Some(UiNodeKind::About) => Some(about_ui.objects_mut()),
     _ => None,
   }
 }
@@ -134,7 +134,7 @@ pub(super) fn deactivate_hidden_pools(
     game_list_ui,
     game_package_ui,
     screensaver_package_ui,
-    input_demo_ui,
+    about_ui,
     window_size_ui,
     clear_warning_ui,
     cover_continue_ui,
@@ -243,7 +243,7 @@ pub(super) fn deactivate_hidden_pools(
     UiNodeKind::ScreensaverPackage,
     screensaver_package_ui.objects_mut(),
   );
-  deactivate(UiNodeKind::InputDemo, input_demo_ui.objects_mut());
+  deactivate(UiNodeKind::About, about_ui.objects_mut());
   if world.state.current_overlay_kind() != Some(OverlayKind::WindowSizeWarning) {
     services
       .text_input
@@ -314,7 +314,7 @@ pub(super) fn route_text_input_events(
           context.game_list_ui,
           context.game_package_ui,
           context.screensaver_package_ui,
-          context.input_demo_ui,
+          context.about_ui,
         ) {
           services.text_input.route_terminal_key(
             objects,
@@ -344,7 +344,7 @@ pub(super) fn route_text_input_events(
           context.game_list_ui,
           context.game_package_ui,
           context.screensaver_package_ui,
-          context.input_demo_ui,
+          context.about_ui,
         ) {
           services.hit_area.focus_lost(objects);
         }
@@ -471,7 +471,7 @@ pub(super) fn route_input_events(
           context.game_list_ui,
           context.game_package_ui,
           context.screensaver_package_ui,
-          context.input_demo_ui,
+          context.about_ui,
         ) {
           services.hit_area.focus_lost(pool);
         }
@@ -509,7 +509,6 @@ pub(super) fn route_update(
     settings_ui,
     display_settings_ui,
     screensaver_list_ui,
-    security_settings_ui,
     storage_management_ui,
     storage_management_clear_ui,
     storage_management_export_ui,
@@ -520,7 +519,6 @@ pub(super) fn route_update(
     game_list_ui,
     game_package_ui,
     screensaver_package_ui,
-    input_demo_ui,
     clear_warning_ui,
     screenshot_capture_ui,
     export_loading_ui,
@@ -555,11 +553,6 @@ pub(super) fn route_update(
     Some(UiNodeKind::Settings) => {
       let _ = settings_ui.update(world.clock.delta_time());
     }
-    Some(UiNodeKind::KeyBindings) => {
-      settings_ui
-        .key_bindings_mut()
-        .update(world.clock.delta_time());
-    }
     Some(UiNodeKind::GlobalKeyBindings) => {}
     Some(UiNodeKind::GameKeyBindings) => {}
     Some(UiNodeKind::DisplaySettings) => {
@@ -578,12 +571,6 @@ pub(super) fn route_update(
       settings_ui
         .screenshot_recording_mut()
         .screenshot_settings_mut()
-        .update(world.clock.delta_time());
-    }
-    Some(UiNodeKind::RecordingSettings) => {
-      settings_ui
-        .screenshot_recording_mut()
-        .recording_settings_mut()
         .update(world.clock.delta_time());
     }
     Some(UiNodeKind::ScreenshotList) => settings_ui
@@ -608,9 +595,6 @@ pub(super) fn route_update(
         &services.storage,
         &services.async_runtime,
       ),
-    Some(UiNodeKind::SecuritySettings) => {
-      security_settings_ui.update(world.clock.delta_time());
-    }
     Some(UiNodeKind::StorageManagement) => {
       let _ = storage_management_ui.update(world.clock.delta_time());
     }
@@ -646,16 +630,6 @@ pub(super) fn route_update(
     Some(UiNodeKind::TerminalCheck) => {
       if let Some(command) = terminal_check_ui.update(world.clock.delta_time()) {
         apply_terminal_check_command(command, terminal_check_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::InputDemo) => {
-      if input_demo_ui.update(
-        &mut services.audio,
-        &services.storage,
-        &services.progress_bar,
-      ) {
-        services.canvas.request_render();
-        services.presenter.request_render();
       }
     }
     _ => {}
@@ -813,7 +787,7 @@ fn route_component_mouse(
     context.game_list_ui,
     context.game_package_ui,
     context.screensaver_package_ui,
-    context.input_demo_ui,
+    context.about_ui,
   ) else {
     return false;
   };
@@ -863,7 +837,7 @@ fn route_component_events(
       context.game_list_ui,
       context.game_package_ui,
       context.screensaver_package_ui,
-      context.input_demo_ui,
+      context.about_ui,
     )
     .and_then(UiObjectPool::pop_event);
     let Some(event) = event else { break };
@@ -896,7 +870,7 @@ fn route_input_event(
     game_list_ui,
     game_package_ui,
     screensaver_package_ui,
-    input_demo_ui,
+    about_ui,
     clear_warning_ui,
     export_settings_ui,
     language_loading_ui,
@@ -1085,9 +1059,11 @@ fn route_input_event(
         apply_terminal_check_command(command, terminal_check_ui, services, world);
       }
     }
-    Some(UiNodeKind::InputDemo) => {
-      if let Some(command) = input_demo_ui.handle_event(event) {
-        apply_input_demo_command(command, input_demo_ui, services, world);
+    Some(UiNodeKind::About) => {
+      if matches!(event, UiEvent::Action(action) if action.state == KeyState::Pressed && action.action == "about.back")
+      {
+        clear_exiting_pool(about_ui.objects_mut(), services);
+        world.state.pop_ui_node();
       }
     }
     _ => {}

@@ -62,6 +62,11 @@ debug.info("校验 hero_1：" .. tostring(is_valid_id("hero_1"))) -- true
 debug.info("校验 勇者：" .. tostring(is_valid_id("勇者")))     -- false
 ```
 
+**输出：**
+
+```lua
+```
+
 ---
 
 ## 示例二：码点数组与字符互转
@@ -79,6 +84,11 @@ debug.info("首字符码点：" .. tostring(codes[1])) -- 65
 
 -- 3. 将一组 ASCII 码还原为字符串
 local tag = utf8.ascii_to_char({ 84, 71 }) -- "TG"
+```
+
+**输出：**
+
+```lua
 ```
 
 ---
@@ -101,6 +111,11 @@ debug.info("非 ASCII 字符数：" .. tostring(non_ascii)) -- 2
 
 -- 查询第 4 个字符（"出"）在字符串中的起始 UTF-8 字节位置
 local byte_pos = utf8.char_byte_position(text, 4) -- 4
+```
+
+**输出：**
+
+```lua
 ```
 
 ---

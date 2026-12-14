@@ -1,7 +1,5 @@
 //! Security settings page state, user commands, and terminal-cell presentation.
 
-use std::time::Duration;
-
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
   HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
@@ -160,9 +158,6 @@ impl SecuritySettingsUi {
       _ => None,
     }
   }
-
-  /// Advance the security settings view's transient state for this host frame.
-  pub fn update(&mut self, _dt: Duration) {}
 
   fn focus(&mut self, index: usize) -> Option<SecuritySettingsCommand> {
     self.selected_index = index.min(MENU_LEN.saturating_sub(1));

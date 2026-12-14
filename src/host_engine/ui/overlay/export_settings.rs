@@ -35,15 +35,6 @@ impl ExportFormat {
     }
   }
 
-  #[allow(dead_code)]
-  fn extension(self) -> &'static str {
-    match self {
-      Self::Zip => "zip",
-      Self::Tar => "tar",
-      Self::TarGz => "tar.gz",
-    }
-  }
-
   fn next(self) -> Self {
     match self {
       Self::Zip => Self::Tar,

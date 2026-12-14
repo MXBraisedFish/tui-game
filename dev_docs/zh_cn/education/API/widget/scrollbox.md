@@ -79,6 +79,8 @@ function Render()
 end
 ```
 
+【需展示图】![示例一效果](../../../image/edu_widget_scrollbox_example_1.gif)
+
 ---
 
 ## 示例二：在滚动框内嵌套按钮列表
@@ -106,6 +108,8 @@ function Render()
   widget.scrollbox.draw(item_box, 4, 2)
 end
 ```
+
+【需展示图】![示例二效果](../../../image/edu_widget_scrollbox_example_2.gif)
 
 ---
 

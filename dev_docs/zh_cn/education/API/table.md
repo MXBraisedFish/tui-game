@@ -49,8 +49,12 @@ table.insert(scores, 50, { position = 1 }) -- 通过选项表指定插入位置
 
 ### 步骤 2：自定义降序排序
 
+> **比较函数（`comparator`）约定**：
+> - **传入参数（固定 2 个）**：`(a, b)` —— 数组中待比较的两个元素。
+> - **返回值（1 个）**：返回 `boolean`（`true` 表示 `a` 应严格排在 `b` 之前，`false` 表示不是）；当 `a` 与 `b` 相等时**必须返回 `false`**（不可写 `a >= b` 或 `a <= b`），否则会触发排序校验错误。
+
 ```lua
--- 比较函数放在选项表的 comparator 字段中
+-- 比较函数放在选项表的 comparator 字段中：接收 2 个参数，返回 boolean
 table.sort(scores, {
   comparator = function(a, b)
     return a > b -- 从高到低排列
@@ -67,7 +71,12 @@ while #scores > 3 do
 end
 
 local summary = table.concat(scores, { separator = " > " })
-debug.info("前三名：" .. summary) -- "350 > 200 > 120"
+debug.info("前三名：" .. summary)
+```
+
+**输出：**
+
+```lua
 ```
 
 ---
@@ -91,6 +100,11 @@ enemy_a.hp = 12
 table.insert(enemy_a.drops, "宝石")
 
 debug.info("模板血量=" .. tostring(slime_template.hp) .. ", 模板掉落数=" .. tostring(#slime_template.drops))
+```
+
+**输出：**
+
+```lua
 ```
 
 ---
@@ -117,6 +131,12 @@ debug.print(table.pretty(slots), { title = "SLOTS" })
 -- 变参打包与展开（常用于转发不定参数）
 local args = table.pack("A", nil, "C")
 local a, b, c = table.unpack(args, { start_index = 1, end_index = args.n })
+debug.info(tostring(a) .. ", " .. tostring(b) .. ", " .. tostring(c))
+```
+
+**输出：**
+
+```lua
 ```
 
 ---
