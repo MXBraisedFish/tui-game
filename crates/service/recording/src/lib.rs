@@ -10,6 +10,8 @@
 //! assert!(!recording.pause());
 //! ```
 
+pub mod media;
+
 use std::{
   fs,
   io::Read,
@@ -22,7 +24,30 @@ use chrono::{Local, SecondsFormat};
 use crossbeam_channel::Sender;
 use serde::{Deserialize, Serialize};
 
-use tg_core_atomic_fs::atomic_write;
+use std::{io::Write, sync::Arc};
+use tg_core_atomic_fs::atomic_replace_with;
+
+const MAX_CELLS: usize = 1_048_576;
+const MAX_BYTES: u64 = 128 << 20;
+const MAX_EVENTS: usize = 500_000;
+const MAX_PALETTE: usize = 262_144;
+
+#[derive(Default)]
+struct Palette {
+  cells: Vec<RecordedCell>,
+  index: std::collections::HashMap<RecordedCell, u32>,
+  bytes: usize,
+  overflow: bool,
+}
+impl Palette {
+  fn new() -> Self {
+    Self {
+      cells: vec![RecordedCell::empty()],
+      ..Self::default()
+    }
+  }
+}
+
 use tg_core_audio::{AudioAsyncEvent, AudioCaptureId};
 use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TerminalColor, TextColor};
 use tg_core_version::MEDIA_MANIFEST_VERSION;
@@ -236,7 +261,7 @@ pub struct RecordingService {
   finalizing_audio_path: Option<PathBuf>,
   pending_document: Option<PendingRecordingDocument>,
   last_snapshot: RecordingSnapshot,
-  last_presented_frame: Option<ComposedFrame>,
+  last_presented_frame: Option<Arc<ComposedFrame>>,
 }
 
 struct RecordingSession {
@@ -248,10 +273,14 @@ struct RecordingSession {
   paused_duration: Duration,
   pause_started: Option<Instant>,
   path: PathBuf,
-  last_frame: ComposedFrame,
+  last_frame: Arc<ComposedFrame>,
+  next_sample: Duration,
+  pending: bool,
+  event_bytes: usize,
+  full: bool,
   max_width: u16,
   max_height: u16,
-  palette: Vec<RecordedCell>,
+  palette: Palette,
   initial: RecordedInitialFrame,
   events: Vec<RecordedFrameEvent>,
   audio_capture: Option<AudioCaptureId>,
@@ -316,7 +345,7 @@ struct RecordedFrameEvent {
   changes: Vec<(u16, u16, Vec<u32>)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 struct RecordedCell {
   text: String,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -329,7 +358,7 @@ struct RecordedCell {
   continuation: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 enum RecordedColor {
   Terminal(&'static str),
@@ -407,16 +436,24 @@ impl RecordingService {
     frame_rate: Option<u16>,
     storage: &StorageService,
   ) -> bool {
-    if self.state != RecordingState::Stopped || initial.width() == 0 || initial.height() == 0 {
+    if self.state != RecordingState::Stopped
+      || initial.width() == 0
+      || initial.height() == 0
+      || usize::from(initial.width()) * usize::from(initial.height()) > MAX_CELLS
+    {
       return false;
     }
     let now = Instant::now();
-    let started_at = Local::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-    let filename = Local::now().format("%Y%m%d_%H%M%S_%3f.json").to_string();
+    let timestamp = Local::now();
+    let started_at = timestamp.to_rfc3339_opts(SecondsFormat::Millis, true);
+    let filename = timestamp.format("%Y%m%d_%H%M%S_%3f.json").to_string();
     let path = storage.recording_cache_dir_path().join(filename);
     let audio_path = path.with_extension("audio.wav");
-    let mut palette = vec![RecordedCell::empty()];
+    let mut palette = Palette::new();
     let recorded_initial = encode_initial(&initial, &mut palette);
+    if palette.overflow || palette.cells.len() > MAX_PALETTE || palette.bytes > 32 << 20 {
+      return false;
+    }
     self.session = Some(RecordingSession {
       started_at,
       frame_rate,
@@ -428,7 +465,11 @@ impl RecordingService {
       path,
       max_width: initial.width(),
       max_height: initial.height(),
-      last_frame: initial,
+      last_frame: Arc::new(initial),
+      next_sample: sample_period(frame_rate),
+      pending: false,
+      event_bytes: 0,
+      full: false,
       palette,
       initial: recorded_initial,
       events: Vec::new(),
@@ -486,6 +527,7 @@ impl RecordingService {
       return false;
     }
     let now = Instant::now();
+    self.flush_pending(now);
     if let Some(session) = &mut self.session {
       session.active_before_run = session
         .active_before_run
@@ -509,6 +551,7 @@ impl RecordingService {
           .saturating_add(now.saturating_duration_since(paused_at));
       }
       session.run_started = now;
+      session.next_sample = session.active_before_run;
     }
     self.state = RecordingState::Recording;
     true
@@ -528,6 +571,7 @@ impl RecordingService {
       return false;
     }
     let now = Instant::now();
+    self.flush_pending(now);
     let previous_state = self.state;
     let Some(session) = self.session.take() else {
       self.state = RecordingState::Stopped;
@@ -557,7 +601,7 @@ impl RecordingService {
         wall: duration_us(wall),
       },
       audio: None,
-      palette: session.palette,
+      palette: session.palette.cells,
       initial: session.initial,
       events: session.events,
     };
@@ -642,36 +686,33 @@ impl RecordingService {
 
   /// Append the presented composed frame to the recording timeline when capture is active.
   pub fn capture_presented_frame(&mut self, frame: &ComposedFrame) {
-    if self.state == RecordingState::Recording {
-      let now = Instant::now();
-      if let Some(session) = &mut self.session {
-        let size_changed = frame.width() != session.last_frame.width()
-          || frame.height() != session.last_frame.height();
-        session.max_width = session.max_width.max(frame.width());
-        session.max_height = session.max_height.max(frame.height());
-        let changes = encode_changes(
-          &session.last_frame,
-          frame,
-          session.max_width,
-          session.max_height,
-          &mut session.palette,
-        );
-        if size_changed || !changes.is_empty() {
-          session.events.push(RecordedFrameEvent {
-            time_us: duration_us(session.active_duration(now, RecordingState::Recording)),
-            size: [frame.width(), frame.height()],
-            changes,
-          });
-        }
-        session.last_frame = frame.clone();
-      }
+    let frame = Arc::new(frame.clone());
+    if self.state == RecordingState::Recording
+      && let Some(session) = &mut self.session
+    {
+      let active = session.active_duration(Instant::now(), self.state);
+      session.sample(&frame, active, false);
     }
-    self.last_presented_frame = Some(frame.clone());
+    self.last_presented_frame = Some(frame);
+  }
+
+  fn flush_pending(&mut self, now: Instant) {
+    if let Some(session) = &mut self.session
+      && session.pending
+      && let Some(frame) = self.last_presented_frame.as_ref()
+    {
+      session.sample(frame, session.active_duration(now, self.state), true);
+    }
+  }
+
+  /// Report when the current segment needs finalization before accepting more frames.
+  pub fn segment_full(&self) -> bool {
+    self.session.as_ref().is_some_and(|session| session.full)
   }
 
   /// Capture the most recently presented frame using the requested scope or selection.
   pub fn capture_last_frame(&self) -> Option<ComposedFrame> {
-    self.last_presented_frame.clone()
+    self.last_presented_frame.as_deref().cloned()
   }
 
   /// Apply a matching asynchronous completion event to recording state.
@@ -712,12 +753,16 @@ pub fn load_recording_playback_metadata(path: &Path) -> Option<RecordingPlayback
     if read == 0 {
       return None;
     }
+    if bytes.len() + read > 64 * 1024 {
+      return None;
+    }
+    let start = bytes.len().saturating_sub(PALETTE_FIELD.len() - 1);
     bytes.extend_from_slice(&chunk[..read]);
-    if let Some(index) = bytes
+    if let Some(index) = bytes[start..]
       .windows(PALETTE_FIELD.len())
       .position(|window| window == PALETTE_FIELD)
     {
-      break index;
+      break start + index;
     }
   };
   bytes.truncate(palette_index);
@@ -743,7 +788,15 @@ pub fn load_recording_playback_metadata(path: &Path) -> Option<RecordingPlayback
 
 /// Load a recording's initial frame and validated timeline for playback.
 pub fn load_recording_playback(path: &Path) -> Option<RecordingPlayback> {
-  let document: PlaybackDocument = serde_json::from_reader(fs::File::open(path).ok()?).ok()?;
+  let file = fs::File::open(path).ok()?;
+  if file.metadata().ok()?.len() > MAX_BYTES {
+    return None;
+  }
+  let document: PlaybackDocument =
+    serde_json::from_reader(std::io::BufReader::new(file.take(MAX_BYTES))).ok()?;
+  if document.events.len() > MAX_EVENTS || document.palette.len() > MAX_PALETTE {
+    return None;
+  }
   let metadata = playback_metadata(
     path,
     document.schema_version,
@@ -826,6 +879,7 @@ fn playback_metadata(
 ) -> Option<RecordingPlaybackMetadata> {
   if schema_version != MEDIA_MANIFEST_VERSION
     || started_at.is_empty()
+    || usize::from(canvas.max_width) * usize::from(canvas.max_height) > MAX_CELLS
     || canvas.max_width == 0
     || canvas.max_height == 0
     || frame_rate == 0
@@ -977,7 +1031,65 @@ fn playback_color(color: PlaybackColor) -> Option<TextColor> {
   })
 }
 
+fn sample_period(rate: Option<u16>) -> Duration {
+  rate
+    .filter(|n| *n > 0)
+    .map(|n| Duration::from_secs_f64(1.0 / f64::from(n)))
+    .unwrap_or_default()
+}
+
 impl RecordingSession {
+  fn sample(&mut self, frame: &Arc<ComposedFrame>, active: Duration, boundary: bool) {
+    if self.full {
+      return;
+    }
+    let resized =
+      frame.width() != self.last_frame.width() || frame.height() != self.last_frame.height();
+    self.pending = !boundary && !resized && active < self.next_sample;
+    if self.pending {
+      return;
+    }
+    let period = sample_period(self.frame_rate);
+    self.next_sample = if resized || boundary || self.next_sample + period <= active {
+      active + period
+    } else {
+      self.next_sample + period
+    };
+    let width = self.last_frame.width().max(frame.width());
+    let height = self.last_frame.height().max(frame.height());
+    if frame.width() == 0
+      || frame.height() == 0
+      || usize::from(self.max_width.max(width)) * usize::from(self.max_height.max(height))
+        > MAX_CELLS
+    {
+      self.full = true;
+      return;
+    }
+    let changes = encode_changes(&self.last_frame, frame, width, height, &mut self.palette);
+    if self.palette.overflow {
+      self.full = true;
+      return;
+    }
+    if resized || !changes.is_empty() {
+      self.max_width = self.max_width.max(width);
+      self.max_height = self.max_height.max(height);
+      self.event_bytes += 96
+        + changes
+          .iter()
+          .map(|(_, _, ids)| 48 + ids.len() * 8)
+          .sum::<usize>();
+      self.events.push(RecordedFrameEvent {
+        time_us: duration_us(active),
+        size: [frame.width(), frame.height()],
+        changes,
+      });
+      self.last_frame = Arc::clone(frame);
+      self.full = self.event_bytes + self.palette.bytes >= 48 << 20
+        || self.events.len() >= MAX_EVENTS
+        || self.palette.cells.len() >= MAX_PALETTE;
+    }
+  }
+
   fn active_duration(&self, now: Instant, state: RecordingState) -> Duration {
     if state == RecordingState::Recording {
       self
@@ -1018,7 +1130,7 @@ fn duration_us(duration: Duration) -> u64 {
   duration.as_micros().min(u64::MAX as u128) as u64
 }
 
-fn encode_initial(frame: &ComposedFrame, palette: &mut Vec<RecordedCell>) -> RecordedInitialFrame {
+fn encode_initial(frame: &ComposedFrame, palette: &mut Palette) -> RecordedInitialFrame {
   let rows = (0..frame.height())
     .map(|y| {
       let ids = (0..frame.width())
@@ -1050,7 +1162,7 @@ fn encode_changes(
   current: &ComposedFrame,
   width: u16,
   height: u16,
-  palette: &mut Vec<RecordedCell>,
+  palette: &mut Palette,
 ) -> Vec<(u16, u16, Vec<u32>)> {
   let mut changes = Vec::new();
   for y in 0..height {
@@ -1078,7 +1190,7 @@ fn frame_cell(frame: &ComposedFrame, x: u16, y: u16) -> Option<&ComposedCell> {
     .filter(|cell| !matches!(cell, ComposedCell::Empty))
 }
 
-fn palette_id(palette: &mut Vec<RecordedCell>, cell: Option<&ComposedCell>) -> u32 {
+fn palette_id(palette: &mut Palette, cell: Option<&ComposedCell>) -> u32 {
   let Some(ComposedCell::Text(cell)) = cell else {
     return 0;
   };
@@ -1086,11 +1198,18 @@ fn palette_id(palette: &mut Vec<RecordedCell>, cell: Option<&ComposedCell>) -> u
     return 0;
   }
   let recorded = recorded_cell(cell);
-  if let Some(index) = palette.iter().position(|entry| entry == &recorded) {
-    return index as u32;
+  if let Some(index) = palette.index.get(&recorded) {
+    return *index;
   }
-  palette.push(recorded);
-  palette.len() as u32 - 1
+  if palette.cells.len() >= MAX_PALETTE || palette.bytes >= 48 << 20 {
+    palette.overflow = true;
+    return 0;
+  }
+  let id = palette.cells.len() as u32;
+  palette.bytes += 192 + 6 * recorded.text.len();
+  palette.index.insert(recorded.clone(), id);
+  palette.cells.push(recorded);
+  id
 }
 
 fn recorded_cell(cell: &CanvasCell) -> RecordedCell {
@@ -1162,8 +1281,12 @@ pub fn run_recording_task<E: From<RecordingAsyncEvent>>(
   let result = (|| {
     let parent = task.path.parent().ok_or("recording path has no parent")?;
     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let bytes = serde_json::to_vec(&task.document).map_err(|error| error.to_string())?;
-    atomic_write(&task.path, &bytes, true).map_err(|error| error.to_string())
+    atomic_replace_with(&task.path, true, |tmp| {
+      let mut writer = std::io::BufWriter::new(fs::File::create_new(tmp)?);
+      serde_json::to_writer(&mut writer, &task.document)?;
+      writer.flush()
+    })
+    .map_err(|error| error.to_string())
   })();
   match result {
     Ok(()) => {
@@ -1255,13 +1378,51 @@ mod tests {
   }
 
   #[test]
+  fn sampling_bounds_changes_and_flushes_boundaries() {
+    let root = std::env::temp_dir().join(format!("tg-rate-{}", std::process::id()));
+    let storage = StorageService::from_root_for_test(root);
+    for fps in [30, 60, 120] {
+      let mut recorder = RecordingService::new();
+      assert!(recorder.start(frame(2, 1, &[]), Some(fps), &storage));
+      let session = recorder.session.as_mut().unwrap();
+      for tick in 1..=240 {
+        let image = Arc::new(frame(2, 1, &[(0, 0, &tick.to_string())]));
+        session.sample(&image, Duration::from_secs_f64(tick as f64 / 240.0), false);
+      }
+      assert!(session.events.len().abs_diff(fps as usize) <= 1);
+      let last = Arc::new(frame(2, 1, &[(0, 0, "end")]));
+      session.sample(&last, Duration::from_secs(1), true);
+      let n = session.events.len();
+      assert_eq!(session.events.last().unwrap().time_us, 1_000_000);
+      session.sample(&last, Duration::from_secs(10), false);
+      assert_eq!(session.events.len(), n);
+      session.sample(&Arc::new(frame(1, 1, &[])), Duration::from_secs(10), false);
+      assert_eq!(session.events.len(), n + 1);
+      assert_eq!(session.events.last().unwrap().size, [1, 1]);
+      assert!(recorder.pause());
+      assert!(recorder.resume());
+    }
+  }
+
+  #[test]
+  fn oversized_recording_header_is_rejected() {
+    let mut document = playback_document(Some(30));
+    document["canvas"]["max_width"] = 65535.into();
+    document["canvas"]["max_height"] = 65535.into();
+    let path = playback_file(document);
+    assert!(load_recording_playback_metadata(&path).is_none());
+    assert!(load_recording_playback(&path).is_none());
+    fs::remove_file(path).unwrap();
+  }
+
+  #[test]
   fn initial_frame_uses_rle_and_palette() {
     let mut frame = frame(3, 1, &[(0, 0, "a"), (1, 0, "a")]);
     frame.set(2, 0, ComposedCell::Text(CanvasCell::blank()));
-    let mut palette = vec![RecordedCell::empty()];
+    let mut palette = Palette::new();
     let initial = encode_initial(&frame, &mut palette);
-    assert_eq!(palette.len(), 2);
-    assert_eq!(palette[0], RecordedCell::empty());
+    assert_eq!(palette.cells.len(), 2);
+    assert_eq!(palette.cells[0], RecordedCell::empty());
     assert_eq!(initial.rows[0], vec![(2, 1), (1, 0)]);
   }
 
@@ -1269,7 +1430,7 @@ mod tests {
   fn changes_are_grouped_by_adjacent_cells() {
     let previous = frame(4, 1, &[]);
     let current = frame(4, 1, &[(1, 0, "我"), (2, 0, "")]);
-    let mut palette = vec![RecordedCell::empty()];
+    let mut palette = Palette::new();
     let changes = encode_changes(&previous, &current, 4, 1, &mut palette);
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].0, 0);
@@ -1281,14 +1442,14 @@ mod tests {
   fn resize_compares_against_historical_max_canvas() {
     let previous = frame(3, 2, &[(2, 1, "x")]);
     let current = frame(2, 1, &[]);
-    let mut palette = vec![RecordedCell::empty()];
+    let mut palette = Palette::new();
     let changes = encode_changes(&previous, &current, 3, 2, &mut palette);
     assert_eq!(changes, vec![(1, 2, vec![0])]);
   }
 
   #[test]
   fn palette_preserves_unicode_styles_and_continuations() {
-    let mut palette = vec![RecordedCell::empty()];
+    let mut palette = Palette::new();
     let styled = CanvasCell::styled(
       "👨‍👩‍👧‍👦",
       TextStyle {
@@ -1301,8 +1462,8 @@ mod tests {
       palette_id(&mut palette, Some(&ComposedCell::Text(styled))),
       1
     );
-    assert_eq!(palette[1].text, "👨‍👩‍👧‍👦");
-    assert_eq!(palette[1].flags & 1, 1);
+    assert_eq!(palette.cells[1].text, "👨‍👩‍👧‍👦");
+    assert_eq!(palette.cells[1].flags & 1, 1);
     assert_eq!(
       palette_id(
         &mut palette,
@@ -1310,7 +1471,7 @@ mod tests {
       ),
       2
     );
-    assert!(palette[2].continuation);
+    assert!(palette.cells[2].continuation);
   }
 
   #[test]

@@ -1,6 +1,6 @@
 {
   "display_settings.title": "显示设置",
-  "display_settings.logo.random": "LOGO 展示",
+  "display_settings.logo.random": "LOGO 展示（下次启动）",
   "display_settings.tool.top_toolbar": "顶部功能栏",
   "display_settings.tool.top_toolbar.custom": "功能栏自定义显示内容",
   "display_settings.screensaver.source": "屏保列表展示来源",

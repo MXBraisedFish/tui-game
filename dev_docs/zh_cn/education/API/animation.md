@@ -2,109 +2,162 @@
 
 ## 前言
 
-看到 `animation` 这个名字，很多人第一反应会以为它是播 GIF 或矢量动画的工具——其实不是！TUI GAME 的 `animation` 是一个**通用插值轨道引擎**：你给它几个时间点上的「目标值」和一条变化曲线，它负责在播放过程中帮你算出任意时刻的中间值。
+本文档介绍 `animation` 插值轨道引擎的工作原理与终端动画特点，对比图形界面动画与终端字符界面的差异，并通过三个示例展示基础位移动画、多参数同步轨道以及自定义缓动函数的用法。
 
 ---
 
 ## 目录
 
-| 章节                         | 说明                                     | 索引                                              |
-| ---------------------------- | ---------------------------------------- | ------------------------------------------------- |
-| 科普：它不是矢量动画，而是插值轨道 | 理解「关键帧 + 缓动曲线 + 采样」模型     | [科普：它不是矢量动画而是插值轨道](#科普它不是矢量动画而是插值轨道) |
-| 6 种内置缓动曲线一览         | 直观对比 6 个内置常量的变化节奏          | [6-种内置缓动曲线一览](#6-种内置缓动曲线一览)     |
-| 入门：让图标平滑来回滑动     | 搭一个两帧轨道并把采样结果喂给 `draw`    | [入门：让图标平滑来回滑动](#入门让图标平滑来回滑动) |
-| 进阶：多参数同步轨道与自定义曲线 | 一条轨道同时驱动坐标和颜色 RGB，或手写函数 | [进阶：多参数同步轨道与自定义曲线](#进阶多参数同步轨道与自定义曲线) |
-| 常见注意点                   | 记得调用 `play`、以及连续插值的数据要求  | [常见注意点](#常见注意点)                         |
+| 章节                               | 说明                                           | 索引                                                  |
+| ---------------------------------- | ---------------------------------------------- | ----------------------------------------------------- |
+| 科普：插值轨道与终端字符界面的限制 | 为什么它不是矢量动画，以及离散字符格的过渡特点 | [科普：插值轨道与终端字符界面的限制](#科普插值轨道与终端字符界面的限制) |
+| 内置 6 种插值曲线                  | 直观对比 6 个内置缓动常量的变化趋势            | [内置-6-种插值曲线](#内置-6-种插值曲线)               |
+| 示例一：让图标平滑往返滑动         | 逐步骤创建轨道、启动播放并在 `Render` 采样绘制 | [示例一：让图标平滑往返滑动](#示例一让图标平滑往返滑动) |
+| 示例二：多参数同步驱动位置、颜色与字符帧 | 单条轨道按不同缓动同时驱动数值与离散符号     | [示例二：多参数同步驱动位置颜色与字符帧](#示例二多参数同步驱动位置颜色与字符帧) |
+| 示例三：自定义弹跳曲线与动态控制   | 编写自定义缓动函数，结合 `pause`/`replay` 控制 | [示例三：自定义弹跳曲线与动态控制](#示例三自定义弹跳曲线与动态控制) |
+| 常见注意点                         | 必须调用 `play`、首尾帧时间点与值类型约束      | [常见注意点](#常见注意点)                             |
 
 ## 链接
 
-| 说明                        | 链接                                             |
-| --------------------------- | ------------------------------------------------ |
-| `animation` 库 API 使用文档 | [animation](../../api/animation.md)              |
+| 说明                        | 链接                                              |
+| --------------------------- | ------------------------------------------------- |
+| `animation` 库 API 使用文档 | [animation](../../api/animation.md)               |
 | 插值轨道引擎参数规范        | [插值轨道引擎参数规范](../../format/ANIMATION.md) |
 | 模组脚本开发安全限制        | [模组脚本开发安全限制](../../format/SAFE.md)      |
 
 ---
 
-## 科普：它不是矢量动画，而是插值轨道
+## 科普：插值轨道与终端字符界面的限制
 
-你可以把 `animation` 想象成视频剪辑软件里的**关键帧参数轨道**：
+`animation` 本质上是**参数插值轨道引擎**，而不是传统图形引擎里的矢量/骨骼动画系统：
 
-1. **它本身不画任何东西**：它只记录「0 秒时 `x = 0`，2 秒时 `x = 20`」这样的数值变化计划。
-2. **你想驱动什么都可以**：把 `animation.sample()` 算出来的结果拿去当坐标（滑动弹窗）、当 RGB 分量（呼吸灯渐变）、当进度条比例（血条平滑扣血），甚至用 `animation.STEP` 切换字符帧（角色走路帧动画）！
-3. **自动管时间**：播放、暂停、循环、往返（`ALTERNATE`）、起止延迟全都由引擎接管，你只需要在 `Render()` 里采样即可。
+| 对比维度 | 图形界面（GUI）动画 | 终端界面（TUI）动画（`animation`） |
+| -------- | ------------------- | ---------------------------------- |
+| 空间精度 | 亚像素连续位移、任意缩放与旋转 | 最小绘制单位为整格等宽字符，坐标必须取整 |
+| 引擎职责 | 直接驱动精灵贴图或矢量图形变形 | 仅按时间轴与缓动曲线计算任意参数的中间值 |
+| 细腻表现方式 | 高帧率像素补间 | 颜色 RGB 过渡、进度条比例、离散字符帧切换 |
+
+也就是说：`animation` 内部虽然按连续时间高精度插值，但落到终端画布位移时，角色仍只能一格一格跳动，无法做到像 GUI 那样像素级丝滑补帧；不过把插值结果用于 **RGB 呼吸渐变色**、**进度条平滑扣血**、**切片滑入**，或者用 `animation.STEP` 切换字符造型时，依然能做出很有质感的终端动效。
 
 ---
 
-## 6 种内置缓动曲线一览
+## 内置 6 种插值曲线
 
 ![animation 内置插值曲线示意图](../../image/edu_animation_curves.svg)
 
 ---
 
-## 入门：让图标平滑来回滑动
+## 示例一：让图标平滑往返滑动
 
-下面创建一个 2 秒的轨道，让 `@` 在水平坐标 `2` 到 `22` 之间「慢-快-慢」来回平滑移动：
+本示例分三步创建一条 2 秒轨道，驱动 `@` 符号在水平坐标 `2` 与 `24` 之间往返运动。
+
+### 步骤 1：在 `Init` 中定义关键帧并创建轨道
 
 ```lua
 local slide_anim = nil
 
 function Init(ctx)
-  slide_anim = animation.create(2, {
-    [1] = { timestamp = 0, values = { x = 2 } },
-    [2] = { timestamp = 2, values = { x = 22 } },
+  -- 非空 keyframes 首项 timestamp 须为 0，末项须等于总时长 duration (2)
+  slide_anim = animation.create(2.0, {
+    [1] = { timestamp = 0,   values = { x = 2 } },
+    [2] = { timestamp = 2.0, values = { x = 24 } },
   }, {
-    easing = animation.EASE_IN_OUT_CUBIC,
-    loop = true,
-    direction = animation.ALTERNATE,
-    interval = 0.3,
+    easing = animation.EASE_IN_OUT_CUBIC, -- 慢-快-慢缓动
+    loop = true,                          -- 循环播放
+    direction = animation.ALTERNATE,      -- 正反往返
+    interval = 0.3,                       -- 每次折返停顿 0.3 秒
   })
+```
+
+### 步骤 2：显式启动播放
+
+```lua
+  -- 创建后默认处于待机状态，需调用 play 才会开始走时
   animation.play(slide_anim)
 end
+```
 
+### 步骤 3：在 `Render` 中采样并取整绘制
+
+```lua
 function HandleEvent(event) end
 function Update(dt) end
 function UpdateFrame(dt, alpha) end
 
 function Render()
-  local x = math.round(animation.sample(slide_anim, { key = "x" }))
-  draw.text(x, 3, "@", { fg = color.BRIGHT_CYAN, bold = true })
+  -- 单独采样 key = "x"，取整后作为终端列坐标
+  local draw_x = math.round(animation.sample(slide_anim, { key = "x" }))
+  draw.text(draw_x, 3, "@", { fg = color.BRIGHT_CYAN, bold = true })
 end
 ```
 
 ---
 
-## 进阶：多参数同步轨道与自定义曲线
+## 示例二：多参数同步驱动位置、颜色与字符帧
 
-一条轨道里可以同时放多个参数（比如 `x`、`r`、`frame`），还能为不同参数分别指定不同的缓动方式：
+一条轨道可同时管理多个参数，并通过表形式的 `easing` 为每个参数分别指定缓动方式（字符串帧使用 `animation.STEP` 跳变，数值与 RGB 通道使用连续缓动）：
 
 ```lua
-local anim = animation.create(1.5, {
-  [1] = { timestamp = 0,   values = { y = 0,  r = 50,  icon = "o" } },
-  [2] = { timestamp = 0.7, values = { y = 5,  r = 255, icon = "O" } },
-  [3] = { timestamp = 1.5, values = { y = 10, r = 50,  icon = "@" } },
-}, {
-  easing = {
-    y = animation.EASE_OUT_QUAD,
-    r = animation.LINEAR,
-    icon = animation.STEP, -- 字符串用步进切换，不做数学插值
-  },
-  loop = true,
-})
-animation.play(anim)
+local glow_anim = nil
 
--- 在 Render() 中一次采样全部参数
-local v = animation.sample(anim)
-draw.text(10, math.round(v.y), v.icon, { fg = color.rgb(math.round(v.r), 120, 220) })
+function Init(ctx)
+  glow_anim = animation.create(1.6, {
+    [1] = { timestamp = 0,   values = { r = 60,  g = 120, glyph = "·" } },
+    [2] = { timestamp = 0.8, values = { r = 255, g = 220, glyph = "✦" } },
+    [3] = { timestamp = 1.6, values = { r = 60,  g = 120, glyph = "·" } },
+  }, {
+    easing = {
+      r = animation.EASE_IN_OUT_CUBIC, -- 红色通道平滑呼吸
+      g = animation.LINEAR,            -- 绿色通道线性过渡
+      glyph = animation.STEP,          -- 字符造型按关键帧阶梯切换
+    },
+    loop = true,
+  })
+  animation.play(glow_anim)
+end
+
+function Render()
+  -- 不传 key 时一次返回包含全部参数的表
+  local v = animation.sample(glow_anim)
+  local fg = color.rgb(math.round(v.r), math.round(v.g), 255)
+  draw.text(10, 4, v.glyph, { fg = fg, bold = true })
+end
 ```
 
-需要更特殊的弹跳或自定义公式时，直接把函数赋给 `easing` 即可，函数签名见文档⌊[插值轨道引擎参数规范-自定义插值函数](../../format/ANIMATION.md#自定义插值函数)⌉。
+---
+
+## 示例三：自定义弹跳曲线与动态控制
+
+可将自定义 Lua 函数直接作为缓动函数传入，并在运行时通过 `pause`、`play`、`replay` 控制播放状态：
+
+```lua
+-- 自定义过冲（Ease Out Back）插值函数
+local function ease_out_back(current_time, start_time, end_time, start_val, end_val)
+  local denom = end_time - start_time
+  local p = (denom == 0) and 1 or ((current_time - start_time) / denom)
+  local c1 = 1.70158
+  local c3 = c1 + 1
+  local e = 1 + c3 * ((p - 1) ^ 3) + c1 * ((p - 1) ^ 2)
+  return start_val + (end_val - start_val) * e
+end
+
+local pop_anim = animation.create(0.8, {
+  [1] = { timestamp = 0,   values = { y = 12 } },
+  [2] = { timestamp = 0.8, values = { y = 4 } },
+}, {
+  easing = ease_out_back,
+})
+
+-- 每次打开弹窗时调用 replay 重新播放一次入场动画
+local function open_popup()
+  animation.replay(pop_anim)
+end
+```
 
 ---
 
 ## 常见注意点
 
-- `animation.create` 创建后默认处于待机状态，**必须调用 `animation.play(id)`** 才会开始播放。
-- 非空 `keyframes` 的第一帧 `timestamp` 必须为 `0`，最后一帧必须等于 `duration`。
-- `LINEAR` / `EASE_*` 等连续插值要求值能参与加减乘运算；如果放字符串或表，请搭配 `animation.STEP` 或自定义插值函数。
-- 完整参数结构见文档⌊[插值轨道引擎参数规范](../../format/ANIMATION.md)⌉。
+- `animation.create` 后必须调用 `animation.play(id)` 才会开始推进时间。
+- 连续插值常量（`LINEAR` / `EASE_*`）要求起始值与结束值支持加减乘运算；字符串或表须配合 `animation.STEP` 或自定义函数。
+- 完整参数结构见文档⌊[插值轨道引擎参数规范](../../format/ANIMATION.md)⌉；单会话上限 **1024** 个动画对象。

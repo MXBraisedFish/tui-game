@@ -100,6 +100,7 @@ pub struct ScreensaverListUi {
   left_areas: Vec<HitAreaId>,
   right_areas: Vec<HitAreaId>,
   entries: Vec<PackageListEntry>,
+  revision: Option<(u64, u64)>,
   enabled_order: Vec<PackageId>,
   active: ActiveList,
   left_selected: usize,
@@ -197,6 +198,7 @@ impl ScreensaverListUi {
       left_scroll,
       right_scroll,
       entries: Vec::new(),
+      revision: None,
       enabled_order: Vec::new(),
       active: ActiveList::Disabled,
       left_selected: 0,
@@ -474,9 +476,18 @@ impl ScreensaverListUi {
     storage: &StorageService,
     log: &mut LogService,
   ) {
-    self.sync_entries(package, storage, log);
+    self.source_mode = storage.display_settings_profile().screensaver_source;
+    let revision = (package.snapshot_revision(), storage.package_revision());
+    if self.revision != Some(revision) {
+      self.sync_entries(package, storage, log);
+      self.revision = Some(revision);
+    }
     let pos = self.compute_layout(layout, i18n, text_input);
     self.prepare_scroll_boxes(scroll_box, layout, &pos);
+  }
+
+  pub(crate) fn invalidate_rotation(&mut self) {
+    self.revision = None;
   }
 
   fn sync_entries(
@@ -496,18 +507,15 @@ impl ScreensaverListUi {
     let profile = storage.read_package_state_or_default(log);
     self.source_mode = storage.display_settings_profile().screensaver_source;
     self.entries = package.screensaver_list();
-    self.entries.retain(|entry| {
-      entry.source != PackageSource::Mod
-        || profile
-          .screensaver(&entry.id)
-          .map_or(profile.defaults.enabled, |state| state.enabled)
-    });
+    self
+      .entries
+      .retain(|entry| profile.screensaver_enabled(&entry.id));
     for entry in &mut self.entries {
       let state = profile.screensaver(&entry.id);
       // This page edits in-game screensaver rotation membership, independently of the package
       // master switch.
 
-      entry.enabled = state.is_none_or(|state| state.playlist_enabled || state.order.is_some());
+      entry.enabled = profile.in_rotation(&entry.id);
       entry.debug = state.map_or(profile.defaults.debug, |state| state.debug);
     }
     let left_ids: Vec<_> = self
@@ -558,13 +566,7 @@ impl ScreensaverListUi {
     profile: &crate::host_engine::services::PackageStateProfile,
   ) -> Vec<&'a PackageListEntry> {
     let mut entries: Vec<_> = self.entries.iter().filter(|entry| entry.enabled).collect();
-    entries.sort_by(|a, b| {
-      let a_order = profile.screensaver(&a.id).and_then(|state| state.order);
-      let b_order = profile.screensaver(&b.id).and_then(|state| state.order);
-      a_order
-        .cmp(&b_order)
-        .then_with(|| Self::visible_name(a).cmp(&Self::visible_name(b)))
-    });
+    entries.sort_by(|a, b| profile.compare_rotation(&a.id, &b.id));
     entries
   }
 

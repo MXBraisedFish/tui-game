@@ -21,10 +21,15 @@ pub(super) fn apply_home_command(
     }
     HomeUiCommand::StartGame => world.state.enter_ui_node(UiNodeState::game_list()),
     HomeUiCommand::ContinueGame => {
+      if !services.package.settled() {
+        return;
+      }
       let Some(slot) = services.storage.continue_game_save() else {
         return;
       };
-      start_game(slot.package, Some(slot.data), false, services, world);
+      if !start_game(slot.package, Some(slot.data), false, services, world) {
+        services.package.request_rescan(&services.async_runtime);
+      }
     }
     HomeUiCommand::OpenSettings => world.state.enter_ui_node(UiNodeState::settings()),
     HomeUiCommand::OpenAbout => world.state.enter_ui_node(UiNodeState::input_demo()),
@@ -64,7 +69,7 @@ pub(super) fn apply_game_list_command(
       game_list_ui.submit_jump(&mut services.text_input, value);
     }
     GameListCommand::Confirm { package_id } => {
-      if services.storage.continue_game_save().is_some() {
+      if services.storage.continue_package_id().is_some() {
         world.pending_new_game = Some(package_id);
         world.state.push_cover_continue_overlay();
         load_cover_continue_action_map(services);
@@ -146,16 +151,17 @@ fn start_game(
       return false;
     }
   };
-  let entry = services
-    .package
-    .game_list()
-    .into_iter()
-    .find(|entry| entry.id == package_id);
-  let package_state = services
-    .storage
-    .read_package_state_or_default(&mut services.log);
-  let state = package_state.game(&package.id);
-  let debug_enabled = state.map_or(package_state.defaults.debug, |state| state.debug);
+  let entry = services.package.entry_by_id(&package_id);
+  let Ok(package_state) = services.storage.launch_profile() else {
+    storage_notice(services, "save_failed");
+    return false;
+  };
+  if !package_state.game_enabled(&package_id) {
+    return false;
+  }
+  let debug_enabled = package_state
+    .game(&package_id)
+    .map_or(package_state.defaults.debug, |state| state.debug);
   let (key_actions, key_default_actions) = entry
     .map(|entry| (entry.key_actions, entry.key_default_actions))
     .unwrap_or_default();
@@ -205,6 +211,12 @@ fn start_game(
     return false;
   }
   let api = crate::host_engine::services::LuaApiConfig {
+    package_target_fps: game.target_fps.map(|fps| fps as u16),
+    player_fps_limit: services
+      .storage
+      .display_settings_profile()
+      .game_list_fps
+      .target_fps(),
     admission: Some(services.async_runtime.admission()),
     input_method: Some(services.input_method.clone()),
     clipboard: Some(services.clipboard.clone()),
@@ -527,7 +539,7 @@ pub(super) fn apply_key_bindings_command(
       );
     }
     KeyBindingsCommand::OpenGlobal => {
-      let profile = synchronize_key_bindings_profile(services);
+      let profile = synchronize_key_bindings_profile(services, false);
       let entries = host_key_action_entries_from_profile(services, &profile);
       settings_ui
         .key_bindings_mut()
@@ -538,7 +550,7 @@ pub(super) fn apply_key_bindings_command(
         .enter_ui_node(UiNodeState::global_key_bindings());
     }
     KeyBindingsCommand::OpenGame => {
-      let profile = synchronize_key_bindings_profile(services);
+      let profile = synchronize_key_bindings_profile(services, false);
       let games = services.package.games();
       settings_ui
         .key_bindings_mut()
@@ -564,14 +576,20 @@ pub(super) fn apply_global_key_bindings_command(
   world: &mut RuntimeWorld,
 ) {
   match command {
-    GlobalKeyBindingsCommand::Back(profile) => {
+    GlobalKeyBindingsCommand::Back(mut profile) => {
+      let fresh = synchronize_key_bindings_profile(services, false);
+      profile.default.games = fresh.default.games;
+      profile.user.games = fresh.user.games;
       if services
         .storage
         .write_key_bindings_profile(&profile, &mut services.log)
         .is_ok()
       {
+        services.input.clear();
         let _ = load_host_key_action_map(services);
         world.state.pop_ui_node();
+      } else {
+        storage_notice(services, "save_failed");
       }
     }
 
@@ -619,10 +637,13 @@ pub(super) fn apply_game_key_bindings_command(
         .write_key_bindings_profile(&profile, &mut services.log)
         .is_ok()
       {
+        services.input.clear();
         services
           .package
-          .set_user_game_key_actions(profile.user.games.clone());
+          .set_user_game_key_actions(profile.user.games);
         world.state.pop_ui_node();
+      } else {
+        storage_notice(services, "save_failed");
       }
     }
 
@@ -692,9 +713,6 @@ pub(super) fn apply_screenshot_recording_command(
       let profile = services
         .storage
         .read_screenshot_profile_or_default(&mut services.log);
-      let _ = services
-        .storage
-        .write_screenshot_profile(&profile, &mut services.log);
       *settings_ui
         .screenshot_recording_mut()
         .screenshot_settings_mut() = ScreenshotSettingsUi::init(
@@ -715,9 +733,6 @@ pub(super) fn apply_screenshot_recording_command(
         .storage
         .read_screenshot_profile_or_default(&mut services.log)
         .fonts;
-      let _ = services
-        .storage
-        .write_recording_profile(&profile, &mut services.log);
       *settings_ui
         .screenshot_recording_mut()
         .recording_settings_mut() = RecordingSettingsUi::init(
@@ -785,6 +800,7 @@ pub(super) fn apply_screenshot_list_command(
   let ui = settings_ui.screenshot_recording_mut().screenshot_list_mut();
   match command {
     ScreenshotListCommand::Back => {
+      ui.leave(&mut services.audio);
       ui.blur_search(&mut services.text_input);
       clear_exiting_pool(ui.objects_mut(), services);
       world.state.pop_ui_node();
@@ -804,6 +820,13 @@ pub(super) fn apply_screenshot_list_command(
     ScreenshotListCommand::CancelRename => ui.cancel_rename(&mut services.text_input),
     ScreenshotListCommand::CommitRename { old_name, new_name } => {
       let directory = services.storage.screenshot_cache_dir_path();
+      if services
+        .screenshot
+        .is_source_exporting(&directory.join(format!("{old_name}.json")))
+      {
+        ui.rename_io_failed();
+        return;
+      }
       if let Err(error) =
         ui.commit_rename(&directory, &old_name, &new_name, &mut services.text_input)
       {
@@ -831,7 +854,19 @@ pub(super) fn apply_screenshot_list_command(
       copy,
     } => {
       let copied = copy.then(|| super::copy_screenshot_text(services, &frame, rect));
-      let task_id = super::submit_screenshot_png(services, frame, rect);
+      let task_id = match super::submit_screenshot_png(services, frame, rect) {
+        Ok(id) => id,
+        Err(error) => {
+          show_popup(
+            services,
+            ScreenshotModeToastKind::Operation {
+              copy_succeeded: copied,
+              save: Some(error),
+            },
+          );
+          return;
+        }
+      };
       services
         .screenshot
         .register_source_export(task_id, source_path);
@@ -879,6 +914,7 @@ pub(super) fn apply_recording_list_command(
   let ui = settings_ui.screenshot_recording_mut().recording_list_mut();
   match command {
     RecordingListCommand::Back => {
+      ui.leave(&mut services.audio);
       ui.blur_search(&mut services.text_input);
       clear_exiting_pool(ui.objects_mut(), services);
       world.state.pop_ui_node();
@@ -898,6 +934,13 @@ pub(super) fn apply_recording_list_command(
     RecordingListCommand::CancelRename => ui.cancel_rename(&mut services.text_input),
     RecordingListCommand::CommitRename { old_name, new_name } => {
       let directory = services.storage.recording_cache_dir_path();
+      if services
+        .video
+        .is_source_exporting(&directory.join(format!("{old_name}.json")))
+      {
+        ui.rename_io_failed();
+        return;
+      }
       if let Err(error) =
         ui.commit_rename(&directory, &old_name, &new_name, &mut services.text_input)
       {
@@ -954,14 +997,21 @@ pub(super) fn apply_recording_list_command(
           "recording_list",
           "recording_list_list.popup.no_del",
         );
-      } else if let Err(error) = ui.finish_delete(&path) {
-        ui.cancel_delete();
-        services.log.error_operation_failed(
-          LogSource::Storage,
-          "delete_recording",
-          path.display().to_string(),
-          error.to_string(),
-        );
+      } else {
+        match ui.finish_delete(&path) {
+          Ok(true) => show_delete_blocked_popup(services, "screenshot", "media.audio.retained"),
+          Ok(false) => {}
+          Err(error) => {
+            ui.cancel_delete();
+            storage_notice(services, "save_failed");
+            services.log.error_operation_failed(
+              LogSource::Storage,
+              "delete_recording",
+              path.display().to_string(),
+              error.to_string(),
+            );
+          }
+        }
       }
     }
     RecordingListCommand::CopyScreenshot { .. } | RecordingListCommand::SaveScreenshot { .. } => {}
@@ -1002,18 +1052,28 @@ pub(super) fn apply_recording_settings_command(
     .recording_settings_mut();
   match command {
     RecordingSettingsCommand::Changed(profile) => {
-      let _ = services
+      if services
         .storage
-        .write_recording_profile(&profile, &mut services.log);
+        .write_recording_profile(&profile, &mut services.log)
+        .is_err()
+      {
+        storage_notice(services, "save_failed");
+        return;
+      }
     }
     RecordingSettingsCommand::ChangedFonts(fonts) => {
       let mut profile = services
         .storage
         .read_screenshot_profile_or_default(&mut services.log);
       profile.fonts = fonts;
-      let _ = services
+      if services
         .storage
-        .write_screenshot_profile(&profile, &mut services.log);
+        .write_screenshot_profile(&profile, &mut services.log)
+        .is_err()
+      {
+        storage_notice(services, "save_failed");
+        return;
+      }
     }
     RecordingSettingsCommand::ExportFontPreview(fonts) => {
       services.screenshot.request_font_preview(fonts);
@@ -1051,9 +1111,14 @@ pub(super) fn apply_screenshot_settings_command(
 ) {
   match command {
     ScreenshotSettingsCommand::Changed(profile) => {
-      let _ = services
+      if services
         .storage
-        .write_screenshot_profile(&profile, &mut services.log);
+        .write_screenshot_profile(&profile, &mut services.log)
+        .is_err()
+      {
+        storage_notice(services, "save_failed");
+        return;
+      }
     }
     ScreenshotSettingsCommand::ExportFontPreview(fonts) => {
       services.screenshot.request_font_preview(fonts);
@@ -1120,9 +1185,14 @@ pub(super) fn apply_display_settings_command(
 ) {
   match command {
     DisplaySettingsCommand::Changed(profile) => {
-      let _ = services
+      if services
         .storage
-        .write_display_settings_profile(&profile, &mut services.log);
+        .write_display_settings_profile(&profile, &mut services.log)
+        .is_err()
+      {
+        storage_notice(services, "save_failed");
+        return;
+      }
     }
     DisplaySettingsCommand::OpenToolbarCustom => {
       display_settings_ui
@@ -1162,9 +1232,14 @@ pub(super) fn apply_toolbar_custom_command(
       display_settings_ui.set_custom_text(text.clone());
       let mut profile = services.storage.display_settings_profile().clone();
       profile.top_toolbar_custom_text = text;
-      let _ = services
+      if services
         .storage
-        .write_display_settings_profile(&profile, &mut services.log);
+        .write_display_settings_profile(&profile, &mut services.log)
+        .is_err()
+      {
+        storage_notice(services, "save_failed");
+        return;
+      }
       display_settings_ui
         .custom_mut()
         .leave(&mut services.text_input);
@@ -1222,9 +1297,15 @@ pub(super) fn apply_screensaver_list_command(
         });
       state.playlist_enabled = enabled;
       state.order = enabled.then_some(next_order);
-      let _ = services
+      if services
         .storage
-        .write_package_state(&profile, &mut services.log);
+        .write_package_state(&profile, &mut services.log)
+        .is_err()
+      {
+        ui.invalidate_rotation();
+        storage_notice(services, "save_failed");
+        return;
+      }
     }
     ScreensaverListCommand::SaveOrder(ids) => {
       let mut profile = services
@@ -1243,9 +1324,15 @@ pub(super) fn apply_screensaver_list_command(
         state.playlist_enabled = true;
         state.order = Some(order as u32);
       }
-      let _ = services
+      if services
         .storage
-        .write_package_state(&profile, &mut services.log);
+        .write_package_state(&profile, &mut services.log)
+        .is_err()
+      {
+        ui.invalidate_rotation();
+        storage_notice(services, "save_failed");
+        return;
+      }
     }
   }
 }
@@ -1347,6 +1434,23 @@ fn update_package_defaults(
   } else {
     show_security_reset_popup(services, false, false);
   }
+}
+
+pub(super) fn storage_notice(services: &mut EngineServices, key: &str) {
+  services.popup.show(PopupRequest {
+    text: services
+      .i18n
+      .get_runtime_text("clear_warning", &format!("clear_warning.{key}")),
+    color: TextColor::Rgb {
+      r: 255,
+      g: 76,
+      b: 76,
+    },
+    duration: Duration::from_secs(5),
+    dismiss_on: vec![],
+    replaceable: true,
+    persistent: false,
+  });
 }
 
 fn show_security_reset_popup(services: &mut EngineServices, success: bool, terminal: bool) {
@@ -1501,6 +1605,29 @@ pub(super) fn apply_clear_warning_command(
   if command == ClearWarningCommand::Confirm
     && let Some(target) = clear_warning_ui.target()
   {
+    let snapshot = services.async_runtime.write_barrier().snapshot();
+    let sources = matches!(target, ClearWarningTarget::Cache | ClearWarningTarget::Data);
+    let conflict=snapshot.queued.iter().chain(&snapshot.writing).chain(&snapshot.pending_commits).any(|path|{
+      path.starts_with(clear_warning_ui.target_path())
+       || (sources && (path.starts_with(services.storage.screenshot_dir_path()) || path.starts_with(services.storage.recording_dir_path())))
+       // An archive may read from the cleanup target but publish outside the deployment.
+       || matches!(path.extension().and_then(|v|v.to_str()),Some("zip"|"tar"|"gz"))
+    });
+    if !snapshot.accepting_writes
+      || conflict
+      || (sources
+        && (ScreenshotListUi::has_background_readers()
+          || services.recording.state() != RecordingState::Stopped))
+      || ((sources || target == ClearWarningTarget::Recording)
+        && services.video.active_export_count() > 0)
+      || (matches!(
+        target,
+        ClearWarningTarget::Data | ClearWarningTarget::Profile | ClearWarningTarget::Mod
+      ) && (services.game.is_active() || services.screensaver.is_active()))
+    {
+      storage_notice(services, "busy");
+      return;
+    }
     let result = match target {
       ClearWarningTarget::Cache => services.storage.clear_cache(&mut services.log),
       ClearWarningTarget::Log => services.storage.clear_log(&mut services.log),
@@ -1517,16 +1644,32 @@ pub(super) fn apply_clear_warning_command(
         format!("{target:?}"),
         error.to_string(),
       );
-    } else if matches!(target, ClearWarningTarget::Mod | ClearWarningTarget::Data) {
+      storage_notice(services, "clear_failed");
+    }
+    if matches!(
+      target,
+      ClearWarningTarget::Profile | ClearWarningTarget::Data
+    ) {
+      load_host_key_action_map(services);
+      sync_terminal_capabilities_from_profile(services);
+    }
+    if matches!(target, ClearWarningTarget::Mod | ClearWarningTarget::Data) {
       let package_language = services.i18n.current_language().to_string();
       let missing_template = services
         .i18n
         .get_runtime_text("language_warning", "language_warning.missing");
-      let _ = services.package.request_rescan_for_language(
+      if !services.package.request_rescan_for_language(
         &services.async_runtime,
         &package_language,
         &missing_template,
-      );
+      ) {
+        services.package.scan_all(
+          services.storage.root_dir(),
+          &mut services.log,
+          &package_language,
+          &missing_template,
+        );
+      }
     }
   }
   let _ = world.state.remove_overlay_kind(OverlayKind::ClearWarning);
@@ -1667,10 +1810,14 @@ pub(super) fn apply_game_package_command(
       game_package_ui.submit_jump(&mut services.text_input, value);
     }
     GamePackageCommand::ToggleEnabled => {
-      game_package_ui.toggle_selected_enabled(&services.storage, &mut services.log);
+      if !game_package_ui.toggle_selected_enabled(&services.storage, &mut services.log) {
+        storage_notice(services, "save_failed");
+      }
     }
     GamePackageCommand::ToggleDebug => {
-      game_package_ui.toggle_selected_debug(&services.storage, &mut services.log);
+      if !game_package_ui.toggle_selected_debug(&services.storage, &mut services.log) {
+        storage_notice(services, "save_failed");
+      }
     }
   }
 }
@@ -1716,10 +1863,14 @@ pub(super) fn apply_screensaver_package_command(
       screensaver_package_ui.submit_jump(&mut services.text_input, value);
     }
     ScreensaverPackageCommand::ToggleEnabled => {
-      screensaver_package_ui.toggle_selected_enabled(&services.storage, &mut services.log);
+      if !screensaver_package_ui.toggle_selected_enabled(&services.storage, &mut services.log) {
+        storage_notice(services, "save_failed");
+      }
     }
     ScreensaverPackageCommand::ToggleDebug => {
-      screensaver_package_ui.toggle_selected_debug(&services.storage, &mut services.log);
+      if !screensaver_package_ui.toggle_selected_debug(&services.storage, &mut services.log) {
+        storage_notice(services, "save_failed");
+      }
     }
   }
 }
@@ -1751,7 +1902,6 @@ pub(super) fn apply_language_select_command(
       let enter_terminal_check_after_finish = !services
         .storage
         .is_terminal_profile_complete(&mut services.log);
-      world.state.pop_ui_node();
       start_language_loading(
         &code,
         enter_terminal_check_after_finish,
@@ -1760,6 +1910,9 @@ pub(super) fn apply_language_select_command(
         services,
         world,
       );
+      if !language_loading.active {
+        return;
+      }
       reset_language_select_ui(language_select_ui, services);
     }
     LanguageSelectCommand::Back => {
@@ -1767,7 +1920,9 @@ pub(super) fn apply_language_select_command(
       let enter_terminal_check_after_finish = !services
         .storage
         .is_terminal_profile_complete(&mut services.log);
-      world.state.pop_ui_node();
+      if pending_language.is_none() {
+        world.state.pop_ui_node();
+      }
       if let Some(code) = pending_language {
         start_language_loading(
           &code,
@@ -1777,6 +1932,9 @@ pub(super) fn apply_language_select_command(
           services,
           world,
         );
+        if !language_loading.active {
+          return;
+        }
         reset_language_select_ui(language_select_ui, services);
       } else if enter_terminal_check_after_finish {
         reset_language_select_ui(language_select_ui, services);
@@ -1808,7 +1966,10 @@ pub(super) fn apply_terminal_check_command(
 ) {
   match command {
     TerminalCheckCommand::Next => {
-      terminal_check_ui.persist_current_step(&mut services.storage, &mut services.log);
+      if !terminal_check_ui.persist_current_step(&mut services.storage, &mut services.log) {
+        storage_notice(services, "save_failed");
+        return;
+      }
       sync_terminal_capabilities_from_profile(services);
       terminal_check_ui.advance_step();
     }
@@ -1825,6 +1986,8 @@ pub(super) fn apply_terminal_check_command(
           "terminal",
           e.to_string(),
         );
+        storage_notice(services, "save_failed");
+        return;
       }
       sync_terminal_capabilities_from_profile(services);
       world.state.pop_ui_node();
@@ -1867,6 +2030,11 @@ pub(super) fn apply_language_loading_package_events(
     return;
   }
 
+  // Keep the last complete view while the package service retries in the background.
+  if services.package.scan_failed() {
+    finish_language_loading(language_loading, language_loading_ui, services, world);
+    return;
+  }
   for event in events {
     match *event {
       PackageEvent::ScanStarted { total: 0 } => {
@@ -1899,15 +2067,25 @@ fn start_language_loading(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
+  let mut candidate = crate::host_engine::services::I18nService::new();
+  candidate.set_language_registry(services.i18n.language_registry().to_vec());
+  candidate.load_language_package_info(&services.storage, &mut services.log, code);
+  candidate.load_runtime_language(&services.storage, &mut services.log, code);
+  if candidate.current_language() != code
+    || candidate.is_runtime_empty()
+    || services.storage.write_language_code(code).is_err()
+  {
+    storage_notice(services, "save_failed");
+    language_loading.pending_language = Some(code.to_owned());
+    return;
+  }
+  services.i18n = candidate;
+  world.state.pop_ui_node();
   language_loading.active = true;
   language_loading.enter_terminal_check_after_finish = enter_terminal_check_after_finish;
   language_loading_ui.set_progress(&services.progress_bar, 0.0, 0.0);
   language_loading_ui.restart_animation(&services.time);
   world.state.push_language_loading_overlay();
-  let _ = services.storage.write_language_code(code);
-  services
-    .i18n
-    .load_runtime_language(&services.storage, &mut services.log, code);
   let _ = services.i18n.apply_log_translations(&mut services.log);
   language_loading_ui.set_progress(&services.progress_bar, 0.5, 0.5);
   let package_language = services.i18n.current_language().to_string();
@@ -1920,6 +2098,12 @@ fn start_language_loading(
     &missing_template,
   );
   if !requested {
+    services.package.scan_all(
+      services.storage.root_dir(),
+      &mut services.log,
+      &package_language,
+      &missing_template,
+    );
     finish_language_loading(language_loading, language_loading_ui, services, world);
   }
 }
@@ -1945,7 +2129,7 @@ fn finish_language_loading(
   }
 }
 
-fn clear_exiting_pool(pool: &mut UiObjectPool, services: &mut EngineServices) {
+pub(super) fn clear_exiting_pool(pool: &mut UiObjectPool, services: &mut EngineServices) {
   let _ = services.text_input.blur(pool);
   services.text_input.deactivate_pool(pool);
   services.hit_area.deactivate(pool);
@@ -2190,6 +2374,7 @@ pub(super) fn apply_export_loading_events(
           .param("id", task_id.0.to_string())
           .param("error", error),
         );
+        storage_notice(services, "export_failed");
         finish_export_loading(export_loading, world);
       }
       _ => {}

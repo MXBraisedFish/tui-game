@@ -1,79 +1,62 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 430" width="820" height="430" role="img" aria-label="画布与图层切片层级示意图">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420" role="img" aria-label="画布与图层切片层级示意图">
   <defs>
-    <filter id="shadow" x="-15%" y="-15%" width="140%" height="140%">
-      <feDropShadow dx="4" dy="8" stdDeviation="6" flood-color="#000000" flood-opacity="0.45"/>
+    <filter id="cardShadow" x="-12%" y="-12%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#0f172a" flood-opacity="0.12"/>
     </filter>
-    <linearGradient id="bgCard" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#1e293b"/>
-    </linearGradient>
-    <linearGradient id="basePlane" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#111827"/>
-      <stop offset="100%" stop-color="#1f2937"/>
-    </linearGradient>
-    <linearGradient id="sliceA" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#fb923c" stop-opacity="0.93"/>
-      <stop offset="100%" stop-color="#ea580c" stop-opacity="0.93"/>
-    </linearGradient>
-    <linearGradient id="sliceB" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.92"/>
-      <stop offset="100%" stop-color="#0284c7" stop-opacity="0.92"/>
-    </linearGradient>
   </defs>
 
-  <rect width="820" height="430" rx="14" fill="url(#bgCard)"/>
+  <rect x="1" y="1" width="878" height="418" rx="14" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
 
-  <!-- Title -->
-  <text x="28" y="36" fill="#f8fafc" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">画布与图层切片层级关系（从底向上合成）</text>
+  <!-- Header -->
+  <text x="32" y="40" fill="#0f172a" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="16" font-weight="700">画布与图层切片层级</text>
+  <text x="200" y="40" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5">从底向上依次合成，高层默认拦截鼠标</text>
 
-  <!-- Base Canvas Plane (isometric perspective tilted rectangle) -->
-  <g filter="url(#shadow)">
-    <polygon points="210,125 510,70 510,300 210,355" fill="url(#basePlane)" stroke="#64748b" stroke-width="2"/>
-    <!-- subtle grid lines on base canvas -->
-    <line x1="270" y1="114" x2="270" y2="344" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
-    <line x1="330" y1="103" x2="330" y2="333" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
-    <line x1="390" y1="92" x2="390" y2="322" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
-    <line x1="450" y1="81" x2="450" y2="311" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
-    <line x1="210" y1="182" x2="510" y2="127" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
-    <line x1="210" y1="240" x2="510" y2="185" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
-    <line x1="210" y1="298" x2="510" y2="243" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
-    <text x="224" y="336" fill="#94a3b8" font-family="ui-monospace, Consolas, monospace" font-size="12">(0, 0) -&gt; "base"</text>
+  <!-- Base Canvas Plane (centered x: 255..535) -->
+  <g filter="url(#cardShadow)">
+    <polygon points="255,130 535,84 535,296 255,342" fill="#1e293b" stroke="#475569" stroke-width="1.8"/>
+    <!-- subtle grid -->
+    <line x1="325" y1="118.5" x2="325" y2="330.5" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
+    <line x1="395" y1="107"   x2="395" y2="319"   stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
+    <line x1="465" y1="95.5"  x2="465" y2="307.5" stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
+    <line x1="255" y1="200"   x2="535" y2="154"   stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
+    <line x1="255" y1="270"   x2="535" y2="224"   stroke="#334155" stroke-width="1" stroke-dasharray="3,4"/>
+    <text x="272" y="324" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5">"base"</text>
   </g>
 
-  <!-- Slice A (Orange, layer = 1) floating slightly forward -->
-  <g filter="url(#shadow)">
-    <polygon points="315,155 475,126 475,260 315,289" fill="url(#sliceA)" stroke="#fed7aa" stroke-width="2"/>
-    <text x="328" y="272" fill="#fff7ed" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">slice_001 (layer = 1)</text>
+  <!-- Slice A (Warm Coral/Amber, layer = 1) -->
+  <g filter="url(#cardShadow)">
+    <polygon points="334,158 478,134 478,254 334,278" fill="#fb923c" fill-opacity="0.93" stroke="#fff7ed" stroke-width="1.8"/>
+    <text x="345" y="220" fill="#ffffff" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="600">layer = 1</text>
   </g>
 
-  <!-- Slice B (Blue, layer = 2) floating above Slice A -->
-  <g filter="url(#shadow)">
-    <polygon points="385,180 520,155 520,255 385,280" fill="url(#sliceB)" stroke="#bae6fd" stroke-width="2"/>
-    <text x="396" y="264" fill="#f0f9ff" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">slice_002 (layer = 2)</text>
+  <!-- Slice B (Soft Indigo/Blue, layer = 2) -->
+  <g filter="url(#cardShadow)">
+    <polygon points="418,186 550,164 550,258 418,280" fill="#38bdf8" fill-opacity="0.93" stroke="#f0f9ff" stroke-width="1.8"/>
+    <text x="430" y="266" fill="#ffffff" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="600">layer = 2</text>
   </g>
 
-  <!-- Callout 1: Base Canvas (top-left leader line, cyan) -->
-  <polyline points="262,185 225,85 40,85" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="262" cy="185" r="4.5" fill="#38bdf8"/>
-  <text x="40" y="76" fill="#e2e8f0" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700">画布（"base"）</text>
-  <text x="40" y="106" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12">底层主绘制区域</text>
-  <text x="40" y="124" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12">默认绘制目标，不可删除</text>
+  <!-- Left Callout: Base Canvas -->
+  <polyline points="296,176 232,118 198,118" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="296" cy="176" r="4" fill="#0284c7"/>
+  <rect x="32" y="92" width="166" height="62" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="46" y="116" fill="#0f172a" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13.5" font-weight="700">画布（"base"）</text>
+  <text x="46" y="138" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12">底层主区域，不可删除</text>
 
-  <!-- Callout 2: Slice A (top-right leader line, orange) -->
-  <polyline points="370,175 435,98 565,98" fill="none" stroke="#fb923c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="370" cy="175" r="4.5" fill="#fb923c"/>
-  <text x="573" y="94" fill="#fed7aa" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700">图层切片 A（layer = 1）</text>
-  <text x="573" y="114" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12">用户创建的独立表面（如地图 / HUD）</text>
-  <text x="573" y="132" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12">内部坐标从切片自身 (0, 0) 起算</text>
+  <!-- Right Top Callout: Slice A -->
+  <polyline points="396,166 462,108 606,108" fill="none" stroke="#ea580c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="396" cy="166" r="4" fill="#ea580c"/>
+  <rect x="606" y="82" width="242" height="62" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
+  <text x="620" y="106" fill="#9a3412" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13.5" font-weight="700">图层切片 A（layer = 1）</text>
+  <text x="620" y="128" fill="#c2410c" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12">独立局部坐标 (0, 0) 与背景</text>
 
-  <!-- Callout 3: Slice B (bottom-right leader line, sky blue) -->
-  <polyline points="468,218 548,218 565,218" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="468" cy="218" r="4.5" fill="#38bdf8"/>
-  <text x="573" y="214" fill="#bae6fd" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="14" font-weight="700">图层切片 B（layer = 2）</text>
-  <text x="573" y="234" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12">layer 越大越靠前，盖住下方切片</text>
-  <text x="573" y="252" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12">默认阻挡下方鼠标事件（可开穿透）</text>
+  <!-- Right Bottom Callout: Slice B -->
+  <polyline points="500,224 584,224 606,224" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="500" cy="224" r="4" fill="#0284c7"/>
+  <rect x="606" y="196" width="242" height="62" rx="8" fill="#f0f9ff" stroke="#7dd3fc" stroke-width="1.2"/>
+  <text x="620" y="220" fill="#075985" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13.5" font-weight="700">图层切片 B（layer = 2）</text>
+  <text x="620" y="242" fill="#0369a1" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12">覆盖低层切片，默认拦鼠标</text>
 
-  <!-- Bottom summary bar -->
-  <rect x="28" y="376" width="764" height="36" rx="8" fill="#0b1220" stroke="#334155" stroke-width="1"/>
-  <text x="410" y="399" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="13">渲染合成顺序：画布 ("base")  →  layer 低的切片  →  layer 高的切片  →  越出画布边界自动裁剪</text>
+  <!-- Footer Strip -->
+  <rect x="32" y="366" width="816" height="32" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="440" y="387" text-anchor="middle" fill="#475569" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5">合成顺序：画布 "base"  →  layer 低  →  layer 高  →  越出画布边界裁剪</text>
 </svg>

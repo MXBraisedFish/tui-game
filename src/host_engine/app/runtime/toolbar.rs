@@ -156,11 +156,16 @@ impl TopToolbarRuntime {
     self.view = self.view.next();
   }
 
-  /// Advance host state using the supplied frame timing.
+  /// Count one completed presentation for the next toolbar sample.
+  pub(super) fn record_frame(&mut self) {
+    self.sampled_frames = self.sampled_frames.saturating_add(1);
+  }
+
+  /// Advance host state using the elapsed host time.
   pub(super) fn update(&mut self, dt: Duration) {
     self.image_progress.update(dt);
     self.video_progress.update(dt);
-    self.sampled_frames = self.sampled_frames.saturating_add(1);
+
     self.sample_elapsed = self.sample_elapsed.saturating_add(dt);
     if self.sample_elapsed < SAMPLE_INTERVAL {
       return;

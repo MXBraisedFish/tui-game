@@ -458,7 +458,23 @@ impl ScreenshotService {
   /// Return `None` if the file cannot be read or parsed, or if its version is missing or
   /// unsupported. The caller can then validate the fields it needs for preview or export.
   pub fn read_json(path: &Path) -> Option<serde_json::Value> {
-    let document: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    use std::io::Read;
+    let file = fs::File::open(path).ok()?;
+    const LIMIT: u64 = 32 << 20;
+    if file.metadata().ok()?.len() > LIMIT {
+      return None;
+    }
+    let document: serde_json::Value =
+      serde_json::from_reader(std::io::BufReader::new(file.take(LIMIT))).ok()?;
+    if let Some(selection) = document.get("selection") {
+      let cells = selection
+        .get("width")?
+        .as_u64()?
+        .checked_mul(selection.get("height")?.as_u64()?)?;
+      if cells == 0 || cells > 1_048_576 {
+        return None;
+      }
+    }
     (document.get("schema_version")?.as_u64()? == u64::from(MEDIA_MANIFEST_VERSION))
       .then_some(document)
   }
@@ -895,7 +911,7 @@ fn send_progress<E: From<ScreenshotAsyncEvent>>(
 
 /// A reusable font set, metrics, and glyph cache shared by PNG and video rendering.
 pub struct TerminalFrameRasterizer {
-  fonts: FontSet,
+  fonts: std::sync::Arc<FontSet>,
   metrics: RasterMetrics,
 }
 
@@ -907,7 +923,45 @@ impl TerminalFrameRasterizer {
   /// Return an error when no usable primary font is available or its line metrics and monospace
   /// advance are invalid.
   pub fn load(preferred: &[String], deployment_root: &Path) -> Result<Self, String> {
-    let fonts = FontSet::load(preferred, deployment_root)?;
+    // Serialize cold starts and retain only the latest shared screenshot/video configuration.
+    type Key = (
+      PathBuf,
+      Vec<String>,
+      Option<std::ffi::OsString>,
+      Vec<Option<(u64, std::time::SystemTime)>>,
+    );
+    static CACHE: std::sync::Mutex<Option<(Key, std::sync::Arc<FontSet>)>> =
+      std::sync::Mutex::new(None);
+    let extra = env::var_os("TUI_CAPTURE_FONTS");
+    let versions = preferred
+      .iter()
+      .map(|s| resolve_font_path(Path::new(s), deployment_root))
+      .chain(
+        extra
+          .iter()
+          .flat_map(env::split_paths)
+          .map(|p| resolve_font_path(&p, deployment_root)),
+      )
+      .chain([bundled_font_path(deployment_root)])
+      .map(|p| {
+        let m = fs::metadata(p).ok()?;
+        Some((m.len(), m.modified().ok()?))
+      })
+      .collect();
+    let key = (
+      deployment_root.to_path_buf(),
+      preferred.to_vec(),
+      extra,
+      versions,
+    );
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let fonts = if let Some((_, fonts)) = cache.as_ref().filter(|(old, _)| old == &key) {
+      fonts.clone()
+    } else {
+      let fonts = std::sync::Arc::new(FontSet::load(preferred, deployment_root)?);
+      *cache = Some((key, fonts.clone()));
+      fonts
+    };
     let metrics = RasterMetrics::for_font(fonts.primary_font()?)?;
     Ok(Self { fonts, metrics })
   }
@@ -1032,10 +1086,10 @@ struct CachedGlyph {
 }
 
 struct LoadedFont {
-  raster: std::cell::OnceCell<Option<fontdue::Font>>,
+  raster: std::sync::OnceLock<Option<fontdue::Font>>,
   source: FontSource,
   face_index: u32,
-  shaper_data: std::cell::RefCell<Option<ShaperData>>,
+  shaper_data: std::sync::Mutex<Option<ShaperData>>,
 }
 
 enum FontSource {
@@ -1055,9 +1109,9 @@ struct ShapedGlyph {
 struct FontSet {
   fonts: Vec<LoadedFont>,
   database: fontdb::Database,
-  selection_cache: std::cell::RefCell<HashMap<String, usize>>,
+  selection_cache: std::sync::Mutex<HashMap<String, usize>>,
   glyph_cache:
-    std::cell::RefCell<std::collections::HashMap<(usize, u16, u32), std::rc::Rc<CachedGlyph>>>,
+    std::sync::Mutex<std::collections::HashMap<(usize, u16, u32), std::sync::Arc<CachedGlyph>>>,
 }
 
 const SYSTEM_FONT_FALLBACK_FAMILIES: &[&str] = &[
@@ -1223,8 +1277,8 @@ impl FontSet {
     Ok(Self {
       fonts,
       database,
-      selection_cache: std::cell::RefCell::new(HashMap::new()),
-      glyph_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+      selection_cache: std::sync::Mutex::new(HashMap::new()),
+      glyph_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
     })
   }
 
@@ -1246,21 +1300,27 @@ impl FontSet {
     font_index: usize,
     glyph_id: u16,
     font_size: f32,
-  ) -> Option<std::rc::Rc<CachedGlyph>> {
+  ) -> Option<std::sync::Arc<CachedGlyph>> {
     let key = (font_index, glyph_id, font_size.to_bits());
-    if let Some(cached) = self.glyph_cache.borrow().get(&key) {
-      return Some(std::rc::Rc::clone(cached));
+    if let Some(cached) = self
+      .glyph_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .get(&key)
+    {
+      return Some(std::sync::Arc::clone(cached));
     }
     let (metrics, bitmap) = self
       .fonts
       .get(font_index)?
       .raster(&self.database)?
       .rasterize_indexed(glyph_id, font_size);
-    let cached = std::rc::Rc::new(CachedGlyph { metrics, bitmap });
-    self
-      .glyph_cache
-      .borrow_mut()
-      .insert(key, std::rc::Rc::clone(&cached));
+    let cached = std::sync::Arc::new(CachedGlyph { metrics, bitmap });
+    let mut cache = self.glyph_cache.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= 4096 {
+      cache.clear();
+    }
+    cache.insert(key, cached.clone());
     Some(cached)
   }
 
@@ -1275,8 +1335,17 @@ impl FontSet {
       return (!self.fonts.is_empty()).then_some(0);
     }
 
-    if let Some(index) = self.selection_cache.borrow().get(grapheme) {
-      return Some(*index);
+    {
+      let mut cache = self
+        .selection_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+      if let Some(index) = cache.get(grapheme) {
+        return Some(*index);
+      }
+      if cache.len() >= 8192 {
+        cache.clear();
+      }
     }
     let mut best = None;
     let mut best_count = 0;
@@ -1285,7 +1354,8 @@ impl FontSet {
       if count == characters.len() && font.raster(&self.database).is_some() {
         self
           .selection_cache
-          .borrow_mut()
+          .lock()
+          .unwrap_or_else(|e| e.into_inner())
           .insert(grapheme.to_string(), index);
         return Some(index);
       }
@@ -1302,7 +1372,8 @@ impl FontSet {
       .unwrap_or(0);
     self
       .selection_cache
-      .borrow_mut()
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
       .insert(grapheme.to_string(), index);
     Some(index)
   }
@@ -1326,7 +1397,7 @@ impl FontSet {
     let font = self.fonts.get(font_index)?;
     let shape = |data: &[u8], face_index: u32| {
       let shaping_font = ShapingFontRef::from_index(data, face_index).ok()?;
-      let mut cache = font.shaper_data.borrow_mut();
+      let mut cache = font.shaper_data.lock().unwrap_or_else(|e| e.into_inner());
       let shaper_data = cache.get_or_insert_with(|| ShaperData::new(&shaping_font));
       let shaper = shaper_data.shaper(&shaping_font).build();
       let mut buffer = UnicodeBuffer::new();
@@ -1438,10 +1509,10 @@ fn load_database_font(database: &fontdb::Database, id: fontdb::ID, fonts: &mut V
   }
   if let Some(face) = database.face(id) {
     fonts.push(LoadedFont {
-      raster: std::cell::OnceCell::new(),
+      raster: std::sync::OnceLock::new(),
       source: FontSource::Database(id),
       face_index: face.index,
-      shaper_data: std::cell::RefCell::new(None),
+      shaper_data: std::sync::Mutex::new(None),
     });
   }
 }
@@ -1465,10 +1536,10 @@ fn load_font_bytes(bytes: Vec<u8>, face_index: u32) -> Result<LoadedFont, String
   )
   .map_err(|error| error.to_string())?;
   Ok(LoadedFont {
-    raster: std::cell::OnceCell::from(Some(raster)),
+    raster: std::sync::OnceLock::from(Some(raster)),
     source: FontSource::Owned(bytes),
     face_index,
-    shaper_data: std::cell::RefCell::new(None),
+    shaper_data: std::sync::Mutex::new(None),
   })
 }
 
@@ -2839,8 +2910,8 @@ mod tests {
         return Some(FontSet {
           fonts,
           database,
-          selection_cache: std::cell::RefCell::new(HashMap::new()),
-          glyph_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+          selection_cache: std::sync::Mutex::new(HashMap::new()),
+          glyph_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         });
       }
     }
@@ -3211,7 +3282,12 @@ mod tests {
         },
       )),
     );
-    let entries = rasterizer.fonts.glyph_cache.borrow().len();
+    let entries = rasterizer
+      .fonts
+      .glyph_cache
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .len();
     for _ in 0..120 {
       assert_eq!(
         rasterizer
@@ -3220,7 +3296,15 @@ mod tests {
         plain
       );
     }
-    assert_eq!(rasterizer.fonts.glyph_cache.borrow().len(), entries);
+    assert_eq!(
+      rasterizer
+        .fonts
+        .glyph_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .len(),
+      entries
+    );
   }
 
   #[test]
@@ -3310,11 +3394,14 @@ mod tests {
     let fonts = FontSet {
       fonts: loaded_fonts,
       database: fontdb::Database::new(),
-      selection_cache: std::cell::RefCell::new(HashMap::new()),
-      glyph_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+      selection_cache: std::sync::Mutex::new(HashMap::new()),
+      glyph_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
     };
     let metrics = RasterMetrics::for_font(fonts.primary_font().unwrap()).unwrap();
-    TerminalFrameRasterizer { fonts, metrics }
+    TerminalFrameRasterizer {
+      fonts: fonts.into(),
+      metrics,
+    }
   }
 
   fn test_deployment_root() -> PathBuf {

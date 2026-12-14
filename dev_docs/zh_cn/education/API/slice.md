@@ -2,78 +2,91 @@
 
 ## 前言
 
-画面元素一多——地图、状态栏、背包弹窗、伤害飘字叠在一起——全画在同一张画布上不仅坐标难算，还容易互相覆盖或点错按钮。`slice` 库让你像作图软件的「图层」一样，创建独立的**图层切片**来分层管理画面与交互。
+本文档介绍画布与图层切片的核心概念，以及 `slice` 库的创建、绘制、层级管理与事件穿透用法，通过三个示例展示弹窗构建、多图层叠放与动态移动切换。
 
 ---
 
 ## 目录
 
-| 章节                       | 说明                                     | 索引                                            |
-| -------------------------- | ---------------------------------------- | ----------------------------------------------- |
-| 科普：画布、图层切片与层级 | 一图看懂画布 `"base"`、切片坐标与层级遮挡 | [科普：画布图层切片与层级](#科普画布图层切片与层级) |
-| 入门：做一个居中的独立弹窗 | 创建切片、往切片里画内容、再把切片放到画布 | [入门：做一个居中的独立弹窗](#入门做一个居中的独立弹窗) |
-| 进阶：多层叠加与事件穿透   | 控制 `layer` 顺序与 `event_passthrough`  | [进阶：多层叠加与事件穿透](#进阶多层叠加与事件穿透) |
-| 常见注意点                 | 别忘每帧 `slice.draw` 与及时回收切片     | [常见注意点](#常见注意点)                       |
+| 章节                       | 说明                                         | 索引                                              |
+| -------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| 科普：画布、图层切片与层级 | 分清画布 `"base"`、图层切片、局部坐标与遮挡  | [科普：画布图层切片与层级](#科普画布图层切片与层级) |
+| 示例一：构建居中的独立弹窗 | 逐步骤创建切片、局部绘制并居中摆放           | [示例一：构建居中的独立弹窗](#示例一构建居中的独立弹窗) |
+| 示例二：多层界面叠加与置顶 | 管理地图、HUD 与浮层的 `layer` 顺序与穿透    | [示例二：多层界面叠加与置顶](#示例二多层界面叠加与置顶) |
+| 示例三：动态移动与显隐控制 | 不重画切片内容，仅靠改坐标与条件 `draw` 控场 | [示例三：动态移动与显隐控制](#示例三动态移动与显隐控制) |
+| 常见注意点                 | 每帧需调用 `slice.draw` 及对象名额回收       | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
-| 说明                    | 链接                                        |
-| ----------------------- | ------------------------------------------- |
-| `slice` 库 API 使用文档 | [slice](../../api/slice.md)                 |
-| `draw` 使用教程         | [draw](./draw.md)                           |
-| `align` 使用教程        | [align](./align.md)                         |
+| 说明                    | 链接                                         |
+| ----------------------- | -------------------------------------------- |
+| `slice` 库 API 使用文档 | [slice](../../api/slice.md)                  |
+| `draw` 使用教程         | [draw](./draw.md)                            |
+| `align` 使用教程        | [align](./align.md)                          |
 | 模组脚本开发安全限制    | [模组脚本开发安全限制](../../format/SAFE.md) |
 
 ---
 
 ## 科普：画布、图层切片与层级
 
-在 TUI GAME 的渲染体系里，有两个必须分清的概念：
+在 TUI GAME 中，绘制目标分为两类：
 
-- **画布（默认 ID `"base"`）**：程序提供的主绘制区域，位于所有图层最底层，尺寸随窗口变化，不可删除或移动。所有 `draw.*` / `widget.*.draw` 不传 `slice_id` 时，默认都画在画布上。
-- **图层切片（`slice.create` 创建）**：由你创建的独立矩形小画布。它有自己固定的宽高、独立的 `(0, 0)` 局部坐标系、背景色和层级编号（`layer`）。
+- **画布（默认 ID `"base"`）**：程序提供的主绘制区域，固定处于最底层，尺寸随窗口变化，不可删除或移动。未传 `slice_id` 的绘制与组件默认落在画布上。
+- **图层切片（由 `slice.create` 创建）**：开发者创建的独立矩形绘制表面，拥有固定宽高、独立的 `(0, 0)` 局部坐标系、背景色与层级号（`layer`）。
 
 ![画布与图层切片层级示意图](../../image/edu_slice_layers.svg)
 
-记住三条核心规则就能彻底玩转图层切片：
-
-1. **高层盖低层**：渲染时先画画布，再按 `layer` 从小到大依次叠加各个切片；超出画布边界的部分会被自动裁剪。
-2. **局部坐标系**：往切片里画东西时传 `slice_id = my_slice`，坐标 `(0, 0)` 就是该切片自己的左上角。之后你想把整个弹窗挪到屏幕任何位置，只需改 `slice.draw(my_slice, x, y)` 这一行！
-3. **默认遮挡鼠标**：上层切片的可见区域默认会拦住鼠标事件，防止点弹窗时误点到背后的地图按钮；如果这个切片只是纯装饰浮层（如飘字/水印），设 `event_passthrough = true` 即可放行事件。
+核心规则：
+1. **合成顺序**：先画画布，再按 `layer` 从小到大依次叠加各图层切片，越出画布边界的部分自动裁剪。
+2. **局部坐标**：向切片内部绘图时传入 `slice_id = id`，只需关心切片内部 `(0, 0)` 坐标；整体移动时仅修改 `slice.draw(id, x, y)` 即可。
+3. **交互遮挡**：切片可见区域默认拦截下方鼠标与组件事件；纯装饰浮层可设置 `event_passthrough = true` 放行事件。
 
 ---
 
-## 入门：做一个居中的独立弹窗
+## 示例一：构建居中的独立弹窗
+
+本示例分三步创建一个独立弹窗图层切片，并将其居中显示在画布上。
+
+### 步骤 1：在 `Init` 中创建图层切片
 
 ```lua
 local popup = nil
 local show_popup = true
 
 function Init(ctx)
-  -- 创建一个 26x7、蓝底的弹窗图层切片
+  -- 创建 26x7、蓝底、层级为 10 的弹窗图层切片
   popup = slice.create(26, 7, {
     bg = color.BLUE,
     layer = 10,
   })
 end
+```
 
+### 步骤 2：向切片内部绘制边框与居中标题
+
+```lua
+local function draw_popup_content()
+  -- 注意：以下坐标均相对 popup 自身左上角 (0, 0)
+  draw.stroke_rect(0, 0, 26, 7, {
+    slice_id = popup,
+    fg = color.BRIGHT_CYAN,
+    bg = color.BLUE,
+    border_chars = char.ROUNDED_LINE,
+  })
+  local title = "发现宝箱！"
+  local tx = align.resolve_x(measurement.get_text_width(title), align.CENTER, { slice_id = popup })
+  draw.text(tx, 3, title, { slice_id = popup, fg = color.BRIGHT_YELLOW, bg = color.BLUE })
+end
+```
+
+### 步骤 3：在 `Render` 中将切片居中放到画布上
+
+```lua
 function Render()
-  -- 底层画布内容
-  draw.text(2, 1, "这是底层游戏地图区域")
-
+  draw.text(2, 1, "底层游戏画布内容")
   if show_popup then
-    -- 1. 往切片内部绘制（使用切片局部坐标）
-    draw.stroke_rect(0, 0, 26, 7, {
-      slice_id = popup,
-      fg = color.BRIGHT_CYAN,
-      bg = color.BLUE,
-      border_chars = char.ROUNDED_LINE,
-    })
-    local title = "发现宝箱！"
-    local tx = align.resolve_x(measurement.get_text_width(title), align.CENTER, { slice_id = popup })
-    draw.text(tx, 3, title, { slice_id = popup, fg = color.BRIGHT_YELLOW, bg = color.BLUE })
-
-    -- 2. 把整个切片居中摆放到画布上
+    draw_popup_content()
+    -- 计算弹窗在画布上的居中坐标并提交显示
     local px, py = align.resolve_rect(26, 7, align.CENTER, align.CENTER)
     slice.draw(popup, px, py)
   end
@@ -82,26 +95,66 @@ end
 
 ---
 
-## 进阶：多层叠加与事件穿透
+## 示例二：多层界面叠加与置顶
 
-通过 `slice.set` 可以动态调整切片的 `layer`（置顶/置底）、大小或穿透状态：
+通过不同的 `layer` 数值区分 HUD、弹窗与穿透装饰层，并在运行时使用 `slice.set` 动态调整层级：
 
 ```lua
--- 创建一个纯提示水印层，允许鼠标直接穿透到底层
-local watermark = slice.create(20, 1, {
-  bg = color.TRANSPARENT,
-  layer = 100,
-  event_passthrough = true,
-})
+local hud_slice = nil
+local bag_slice = nil
+local badge_slice = nil
 
--- 动态把某个窗口切片提到最上层
-slice.set(popup, { layer = 50 })
+function Init(ctx)
+  hud_slice = slice.create(30, 3, { bg = color.BLACK, layer = 1 })
+  bag_slice = slice.create(24, 10, { bg = color.BLUE, layer = 5 })
+  -- 透明背景 + 允许事件穿透的纯文字水印层
+  badge_slice = slice.create(16, 1, {
+    bg = color.TRANSPARENT,
+    layer = 100,
+    event_passthrough = true,
+  })
+end
+
+-- 将背包窗口动态提到 HUD 与其他面板上方
+local function bring_bag_to_front()
+  slice.set(bag_slice, { layer = 50 })
+end
+```
+
+---
+
+## 示例三：动态移动与显隐控制
+
+因为切片内部坐标与画布位置解耦，制作侧边栏滑入/滑出或按开关显示界面时，只需要调整 `slice.draw` 的坐标或决定是否调用它：
+
+```lua
+local sidebar = nil
+local sidebar_x = -20 -- 初始隐藏在画布左侧之外（越界部分自动裁剪）
+local target_x = 0
+
+function Init(ctx)
+  sidebar = slice.create(20, 14, { bg = color.BLACK, layer = 20 })
+end
+
+function Update(dt)
+  -- 每帧向目标位置平滑逼近
+  if sidebar_x < target_x then
+    sidebar_x = math.min({ target_x, sidebar_x + 40 * dt })
+  end
+end
+
+function Render()
+  draw.stroke_rect(0, 0, 20, 14, { slice_id = sidebar, fg = color.CYAN })
+  draw.text(2, 2, "快捷菜单", { slice_id = sidebar, fg = color.BRIGHT_WHITE })
+  -- 即使 x 为负数也合法，位于画布外的部分会自动裁剪
+  slice.draw(sidebar, math.round(sidebar_x), 2)
+end
 ```
 
 ---
 
 ## 常见注意点
 
-- 创建切片后，**必须在每一帧 `Render()` 中调用 `slice.draw(id, x, y)`** 才会显示在画布上；哪一帧不调用，那一帧就自动隐藏。
-- 画布（`"base"`）不是用户创建的切片，不会计入 `slice.count()` / `slice.list()`，也不能被 `slice.set` 或 `slice.delete`。
-- 普通切片之间不支持互相嵌套；单会话最多创建 **1024** 个切片，不再使用的临时切片记得 `slice.delete(id)`。
+- 图层切片须在每一帧 `Render()` 中调用 `slice.draw(id, x, y)` 才会显示；未调用的帧自动隐藏。
+- 画布（`"base"`）不属于用户创建的切片，不计入 `slice.count()` / `slice.list()`，也不可被 `slice.set` 或 `slice.delete`。
+- 普通图层切片不支持互相嵌套；单会话上限 **1024** 个切片。

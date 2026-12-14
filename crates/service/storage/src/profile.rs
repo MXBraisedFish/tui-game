@@ -22,6 +22,7 @@ use tg_service_log::{HostLogMessage, LogService, LogSource};
 /// * `color` - The color assigned to the target property.
 /// * `mouse` - Whether terminal pointer input is supported; `None` keeps the detected setting.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TerminalProfile {
   /// Whether Unicode output is supported; `None` keeps the detected setting.
   pub unicode: Option<bool>,
@@ -96,6 +97,33 @@ fn validate_profile_package_keys<'a>(
 }
 
 impl PackageStateProfile {
+  /// Apply the mod switch without hiding official games.
+  pub fn game_enabled(&self, id: &PackageId) -> bool {
+    id.source != tg_core_package_id::PackageSource::Mod
+      || self
+        .game(id)
+        .map_or(self.defaults.enabled, |state| state.enabled)
+  }
+
+  /// Apply the mod switch independently of playlist membership.
+  pub fn screensaver_enabled(&self, id: &PackageId) -> bool {
+    id.source != tg_core_package_id::PackageSource::Mod
+      || self
+        .screensaver(id)
+        .map_or(self.defaults.enabled, |state| state.enabled)
+  }
+
+  /// Include unconfigured screensavers by default. Explicit exclusions override stale order.
+  pub fn in_rotation(&self, id: &PackageId) -> bool {
+    self.screensaver_enabled(id) && self.screensaver(id).is_none_or(|s| s.playlist_enabled)
+  }
+
+  /// Keep the list and playback order identical, including ties.
+  pub fn compare_rotation(&self, a: &PackageId, b: &PackageId) -> std::cmp::Ordering {
+    let order = |id| self.screensaver(id).and_then(|state| state.order);
+    order(a).cmp(&order(b)).then_with(|| a.cmp(b))
+  }
+
   /// Return the configured game package state or its profile default.
   pub fn game(&self, id: &PackageId) -> Option<&GamePackageState> {
     self.games.get(&id.storage_key())
@@ -858,10 +886,55 @@ impl TerminalProfile {
   }
 }
 
+fn read_profile(path: impl AsRef<Path>) -> io::Result<String> {
+  let path = path.as_ref();
+  if !path.try_exists()? {
+    tg_core_atomic_fs::recover_backup(path)?;
+  }
+  let meta = fs::symlink_metadata(path)?;
+  if !meta.is_file() || meta.len() > 16 * 1024 * 1024 {
+    return Err(io::Error::new(
+      io::ErrorKind::InvalidData,
+      "invalid profile file or size",
+    ));
+  }
+  fs::read_to_string(path)
+}
+
+pub(super) fn read_checked<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
+  tg_core_atomic_fs::recover_backup(path)?;
+  if path.try_exists()? && fs::symlink_metadata(path)?.permissions().readonly() {
+    return Err(io::ErrorKind::PermissionDenied.into());
+  }
+  match read_profile(path) {
+    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+    Err(error) => Err(error),
+    Ok(content) => serde_json::from_str(&content)
+      .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+  }
+}
+
 impl StorageService {
+  /// Identify changes to persisted package switches and playlist settings.
+  pub fn package_revision(&self) -> u64 {
+    self.package_revision.get()
+  }
+
+  /// Load package switches for a launch decision.
+  ///
+  /// # Errors
+  /// Return an error when an existing profile cannot be read or validated.
+  pub fn launch_profile(&self) -> io::Result<PackageStateProfile> {
+    match read_profile(self.profile_package_state_path()) {
+      Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(PackageStateProfile::default()),
+      Err(error) => Err(error),
+      Ok(content) => serde_json::from_str(&content).map_err(io::Error::other),
+    }
+  }
+
   /// Read the persisted language code from deployment storage.
   pub fn read_language_code(&self, log: &mut LogService) -> Option<String> {
-    let content = fs::read_to_string(self.profile_language_path())
+    let content = read_profile(self.profile_language_path())
       .inspect_err(|error| {
         log_profile_read_error(log, "language", &self.profile_language_path(), error);
       })
@@ -881,17 +954,21 @@ impl StorageService {
   /// Return an error for invalid profile values or filesystem failures while writing the profile
   /// through atomic replacement.
   pub fn write_language_code(&self, language_code: &str) -> std::io::Result<()> {
-    atomic_write(
-      &self.profile_language_path(),
-      language_code.trim().as_bytes(),
-      true,
-    )
+    let path = self.profile_language_path();
+    tg_core_atomic_fs::recover_backup(&path)?;
+    if path.try_exists()? {
+      if fs::symlink_metadata(&path)?.permissions().readonly() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+      }
+      read_profile(&path)?;
+    }
+    atomic_write(&path, language_code.trim().as_bytes(), true)
   }
 
   /// Read the persisted key bindings profile from deployment storage.
   pub fn read_key_bindings_profile(&self, log: &mut LogService) -> KeyBindingsProfile {
     let path = self.profile_key_bindings_path();
-    let content = match fs::read_to_string(&path) {
+    let content = match read_profile(&path) {
       Ok(content) => content,
       Err(error) => {
         log_profile_read_error(log, "key_bindings", &path, &error);
@@ -922,6 +999,7 @@ impl StorageService {
   ) -> io::Result<()> {
     let json = serde_json::to_string_pretty(profile).map_err(io::Error::other)?;
     let path = self.profile_key_bindings_path();
+    read_checked::<KeyBindingsProfile>(&path)?;
     let changed = changed_profile_fields(&path, &json);
     atomic_write(&path, json.as_bytes(), true).inspect_err(|error| {
       log.error_operation_failed(
@@ -951,7 +1029,7 @@ impl StorageService {
     log: &mut LogService,
   ) -> DisplaySettingsProfile {
     let path = self.profile_display_settings_path();
-    let profile = fs::read_to_string(&path)
+    let profile = read_profile(&path)
       .and_then(|content| serde_json::from_str(&content).map_err(io::Error::other))
       .unwrap_or_else(|error| {
         if error.kind() != io::ErrorKind::NotFound {
@@ -980,6 +1058,7 @@ impl StorageService {
     log: &mut LogService,
   ) -> io::Result<()> {
     let path = self.profile_display_settings_path();
+    read_checked::<DisplaySettingsProfile>(&path)?;
     let content = serde_json::to_string_pretty(profile).map_err(io::Error::other)?;
     let changed = changed_profile_fields(&path, &content);
     atomic_write(&path, content.as_bytes(), true).inspect_err(|error| {
@@ -997,7 +1076,7 @@ impl StorageService {
 
   /// Read the persisted terminal profile from deployment storage.
   pub fn read_terminal_profile(&self, log: &mut LogService) -> Option<TerminalProfile> {
-    let content = fs::read_to_string(self.profile_terminal_path())
+    let content = read_profile(self.profile_terminal_path())
       .inspect_err(|error| {
         log_profile_read_error(log, "terminal", &self.profile_terminal_path(), error);
       })
@@ -1031,7 +1110,7 @@ impl StorageService {
     log: &mut LogService,
     f: impl FnOnce(&mut TerminalProfile),
   ) -> std::io::Result<()> {
-    let mut profile = self.read_terminal_profile_or_default(log);
+    let mut profile: TerminalProfile = read_checked(&self.profile_terminal_path())?;
     f(&mut profile);
     self.write_terminal_profile(&profile, log)
   }
@@ -1063,6 +1142,7 @@ impl StorageService {
       }
     };
     let path = self.profile_terminal_path();
+    read_checked::<TerminalProfile>(&path)?;
     let changed = changed_profile_fields(&path, &json);
     atomic_write(&path, json.as_bytes(), true)?;
     log_profile_change(log, "terminal", changed);
@@ -1088,7 +1168,7 @@ impl StorageService {
 
   /// Read the persisted package state from deployment storage.
   pub fn read_package_state(&self, log: &mut LogService) -> Option<PackageStateProfile> {
-    let content = fs::read_to_string(self.profile_package_state_path())
+    let content = read_profile(self.profile_package_state_path())
       .inspect_err(|error| {
         log_profile_read_error(
           log,
@@ -1142,8 +1222,12 @@ impl StorageService {
       }
     };
     let path = self.profile_package_state_path();
+    read_checked::<PackageStateProfile>(&path)?;
     let changed = changed_profile_fields(&path, &json);
     atomic_write(&path, json.as_bytes(), true)?;
+    self
+      .package_revision
+      .set(self.package_revision.get().wrapping_add(1));
     log_profile_change(log, "package_state", changed);
     Ok(())
   }
@@ -1166,7 +1250,7 @@ impl StorageService {
     log: &mut LogService,
     f: impl FnOnce(&mut GamePackageState),
   ) -> std::io::Result<()> {
-    let mut profile = self.read_package_state_or_default(log);
+    let mut profile: PackageStateProfile = read_checked(&self.profile_package_state_path())?;
     let defaults = &profile.defaults;
     let initial = GamePackageState {
       enabled: defaults.enabled,
@@ -1197,7 +1281,7 @@ impl StorageService {
     log: &mut LogService,
     f: impl FnOnce(&mut ScreensaverPackageState),
   ) -> std::io::Result<()> {
-    let mut profile = self.read_package_state_or_default(log);
+    let mut profile: PackageStateProfile = read_checked(&self.profile_package_state_path())?;
     let initial = ScreensaverPackageState {
       enabled: profile.defaults.enabled,
       debug: profile.defaults.debug,
@@ -1213,7 +1297,7 @@ impl StorageService {
 
   /// Read the persisted screenshot profile from deployment storage.
   pub fn read_screenshot_profile(&self, log: &mut LogService) -> Option<ScreenshotProfile> {
-    let content = fs::read_to_string(self.profile_screenshot_path())
+    let content = read_profile(self.profile_screenshot_path())
       .inspect_err(|error| {
         log_profile_read_error(log, "screenshot", &self.profile_screenshot_path(), error);
       })
@@ -1232,7 +1316,7 @@ impl StorageService {
 
   /// Read the persisted recording profile from deployment storage.
   pub fn read_recording_profile(&self, log: &mut LogService) -> Option<RecordingProfile> {
-    let content = fs::read_to_string(self.profile_recording_path())
+    let content = read_profile(self.profile_recording_path())
       .inspect_err(|error| {
         log_profile_read_error(log, "recording", &self.profile_recording_path(), error);
       })
@@ -1291,6 +1375,12 @@ impl StorageService {
       io::Error::new(io::ErrorKind::InvalidData, error)
     })?;
     let path = self.profile_recording_path();
+    if !read_checked::<RecordingProfile>(&path)?.is_valid() || !profile.is_valid() {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "invalid recording profile",
+      ));
+    }
     let changed = changed_profile_fields(&path, &json);
     let result = atomic_write(&path, json.as_bytes(), true);
     if result.is_ok() {
@@ -1332,6 +1422,7 @@ impl StorageService {
       )
     })?;
     let path = self.profile_screenshot_path();
+    read_checked::<ScreenshotProfile>(&path)?;
     let changed = changed_profile_fields(&path, &json);
     atomic_write(&path, json.as_bytes(), true)?;
     log_profile_change(log, "screenshot", changed);
@@ -1358,7 +1449,7 @@ impl StorageService {
 
 fn changed_profile_fields(path: &Path, next_json: &str) -> Option<String> {
   let next: serde_json::Value = serde_json::from_str(next_json).ok()?;
-  let previous = fs::read_to_string(path)
+  let previous = read_profile(path)
     .ok()
     .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
   if previous.as_ref() == Some(&next) {
@@ -1946,5 +2037,175 @@ mod tests {
     assert_eq!(json["game_list_source"], "official");
     assert_eq!(json["game_list_warnings"], false);
     assert_eq!(json["top_toolbar_custom_text"], "f%<fg:red>LIVE</fg>");
+  }
+
+  #[test]
+  fn reset_and_preserve_profiles() {
+    let mut log = LogService::new();
+    let id = PackageId::new(
+      tg_core_package_id::PackageSource::Mod,
+      tg_core_package_id::PackageType::Game,
+      "probe",
+    )
+    .unwrap();
+    let root = temp_storage("reset_probe").root_dir().to_owned();
+    let mut storage = StorageService::new(root.clone(), &mut log).unwrap();
+    for all in [false, true] {
+      let mut display = storage.display_settings_profile().clone();
+      display.top_toolbar_custom_text = "probe".into();
+      storage
+        .write_display_settings_profile(&display, &mut log)
+        .unwrap();
+      storage
+        .write_continue_game_save(&id, serde_json::json!({"x":1}), &mut log)
+        .unwrap();
+      let rev = storage.recording_profile_revision();
+      if all {
+        storage.clear_data(&mut log)
+      } else {
+        storage.clear_profiles(&mut log)
+      }
+      .unwrap();
+      let fresh = StorageService::new(root.clone(), &mut log).unwrap();
+      assert_eq!(
+        storage.display_settings_profile(),
+        fresh.display_settings_profile()
+      );
+      assert!(storage.continue_game_save().is_none());
+      assert_ne!(storage.recording_profile_revision(), rev);
+      assert!(fresh.read_package_state(&mut log).is_some());
+      assert!(fresh.read_recording_profile(&mut log).is_some());
+      storage
+        .write_display_settings_profile(&DisplaySettingsProfile::default(), &mut log)
+        .unwrap();
+      assert!(
+        StorageService::new(root.clone(), &mut log)
+          .unwrap()
+          .continue_game_save()
+          .is_none()
+      );
+    }
+    let path = storage.profile_game_save_path();
+    for bad in ["", "{", r#"{"version":99}"#] {
+      fs::write(&path, bad).unwrap();
+      let current = StorageService::new(root.clone(), &mut log).unwrap();
+      assert!(
+        current
+          .write_continue_game_save(&id, serde_json::json!({}), &mut log)
+          .is_err()
+      );
+      assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+    }
+    fs::File::create(&path)
+      .unwrap()
+      .set_len(16 * 1024 * 1024 + 1)
+      .unwrap();
+    assert!(storage.clear_continue_game_save(&mut log).is_err());
+    let display = storage.profile_display_settings_path();
+    fs::rename(&display, display.with_extension("json.bak")).unwrap();
+    StorageService::new(root.clone(), &mut log).unwrap();
+    assert!(!display.with_extension("json.bak").exists());
+    fs::write(&display, "{").unwrap();
+    assert!(
+      storage
+        .write_display_settings_profile(&DisplaySettingsProfile::default(), &mut log)
+        .is_err()
+    );
+    assert_eq!(fs::read(&display).unwrap(), b"{");
+    fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
+  fn every_profile_refuses_damaged_or_read_only_input() {
+    let mut log = LogService::new();
+    let root = temp_storage("all_writes").root_dir().to_owned();
+    let mut storage = StorageService::new(root.clone(), &mut log).unwrap();
+    storage.write_language_code("zh_cn").unwrap();
+    macro_rules! verify {
+      ($path:expr,$write:expr) => {{
+        let path = $path;
+        let original = fs::read(&path).unwrap();
+        let permissions = fs::metadata(&path).unwrap().permissions();
+        let mut locked = permissions.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked).unwrap();
+        let result = $write;
+        fs::set_permissions(&path, permissions).unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::write(&path, [0xff]).unwrap();
+        assert!($write.is_err());
+        assert_eq!(fs::read(&path).unwrap(), [0xff]);
+        fs::write(&path, original).unwrap();
+        $write.unwrap();
+      }};
+    }
+    verify!(
+      storage.profile_language_path(),
+      storage.write_language_code("en_us")
+    );
+    verify!(
+      storage.profile_terminal_path(),
+      storage.reset_terminal_profile(&mut log)
+    );
+    verify!(
+      storage.profile_key_bindings_path(),
+      storage.write_key_bindings_profile(&KeyBindingsProfile::default(), &mut log)
+    );
+    verify!(
+      storage.profile_recording_path(),
+      storage.write_recording_profile(&RecordingProfile::default(), &mut log)
+    );
+    verify!(
+      storage.profile_screenshot_path(),
+      storage.write_screenshot_profile(&ScreenshotProfile::default(), &mut log)
+    );
+    verify!(
+      storage.profile_display_settings_path(),
+      storage.write_display_settings_profile(&DisplaySettingsProfile::default(), &mut log)
+    );
+    verify!(
+      storage.profile_package_state_path(),
+      storage.write_package_state(&PackageStateProfile::default(), &mut log)
+    );
+    let path = storage.profile_package_state_path();
+    fs::write(&path, br#"{"games":{},"screensavers":{}}"#).unwrap();
+    let reopened = StorageService::new(root.clone(), &mut log).unwrap();
+    assert!(reopened.read_package_state(&mut log).is_some());
+    fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
+  fn rotation_requires_both_switches_and_breaks_ties_by_identity() {
+    use tg_core_package_id::{PackageSource, PackageType};
+    let id = |source| PackageId::new(source, PackageType::Screensaver, "same").unwrap();
+    let official = id(PackageSource::Official);
+    let user = id(PackageSource::Mod);
+    let mut profile = PackageStateProfile::default();
+    assert!(profile.in_rotation(&user));
+    profile.defaults.enabled = false;
+    assert!(profile.in_rotation(&official));
+    assert!(!profile.in_rotation(&user));
+    for enabled in [true, false] {
+      for playlist_enabled in [true, false] {
+        for package in [&official, &user] {
+          profile.screensavers.insert(
+            package.storage_key(),
+            ScreensaverPackageState {
+              enabled,
+              playlist_enabled,
+              order: Some(1),
+              debug: false,
+            },
+          );
+        }
+        assert_eq!(profile.in_rotation(&user), enabled && playlist_enabled);
+        assert_eq!(profile.in_rotation(&official), playlist_enabled);
+        assert_eq!(
+          profile.compare_rotation(&official, &user),
+          official.cmp(&user)
+        );
+      }
+    }
   }
 }

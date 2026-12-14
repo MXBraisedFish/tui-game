@@ -2,92 +2,127 @@
 
 ## 前言
 
-表（`table`）是 Lua 里唯一的数据结构——数组、字典、背包、地图、存档全都靠它。`table` 库除了提供插入、删除、排序、拼接等常见操作，还额外内置了**深拷贝（`deepcopy`）**、**格式化打印（`pretty`）**与**真实计数（`count`）**等实用工具。
+本文档介绍 `table` 库的常用表操作与扩展工具，通过三个由浅入深的示例，展示列表增删排序拼接、深拷贝模板对象以及稀疏表统计与格式化打印的常见写法。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 常用功能分组         | 增删改排 + 实用扩展一眼看全              | [常用功能分组](#常用功能分组)                 |
-| 入门：列表增删、排序与拼接 | 管理排行榜、背包或菜单列表             | [入门：列表增删排序与拼接](#入门列表增删排序与拼接) |
-| 进阶：深拷贝、美化打印与压实 | `deepcopy`、`pretty`、`count`、`compact` | [进阶：深拷贝美化打印与压实](#进阶深拷贝美化打印与压实) |
-| 常见注意点           | 选项表传参、别用 `#` 算稀疏表长度        | [常见注意点](#常见注意点)                     |
+| 章节                         | 说明                                         | 索引                                              |
+| ---------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| 功能分组                     | 列表操作、变参打包、拷贝调试与准确计数       | [功能分组](#功能分组)                             |
+| 示例一：列表增删、排序与拼接 | 逐步骤维护一份实时降序排行榜                 | [示例一：列表增删排序与拼接](#示例一列表增删排序与拼接) |
+| 示例二：深拷贝实体模板       | 使用 `table.deepcopy` 避免共享引用篡改       | [示例二：深拷贝实体模板](#示例二深拷贝实体模板)   |
+| 示例三：稀疏表统计、压实与打印 | 使用 `count_*`、`compact`、`pretty` 与 `pack`/`unpack` | [示例三：稀疏表统计压实与打印](#示例三稀疏表统计压实与打印) |
+| 常见注意点                   | 选项表传参、只读保护与规模上限               | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
-| 说明                    | 链接                                        |
-| ----------------------- | ------------------------------------------- |
-| `table` 库 API 使用文档 | [table](../../api/table.md)                 |
+| 说明                    | 链接                                         |
+| ----------------------- | -------------------------------------------- |
+| `table` 库 API 使用文档 | [table](../../api/table.md)                  |
 | 模组脚本开发安全限制    | [模组脚本开发安全限制](../../format/SAFE.md) |
 
 ---
 
-## 常用功能分组
+## 功能分组
 
 - **列表操作**：`insert`、`remove`、`sort`、`concat`、`move`、`compact`
-- **变参工具**：`pack`、`unpack`
-- **调试与拷贝**：`deepcopy`（安全深拷贝，支持循环引用）、`pretty`（转成易读字符串）
-- **准确统计**：`count`（总项数）、`count_array`（数组项数）、`count_hash`（哈希项数）
+- **变参处理**：`pack`、`unpack`
+- **拷贝与调试**：`deepcopy`（支持循环引用）、`pretty`（格式化为易读文本）
+- **真实计数**：`count`（总元素）、`count_array`（数组项）、`count_hash`（哈希项）
 
 ---
 
-## 入门：列表增删、排序与拼接
+## 示例一：列表增删、排序与拼接
+
+本示例分三步演示如何维护并输出一份分数排行榜。
+
+### 步骤 1：追加与指定位置插入元素
 
 ```lua
 local scores = { 120, 80, 350 }
 
--- 末尾追加，或在指定位置插入
-table.insert(scores, 200)
-table.insert(scores, 50, { position = 1 })
+table.insert(scores, 200)                  -- 默认追加到末尾
+table.insert(scores, 50, { position = 1 }) -- 通过选项表指定插入位置
+```
 
--- 按从高到低排序（比较函数写在选项表 comparator 中）
+### 步骤 2：自定义降序排序
+
+```lua
+-- 比较函数放在选项表的 comparator 字段中
 table.sort(scores, {
   comparator = function(a, b)
-    return a > b
+    return a > b -- 从高到低排列
   end,
 })
+```
 
--- 拼接成一行排行榜文字
-local line = table.concat(scores, { separator = " > " })
-debug.print(line) -- "350 > 200 > 120 > 80 > 50"
+### 步骤 3：裁掉末尾多余项并拼接展示
 
--- 移除最后一名
-table.remove(scores)
+```lua
+-- 仅保留前 3 名
+while #scores > 3 do
+  table.remove(scores) -- 默认移除末尾元素
+end
+
+local summary = table.concat(scores, { separator = " > " })
+debug.info("前三名：" .. summary) -- "350 > 200 > 120"
 ```
 
 ---
 
-## 进阶：深拷贝、美化打印与压实
+## 示例二：深拷贝实体模板
 
-### 深拷贝模板对象
-
-在 Lua 里直接写 `local b = a` 只是复制引用，改 `b` 会顺手把 `a` 也改掉。用 `table.deepcopy` 可以从一份怪物/道具模板克隆出完全独立的新实例：
+在 Lua 中直接赋值表只会复制引用；从一份共享配置生成多个独立怪物实例时，使用 `table.deepcopy` 可以完整拷贝嵌套子表：
 
 ```lua
-local goblin_template = { name = "哥布林", hp = 30, drops = { "金币", "短剑" } }
-local enemy_1 = table.deepcopy(goblin_template)
-enemy_1.hp = 10
-debug.print(goblin_template.hp) -- 仍然是 30
+local slime_template = {
+  name = "史莱姆",
+  hp = 30,
+  drops = { "凝胶", "铜币" },
+}
+
+local enemy_a = table.deepcopy(slime_template)
+local enemy_b = table.deepcopy(slime_template)
+
+-- 修改 enemy_a 及其嵌套表，不会影响模板与 enemy_b
+enemy_a.hp = 12
+table.insert(enemy_a.drops, "宝石")
+
+debug.info("模板血量=" .. tostring(slime_template.hp) .. ", 模板掉落数=" .. tostring(#slime_template.drops))
 ```
 
-### 打印调试与处理稀疏表
+---
+
+## 示例三：稀疏表统计、压实与打印
+
+遇到存在空洞的表（例如清理中途死亡的敌人槽位）时，`#` 长度不可靠，应结合 `count_*` 与 `compact` 处理；调试时用 `table.pretty` 输出完整结构：
 
 ```lua
--- 格式化输出复杂表，排错神器
-debug.print(table.pretty(enemy_1))
+local slots = { [1] = "战士", [4] = "法师", [7] = "弓手", team = "A" }
 
--- 有空洞的表用 count 统计真实元素数，用 compact 压实成连续数组
-local sparse = { [1] = "a", [4] = "b", [7] = "c" }
-debug.print(table.count_array(sparse)) -- 3
-table.compact(sparse) -- 变成 { "a", "b", "c" }
+-- 准确区分数组项与哈希项数量
+debug.info(string.format(
+  "总项=%d, 数组项=%d, 哈希项=%d",
+  table.count(slots),
+  table.count_array(slots),
+  table.count_hash(slots)
+)) -- 总项=4, 数组项=3, 哈希项=1
+
+-- 压实正整数数组部分（[1], [4], [7] -> [1], [2], [3]）
+table.compact(slots)
+debug.print(table.pretty(slots), { title = "SLOTS" })
+
+-- 变参打包与展开（常用于转发不定参数）
+local args = table.pack("A", nil, "C")
+local a, b, c = table.unpack(args, { start_index = 1, end_index = args.n })
 ```
 
 ---
 
 ## 常见注意点
 
-- 选填参数全部放在末尾选项表里，例如 `table.insert(t, val, { position = 1 })`、`table.sort(t, { comparator = fn })`，与原生 Lua 位置参数写法不同。
-- 不要对内置只读 API 表执行修改操作。
-- 单次排序上限 **4096** 项，其余常规操作与深拷贝节点上限 **16384** 项，详见文档⌊[模组脚本开发安全限制-文本与数据库](../../format/SAFE.md#文本与数据库)⌉。
+- 选填参数全部放在末尾选项表内（如 `table.insert(t, val, { position = 1 })`），与原生 Lua 位置写法不同。
+- 禁止对内置只读 API 表执行修改操作。
+- `table.sort` 上限 **4096** 项，常规表操作与 `deepcopy`/`pretty` 节点上限 **16384** 项，详见文档⌊[模组脚本开发安全限制-文本与数据库](../../format/SAFE.md#文本与数据库)⌉。

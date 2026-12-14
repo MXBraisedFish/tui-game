@@ -271,9 +271,14 @@ fn assert_documented_members(library: &str, docs: &std::path::Path, entry: &std:
     .map(|name| format!("[\"{name}\"] = true"))
     .collect::<Vec<_>>()
     .join(",");
+  let pending_alias = if library == "math" && !markdown.contains("POSITION_INFINITY") {
+    r#",["POSITION_INFINITY"]=true"#
+  } else {
+    ""
+  };
   let mut script = format!(
     r#"
-    local expected = {{{fields}}}
+    local expected = {{{fields}{pending_alias}}}
     for name in pairs(expected) do
       debug.assert({library}[name] ~= nil, {{message = "documented member is absent: {library}." .. name}})
     end

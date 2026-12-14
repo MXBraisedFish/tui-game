@@ -340,6 +340,10 @@ impl LuaSession {
       Rc::downgrade(&objects),
     )
     .map_err(|error| session_error(&spec, LuaErrorStage::BuildSandbox, None, error))?;
+    api_state
+      .borrow_mut()
+      .frame_rate
+      .configure(api_config.package_target_fps, api_config.player_fps_limit);
     let entry_function = lua
       .load(source)
       .set_name(spec.entry_path.to_string_lossy())
@@ -825,7 +829,7 @@ impl LuaSession {
     let objects = self.objects.clone();
     let budget = self.policy.budget(LuaBudgetKind::Render);
     let mut steps = Some(steps);
-    self.api_state.borrow_mut().phase = LuaCallPhase::Render;
+    self.api_state.borrow_mut().phase = LuaCallPhase::Effect;
     let outcome = self.lua.scope(|scope| {
       let function = scope.create_function_mut(|lua, ()| {
         let mut skipped = 0;
@@ -901,6 +905,26 @@ impl LuaSession {
     let snapshot = canvas.snapshot_cells(&buffer);
     self.api_state.borrow_mut().completed_frame = Some(Rc::new(snapshot));
     canvas.set_composed_canvas(buffer);
+  }
+
+  /// Update the player limit used by this session's frame queries.
+  pub fn set_player_fps_limit(&self, limit: Option<u16>) {
+    self.api_state.borrow_mut().frame_rate.player = limit;
+  }
+
+  /// Return the theoretical upper limit for this session's frames.
+  pub fn effective_fps_limit(&self) -> Option<u16> {
+    self.api_state.borrow().frame_rate.effective_limit()
+  }
+
+  /// Record a frame only after its composition and presentation succeed.
+  pub fn record_presented_frame(&self, now: Instant) {
+    self.api_state.borrow_mut().frame_rate.record(now);
+  }
+
+  /// Clear samples on a presentation ownership change.
+  pub fn reset_frame_samples(&self) {
+    self.api_state.borrow_mut().frame_rate.reset_samples();
   }
 
   /// Drain host commands produced by the session callbacks.
@@ -7353,6 +7377,9 @@ mod tests {
         function HandleEvent(e)
           if e.type == "key" or e.type == "action" then
             seen[#seen+1] = e.type .. ":" .. e.data.state
+          elseif e.type == "overlay" then
+            debug.assert(type(e.data.started) == "boolean")
+            seen[#seen+1] = "overlay:" .. tostring(e.data.started)
           else
             seen[#seen+1] = e.type
           end
@@ -7420,12 +7447,16 @@ mod tests {
           .unwrap();
       }
       broker.clear_pending_interactive(LuaSessionKind::Game);
-      broker.push_system(2, Data::OverlayStarted).unwrap();
+      broker
+        .push_system(2, Data::Overlay { started: true })
+        .unwrap();
       assert!(session.focus_lost_input().is_empty());
       for delivery in broker.drain_frame(LuaSessionKind::Game) {
         session.dispatch_event(&delivery).unwrap();
       }
-      broker.push_system(3, Data::OverlayStopped).unwrap();
+      broker
+        .push_system(3, Data::Overlay { started: false })
+        .unwrap();
       for data in [
         key(State::Held),
         key(State::Released),
@@ -7461,8 +7492,8 @@ mod tests {
         expected.extend(["key:released", "action:released"]);
       }
       expected.extend([
-        "overlay_started",
-        "overlay_stopped",
+        "overlay:true",
+        "overlay:false",
         "key:pressed",
         "action:pressed",
       ]);
@@ -8629,6 +8660,8 @@ mod tests {
                 "return {}",
                 example.replace("= <function>", "= function() end")
               )
+            } else if example.trim_start().starts_with("function(") {
+              format!("return {example}")
             } else if example.trim_start().starts_with('"') {
               format!(
                 "return {}",

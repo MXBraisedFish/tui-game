@@ -25,6 +25,8 @@ pub struct StorageService {
   /// The display settings.
   pub(super) display_settings: DisplaySettingsProfile,
   /// The recording profile revision.
+  pub(super) package_revision: Cell<u64>,
+  pub(super) save_revision: Cell<u64>,
   pub(super) recording_profile_revision: Cell<u64>,
   /// The game save.
   pub(super) game_save: RefCell<GameSaveProfile>,
@@ -47,6 +49,8 @@ impl StorageService {
     let mut service = Self {
       root_dir,
       display_settings: DisplaySettingsProfile::default(),
+      package_revision: Cell::new(0),
+      save_revision: Cell::new(0),
       recording_profile_revision: Cell::new(0),
       game_save: RefCell::new(GameSaveProfile::default()),
     };
@@ -309,8 +313,8 @@ impl StorageService {
   ///
   /// Propagate filesystem errors while removing the selected storage entries and recreating their
   /// required directories.
-  pub fn clear_data(&self, log: &mut LogService) -> io::Result<()> {
-    self.remove_recreate(self.data_dir_path(), log)
+  pub fn clear_data(&mut self, log: &mut LogService) -> io::Result<()> {
+    self.reset_profiles(self.data_dir_path(), log)
   }
 
   /// Clear the cache retained by this storage service.
@@ -369,16 +373,48 @@ impl StorageService {
   ///
   /// Propagate filesystem errors while removing the selected storage entries and recreating their
   /// required directories.
-  pub fn clear_profiles(&self, log: &mut LogService) -> io::Result<()> {
-    self.remove_recreate(self.profiles_dir_path(), log)
+  pub fn clear_profiles(&mut self, log: &mut LogService) -> io::Result<()> {
+    self.reset_profiles(self.profiles_dir_path(), log)
+  }
+
+  fn reset_profiles(&mut self, path: PathBuf, log: &mut LogService) -> io::Result<()> {
+    let result = self.remove_recreate(path, log);
+    self
+      .package_revision
+      .set(self.package_revision.get().wrapping_add(1));
+    self.reload_display_settings_profile(log);
+    self.reload_game_save_profile(log);
+    self
+      .recording_profile_revision
+      .set(self.recording_profile_revision.get().wrapping_add(1));
+    result
   }
 
   fn remove_recreate(&self, path: PathBuf, log: &mut LogService) -> io::Result<()> {
-    if path.exists() {
-      std::fs::remove_dir_all(path)?;
+    for directory in [self.data_dir_path(), path.clone()] {
+      match std::fs::symlink_metadata(&directory) {
+        Ok(meta) => {
+          if !meta.is_dir() || meta.is_symlink() {
+            return Err(io::Error::other("invalid cleanup directory"));
+          }
+          #[cfg(windows)]
+          if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+            return Err(io::Error::other("linked cleanup target"));
+          }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+      }
     }
-    ensure_storage_layout(self, log)?;
-    Ok(())
+    if self.log_dir_path().starts_with(&path) {
+      log.flush_pending_to_file()?;
+    }
+    let removed = match std::fs::remove_dir_all(&path) {
+      Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+      other => other,
+    };
+    let repaired = super::bootstrap::repair_subtree(self, log, &path);
+    removed.and(repaired)
   }
 }
 
@@ -420,6 +456,8 @@ impl StorageService {
     Self {
       root_dir,
       display_settings: DisplaySettingsProfile::default(),
+      package_revision: Cell::new(0),
+      save_revision: Cell::new(0),
       recording_profile_revision: Cell::new(0),
       game_save: RefCell::new(GameSaveProfile::default()),
     }
@@ -642,5 +680,79 @@ mod tests {
       "create directory junction: {}",
       String::from_utf8_lossy(&output.stderr)
     );
+  }
+
+  #[test]
+  fn clearing_one_subtree_leaves_every_other_marker_untouched() {
+    let root = std::env::temp_dir().join(format!(
+      "tg-clear-scopes-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+    let mut log = LogService::new();
+    let mut storage = StorageService::new(root.clone(), &mut log).unwrap();
+    let dirs = [
+      storage.cache_dir_path(),
+      storage.screenshot_dir_path(),
+      storage.recording_dir_path(),
+      storage.log_dir_path(),
+      storage.mod_dir_path(),
+      storage.profiles_dir_path(),
+      root.join("assets"),
+    ];
+    for selected in 0..=6 {
+      for dir in &dirs {
+        std::fs::write(dir.join("marker"), b"preserve").unwrap();
+      }
+      match selected {
+        0 => storage.clear_cache(&mut log),
+        1 => storage.clear_screenshot(&mut log),
+        2 => storage.clear_recording(&mut log),
+        3 => storage.clear_log(&mut log),
+        4 => storage.clear_mod(&mut log),
+        5 => storage.clear_profiles(&mut log),
+        _ => storage.clear_data(&mut log),
+      }
+      .unwrap();
+      for (index, dir) in dirs.iter().enumerate() {
+        assert!(dir.is_dir());
+        let marker = dir.join("marker");
+        if index != 6 && (selected == 6 || selected == index) {
+          assert!(!marker.exists());
+        } else {
+          assert_eq!(std::fs::read(marker).unwrap(), b"preserve");
+        }
+      }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+  }
+
+  #[cfg(any(windows, unix))]
+  #[test]
+  fn usage_and_cleanup_do_not_follow_directory_links() {
+    let root = std::env::temp_dir().join(format!(
+      "tg-usage-link-{}",
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+    let source = root.join("data");
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("marker"), b"keep").unwrap();
+    let link = source.join("cache");
+    link_directory(&outside, &link);
+    let storage = StorageService::from_root_for_test(root.clone());
+    let (totals, _) = crate::usage::scan(&root, || false).unwrap();
+    assert_eq!(totals[0], Some(4));
+    assert_eq!(totals[1], Some(0));
+    assert!(storage.clear_cache(&mut LogService::new()).is_err());
+    assert_eq!(std::fs::read(outside.join("marker")).unwrap(), b"keep");
+    std::fs::remove_dir_all(root).unwrap();
   }
 }

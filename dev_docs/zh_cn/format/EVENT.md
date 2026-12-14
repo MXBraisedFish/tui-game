@@ -18,8 +18,7 @@
 | `mouse` 事件           | 鼠标事件          | [`mouse` 事件](#mouse-事件)                     |
 | `resize` 事件          | 画布尺寸变化事件      | [`resize` 事件](#resize-事件)                   |
 | `focus` 事件           | 终端窗口焦点变化事件    | [`focus` 事件](#focus-事件)                     |
-| `overlay_started` 事件 | 覆盖屏开始接管交互事件   | [`overlay_started` 事件](#overlay_started-事件) |
-| `overlay_stopped` 事件 | 覆盖屏结束接管交互事件   | [`overlay_stopped` 事件](#overlay_stopped-事件) |
+| `overlay` 事件         | 覆盖屏接管交互状态变化事件 | [`overlay` 事件](#overlay-事件)                 |
 | `timer` 事件           | 计时器结束事件              | [`timer` 事件](#timer-事件)                     |
 | `file` 事件            | 文件事件          | [`file` 事件](#file-事件)                       |
 | `i18n` 事件            | 国际化语言事件       | [`i18n` 事件](#i18n-事件)                       |
@@ -668,11 +667,11 @@ end
 
 ---
 
-## `overlay_started` 事件
+## `overlay` 事件
 
 ### 触发条件
 
-有覆盖屏开启时发送。
+有覆盖屏开启接管交互，或所有覆盖屏关闭结束接管交互时发送。
 
 ### 接收会话
 
@@ -682,20 +681,24 @@ end
 
 ```lua
 {
-  type = "overlay_started",
-  data = {}
+  type = "overlay",
+  data = {
+    started = ..., -- boolean（是否开始由覆盖屏接管交互）
+  }
 }
 ```
 
 **`data` 字段表：**
 
-空表。
+| 字段      | 类型    | 限定值 | 说明                                                             |
+| --------- | ------- | ------ | ---------------------------------------------------------------- |
+| `started` | boolean | -      | `true` 表示覆盖屏开始接管交互，`false` 表示所有覆盖屏关闭结束接管 |
 
 ### 示例
 
 ```lua
 function HandleEvent(event)
-  if event.type == "overlay_started" then
+  if event.type == "overlay" then
     debug.print(table.pretty(event))
   end
 end
@@ -707,58 +710,23 @@ end
 
 ```lua
 {
-  type = "overlay_started",
+  type = "overlay",
   frame = X,
   sequence = X,
-  data = {},
+  data =
+  {
+    started = true,
+  },
 }
-```
 
----
-
-## `overlay_stopped` 事件
-
-### 触发条件
-
-所有覆盖屏关闭后发送。
-
-### 接收会话
-
-- 游戏会话
-
-### 结构
-
-```lua
 {
-  type = "overlay_stopped",
-  data = {}
-}
-```
-
-**`data` 字段表：**
-
-空表。
-
-### 示例
-
-```lua
-function HandleEvent(event)
-  if event.type == "overlay_stopped" then
-    debug.print(table.pretty(event))
-  end
-end
-```
-
-输出：
-
-> X 为占位符
-
-```lua
-{
-  type = "overlay_stopped",
+  type = "overlay",
   frame = X,
   sequence = X,
-  data = {},
+  data =
+  {
+    started = false,
+  },
 }
 ```
 

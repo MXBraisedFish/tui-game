@@ -164,6 +164,8 @@ pub struct GamePackageUi {
   per_page: usize,
   ascending: bool,
   sort_field: GameSortField,
+  revision: Option<(u64, u64, u64, u64)>,
+  order_cache: std::cell::RefCell<Option<super::super::super::ListOrder<GameSortField>>>,
   entries: Vec<PackageListEntry>,
   search_text: String,
   jump_text: String,
@@ -273,6 +275,8 @@ impl GamePackageUi {
       per_page: 1,
       ascending: true,
       sort_field: GameSortField::Title,
+      revision: None,
+      order_cache: Default::default(),
       entries: Vec::new(),
       search_text: String::new(),
       jump_text: "1".to_string(),
@@ -524,25 +528,41 @@ impl GamePackageUi {
   }
 
   /// Toggle the selected package's enabled state and persist the package profile.
-  pub fn toggle_selected_enabled(&mut self, storage: &StorageService, log: &mut LogService) {
+  pub fn toggle_selected_enabled(
+    &mut self,
+    storage: &StorageService,
+    log: &mut LogService,
+  ) -> bool {
     let Some((mod_id, package_id, enabled)) =
       self.selected_entry_state(|entry| (entry.mod_id.clone(), entry.id.clone(), !entry.enabled))
     else {
-      return;
+      return true;
     };
+    if storage
+      .update_game_package_state(&package_id, log, |state| state.enabled = enabled)
+      .is_err()
+    {
+      return false;
+    }
     self.update_entry(&mod_id, |entry| entry.enabled = enabled);
-    let _ = storage.update_game_package_state(&package_id, log, |state| state.enabled = enabled);
+    true
   }
 
   /// Toggle the selected package's debug state and persist the package profile.
-  pub fn toggle_selected_debug(&mut self, storage: &StorageService, log: &mut LogService) {
+  pub fn toggle_selected_debug(&mut self, storage: &StorageService, log: &mut LogService) -> bool {
     let Some((mod_id, package_id, debug)) =
       self.selected_entry_state(|entry| (entry.mod_id.clone(), entry.id.clone(), !entry.debug))
     else {
-      return;
+      return true;
     };
+    if storage
+      .update_game_package_state(&package_id, log, |state| state.debug = debug)
+      .is_err()
+    {
+      return false;
+    }
     self.update_entry(&mod_id, |entry| entry.debug = debug);
-    let _ = storage.update_game_package_state(&package_id, log, |state| state.debug = debug);
+    true
   }
 
   /// Scroll the selected entry's detail viewport by the requested row delta.
@@ -564,7 +584,16 @@ impl GamePackageUi {
 
   /// Draw the game view and register interaction regions in its assigned surfaces.
   pub fn render(&mut self, context: &mut PackageListRenderContext<'_>) -> Option<(u16, u16)> {
-    self.sync_entries(context.package.mod_games(), context.storage, context.log);
+    let revision = (
+      context.package.snapshot_revision(),
+      context.package.bindings_revision(),
+      context.storage.package_revision(),
+      context.storage.save_revision(),
+    );
+    if self.revision != Some(revision) {
+      self.revision = Some(revision);
+      self.sync_entries(context.package.mod_games(), context.storage, context.log);
+    }
     let positions = self.compute_positions(context.layout, context.i18n, context.text_input);
 
     self.sync_selection_for_per_page(positions.visible_items);
@@ -1964,7 +1993,7 @@ impl GamePackageUi {
   }
 
   fn apply_global_selection(&mut self, index: usize) {
-    let len = self.filtered_entries().len();
+    let len = self.filtered_indices().len();
     if self.per_page == 0 || len == 0 {
       self.page = 1;
       self.selected_index = 0;
@@ -1975,21 +2004,26 @@ impl GamePackageUi {
     self.selected_index = index % self.per_page;
   }
 
-  fn selected_entry_id(&self) -> Option<String> {
+  fn selected_entry_id(&self) -> Option<crate::host_engine::services::PackageId> {
     self
       .page_entries()
       .get(self.selected_index)
-      .map(|entry| entry.mod_id.clone())
+      .map(|entry| entry.id.clone())
   }
 
-  fn restore_selection(&mut self, selected_id: Option<String>) {
+  fn restore_selection(&mut self, selected_id: Option<crate::host_engine::services::PackageId>) {
     let Some(selected_id) = selected_id else {
-      self.apply_global_selection(0);
+      self
+        .apply_global_selection(self.page.saturating_sub(1) * self.per_page + self.selected_index);
       return;
     };
-    let entries = self.filtered_entries();
-    let Some(index) = entries.iter().position(|entry| entry.mod_id == selected_id) else {
-      self.apply_global_selection(0);
+    let entries = self.filtered_indices();
+    let Some(index) = entries
+      .iter()
+      .position(|&idx| self.entries[idx].id == selected_id)
+    else {
+      self
+        .apply_global_selection(self.page.saturating_sub(1) * self.per_page + self.selected_index);
       return;
     };
     self.apply_global_selection(index);
@@ -2037,7 +2071,7 @@ impl GamePackageUi {
     if per_page == 0 {
       return 1;
     }
-    self.filtered_entries().len().div_ceil(per_page).max(1)
+    self.filtered_indices().len().div_ceil(per_page).max(1)
   }
 
   fn page_entries(&self) -> Vec<PackageListEntry> {
@@ -2046,31 +2080,38 @@ impl GamePackageUi {
     }
     let start = (self.page.saturating_sub(1)).saturating_mul(self.per_page);
     self
-      .filtered_entries()
-      .into_iter()
+      .filtered_indices()
+      .iter()
       .skip(start)
       .take(self.per_page)
+      .map(|&index| self.entries[index].clone())
       .collect()
   }
 
-  fn filtered_entries(&self) -> Vec<PackageListEntry> {
-    let query = self.search_text.trim().to_lowercase();
-    let mut entries = self
-      .entries
-      .iter()
-      .filter(|entry| {
-        query.is_empty()
-          || Self::package_visible_text(entry, &entry.title)
-            .to_lowercase()
-            .contains(&query)
-      })
-      .cloned()
-      .collect::<Vec<_>>();
-    entries.sort_by(|a, b| self.compare_entries(a, b));
-    if !self.ascending {
-      entries.reverse();
-    }
-    entries
+  fn filtered_indices(&self) -> std::rc::Rc<[usize]> {
+    super::super::super::ListOrder::resolve(
+      &self.order_cache,
+      &self.search_text,
+      self.sort_field,
+      self.ascending,
+      || {
+        let query = self.search_text.trim().to_lowercase();
+        let mut indices = self
+          .entries
+          .iter()
+          .enumerate()
+          .filter(|(_, entry)| {
+            query.is_empty()
+              || Self::package_visible_text(entry, &entry.title)
+                .to_lowercase()
+                .contains(&query)
+          })
+          .map(|(index, _)| index)
+          .collect::<Vec<_>>();
+        indices.sort_by(|&a, &b| self.compare_entries(&self.entries[a], &self.entries[b]));
+        indices
+      },
+    )
   }
 
   fn compare_entries(&self, a: &PackageListEntry, b: &PackageListEntry) -> Ordering {
@@ -2113,11 +2154,12 @@ impl GamePackageUi {
       }
     }
     let selected = self.selected_entry_id();
+    self.order_cache.get_mut().take();
     if self
       .entries
       .iter()
-      .map(|entry| &entry.mod_id)
-      .eq(entries.iter().map(|entry| &entry.mod_id))
+      .map(|entry| &entry.id)
+      .eq(entries.iter().map(|entry| &entry.id))
     {
       self.entries = entries;
       self.restore_selection(selected);
@@ -2139,6 +2181,7 @@ impl GamePackageUi {
         f(entry);
       }
     }
+    self.order_cache.get_mut().take();
     self.restore_selection(selected);
     self.needs_rebuild_areas = true;
   }

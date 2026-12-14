@@ -373,7 +373,17 @@ pub(super) fn route_input_events(
         route_window_size_overlay_events(services, world, context.window_size_ui);
       }
       Some(OverlayKind::ClearWarning) => {
+        let revision = services.storage.recording_profile_revision();
         route_clear_warning_overlay_events(services, world, context.clear_warning_ui);
+        if revision != services.storage.recording_profile_revision() {
+          context.home_ui.set_continue_game_name(None);
+          clear_exiting_pool(context.display_settings_ui.objects_mut(), services);
+          *context.display_settings_ui = DisplaySettingsUi::init(
+            &services.hit_area,
+            &services.text_input,
+            services.storage.display_settings_profile().clone(),
+          );
+        }
       }
       Some(OverlayKind::CoverContinue) => {
         route_cover_continue_overlay_events(services, world, context.cover_continue_ui);
@@ -585,6 +595,7 @@ pub(super) fn route_update(
         &services.layout,
         &mut services.audio,
         &services.storage,
+        &services.async_runtime,
       ),
     Some(UiNodeKind::RecordingList) => settings_ui
       .screenshot_recording_mut()
@@ -595,6 +606,7 @@ pub(super) fn route_update(
         &services.layout,
         &mut services.audio,
         &services.storage,
+        &services.async_runtime,
       ),
     Some(UiNodeKind::SecuritySettings) => {
       security_settings_ui.update(world.clock.delta_time());
@@ -609,6 +621,9 @@ pub(super) fn route_update(
       let _ = storage_management_export_ui.update(world.clock.delta_time());
     }
     Some(UiNodeKind::StorageManagementView) => {
+      storage_management_view_ui.poll_usage(&services.storage, || {
+        services.storage.scan_usage(&services.async_runtime)
+      });
       storage_management_view_ui.update(world.clock.delta_time(), &services.layout, &services.i18n);
     }
     Some(UiNodeKind::LanguageSelect) => {

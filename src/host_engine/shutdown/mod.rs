@@ -36,12 +36,9 @@ pub fn close(
     Input,
     services.input_method.borrow_mut().release_input_method()
   );
-  cleanup!(
-    Terminal,
-    if !services.terminal.try_exit() {
-      ok = false;
-      TerminalService::force_restore();
-    }
+  ok &= restore_terminal(
+    || services.terminal.try_exit(),
+    TerminalService::force_restore,
   );
   cleanup!(
     Lua,
@@ -95,6 +92,7 @@ pub fn close(
       .shutdown_until(deadline.min(std::time::Instant::now() + std::time::Duration::from_secs(2)))
     {
       ok = false;
+      eprintln!("Shutdown: asynchronous workers did not stop cleanly before the deadline");
     }
   );
   for (path, error) in write_barrier.snapshot().failed {
@@ -132,4 +130,40 @@ pub fn close(
   world.state.enter_stopped();
   set_crash_phase(world.state.crash_phase());
   ok
+}
+
+fn restore_terminal(exit: impl FnOnce() -> bool, fallback: impl FnOnce()) -> bool {
+  use crate::host_engine::core::{HostFaultDomain, HostFaultPhase, catch_host_fault};
+  match catch_host_fault(HostFaultPhase::Shutdown, HostFaultDomain::Terminal, exit) {
+    Ok(true) => return true,
+    Ok(false) => eprintln!("Shutdown: terminal restoration failed"),
+    Err(error) => eprintln!("Shutdown: {error}"),
+  }
+  if let Err(error) = catch_host_fault(
+    HostFaultPhase::Shutdown,
+    HostFaultDomain::Terminal,
+    fallback,
+  ) {
+    eprintln!("Shutdown: {error}");
+  }
+  false
+}
+
+#[cfg(test)]
+#[test]
+fn failed_terminal_cleanup_attempts_fallback_and_keeps_failure_status() {
+  let mut calls = 0;
+  assert!(restore_terminal(|| true, || calls += 1));
+  assert_eq!(calls, 0);
+  assert!(!restore_terminal(|| false, || calls += 1));
+  assert_eq!(calls, 1);
+  assert!(!restore_terminal(
+    || panic!("injected terminal fault"),
+    || calls += 1
+  ));
+  assert_eq!(calls, 2);
+  assert!(!restore_terminal(
+    || false,
+    || panic!("injected fallback fault")
+  ));
 }

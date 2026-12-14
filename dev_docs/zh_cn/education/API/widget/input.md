@@ -2,40 +2,41 @@
 
 ## 前言
 
-想让玩家输入角色昵称、地图种子、暗号指令或留言，不必自己手写光标和退格逻辑。`widget.input` 提供开箱即用的单行/多行文本框，支持占位提示、最大字数限制、鼠标点击聚焦与多语言输入法自动接管。
+本文档介绍 `widget.input` 输入框组件的构成、焦点接管机制与事件处理方法，通过三个示例展示单行昵称输入、多行笔记编辑以及多输入框切换与实时输入校验的用法。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 组件构成与焦点机制   | 绘制 + 交互组件，以及聚焦时对键盘的接管  | [组件构成与焦点机制](#组件构成与焦点机制)     |
-| 入门：做一个昵称输入框 | 创建、绘制并监听 `widget_input` 提交事件 | [入门：做一个昵称输入框](#入门做一个昵称输入框) |
-| 进阶：多行输入与代码控制焦点 | `MULTILINE`、`focus`/`blur` 与字数限制 | [进阶：多行输入与代码控制焦点](#进阶多行输入与代码控制焦点) |
-| 常见注意点           | `widget_input` 事件名与单焦点规则        | [常见注意点](#常见注意点)                     |
+| 章节                         | 说明                                         | 索引                                              |
+| ---------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| 组件构成与焦点机制           | 绘制 + 交互组件及聚焦时的输入法与键盘接管    | [组件构成与焦点机制](#组件构成与焦点机制)         |
+| 示例一：创建单行昵称输入框   | 逐步骤创建、聚焦、绘制并接收提交事件         | [示例一：创建单行昵称输入框](#示例一创建单行昵称输入框) |
+| 示例二：多行输入与内容重置   | 使用 `MULTILINE` 模式及 `set` 更新文本       | [示例二：多行输入与内容重置](#示例二多行输入与内容重置) |
+| 示例三：实时校验与多输入框切换 | 监听 `changed` 事件提示字数并在表单间切焦点  | [示例三：实时校验与多输入框切换](#示例三实时校验与多输入框切换) |
+| 常见注意点                   | `widget_input` 事件名、单焦点与隐藏光标常量  | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
-| 说明                           | 链接                                             |
-| ------------------------------ | ------------------------------------------------ |
-| `widget.input` 库 API 使用文档 | [widget.input](../../../api/widget/input.md)     |
-| 事件协议规范                   | [事件协议规范](../../../format/EVENT.md)         |
-| `ime` 使用教程                 | [ime](../ime.md)                                 |
+| 说明                           | 链接                                         |
+| ------------------------------ | -------------------------------------------- |
+| `widget.input` 库 API 使用文档 | [widget.input](../../../api/widget/input.md) |
+| 事件协议规范                   | [事件协议规范](../../../format/EVENT.md)     |
+| `ime` 使用教程                 | [ime](../ime.md)                             |
 
 ---
 
 ## 组件构成与焦点机制
 
-`widget.input` 由 **绘制组件 + 交互组件** 构成。
-
-当输入框获得焦点（玩家鼠标点击或脚本调用 `widget.input.focus`）时，程序会自动帮你做好两件事：
-1. 临时接管键盘与输入法，方便玩家正常打字（此时普通游戏的 `action`/`key`/`input` 事件会暂停投递，避免打字时误触技能或退出键）；
-2. 失焦（点击外部、按取消或调用 `widget.input.blur()`）后，立刻把键盘控制权还给游戏。
+`widget.input` 由 **绘制组件 + 交互组件** 构成。当输入框获得焦点（鼠标点击或调用 `widget.input.focus`）时，程序会自动解锁输入法并暂时接管键盘，避免打字触发游戏动作；失焦（`widget.input.blur` 或窗口失焦）后自动恢复原状。
 
 ---
 
-## 入门：做一个昵称输入框
+## 示例一：创建单行昵称输入框
+
+本示例分三步完成一个带占位提示的昵称输入流程。
+
+### 步骤 1：在 `Init` 中创建输入框并设为聚焦
 
 ```lua
 local name_box = nil
@@ -43,29 +44,36 @@ local player_name = ""
 
 function Init(ctx)
   name_box = widget.input.create(24, 1, {
-    placeholder = "请输入你的昵称...",
+    placeholder = "请输入昵称...",
     placeholder_fg = color.GRAY,
     fg = color.WHITE,
     bg = color.BLUE,
     max_chars = 16,
     cursor_shape = widget.input.LINE,
   })
-  -- 进入命名页面时自动聚焦
-  widget.input.focus(name_box)
+  widget.input.focus(name_box) -- 主动聚焦，玩家可直接打字
 end
+```
 
+### 步骤 2：在 `HandleEvent` 中监听 `widget_input` 提交与取消
+
+```lua
 function HandleEvent(event)
+  -- 注意事件类型为 "widget_input"
   if event.type == "widget_input" and event.data.id == name_box then
     if event.data.kind == "submitted" then
       player_name = event.data.text
-      widget.input.blur()
-      debug.info("昵称已确认：" .. player_name)
+      widget.input.blur() -- 确认后取消聚焦，把键盘交还给游戏
     elseif event.data.kind == "cancelled" then
       widget.input.blur()
     end
   end
 end
+```
 
+### 步骤 3：在 `Render` 中搭配边框绘制
+
+```lua
 function Update(dt) end
 function UpdateFrame(dt, alpha) end
 
@@ -77,25 +85,53 @@ end
 
 ---
 
-## 进阶：多行输入与代码控制焦点
+## 示例二：多行输入与内容重置
 
-制作笔记或地图备注框时，将 `input_mode` 设为 `widget.input.MULTILINE`，高度设大即可支持多行换行：
+制作留言板或自定义关卡简介时，将 `input_mode` 设为 `widget.input.MULTILINE` 并增大高度，需要清空或预设内容时调用 `widget.input.set`：
 
 ```lua
-local note_box = widget.input.create(30, 5, {
+local note_box = widget.input.create(32, 5, {
   input_mode = widget.input.MULTILINE,
-  placeholder = "写下冒险笔记...",
+  placeholder = "输入关卡说明（多行）...",
+  cursor_shape = widget.input.UNDERLINE,
 })
 
--- 需要代码清空内容时用 set
-widget.input.set(note_box, { text = "" })
+-- 点击“清空”按钮时通过 set 重置文本
+local function clear_note()
+  widget.input.set(note_box, { text = "" })
+end
+```
+
+---
+
+## 示例三：实时校验与多输入框切换
+
+利用 `changed` 事件实时统计当前字数，并在提交第一个输入框后自动将焦点切换到下一个输入框：
+
+```lua
+local seed_box = widget.input.create(16, 1, { max_chars = 8, placeholder = "种子(最多8字)" })
+local tag_box  = widget.input.create(16, 1, { max_chars = 12, placeholder = "备注标签" })
+local seed_len = 0
+
+function HandleEvent(event)
+  if event.type == "widget_input" then
+    if event.data.id == seed_box then
+      if event.data.kind == "changed" then
+        seed_len = utf8.len(event.data.text) -- 实时记录字符数用于界面显示
+      elseif event.data.kind == "submitted" then
+        widget.input.focus(tag_box)          -- 敲回车后自动跳到下一个输入框
+      end
+    elseif event.data.id == tag_box and event.data.kind == "submitted" then
+      widget.input.blur()
+    end
+  end
+end
 ```
 
 ---
 
 ## 常见注意点
 
-- 注意事件类型名是 **`"widget_input"`**（不是 `"input"`，`"input"` 是终端原始文本提交事件）。
-- 同一时刻整个会话最多只能有 **1** 个输入框处于聚焦状态；窗口失焦时会自动取消聚焦。
-- 隐藏光标请使用 `widget.input.EMPTY`，不要传 `false`。
-- 完整事件类型见文档⌊[事件协议规范-`widget_input` 事件](../../../format/EVENT.md#widget_input-事件)⌉。
+- 事件类型为 **`"widget_input"`**，与终端原始提交事件 `"input"` 区分。
+- 整个会话同一时刻最多只有 **1** 个输入框处于聚焦状态。
+- 隐藏光标须传 `widget.input.EMPTY`，不接受 `false`；完整事件类型见文档⌊[事件协议规范-`widget_input` 事件](../../../format/EVENT.md#widget_input-事件)⌉。

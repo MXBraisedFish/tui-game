@@ -54,6 +54,7 @@ fn host_key_defaults() -> ActionKeyMap {
 /// when needed.
 pub(super) fn synchronize_key_bindings_profile(
   services: &mut EngineServices,
+  persist: bool,
 ) -> KeyBindingsProfile {
   let packages = services.package.games();
   let games = packages
@@ -88,10 +89,14 @@ pub(super) fn synchronize_key_bindings_profile(
       }
     }
   }
-  if changed {
-    let _ = services
+  if persist
+    && changed
+    && services
       .storage
-      .write_key_bindings_profile(&profile, &mut services.log);
+      .write_key_bindings_profile(&profile, &mut services.log)
+      .is_err()
+  {
+    super::storage_notice(services, "save_failed");
   }
   services
     .package
@@ -122,7 +127,7 @@ pub(super) fn host_key_action_entries_from_profile(
 
 /// Install host shortcuts in registration order and return the reconciled profile.
 pub(super) fn load_host_key_action_map(services: &mut EngineServices) -> KeyBindingsProfile {
-  let profile = synchronize_key_bindings_profile(services);
+  let profile = synchronize_key_bindings_profile(services, true);
   let entries = host_key_action_entries_from_profile(services, &profile);
   match translate_action_map(&entries) {
     Ok(bindings) => services.input.load_system_key_bindings(bindings),
@@ -221,21 +226,11 @@ pub(super) fn load_game_action_map(services: &mut EngineServices) {
     services.input.load_key_bindings(Vec::new());
     return;
   };
-  let Some(entry) = services
-    .package
-    .game_list()
-    .into_iter()
-    .find(|entry| entry.id == package_id)
-  else {
+  let Some(entry) = services.package.entry_by_id(&package_id) else {
     services.input.load_key_bindings(Vec::new());
     return;
   };
-  let Some(package) = services
-    .package
-    .games()
-    .into_iter()
-    .find(|package| package.id == package_id)
-  else {
+  let Some(package) = services.package.find_by_id(&package_id) else {
     return;
   };
   let Some(game) = package.game else {

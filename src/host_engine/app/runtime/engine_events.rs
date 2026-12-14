@@ -77,7 +77,7 @@ pub(super) fn drain_engine_events(
           continue;
         };
         if matches!(event, PackageEvent::ScanFinished { .. }) {
-          synchronize_key_bindings_profile(services);
+          synchronize_key_bindings_profile(services, true);
           reconcile_game_save_profile(services);
         }
         if matches!(event, PackageEvent::WatchChanged { .. }) {
@@ -125,7 +125,7 @@ pub(super) fn drain_engine_events(
         }
       }
       EngineEvent::Recording(event) => {
-        services.recording.handle_engine_event(&event);
+        apply_recording_completion(services, &event);
         match event {
           crate::host_engine::services::RecordingAsyncEvent::Saved { task_id, path } => {
             services.log.info_message(
@@ -258,6 +258,7 @@ pub(super) fn drain_engine_events(
           Cancelled { id } => (*id, Code::Cancelled),
         };
         if !matches!(status, Finished { .. }) {
+          services.package.scan_aborted(id);
           let reason = format!("{status:?}");
           // A scheduler rejection or panic can preempt the service completion.
           if export == Some(id) && !export_events.iter().any(|event|matches!(event,ExportAsyncEvent::Failed{task_id,..}|ExportAsyncEvent::Finished{task_id,..} if *task_id==id)) {
@@ -269,7 +270,8 @@ pub(super) fn drain_engine_events(
             screenshot_events.push(failed);
           }
           services.network.scheduler_failed(id);
-          services.recording.handle_engine_event(
+          apply_recording_completion(
+            services,
             &tg_service_recording::RecordingAsyncEvent::Failed {
               task_id: id,
               error: reason.clone(),
@@ -306,6 +308,7 @@ pub(super) fn drain_engine_events(
     }
   }
 
+  services.package.poll_rescan(&services.async_runtime);
   RuntimeEngineEvents {
     package: package_events,
     export: export_events,
@@ -329,7 +332,8 @@ pub(super) fn reconcile_game_save_profile(services: &mut EngineServices) {
       })
     })
     .collect::<Vec<_>>();
-  if services.storage.continue_game_save().is_some() && !services.storage.continue_available(&games)
+  if services.storage.continue_package_id().is_some()
+    && !services.storage.continue_available(&games)
   {
     services.log.warn_message(
       LogSource::Storage,
@@ -338,5 +342,23 @@ pub(super) fn reconcile_game_save_profile(services: &mut EngineServices) {
         "Continuation is unavailable. The save was preserved.",
       ),
     );
+  }
+}
+
+fn apply_recording_completion(
+  services: &mut EngineServices,
+  event: &tg_service_recording::RecordingAsyncEvent,
+) {
+  let finalizing = services.recording.state() == RecordingState::Finalizing;
+  services.recording.handle_engine_event(event);
+  // Unrelated scheduler failures must not mark the recording as lost.
+  if finalizing
+    && services.recording.state() == RecordingState::Stopped
+    && matches!(
+      event,
+      tg_service_recording::RecordingAsyncEvent::Failed { .. }
+    )
+  {
+    services.important_write_failed = true;
   }
 }

@@ -32,6 +32,7 @@
 | 国际化语言结构规范           | [国际化语言结构规范](./I18N.md)                |
 | 富文本语法                   | [富文本语法](./RICH_TEXT.md)                   |
 | 脚本的生命周期循环与回调函数 | [脚本的生命周期循环与回调函数](./LIFECYCLE.md) |
+| `frame` 库 API 使用文档      | [frame](../api/frame.md)                       |
 
 ---
 
@@ -217,14 +218,15 @@ display.json
 
 ### 字段表
 
-| 字段         | 类型            | 限定值 | 是否必填 | 默认值  | 说明                                                               |
-| ------------ | --------------- | ------ | -------- | ------- | ------------------------------------------------------------------ |
-| `name`       | string / object | -      | 是       | -       | 屏保列表展示名称（支持语言配置表）      |
-| `command`    | string          | -      | 是       | -       | 屏保快捷启动命令                             |
-| `entry`      | string          | -      | 是       | -       | 相对 `scripts/` 的 Lua 入口脚本路径            |
-| `min_width`  | integer         | -      | 否       | `0`     | 最小屏保画面宽度 |
-| `min_height` | integer         | -      | 否       | `0`     | 最小屏保画面高度 |
-| `truecolor`  | boolean         | -      | 否       | `false` | 声明是否需要 24 位真彩色终端支持             |
+| 字段         | 类型            | 限定值                | 是否必填 | 默认值       | 说明                               |
+| ------------ | --------------- | --------------------- | -------- | ------------ | ---------------------------------- |
+| `name`       | string / object | -                     | 是       | -            | 屏保列表展示名称（支持语言配置表） |
+| `command`    | string          | -                     | 是       | -            | 屏保快捷启动命令                   |
+| `entry`      | string          | -                     | 是       | -            | 相对 `scripts/` 的 Lua 入口脚本路径 |
+| `min_width`  | integer         | -                     | 否       | `0`          | 最小屏保画面宽度                   |
+| `min_height` | integer         | -                     | 否       | `0`          | 最小屏保画面高度                   |
+| `truecolor`  | boolean         | -                     | 否       | `false`      | 声明是否需要 24 位真彩色终端支持   |
+| `target_fps` | integer         | `30` \| `60` \| `120` | 否       | 玩家设置帧率 | 目标渲染帧率上限                   |
 
 **树形图**
 
@@ -235,8 +237,19 @@ screensaver.json
 ├── entry            (string, 必填)
 ├── min_width        (integer, 可选)
 ├── min_height       (integer, 可选)
-└── truecolor        (boolean, 可选)
+├── truecolor        (boolean, 可选)
+└── target_fps       (integer, 可选)
 ```
+
+### 限定值含义
+
+**target_fps**
+
+| 值    | 类型    | 说明                 |
+| ----- | ------- | -------------------- |
+| `30`  | integer | 目标帧率上限 30 FPS  |
+| `60`  | integer | 目标帧率上限 60 FPS  |
+| `120` | integer | 目标帧率上限 120 FPS |
 
 ### 示例
 
@@ -251,12 +264,15 @@ screensaver.json
   "entry": "main",
   "min_width": 60,
   "min_height": 20,
-  "truecolor": false
+  "truecolor": false,
+  "target_fps": 60
 }
 ```
 
 ### 额外说明
 
+- `min_width` 和 `min_height` 填写 `0` 时表示不限制。
+- `target_fps` 为期望帧率，实际运行帧率为 $min(target\_fps, 玩家设置帧率, 终端可达帧率)$；运行期间可通过 `frame` 库动态调整，见文档⌊[frame](../api/frame.md)⌉。
 - `truecolor` 仅起开关界面提示作用。
 - `name` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
 

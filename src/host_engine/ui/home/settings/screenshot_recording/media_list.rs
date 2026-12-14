@@ -8,10 +8,10 @@ use std::{
     Arc,
     mpsc::{self, Receiver, TryRecvError},
   },
-  thread,
   time::{Duration, SystemTime},
 };
 
+use crate::host_engine::app::AsyncRuntime;
 use serde_json::Value;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -231,6 +231,7 @@ struct MediaEntry {
   name: String,
   path: PathBuf,
   modified: SystemTime,
+  version: (u64, Option<SystemTime>),
   duration_us: u64,
   info: Option<MediaInfo>,
   preview: Option<ScreenshotPreview>,
@@ -238,14 +239,18 @@ struct MediaEntry {
   valid: Option<bool>,
 }
 
+type MediaSignature = (u64, Option<SystemTime>, SystemTime);
+
 enum MediaLoadResult {
   Header {
     path: PathBuf,
+    signature: MediaSignature,
     duration_us: u64,
     info: MediaInfo,
   },
   Complete {
     path: PathBuf,
+    signature: MediaSignature,
     duration_us: u64,
     info: Option<MediaInfo>,
     preview: Option<ScreenshotPreview>,
@@ -343,6 +348,29 @@ impl RecordingPlayer {
   }
 }
 
+fn media_signature(path: &Path) -> io::Result<MediaSignature> {
+  let metadata = fs::symlink_metadata(path)?;
+  if !metadata.file_type().is_file() {
+    return Err(io::Error::other("media source is not a regular file"));
+  }
+  Ok((
+    metadata.len(),
+    metadata.created().ok(),
+    metadata.modified()?,
+  ))
+}
+
+fn media_entry_matches_signature(
+  entry: &MediaEntry,
+  path: &Path,
+  signature: MediaSignature,
+) -> bool {
+  entry.path == path
+    && entry.version == (signature.0, signature.1)
+    && entry.modified == signature.2
+    && media_signature(path).ok() == Some(signature)
+}
+
 /// Selected screenshot cells and metadata prepared for the media-list preview.
 #[derive(Clone, Debug)]
 pub(crate) struct ScreenshotPreview {
@@ -384,9 +412,12 @@ pub(super) fn load_screenshot_preview(path: &Path) -> Option<ScreenshotPreview> 
   let mut cells = Vec::new();
   for (row_index, row) in document.get("rich_text")?.as_array()?.iter().enumerate() {
     let y = u16::try_from(row_index).ok()?;
+    if y >= height || row.as_array()?.len() > usize::from(width) {
+      return None;
+    }
     for value in row.as_array()? {
       cells.push(PreviewCell {
-        x: json_u16(value.get("x")?)?,
+        x: json_u16(value.get("x")?).filter(|x| *x < width)?,
         y,
         text: value.get("text")?.as_str()?.to_string(),
         style: parse_style(value.get("style")?),
@@ -601,6 +632,7 @@ pub struct MediaListUi<S: MediaListSpec> {
   scan_rx: Option<Receiver<io::Result<Vec<MediaEntry>>>>,
   load_rx: Option<Receiver<MediaLoadResult>>,
   loading_path: Option<PathBuf>,
+  cached_path: Option<PathBuf>,
   player: Option<RecordingPlayer>,
   stale_audio_ids: Vec<AudioId>,
   media_offset: (u16, u16),
@@ -628,7 +660,24 @@ impl<S: MediaListSpec> RuntimeObjectPoolOwner for MediaListUi<S> {
   }
 }
 
+// A preview can outlive its page. Reserve before spawning to cover queued readers too.
+static MEDIA_READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct MediaRead;
+impl MediaRead {
+  fn begin() -> Self {
+    MEDIA_READERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    Self
+  }
+}
+impl Drop for MediaRead {
+  fn drop(&mut self) {
+    MEDIA_READERS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+  }
+}
 impl<S: MediaListSpec> MediaListUi<S> {
+  pub(crate) fn has_background_readers() -> bool {
+    MEDIA_READERS.load(std::sync::atomic::Ordering::Acquire) > 0
+  }
   /// Create the media list view and allocate its owned UI objects.
   ///
   /// # Arguments
@@ -732,6 +781,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
       scan_rx: None,
       load_rx: None,
       loading_path: None,
+      cached_path: None,
       player: None,
       stale_audio_ids: Vec::new(),
       media_offset: (0, 0),
@@ -750,11 +800,73 @@ impl<S: MediaListSpec> MediaListUi<S> {
   /// media-list completion path.
   pub fn reload(&mut self, directory: &Path) -> io::Result<()> {
     self.directory = Some(directory.to_path_buf());
-    self.start_scan();
+    self.reload_elapsed = Duration::from_millis(500);
     Ok(())
   }
 
-  fn start_scan(&mut self) {
+  fn merge_entries(&mut self, mut scanned: Vec<MediaEntry>) {
+    let selected = self
+      .filtered_entries()
+      .get(self.selected)
+      .map(|e| e.path.clone());
+    let mut old = self
+      .entries
+      .drain(..)
+      .map(|entry| (entry.path.clone(), entry))
+      .collect::<std::collections::HashMap<_, _>>();
+    let mut loading_current = false;
+    for entry in &mut scanned {
+      if let Some(previous) = old.remove(&entry.path)
+        && previous.modified == entry.modified
+        && previous.version == entry.version
+      {
+        loading_current |= self.loading_path.as_ref() == Some(&entry.path);
+        *entry = previous;
+      }
+    }
+    if !loading_current {
+      self.loading_path = None;
+      self.load_rx = None;
+    }
+    self.entries = scanned;
+    let filtered = self.filtered_entries();
+    self.selected = filtered
+      .iter()
+      .position(|v| Some(&v.path) == selected.as_ref())
+      .unwrap_or_else(|| self.selected.min(filtered.len().saturating_sub(1)));
+    self.sync_player_to_selection();
+  }
+
+  pub(crate) fn leave(&mut self, audio: &mut AudioService) {
+    self.scan_rx = None;
+    self.load_rx = None;
+    self.loading_path = None;
+    self.cached_path = None;
+    self.directory = None;
+    self.entries.clear();
+    self.discard_player();
+    for id in self.stale_audio_ids.drain(..) {
+      let _ = audio.remove(self.objects.audio_mut(), id);
+    }
+  }
+
+  fn check_source(&self, path: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(path)?;
+    if self.entries.iter().any(|entry| {
+      entry.path == path
+        && entry.version == (meta.len(), meta.created().ok())
+        && meta.modified().ok() == Some(entry.modified)
+    }) && !self
+      .player
+      .as_ref()
+      .is_some_and(|p| p.path == path && (p.playing || p.audio_playing))
+    {
+      return Ok(());
+    }
+    Err(io::Error::other("media source changed or in use"))
+  }
+
+  fn start_scan(&mut self, runtime: &AsyncRuntime) {
     let Some(directory) = self.directory.clone() else {
       return;
     };
@@ -762,41 +874,51 @@ impl<S: MediaListSpec> MediaListUi<S> {
       return;
     }
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-      let result = (|| {
-        let mut entries = Vec::new();
-        for item in fs::read_dir(directory)? {
-          let item = item?;
-          let path = item.path();
-          if !item.file_type()?.is_file()
-            || path.extension().and_then(|v| v.to_str()) != Some("json")
-          {
-            continue;
+    let reader = MediaRead::begin();
+    if runtime
+      .try_submit_read(move |cancel| {
+        let _reader = reader;
+        let result = (|| {
+          let mut entries = Vec::new();
+          for item in fs::read_dir(directory)? {
+            if cancel.is_cancelled() {
+              return Err(io::Error::other("cancelled"));
+            }
+            let item = item?;
+            let path = item.path();
+            if !item.file_type()?.is_file()
+              || path.extension().and_then(|v| v.to_str()) != Some("json")
+            {
+              continue;
+            }
+            let metadata = item.metadata()?;
+            entries.push(MediaEntry {
+              name: path
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .unwrap_or_default()
+                .to_string(),
+              path,
+              version: (metadata.len(), metadata.created().ok()),
+              modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+              duration_us: 0,
+              info: None,
+              preview: None,
+              recording: None,
+              valid: None,
+            });
           }
-          let metadata = item.metadata()?;
-          entries.push(MediaEntry {
-            name: path
-              .file_stem()
-              .and_then(|v| v.to_str())
-              .unwrap_or_default()
-              .to_string(),
-            path,
-            modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-            duration_us: 0,
-            info: None,
-            preview: None,
-            recording: None,
-            valid: None,
-          });
-        }
-        Ok(entries)
-      })();
-      let _ = tx.send(result);
-    });
-    self.scan_rx = Some(rx);
+          Ok(entries)
+        })();
+        let _ = tx.send(result);
+      })
+      .is_ok()
+    {
+      self.scan_rx = Some(rx);
+    }
   }
 
-  fn request_selected_load(&mut self) {
+  fn request_selected_load(&mut self, runtime: &AsyncRuntime) {
     if self.load_rx.is_some() {
       return;
     }
@@ -807,61 +929,83 @@ impl<S: MediaListSpec> MediaListUi<S> {
       return;
     }
     let path = entry.path.clone();
+    let signature = (entry.version.0, entry.version.1, entry.modified);
     let worker_path = path.clone();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-      if S::SUPPORTS_DURATION {
-        if let Some(metadata) = load_recording_playback_metadata(&worker_path) {
-          let _ = tx.send(MediaLoadResult::Header {
-            path: worker_path.clone(),
-            duration_us: metadata.duration_us,
-            info: MediaInfo {
-              width: metadata.max_width,
-              height: metadata.max_height,
-              timestamp: metadata.started_at,
-              frame_rate: Some(metadata.frame_rate),
-            },
-          });
+    let reader = MediaRead::begin();
+    if runtime
+      .try_submit_read(move |cancel| {
+        let _reader = reader;
+        if cancel.is_cancelled() || media_signature(&worker_path).ok() != Some(signature) {
+          return;
         }
-        let recording = load_recording_playback(&worker_path).map(Arc::new);
-        let duration_us = recording
-          .as_ref()
-          .map(|recording| recording.metadata().duration_us)
-          .unwrap_or(0);
-        let info = recording
-          .as_ref()
-          .map(|recording| recording_info(recording));
-        let valid = recording.is_some();
+        if S::SUPPORTS_DURATION {
+          if let Some(metadata) = load_recording_playback_metadata(&worker_path) {
+            if media_signature(&worker_path).ok() != Some(signature) {
+              return;
+            }
+            let _ = tx.send(MediaLoadResult::Header {
+              path: worker_path.clone(),
+              signature,
+              duration_us: metadata.duration_us,
+              info: MediaInfo {
+                width: metadata.max_width,
+                height: metadata.max_height,
+                timestamp: metadata.started_at,
+                frame_rate: Some(metadata.frame_rate),
+              },
+            });
+          }
+          let recording = load_recording_playback(&worker_path).map(Arc::new);
+          let duration_us = recording
+            .as_ref()
+            .map(|recording| recording.metadata().duration_us)
+            .unwrap_or(0);
+          let info = recording
+            .as_ref()
+            .map(|recording| recording_info(recording));
+          let valid = recording.is_some();
+          if media_signature(&worker_path).ok() != Some(signature) {
+            return;
+          }
+          let _ = tx.send(MediaLoadResult::Complete {
+            path: worker_path,
+            signature,
+            duration_us,
+            info,
+            preview: None,
+            recording,
+            valid,
+          });
+          return;
+        }
+
+        let preview = S::load_preview(&worker_path);
+        let info = preview.as_ref().map(|preview| MediaInfo {
+          width: preview.width,
+          height: preview.height,
+          timestamp: preview.timestamp.clone(),
+          frame_rate: None,
+        });
+        let valid = preview.is_some();
+        if media_signature(&worker_path).ok() != Some(signature) {
+          return;
+        }
         let _ = tx.send(MediaLoadResult::Complete {
           path: worker_path,
-          duration_us,
+          signature,
+          duration_us: 0,
           info,
-          preview: None,
-          recording,
+          preview,
+          recording: None,
           valid,
         });
-        return;
-      }
-
-      let preview = S::load_preview(&worker_path);
-      let info = preview.as_ref().map(|preview| MediaInfo {
-        width: preview.width,
-        height: preview.height,
-        timestamp: preview.timestamp.clone(),
-        frame_rate: None,
-      });
-      let valid = preview.is_some();
-      let _ = tx.send(MediaLoadResult::Complete {
-        path: worker_path,
-        duration_us: 0,
-        info,
-        preview,
-        recording: None,
-        valid,
-      });
-    });
-    self.loading_path = Some(path);
-    self.load_rx = Some(rx);
+      })
+      .is_ok()
+    {
+      self.loading_path = Some(path);
+      self.load_rx = Some(rx);
+    }
   }
 
   /// Reset media search, selection, editing, playback, and scrolling when the page is entered.
@@ -923,6 +1067,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
     else {
       return;
     };
+    self.pause_player();
     self.renaming = Some(name.clone());
     self.pending_notice = Some(MediaListNotice::ClearRenameError);
     let _ = text_input.set_text(&mut self.objects, self.rename_input, name);
@@ -966,7 +1111,12 @@ impl<S: MediaListSpec> MediaListUi<S> {
           "target media name already exists",
         ));
       }
-      fs::rename(&old_path, &new_path)?;
+      self.check_source(&old_path)?;
+      tg_service_recording::media::rename(directory, &old_path, &new_path)?;
+      self.scan_rx = None;
+      self.load_rx = None;
+      self.loading_path = None;
+      self.discard_player();
     }
     if let Some(entry) = self.entries.iter_mut().find(|entry| entry.name == old_name) {
       entry.name = new_name.to_string();
@@ -1013,18 +1163,15 @@ impl<S: MediaListSpec> MediaListUi<S> {
   /// # Errors
   ///
   /// Propagate failure to remove the primary media file; companion audio cleanup is best effort.
-  pub fn finish_delete(&mut self, path: &Path) -> io::Result<()> {
-    let audio_path = S::SUPPORTS_DURATION
-      .then(|| load_recording_playback_metadata(path))
-      .flatten()
-      .and_then(|metadata| metadata.audio.map(|audio| audio.path))
-      .or_else(|| S::SUPPORTS_DURATION.then(|| path.with_extension("audio.wav")));
-    fs::remove_file(path)?;
-    if let Some(audio_path) = audio_path
-      && audio_path.is_file()
-    {
-      let _ = fs::remove_file(audio_path);
-    }
+  pub fn finish_delete(&mut self, path: &Path) -> io::Result<bool> {
+    self.check_source(path)?;
+    let directory = self
+      .directory
+      .as_deref()
+      .ok_or_else(|| io::Error::other("inactive media page"))?;
+    let retained = tg_service_recording::media::delete(directory, path, S::SUPPORTS_DURATION)?;
+    self.scan_rx = None;
+    self.load_rx = None;
     self.entries.retain(|entry| entry.path != path);
     self.selected = self
       .selected
@@ -1032,8 +1179,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
     self.pending_delete = None;
     self.discard_player();
     self.loading_path = None;
-    self.request_selected_load();
-    Ok(())
+    Ok(retained)
   }
 
   /// Scroll the media list and clamp selection to its visible rows.
@@ -1108,6 +1254,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
     layout: &LayoutService,
     audio: &mut AudioService,
     storage: &StorageService,
+    runtime: &AsyncRuntime,
   ) {
     for audio_id in self.stale_audio_ids.drain(..) {
       let _ = audio.remove(self.objects.audio_mut(), audio_id);
@@ -1115,33 +1262,17 @@ impl<S: MediaListSpec> MediaListUi<S> {
     self.reload_elapsed += dt;
     if self.reload_elapsed >= Duration::from_millis(500) {
       self.reload_elapsed = Duration::ZERO;
-      self.start_scan();
+      self.start_scan(runtime);
     }
-    if let Some(result) = self.scan_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
-      self.scan_rx = None;
-      if let Ok(mut scanned) = result {
-        let selected = self
-          .filtered_entries()
-          .get(self.selected)
-          .map(|v| v.name.clone());
-        for entry in &mut scanned {
-          if let Some(old) = self
-            .entries
-            .iter()
-            .find(|old| old.path == entry.path && old.modified == entry.modified)
-          {
-            entry.duration_us = old.duration_us;
-            entry.info = old.info.clone();
-            entry.preview = old.preview.clone();
-            entry.recording = old.recording.clone();
-            entry.valid = old.valid;
-          }
+    match self.scan_rx.as_ref().map(|rx| rx.try_recv()) {
+      Some(Ok(result)) => {
+        self.scan_rx = None;
+        if let Ok(entries) = result {
+          self.merge_entries(entries);
         }
-        self.entries = scanned;
-        self.selected = selected
-          .and_then(|name| self.filtered_entries().iter().position(|v| v.name == name))
-          .unwrap_or(0);
       }
+      Some(Err(TryRecvError::Disconnected)) => self.scan_rx = None,
+      _ => {}
     }
     let mut load_results = Vec::new();
     let mut load_disconnected = false;
@@ -1157,27 +1288,48 @@ impl<S: MediaListSpec> MediaListUi<S> {
         }
       }
     }
+    let selected = self
+      .filtered_entries()
+      .get(self.selected)
+      .map(|e| e.path.clone());
+    if selected != self.loading_path {
+      load_results.clear();
+      self.load_rx = None;
+      self.loading_path = None;
+    }
     for result in load_results {
       match result {
         MediaLoadResult::Header {
           path,
+          signature,
           duration_us,
           info,
         } => {
-          if let Some(entry) = self.entries.iter_mut().find(|entry| entry.path == path) {
+          if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| media_entry_matches_signature(entry, &path, signature))
+          {
             entry.duration_us = duration_us;
             entry.info = Some(info);
+          } else {
+            self.reload_elapsed = Duration::from_millis(500);
           }
         }
         MediaLoadResult::Complete {
           path,
+          signature,
           duration_us,
           info,
           preview,
           recording,
           valid,
         } => {
-          if let Some(entry) = self.entries.iter_mut().find(|entry| entry.path == path) {
+          if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| media_entry_matches_signature(entry, &path, signature))
+          {
             if info.is_some() {
               entry.duration_us = duration_us;
               entry.info = info;
@@ -1185,15 +1337,34 @@ impl<S: MediaListSpec> MediaListUi<S> {
             entry.preview = preview;
             entry.recording = recording;
             entry.valid = Some(valid);
+          } else {
+            self.reload_elapsed = Duration::from_millis(500);
           }
           self.loading_path = None;
+          self.load_rx = None;
         }
       }
     }
     if load_disconnected {
       self.load_rx = None;
+      self.loading_path = None;
+      self.reload_elapsed = Duration::from_millis(500);
     }
-    self.request_selected_load();
+    if self.cached_path != selected {
+      if let Some(entry) = self
+        .entries
+        .iter_mut()
+        .find(|e| Some(&e.path) == self.cached_path.as_ref())
+      {
+        entry.preview = None;
+        entry.recording = None;
+        if entry.valid == Some(true) {
+          entry.valid = None;
+        }
+      }
+      self.cached_path = selected;
+    }
+    self.request_selected_load(runtime);
     self.sync_player_to_selection();
     if let Some(mut player) = self.player.take() {
       if player.recording.metadata().audio.is_some() {
@@ -2084,7 +2255,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
     if self
       .player
       .as_ref()
-      .is_some_and(|player| player.path == path)
+      .is_some_and(|player| player.path == path && Arc::ptr_eq(&player.recording, &recording))
     {
       return;
     }
@@ -2853,6 +3024,7 @@ mod tests {
       name: "capture".to_string(),
       path: PathBuf::from("capture.json"),
       modified: SystemTime::UNIX_EPOCH,
+      version: (0, None),
       duration_us: 0,
       info: Some(MediaInfo {
         width: 8,
@@ -2874,6 +3046,36 @@ mod tests {
   }
 
   #[test]
+  fn media_load_signature_rejects_same_path_replacement() {
+    let nonce = SystemTime::now()
+      .duration_since(SystemTime::UNIX_EPOCH)
+      .unwrap()
+      .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+      "tui-game-media-signature-{}-{nonce}.json",
+      std::process::id()
+    ));
+    fs::write(&path, b"first").unwrap();
+    let signature = media_signature(&path).unwrap();
+    let entry = MediaEntry {
+      name: "capture".to_string(),
+      path: path.clone(),
+      modified: signature.2,
+      version: (signature.0, signature.1),
+      duration_us: 0,
+      info: None,
+      preview: None,
+      recording: None,
+      valid: None,
+    };
+
+    assert!(media_entry_matches_signature(&entry, &path, signature));
+    fs::write(&path, b"replacement contents").unwrap();
+    assert!(!media_entry_matches_signature(&entry, &path, signature));
+    fs::remove_file(path).unwrap();
+  }
+
+  #[test]
   fn filtered_rows_keep_visible_hit_areas_after_count_and_scroll_changes() {
     let hit_area = HitAreaService::new();
     let mut text_input = TextInputService::new();
@@ -2886,6 +3088,7 @@ mod tests {
         name: name.to_string(),
         path: PathBuf::from(name),
         modified: SystemTime::UNIX_EPOCH,
+        version: (0, None),
         duration_us: 0,
         info: None,
         preview: None,
@@ -3180,6 +3383,7 @@ mod tests {
       name: "recording".to_string(),
       path: path.clone(),
       modified: SystemTime::UNIX_EPOCH,
+      version: (0, None),
       duration_us: playback.metadata().duration_us,
       info: Some(recording_info(&playback)),
       preview: None,
@@ -3305,6 +3509,7 @@ mod tests {
       name: "recording".to_string(),
       path: path.clone(),
       modified: SystemTime::UNIX_EPOCH,
+      version: (0, None),
       duration_us: playback.metadata().duration_us,
       info: Some(recording_info(&playback)),
       preview: None,
@@ -3406,6 +3611,7 @@ mod tests {
       name: "capture".to_string(),
       path: PathBuf::from("capture.json"),
       modified: SystemTime::UNIX_EPOCH,
+      version: (0, None),
       duration_us: 0,
       info: Some(MediaInfo {
         width: 100,

@@ -44,6 +44,8 @@ pub enum LuaCallPhase {
   UpdateFrame,
   /// The render stage of the operation.
   Render,
+  /// The deferred shader replay stage.
+  Effect,
   /// The save game stage of the operation.
   SaveGame,
   /// The save best stage of the operation.
@@ -65,6 +67,10 @@ pub enum LuaCallPhase {
 /// * `clipboard` - The shared system clipboard.
 #[derive(Clone, Debug)]
 pub struct LuaApiConfig {
+  /// Optional package target inherited by the session.
+  pub package_target_fps: Option<u16>,
+  /// Player frame limit at session initialization.
+  pub player_fps_limit: Option<u16>,
   /// Optional host scheduler capability.
   pub admission: Option<tg_service_async::Admission>,
   /// The debug enabled.
@@ -86,6 +92,8 @@ pub struct LuaApiConfig {
 impl Default for LuaApiConfig {
   fn default() -> Self {
     Self {
+      package_target_fps: None,
+      player_fps_limit: None,
       admission: None,
       input_method: None,
       clipboard: None,
@@ -413,6 +421,7 @@ pub enum LuaHostCommand {
 /// * `debug_log_dropped` - The debug log dropped.
 #[derive(Debug)]
 pub(crate) struct LuaApiState {
+  pub frame_rate: crate::frame::FrameRate,
   /// The state and services needed for the operation.
   pub context: LuaApiContext,
   /// The session or page object pool.
@@ -511,6 +520,7 @@ pub(crate) fn build_environment(
   let state = Rc::new(RefCell::new(LuaApiState {
     context,
     objects,
+    frame_rate: Default::default(),
     phase: LuaCallPhase::Loading,
     commands: Vec::new(),
     draw_command_count: 0,

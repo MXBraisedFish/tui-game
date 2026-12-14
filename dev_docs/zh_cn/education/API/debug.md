@@ -2,117 +2,139 @@
 
 ## 前言
 
-写脚本难免遇到变量值不对、偶发报错或画面卡顿。`debug` 库集合了调试日志、断言检查、受保护调用和性能监控四类工具，帮你快速定位问题，同时确保脚本更稳健。
+本文档介绍 `debug` 库提供的调试日志、断言校验、受保护调用与运行时性能监控能力，帮助开发者高效定位逻辑错误并排查性能瓶颈。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 科普：调试模式与调试机制 | 先搞懂调试模式、日志分级与预算监控   | [科普：调试模式与调试机制](#科普调试模式与调试机制) |
-| 入门：打印日志与断言 | 用 `debug.print`/`warn` 和 `debug.assert` 排错 | [入门：打印日志与断言](#入门打印日志与断言) |
-| 进阶：受保护调用     | 用 `debug.pcall` / `debug.xpcall` 兜底风险操作 | [进阶：受保护调用](#进阶受保护调用)       |
-| 进阶：观察内存与回调耗时 | 用监控接口排查卡顿与内存上涨         | [进阶：观察内存与回调耗时](#进阶观察内存与回调耗时) |
-| 常见注意点           | 哪些错误无法被捕获                       | [常见注意点](#常见注意点)                     |
+| 章节                     | 说明                                         | 索引                                              |
+| ------------------------ | -------------------------------------------- | ------------------------------------------------- |
+| 科普：调试模式与监控机制 | 理解调试模式开关对各类接口的影响             | [科普：调试模式与监控机制](#科普调试模式与监控机制) |
+| 示例一：分级日志与断言   | 逐步骤输出调试日志并使用 `debug.assert` 校验 | [示例一：分级日志与断言](#示例一分级日志与断言)   |
+| 示例二：使用受保护调用兜底 | 通过 `debug.pcall` / `debug.xpcall` 拦截普通异常 | [示例二：使用受保护调用兜底](#示例二使用受保护调用兜底) |
+| 示例三：监控内存与回调耗时 | 在调试模式下定位内存增长与慢回调             | [示例三：监控内存与回调耗时](#示例三监控内存与回调耗时) |
+| 常见注意点               | 不可捕获的致命错误与日志限流                 | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
-| 说明                     | 链接                                        |
-| ------------------------ | ------------------------------------------- |
-| `debug` 库 API 使用文档  | [debug](../../api/debug.md)                 |
-| 模组脚本开发安全限制     | [模组脚本开发安全限制](../../format/SAFE.md) |
+| 说明                    | 链接                                         |
+| ----------------------- | -------------------------------------------- |
+| `debug` 库 API 使用文档 | [debug](../../api/debug.md)                  |
+| 模组脚本开发安全限制    | [模组脚本开发安全限制](../../format/SAFE.md) |
 
 ---
 
-## 科普：调试模式与调试机制
+## 科普：调试模式与监控机制
 
-在 TUI GAME 里，面向开发排错的能力有一个总开关——**调试模式**（在程序设置中开启）：
+TUI GAME 将面向开发排错的日志与监控接口统一绑定到程序设置中的**调试模式**开关：
 
-- **开启调试模式时**：`debug.print`/`info`/`warn`/`error` 会把消息写入日志；`debug.get_memory_*` 与 `debug.get_callback_*` 会返回真实的内存和耗时数据；单次回调偏慢时也会收到慢回调提示。
-- **关闭调试模式时**：日志输出会被静默忽略，监控查询返回 `nil`。这样你可以放心把调试日志留在代码里，普通玩家游玩时不会造成刷屏或额外干扰。
-- **始终生效的能力**：`debug.assert`、`debug.pcall`、`debug.xpcall` 属于正常程序控制流，无论是否开启调试模式都会照常工作。
+| 能力类别                                             | 调试模式关闭       | 调试模式开启           |
+| ---------------------------------------------------- | ------------------ | ---------------------- |
+| `debug.print` / `info` / `warn` / `error`            | 静默忽略，不写日志 | 写入调试日志           |
+| `debug.get_memory_*` / `debug.get_callback_*`        | 静默返回 `nil`     | 返回当前实时统计数值   |
+| `debug.assert` / `debug.pcall` / `debug.xpcall`      | **正常生效**       | **正常生效**           |
+
+因此在读取内存或耗时查询结果前，应先判断返回值是否为 `nil`，以便在关闭调试模式时安全运行。
 
 ---
 
-## 入门：打印日志与断言
+## 示例一：分级日志与断言
 
-### 分级输出日志
+本示例分两步展示常用日志分级输出与关键参数断言。
 
-推荐根据重要程度选择 `debug.info`、`debug.warn`、`debug.error`，或者用 `debug.print` 自定义标题与日志等级：
+### 步骤 1：按重要程度输出日志
+
+常规信息可使用 `debug.info` / `debug.warn` / `debug.error`；需要自定义标题或时间戳时使用 `debug.print`：
 
 ```lua
-debug.info("关卡加载完成")
-debug.warn("玩家生命值低于 10%")
-debug.error("存档字段缺失，已恢复默认值")
+-- 1. 快捷分级日志
+debug.info("关卡初始化完成")
+debug.warn("生命值低于阈值")
+debug.error("缺少必需的配置字段")
 
--- 带自定义标题、等级与时间戳
-debug.print("当前坐标 (10, 5)", {
-  title = "PLAYER",
+-- 2. 带自定义标题、等级与时间戳的日志
+debug.print("玩家进入区域 B2", {
+  title = "MAP",
   level = debug.DEBUG,
   show_time = true,
+  show_session_type = true,
 })
+
+-- 3. 搭配 table.pretty 打印复杂表结构
+local player = { x = 10, y = 4, items = { "剑", "盾" } }
+debug.print(table.pretty(player), { title = "STATE" })
 ```
 
-> 打印复杂表结构时，常搭配 `table.pretty(tbl)` 一起用：`debug.print(table.pretty(my_table))`。
+### 步骤 2：使用 `debug.assert` 守住前置条件
 
-### 用断言尽早暴露逻辑错误
-
-`debug.assert` 在条件为 `false` 或 `nil` 时立刻抛错，适合在开发期守住关键假设：
+在关键函数入口对输入做断言，一旦条件为 `false` 或 `nil` 会立刻抛出异常并提示原因：
 
 ```lua
-local function set_hp(hp)
-  debug.assert(type(hp) == "number" and hp >= 0, { message = "hp 必须为非负数" })
-  return hp
+local function apply_damage(hp, damage)
+  debug.assert(type(hp) == "number" and type(damage) == "number", {
+    message = "hp 与 damage 必须为数字",
+  })
+  debug.assert(damage >= 0, { message = "伤害值不能为负数" })
+  return math.max({ 0, hp - damage })
 end
 ```
 
 ---
 
-## 进阶：受保护调用
+## 示例二：使用受保护调用兜底
 
-解析外部 JSON、尝试加载可选配置文件或执行可能抛错的函数时，用 `debug.pcall` 可以避免整个游戏直接崩溃：
+解析外部 JSON 或执行可能出错的第三方数据时，使用 `debug.pcall` 捕获普通异常，避免脚本直接中断：
 
 ```lua
-local ok, result = debug.pcall(serialization.json_decode, raw_text)
-if ok then
-  debug.info("解析成功：" .. tostring(result.name))
-else
-  -- 失败时 result 是错误信息字符串
-  debug.warn("JSON 解析失败，改用默认配置：" .. tostring(result))
+local function safe_parse_config(raw_json)
+  -- 第一个返回值 ok 表示是否成功；失败时 result 为错误信息
+  local ok, result = debug.pcall(serialization.json_decode, raw_json)
+  if ok then
+    return result
+  end
+  debug.warn("配置解析失败，已回退默认值：" .. tostring(result))
+  return { difficulty = "normal" }
 end
 ```
 
-如果需要对错误做统一包装或格式化，可以用 `debug.xpcall` 指定一个错误处理函数：
+若需要统一加工错误信息，可使用 `debug.xpcall` 指定错误处理回调：
 
 ```lua
 local ok, data = debug.xpcall(
   function()
-    return serialization.json_decode(raw_text)
+    return serialization.json_decode(raw_json)
   end,
   function(err)
-    return "[配置加载异常] " .. tostring(err)
+    return "[ConfigError] " .. tostring(err)
   end
 )
 ```
 
 ---
 
-## 进阶：观察内存与回调耗时
+## 示例三：监控内存与回调耗时
 
-如果感觉画面偶尔掉帧，或者担心表对象越积越多，可以在调试模式下打印当前内存与回调消耗：
+在较重的物理更新或渲染逻辑末尾采样当前内存与回调消耗，当耗时接近预算时主动记录告警：
 
 ```lua
 function Update(dt)
-  -- ... 你的更新逻辑 ...
-  local used = debug.get_memory_used()
-  local limit = debug.get_memory_limit()
-  local cost_ms = debug.get_callback_time()
-  if used ~= nil and cost_ms ~= nil and cost_ms > 10 then
-    debug.warn(
-      "Update 耗时偏高：" .. tostring(cost_ms) .. " ms，内存 " ..
-      tostring(used) .. " / " .. tostring(limit)
-    )
+  -- ... 执行核心逻辑 ...
+
+  -- 关闭调试模式时以下接口返回 nil，需先判空
+  local elapsed_ms = debug.get_callback_time()
+  local time_limit = debug.get_callback_time_limit()
+  local used_bytes = debug.get_memory_used()
+  local limit_bytes = debug.get_memory_limit()
+
+  if elapsed_ms ~= nil and elapsed_ms > 10 then
+    debug.warn(string.format(
+      "Update 耗时 %.2f / %.0f ms，内存 %.1f / %.1f MiB",
+      elapsed_ms,
+      time_limit,
+      used_bytes / (1024 * 1024),
+      limit_bytes / (1024 * 1024)
+    ))
   end
 end
 ```
@@ -121,6 +143,6 @@ end
 
 ## 常见注意点
 
-- `debug.pcall` 和 `debug.xpcall` **只能捕获普通运行时错误**；如果是内存超限、单次回调时间/指令预算超限、或每帧绘制命令超限等致命安全错误，会直接穿透并终止当前会话。
-- 调试日志有速率限制（每秒最多 100 条），请不要在每帧 `Render()` 里无条件狂打日志。
-- 详细安全预算与同步错误码见文档⌊[模组脚本开发安全限制-内存与执行预算](../../format/SAFE.md#内存与执行预算)⌉与文档⌊[模组脚本开发安全限制-异常与错误边界](../../format/SAFE.md#异常与错误边界)⌉。
+- `debug.pcall` / `debug.xpcall` **无法捕获致命安全错误**（内存超限、时间/指令预算超限、致命绘制或命令上限超限），此类错误会直接终止当前会话。
+- 调试日志速率上限为每秒 **100** 条，应避免在每帧 `Render` 中无条件循环打印。
+- 完整预算与同步错误码表见文档⌊[模组脚本开发安全限制-异常与错误边界](../../format/SAFE.md#异常与错误边界)⌉。

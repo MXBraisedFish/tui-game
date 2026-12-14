@@ -127,7 +127,7 @@ pub const DEFAULT_FILES: &[(&str, &str)] = &[
   ),
   (
     PROFILE_PACKAGE_STATE_FILE,
-    r#"{"games":{},"screensavers":{}}"#,
+    r#"{"defaults":{"enabled":true,"debug":false},"games":{},"screensavers":{}}"#,
   ),
   (
     PROFILE_SCREENSHOT_FILE,

@@ -2,18 +2,19 @@
 
 ## 前言
 
-想在「关于」页面放一个模组官网、GitHub 主页链接，或者一键打开模组 `assets/` 里的说明文档/图片？`widget.link` 提供了自带悬停高亮、支持点击打开或复制链接地址的超链接组件。
+本文档介绍 `widget.link` 超链接组件的构成、安全目标白名单与交互方式，通过三个示例展示网页外链、打开包内文档以及结合键盘动作模拟点击的常见用法。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 组件构成与允许的目标 | 绘制 + 交互组件，以及安全的链接白名单    | [组件构成与允许的目标](#组件构成与允许的目标) |
-| 入门：放一个可点击的网页链接 | 创建、绘制并监听 `link` 点击事件       | [入门：放一个可点击的网页链接](#入门放一个可点击的网页链接) |
-| 进阶：打开包内文档与模拟点击 | 指向 `assets/` 文件及 `widget.link.click` | [进阶：打开包内文档与模拟点击](#进阶打开包内文档与模拟点击) |
-| 常见注意点           | 打开冷却时间与安全限制                   | [常见注意点](#常见注意点)                     |
+| 章节                         | 说明                                       | 索引                                              |
+| ---------------------------- | ------------------------------------------ | ------------------------------------------------- |
+| 组件构成与允许目标           | 绘制 + 交互组件以及网页与 `assets/` 白名单 | [组件构成与允许目标](#组件构成与允许目标)         |
+| 示例一：放置可点击的网页外链 | 逐步骤创建、监听点击事件并绘制超链接       | [示例一：放置可点击的网页外链](#示例一放置可点击的网页外链) |
+| 示例二：打开模组包内文档资源 | 指向 `assets/` 下的文档并配置复制行为      | [示例二：打开模组包内文档资源](#示例二打开模组包内文档资源) |
+| 示例三：支持键盘选中的模拟点击 | 结合 `widget.link.click` 兼顾纯键盘玩家    | [示例三：支持键盘选中的模拟点击](#示例三支持键盘选中的模拟点击) |
+| 常见注意点                   | 打开冷却时间、扩展名白名单与屏保限制       | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
@@ -25,62 +26,95 @@
 
 ---
 
-## 组件构成与允许的目标
+## 组件构成与允许目标
 
-`widget.link` 由 **绘制组件 + 交互组件** 构成，固定单行显示。
-
-出于安全考虑，链接目标仅支持以下两类：
-1. **网页地址**：以 `http://` 或 `https://` 开头的合法 URL；
-2. **包内资源路径**：当前模组 `assets/` 下的安全相对路径（允许目录及 `.txt`/`.md`/`.pdf`/常见图片/音视频/JSON/CSV 等文件，禁止可执行文件与越界路径）。
+`widget.link` 由 **绘制组件 + 交互组件** 构成，固定单行显示。目标地址仅允许：
+- 以 `http://` 或 `https://` 开头的合法网页 URL；
+- 当前模组 `assets/` 内的安全相对路径（支持目录及常见文本、图片、音视频、PDF、JSON、CSV 文件，拒绝可执行文件）。
 
 ---
 
-## 入门：放一个可点击的网页链接
+## 示例一：放置可点击的网页外链
+
+本示例分三步在「关于」页面中放置一个带悬停变色的项目主页链接。
+
+### 步骤 1：在 `Init` 中创建链接对象
 
 ```lua
-local repo_link = nil
+local home_link = nil
 
 function Init(ctx)
-  repo_link = widget.link.create("访问项目主页", "https://github.com/MXBraisedFish/tui-game", {
+  home_link = widget.link.create("访问项目主页", "https://github.com/MXBraisedFish/tui-game", {
     fg = color.BRIGHT_BLUE,
     hover_fg = color.BRIGHT_CYAN,
     underline = true,
   })
 end
+```
 
+### 步骤 2：在 `HandleEvent` 中接收点击回调
+
+```lua
 function HandleEvent(event)
-  if event.type == "link" and event.data.id == repo_link then
-    debug.info("链接被点击：" .. event.data.link)
+  if event.type == "link" and event.data.id == home_link then
+    -- kind 为 "clicked"（玩家点击）或 "simulated_click"（脚本模拟）
+    debug.info("触发链接 [" .. event.data.kind .. "]：" .. event.data.link)
   end
 end
+```
 
+### 步骤 3：在 `Render` 中绘制链接
+
+```lua
 function Update(dt) end
 function UpdateFrame(dt, alpha) end
 
 function Render()
-  widget.link.draw(repo_link, 4, 2)
+  widget.link.draw(home_link, 4, 2)
 end
 ```
 
 ---
 
-## 进阶：打开包内文档与模拟点击
+## 示例二：打开模组包内文档资源
 
-如果想让键盘选中链接后按确认键也能触发（不依赖鼠标），可以调用 `widget.link.click(id)`：
+除了网页地址，也可以指向模组 `assets/` 目录下的说明文档或攻略图片，并通过 `copy_to_clipboard` 控制是否同时将目标写入剪贴板：
 
 ```lua
-local guide_link = widget.link.create("打开本地攻略", "docs/guide.md", {
-  copy_to_clipboard = false,
+-- 指向当前模组的 assets/docs/manual.md
+local manual_link = widget.link.create("查看本地说明书", "docs/manual.md", {
+  fg = color.BRIGHT_GREEN,
+  hover_fg = color.BRIGHT_YELLOW,
+  copy_to_clipboard = false, -- 仅尝试打开文件，不额外复制路径
 })
+```
 
--- 键盘确认时模拟点击（会触发 kind = "simulated_click" 的 link 事件）
-widget.link.click(guide_link)
+---
+
+## 示例三：支持键盘选中的模拟点击
+
+为了让不使用鼠标的纯键盘玩家也能触发链接事件，可在玩家按下确认动作时调用 `widget.link.click`（仅发送 `kind = "simulated_click"` 事件，便于脚本统一接管反馈逻辑）：
+
+```lua
+local links = { home_link, manual_link }
+local selected_idx = 1
+
+function HandleEvent(event)
+  if event.type == "action" and event.data.state == "pressed" then
+    if event.data.action == "confirm" then
+      -- 模拟点击当前选中的链接
+      widget.link.click(links[selected_idx])
+    end
+  elseif event.type == "link" then
+    debug.info("链接被激活：" .. event.data.text .. " -> " .. event.data.link)
+  end
+end
 ```
 
 ---
 
 ## 常见注意点
 
-- 外部打开操作有 **500 ms** 冷却间隔，避免短时间内重复弹出大量浏览器或文件窗口。
-- 屏保会话调用 `widget.link.click` 会直接返回 `false`，且不接收 `link` 事件。
-- 详细允许的文件扩展名见文档⌊[模组脚本开发安全限制-组件库](../../../format/SAFE.md#组件库)⌉。
+- 玩家点击打开外部链接有 **500 ms** 冷却间隔，防止短时间重复弹出窗口。
+- 屏保会话调用 `widget.link.click` 返回 `false` 且不接收 `link` 事件。
+- 完整安全白名单见文档⌊[模组脚本开发安全限制-组件库](../../../format/SAFE.md#组件库)⌉。

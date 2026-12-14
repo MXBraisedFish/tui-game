@@ -276,7 +276,7 @@ impl GameService {
       .map_or_else(Vec::new, LuaSession::take_input_releases)
   }
 
-  /// Execute fixed 60 Hz updates and one frame update, returning the fixed-update count.
+  /// Execute fixed 60 Hz updates, returning the fixed-update count.
   ///
   /// # Errors
   ///
@@ -300,9 +300,59 @@ impl GameService {
       self.accumulator =
         Duration::from_secs_f64(self.accumulator.as_secs_f64() % fixed_delta.as_secs_f64());
     }
-    let alpha = self.accumulator.as_secs_f64() / fixed_delta.as_secs_f64();
-    session.update_frame(real_delta, alpha)?;
     Ok(updates)
+  }
+
+  /// Return how soon the next fixed update will be due for this session.
+  pub fn time_until_update(&self) -> Option<Duration> {
+    let fixed_delta = Duration::from_secs_f64(1.0 / 60.0);
+    self
+      .session
+      .as_ref()
+      .map(|_| fixed_delta.saturating_sub(self.accumulator))
+  }
+
+  /// Run the frame update immediately before rendering, using an independent presentation delta.
+  ///
+  /// # Errors
+  ///
+  /// Propagate frame callback failures and exceeded execution budgets.
+  pub fn update_frame(&mut self, elapsed: Duration) -> Result<(), LuaSessionError> {
+    let fixed_delta = Duration::from_secs_f64(1.0 / 60.0);
+    let alpha = self.accumulator.as_secs_f64() / fixed_delta.as_secs_f64();
+    self
+      .session
+      .as_mut()
+      .map_or(Ok(()), |session| session.update_frame(elapsed, alpha))
+  }
+
+  /// Update the player frame limit available to the active session.
+  pub fn set_player_fps_limit(&self, limit: Option<u16>) {
+    if let Some(session) = &self.session {
+      session.set_player_fps_limit(limit);
+    }
+  }
+
+  /// Return the current effective frame rate limit.
+  pub fn effective_fps_limit(&self) -> Option<u16> {
+    self
+      .session
+      .as_ref()
+      .and_then(LuaSession::effective_fps_limit)
+  }
+
+  /// Record one finished presentation for this owner.
+  pub fn record_presented_frame(&self, now: std::time::Instant) {
+    if let Some(session) = &self.session {
+      session.record_presented_frame(now);
+    }
+  }
+
+  /// Start frame measurements again when the visual owner changes.
+  pub fn reset_frame_samples(&self) {
+    if let Some(session) = &self.session {
+      session.reset_frame_samples();
+    }
   }
 
   /// Invoke the script Render callback and collect bounded draw commands for the frame.
@@ -504,7 +554,9 @@ mod tests {
     );
     let save = service.save_game().unwrap().unwrap();
     assert_eq!(save["updates"], 9);
-    assert_eq!(save["frames"], 2);
+    assert_eq!(save["frames"], 0);
+    service.update_frame(Duration::from_secs(1)).unwrap();
+    assert_eq!(service.save_game().unwrap().unwrap()["frames"], 1);
     service.stop();
   }
 

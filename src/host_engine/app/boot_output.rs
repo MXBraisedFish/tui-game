@@ -48,12 +48,20 @@ impl BootOutput {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::host_engine::core::ExitState;
   use crate::host_engine::core::{HostFaultDomain, HostFaultPhase};
-  use std::path::PathBuf;
 
   #[test]
   fn boot_fault_keeps_the_partially_initialized_services_available() {
-    let root = PathBuf::from(r"E:\Code\tg-test\boot-fault").join(std::process::id().to_string());
+    let root = std::env::temp_dir().join(format!(
+      "tg-boot-fault-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("data/profiles")).unwrap();
     let services = EngineServices::for_test(root.clone());
     let fault = HostFault::error(
       HostFaultPhase::Boot,
@@ -61,9 +69,19 @@ mod tests {
       "test boot failure",
     );
 
-    let output = BootOutput::from_boot_result(services, RuntimeWorld::new(), Err(fault));
+    let mut output = BootOutput::from_boot_result(services, RuntimeWorld::new(), Err(fault));
 
     assert_eq!(output.services.storage.root_dir(), root);
     assert_eq!(output.fault.unwrap().phase, HostFaultPhase::Boot);
+    let admission = output.services.async_runtime.admission();
+    assert!(crate::host_engine::shutdown::close(
+      &mut output.services,
+      output.world,
+      ExitState::new()
+    ));
+    assert!(admission.reserve(0).is_err());
+    assert!(!output.services.terminal.is_active());
+    drop(output.services);
+    std::fs::remove_dir_all(root).unwrap();
   }
 }

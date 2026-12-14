@@ -1,11 +1,15 @@
 {
   "home.settings": "Settings",
   "home.game_list": "Start Game",
-  "home.countinue": "Countine",
+  "home.countinue": "Continue",
   "home.about": "About",
   "home.exit": "Quit",
   "home.action.focus": "{key:home.focus_start_game}/{key:home.focus_continue_game}/{key:home.focus_settings}/{key:home.focus_about}/{key:home.focus_exit} Focus",
   "home.action.select": "{key:home.focus_up}/{key:home.focus_down} Select",
   "home.action.confirm": "{key:home.confirm} Confirm",
-  "home.continue_unavailable": "Continue unavailable. Save preserved."
+  "home.continue_unavailable": "Continue unavailable. Save preserved.",
+  "home.continue_missing": "Package \"{value:mod_id}\" was not found.\nYour save has been kept.",
+  "home.continue_disabled": "Package \"{value:mod_id}\" is disabled.\nYour save has been kept.",
+  "home.continue_broken": "Package \"{value:mod_id}\" cannot resume this game.\nYour save has been kept.",
+  "home.continue_scan_failed": "Package scan failed. Keeping the last results and retrying."
 }

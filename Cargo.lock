@@ -3816,11 +3816,13 @@ dependencies = [
 name = "tg-service-storage"
 version = "2.0.0"
 dependencies = [
+ "crossbeam-channel",
  "serde",
  "serde_json",
  "tg-core-atomic-fs",
  "tg-core-audio",
  "tg-core-package-id",
+ "tg-service-async",
  "tg-service-log",
  "tg-service-package",
 ]

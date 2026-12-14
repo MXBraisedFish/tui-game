@@ -305,6 +305,47 @@ impl GameKeyBindingsUi {
     self.show_color_doc = false;
     self.search_text.clear();
     self.capture = None;
+    self.rebuild(packages, profile);
+    self.selected_game_id = self.filtered_game_ids().first().cloned();
+    self.select_first_editable_action();
+  }
+
+  pub(crate) fn refresh(&mut self, packages: Vec<PackageInfo>, mut profile: KeyBindingsProfile) {
+    let old_ids = self.filtered_game_ids();
+    let index = old_ids
+      .iter()
+      .position(|id| Some(id) == self.selected_game_id.as_ref())
+      .unwrap_or(0);
+    for package in &packages {
+      let key = package.id.storage_key();
+      if let Some(game) = &package.game
+        && let Some(draft) = self.profile.user.games.get(&key)
+      {
+        let actions = profile.user.games.entry(key).or_default();
+        for (name, config) in &game.actions {
+          if !config.lock
+            && let Some(keys) = draft.get(name)
+          {
+            actions.insert(name.clone(), keys.clone());
+          }
+        }
+      }
+    }
+    self.rebuild(packages, profile);
+    let ids = self.filtered_game_ids();
+    if !self
+      .selected_game_id
+      .as_ref()
+      .is_some_and(|id| ids.contains(id))
+    {
+      self.selected_game_id = ids.get(index.min(ids.len().saturating_sub(1))).cloned();
+      self.select_first_editable_action();
+    } else if self.selected_row().is_none_or(|row| row.locked) {
+      self.select_first_editable_action();
+    }
+  }
+
+  fn rebuild(&mut self, packages: Vec<PackageInfo>, profile: KeyBindingsProfile) {
     self.profile = profile;
     self.games = packages
       .into_iter()
@@ -358,8 +399,6 @@ impl GameKeyBindingsUi {
         })
       })
       .collect();
-    self.selected_game_id = self.filtered_game_ids().first().cloned();
-    self.select_first_editable_action();
   }
 
   /// Return the shortcuts currently enabled by the game view.
@@ -389,6 +428,11 @@ impl GameKeyBindingsUi {
   /// Report whether this game key bindings ui is capturing.
   pub fn is_capturing(&self) -> bool {
     self.capture.is_some()
+  }
+
+  /// Discard only the unfinished chord, retaining the edited bindings.
+  pub(crate) fn cancel_capture(&mut self) -> bool {
+    self.capture.take().is_some()
   }
 
   /// Return the current search input.

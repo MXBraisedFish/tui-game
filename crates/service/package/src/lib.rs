@@ -367,6 +367,8 @@ pub struct ActionConfig {
 /// * `command` - The command.
 #[derive(Clone, Debug)]
 pub struct ScreensaverConfig {
+  /// Optional package frame rate limit.
+  pub target_fps: Option<u32>,
   /// The name used to identify the object or field.
   pub name: String,
   /// The truecolor.
@@ -378,6 +380,9 @@ pub struct ScreensaverConfig {
 /// Validated package metadata retained for discovery and launch.
 #[derive(Clone, Debug, Default)]
 pub struct PackageSnapshot {
+  incomplete: bool,
+  invalid: HashSet<PackageId>,
+  repair_files: Vec<PathBuf>,
   games: Vec<PackageInfo>,
   screensavers: Vec<PackageInfo>,
 }
@@ -650,6 +655,13 @@ pub struct PackageService {
   snapshot: PackageSnapshot,
   snapshot_revision: u64,
   scan_sequence: u64,
+  active_scan: Option<TaskId>,
+  pending_scan: bool,
+  pending_language: bool,
+  retry_after: Option<Instant>,
+  scan_failed: bool,
+  index: HashMap<PackageId, usize>,
+  bindings_revision: u64,
   user_game_key_actions: BTreeMap<String, BTreeMap<String, Vec<Vec<String>>>>,
   last_scan: Option<ScanRequest>,
   watcher_thread: Option<ManagedThreadId>,
@@ -758,7 +770,11 @@ impl PackageService {
       total_candidates,
     );
     let finished = scan_finished_event(&report);
-    self.publish_snapshot(report.snapshot);
+    if report.snapshot.incomplete {
+      self.defer_retry();
+    } else {
+      self.publish_snapshot(report.snapshot);
+    }
     for event in scan_events
       .into_iter()
       .chain(report.events)
@@ -775,10 +791,12 @@ impl PackageService {
     &mut self,
     async_runtime: &AsyncRuntime<E>,
   ) -> bool {
-    let Some(request) = self.prepare_scan_request(None) else {
+    if self.last_scan.is_none() {
       return false;
-    };
-    async_runtime.try_submit(PackageTask::Scan(request)).is_ok()
+    }
+    self.pending_scan = true;
+    self.poll_rescan(async_runtime);
+    self.active_scan.is_some() || self.snapshot_revision != 0
   }
 
   /// Start the manifest watcher that requests rescans without mutating snapshots off the host
@@ -821,23 +839,84 @@ impl PackageService {
     language_code: &str,
     missing_template: &str,
   ) -> bool {
-    let Some(request) = self.prepare_scan_request(Some((language_code, missing_template))) else {
+    let Some(request) = self.last_scan.as_mut() else {
       return false;
     };
-    async_runtime.try_submit(PackageTask::Scan(request)).is_ok()
+    request.language_code = language_code.to_owned();
+    request.missing_template = missing_template.to_owned();
+    self.pending_language = true;
+    self.request_rescan(async_runtime)
   }
 
-  fn prepare_scan_request(&mut self, language: Option<(&str, &str)>) -> Option<ScanRequest> {
-    let mut request = self.last_scan.clone()?;
-    let sequence = self.scan_sequence.checked_add(1)?;
-    if let Some((language_code, missing_template)) = language {
-      request.language_code = language_code.to_string();
-      request.missing_template = missing_template.to_string();
+  /// Submit at most one full scan, retaining the latest intent across admission failures.
+  pub fn poll_rescan<
+    E: From<PackageAsyncEvent> + From<tg_service_async::TaskStatusEvent> + Send + 'static,
+  >(
+    &mut self,
+    runtime: &AsyncRuntime<E>,
+  ) {
+    if !self.pending_scan
+      || self.active_scan.is_some()
+      || self
+        .retry_after
+        .is_some_and(|deadline| Instant::now() < deadline)
+    {
+      return;
     }
-    request.sequence = sequence;
-    self.scan_sequence = sequence;
-    self.last_scan = Some(request.clone());
-    Some(request)
+    let Some(mut request) = self.last_scan.clone() else {
+      return;
+    };
+    request.sequence = self.scan_sequence.wrapping_add(1);
+    match runtime.try_submit(PackageTask::Scan(request.clone())) {
+      Ok(id) => {
+        self.scan_sequence = request.sequence;
+        self.last_scan = Some(request);
+        self.pending_scan = false;
+        self.pending_language = false;
+        self.retry_after = None;
+        self.active_scan = Some(id);
+      }
+      Err(_) => {
+        self.retry_after = Some(Instant::now() + Duration::from_millis(200));
+      }
+    }
+  }
+
+  /// Retry aborted scans without replacing the last complete snapshot.
+  pub fn scan_aborted(&mut self, id: TaskId) {
+    if self.active_scan == Some(id) {
+      self.defer_retry();
+    }
+  }
+
+  fn defer_retry(&mut self) {
+    self.active_scan = None;
+    self.pending_scan = true;
+    self.scan_failed = true;
+    self.retry_after = Some(Instant::now() + Duration::from_secs(1));
+  }
+
+  /// Report a failed traversal separately from individual invalid packages.
+  pub fn scan_failed(&self) -> bool {
+    self.scan_failed
+  }
+
+  /// Report whether absence in the published view is conclusive.
+  pub fn settled(&self) -> bool {
+    self.snapshot_revision != 0
+      && !self.pending_scan
+      && self.active_scan.is_none()
+      && !self.scan_failed
+  }
+
+  /// Distinguish a malformed package from an absent one.
+  pub fn invalid_package(&self, id: &PackageId) -> bool {
+    self.snapshot.invalid.contains(id)
+  }
+
+  /// Identify changes to effective game bindings.
+  pub fn bindings_revision(&self) -> u64 {
+    self.bindings_revision
   }
 
   /// Publish a matching completed package snapshot or retain the scan failure diagnostic.
@@ -872,6 +951,18 @@ impl PackageService {
         watched_files,
       } => {
         if sequence != self.scan_sequence {
+          return None;
+        }
+        self.active_scan = None;
+        if self.pending_language {
+          return None;
+        }
+        if snapshot.incomplete {
+          if self.snapshot_revision == 0 {
+            self.defer_retry();
+            return Some(finished);
+          }
+          self.defer_retry();
           return None;
         }
         self.publish_snapshot(snapshot);
@@ -915,10 +1006,14 @@ impl PackageService {
       PackageType::Game => &self.snapshot.games,
       PackageType::Screensaver => &self.snapshot.screensavers,
     };
-    packages
-      .iter()
-      .find(|package| package.id == *package_id)
-      .cloned()
+    packages.get(*self.index.get(package_id)?).cloned()
+  }
+
+  /// Build just one effective entry for the current input owner.
+  pub fn entry_by_id(&self, id: &PackageId) -> Option<PackageListEntry> {
+    self
+      .find_by_id(id)
+      .map(|package| self.package_list_entry(package))
   }
 
   /// Revalidate a scanned package and resolve its current entry immediately before launching it.
@@ -929,6 +1024,34 @@ impl PackageService {
   /// resolved safely.
   pub fn validate_for_launch(&self, package: &PackageInfo) -> Result<PathBuf, String> {
     validate_loaded_package(package)?;
+    if let Some(request) = &self.last_scan {
+      let parent = package.path.parent().ok_or("package root is missing")?;
+      let (_, category) =
+        canonical_scan_root(&request.root, parent).ok_or("invalid package category")?;
+      if package
+        .path
+        .canonicalize()
+        .map_err(|error| error.to_string())?
+        .parent()
+        != Some(category.as_path())
+      {
+        return Err("package is no longer in its scanned category".into());
+      }
+      let current = read_package(
+        &package.path,
+        &package.dir_name,
+        &package.package_type,
+        &package.source,
+        request,
+      )
+      .map_err(|e| e.reason)?;
+      if current.id != package.id
+        || current.entry != package.entry
+        || current.game.as_ref().map(|g| g.save) != package.game.as_ref().map(|g| g.save)
+      {
+        return Err("package identity, entry or save policy changed during launch".into());
+      }
+    }
     resolve_package_entry_path(package)
   }
 
@@ -1029,7 +1152,10 @@ impl PackageService {
     &mut self,
     actions: BTreeMap<String, BTreeMap<String, Vec<Vec<String>>>>,
   ) {
-    self.user_game_key_actions = actions;
+    if self.user_game_key_actions != actions {
+      self.bindings_revision = self.bindings_revision.wrapping_add(1);
+      self.user_game_key_actions = actions;
+    }
   }
 
   fn package_list_entry(&self, info: PackageInfo) -> PackageListEntry {
@@ -1057,6 +1183,13 @@ impl PackageService {
   }
 
   fn publish_snapshot(&mut self, snapshot: PackageSnapshot) {
+    self.scan_failed = false;
+    self.index.clear();
+    for list in [&snapshot.games, &snapshot.screensavers] {
+      self
+        .index
+        .extend(list.iter().enumerate().map(|(i, p)| (p.id.clone(), i)));
+    }
     self.snapshot = snapshot;
     self.snapshot_revision = self.snapshot_revision.wrapping_add(1);
   }
@@ -1259,12 +1392,14 @@ fn run_package_watcher<E: From<PackageAsyncEvent> + Send + 'static>(
 ) -> JoinHandle<()> {
   std::thread::spawn(move || {
     let roots = package_scan_roots(&request);
-    let (raw_event_tx, raw_event_rx) = unbounded::<Event>();
+    let (raw_event_tx, raw_event_rx) = crossbeam_channel::bounded::<Event>(2048);
+    let lost_events = Arc::new(AtomicBool::new(false));
+    let overflow = lost_events.clone();
 
     let mut watcher = match RecommendedWatcher::new(
       move |result: notify::Result<Event>| {
-        if let Ok(event) = result {
-          let _ = raw_event_tx.send(event);
+        if result.is_err() || result.is_ok_and(|event| raw_event_tx.try_send(event).is_err()) {
+          overflow.store(true, Ordering::Release);
         }
       },
       Config::default(),
@@ -1281,6 +1416,19 @@ fn run_package_watcher<E: From<PackageAsyncEvent> + Send + 'static>(
             .param("error", error.to_string()),
           ),
         );
+        // Keep hot reload available even when native notifications are unavailable.
+        while !stop.load(Ordering::Acquire) {
+          for _ in 0..50 {
+            if stop.load(Ordering::Acquire) {
+              return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+          }
+          while command_rx.try_recv().is_ok() {}
+          let _ = event_tx.try_send(E::from(PackageAsyncEvent::WatchChanged {
+            package_dirs: roots.clone(),
+          }));
+        }
         return;
       }
     };
@@ -1317,9 +1465,27 @@ fn run_package_watcher<E: From<PackageAsyncEvent> + Send + 'static>(
 
     let debounce = Duration::from_millis(500);
     let mut pending = HashSet::<PathBuf>::new();
+    let mut last_repair = Instant::now();
+    let mut first_pending = None;
     let mut last_event_at: Option<Instant> = None;
 
     while !stop.load(Ordering::SeqCst) {
+      if lost_events.swap(false, Ordering::AcqRel)
+        || (last_repair.elapsed() >= Duration::from_secs(5)
+          && roots
+            .iter()
+            .any(|root| root.is_dir() && !watched_dirs.contains(root)))
+      {
+        pending.extend(roots.iter().cloned());
+        last_repair = Instant::now();
+        sync_package_watch_dirs(
+          &mut watcher,
+          &mut watched_dirs,
+          &roots,
+          watched_files.keys(),
+          &event_tx,
+        );
+      }
       for command in command_rx.try_iter() {
         match command {
           PackageWatcherCommand::SetFiles(files) => {
@@ -1352,7 +1518,7 @@ fn run_package_watcher<E: From<PackageAsyncEvent> + Send + 'static>(
         Err(RecvTimeoutError::Disconnected) => break,
       }
 
-      for event in raw_event_rx.try_iter() {
+      for event in raw_event_rx.try_iter().take(255) {
         queue_package_watch_event(
           &mut watcher,
           &mut watched_dirs,
@@ -1365,10 +1531,19 @@ fn run_package_watcher<E: From<PackageAsyncEvent> + Send + 'static>(
         last_event_at = Some(Instant::now());
       }
 
-      if !pending.is_empty() && last_event_at.is_some_and(|time| time.elapsed() >= debounce) {
+      if !pending.is_empty()
+        && (first_pending.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(1)
+          || last_event_at.is_some_and(|time| time.elapsed() >= debounce))
+      {
+        first_pending = None;
         let mut package_dirs = pending.drain().collect::<Vec<_>>();
         package_dirs.sort();
-        let _ = event_tx.send(E::from(PackageAsyncEvent::WatchChanged { package_dirs }));
+        if event_tx
+          .try_send(E::from(PackageAsyncEvent::WatchChanged { package_dirs }))
+          .is_err()
+        {
+          lost_events.store(true, Ordering::Release);
+        }
         last_event_at = None;
       }
     }
@@ -1381,6 +1556,7 @@ fn snapshot_watched_files(snapshot: &PackageSnapshot) -> Vec<PathBuf> {
     .iter()
     .chain(snapshot.screensavers.iter())
     .flat_map(|info| info.watched_files.clone())
+    .chain(snapshot.repair_files.iter().cloned())
     .collect()
 }
 
@@ -1767,6 +1943,9 @@ fn scan_dir(
   } = target;
   let dir = request.root.join(relative);
   let Some((canonical_root, canonical_dir)) = canonical_scan_root(&request.root, &dir) else {
+    if dir.try_exists().unwrap_or(true) {
+      report.snapshot.incomplete = true;
+    }
     return;
   };
   if !canonical_dir.starts_with(&canonical_root) {
@@ -1774,11 +1953,22 @@ fn scan_dir(
   }
   let entries = match std::fs::read_dir(&dir) {
     Ok(e) => e,
-    Err(_) => return,
+    Err(_) => {
+      report.snapshot.incomplete = true;
+      return;
+    }
   };
 
-  for entry in entries.flatten() {
+  for entry in entries {
+    let Ok(entry) = entry else {
+      report.snapshot.incomplete = true;
+      continue;
+    };
     let path = entry.path();
+    if path.try_exists().is_err() {
+      report.snapshot.incomplete = true;
+      continue;
+    }
     if !path.is_dir() {
       continue;
     }
@@ -1833,7 +2023,27 @@ fn scan_dir(
         insert(&mut report.snapshot, info);
       }
       Err(error) => {
+        if error.code == "read_failed"
+          && std::fs::File::open(path.join(error.source_file.name()))
+            .is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound)
+        {
+          report.snapshot.incomplete = true;
+        }
+        if let Ok(raw) = read_package_config_file::<serde_json::Value>(
+          &path,
+          config_file_for(expected_type),
+          MAX_PACKAGE_MANIFEST_BYTES,
+        ) && let Some(value) = raw["entry"].as_str()
+          && let Ok(entry) = resolve_entry(&path, value)
+        {
+          let file = path.join("scripts").join(entry);
+          report.snapshot.repair_files.push(file.clone());
+          report.watched_files.push(file);
+        }
         let package_id = read_manifest_package_id(&path, source);
+        if let Some(id) = &package_id {
+          report.snapshot.invalid.insert(id.clone());
+        }
         let relative_package_path = format!("{relative}/{dir_name}/package.json");
         report.events.extend(
           error
@@ -1998,6 +2208,8 @@ fn read_package(
     PackageType::Screensaver => {
       let screen: RawScreensaverConfig =
         read_package_config_file(dir, "screensaver.json", MAX_PACKAGE_MANIFEST_BYTES)?;
+      validate_target_fps(screen.target_fps)
+        .map_err(|reason| PackageReadError::at("target_fps", reason).in_file("screensaver.json"))?;
       watched_files.push(dir.join("screensaver.json"));
       (
         screen.entry.clone(),
@@ -2062,22 +2274,8 @@ fn read_package(
   let (game, screensaver) = match (raw_game, raw_screensaver) {
     (Some(g), None) => {
       let source_file = "game.json";
-      if g
-        .target_fps
-        .is_some_and(|target_fps| !VALID_TARGET_FPS.contains(&target_fps))
-      {
-        let target_fps = g.target_fps.expect("checked as present");
-        return Err(
-          PackageReadError::at(
-            "target_fps",
-            format!(
-              "target_fps must be one of {:?}, got {}",
-              VALID_TARGET_FPS, target_fps
-            ),
-          )
-          .in_file(source_file),
-        );
-      }
+      validate_target_fps(g.target_fps)
+        .map_err(|reason| PackageReadError::at("target_fps", reason).in_file(source_file))?;
       if g.command.trim().is_empty() {
         return Err(PackageReadError::at("command", "game.command is empty").in_file(source_file));
       }
@@ -2194,6 +2392,7 @@ fn read_package(
           name,
           truecolor: s.truecolor.unwrap_or(false),
           command: s.command,
+          target_fps: s.target_fps,
         }),
       )
     }
@@ -2205,6 +2404,7 @@ fn read_package(
     }
   };
 
+  watched_files.push(dir.join("scripts").join(&entry));
   let package = PackageInfo {
     id: package_id,
     source: *source,
@@ -2363,6 +2563,17 @@ fn validate_api_version(requirement: &str) -> Result<(), String> {
   }
 }
 
+fn validate_target_fps(target: Option<u32>) -> Result<(), String> {
+  if let Some(fps) = target
+    && !VALID_TARGET_FPS.contains(&fps)
+  {
+    return Err(format!(
+      "target_fps must be one of {VALID_TARGET_FPS:?}, got {fps}"
+    ));
+  }
+  Ok(())
+}
+
 fn validate_loaded_package(package: &PackageInfo) -> Result<(), String> {
   let expected_id = PackageId::new(package.source, package.package_type, package.mod_id.clone())?;
   if expected_id != package.id {
@@ -2379,15 +2590,7 @@ fn validate_loaded_package(package: &PackageInfo) -> Result<(), String> {
       if package.screensaver.is_some() {
         return Err("game package contains screensaver configuration".to_string());
       }
-      if game
-        .target_fps
-        .is_some_and(|fps| !VALID_TARGET_FPS.contains(&fps))
-      {
-        return Err(format!(
-          "invalid game target_fps {}",
-          game.target_fps.expect("checked as present")
-        ));
-      }
+      validate_target_fps(game.target_fps)?;
       if normalize_language_codes(&game.supported_languages)? != game.supported_languages {
         return Err("game.language contains non-canonical language codes".to_string());
       }
@@ -2405,6 +2608,7 @@ fn validate_loaded_package(package: &PackageInfo) -> Result<(), String> {
         .screensaver
         .as_ref()
         .ok_or("screensaver package has no screensaver configuration")?;
+      validate_target_fps(screensaver.target_fps)?;
       if screensaver.command.trim().is_empty() {
         return Err("screensaver.command is empty".to_string());
       }
@@ -2668,6 +2872,7 @@ struct RawActionConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawScreensaverConfig {
+  target_fps: Option<u32>,
   name: RawPackageText,
   entry: String,
   #[serde(default)]
@@ -4359,6 +4564,81 @@ mod tests {
   }
 
   #[test]
+  fn rejected_scan_keeps_revision_and_retries_latest_language() {
+    let root = temp_root("retry");
+    write_game(&root, "data/mod/game", "test", "Test");
+    let mut service = PackageService::new();
+    let mut log = LogService::new();
+    scan(&mut service, &root, &mut log, "en_us");
+    let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+    let mut leases = Vec::new();
+    while let Ok(lease) = runtime.admission().reserve(1) {
+      leases.push(lease);
+    }
+    let before = service.scan_sequence;
+    assert!(service.request_rescan_for_language(&runtime, "zh_cn", MISSING));
+    assert_eq!(service.scan_sequence, before);
+    assert!(service.pending_scan);
+    drop(leases);
+    let start = Instant::now();
+    while !service.settled() {
+      service.poll_rescan(&runtime);
+      poll_async_package_events(&runtime, &mut service, &mut log);
+      assert!(start.elapsed() < Duration::from_secs(5));
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(service.last_scan.as_ref().unwrap().language_code, "zh_cn");
+    assert_eq!(service.scan_sequence, before + 1);
+    let revision = service.snapshot_revision();
+    std::fs::rename(root.join("data/mod/game"), root.join("old")).unwrap();
+    std::fs::write(root.join("data/mod/game"), "invalid root").unwrap();
+    assert!(service.request_rescan(&runtime));
+    while !service.scan_failed() {
+      poll_async_package_events(&runtime, &mut service, &mut log);
+      assert!(start.elapsed() < Duration::from_secs(5));
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(service.snapshot_revision(), revision);
+    assert_eq!(service.total_count(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+  }
+  #[test]
+  fn burst_retains_a_single_trailing_scan() {
+    let root = temp_root("burst");
+    write_game(&root, "data/mod/game", "initial", "Initial");
+    let mut service = PackageService::new();
+    let mut log = LogService::new();
+    scan(&mut service, &root, &mut log, "en_us");
+    let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+    let start = Instant::now();
+    let initial = service.scan_sequence;
+    let accepted = (0..100)
+      .filter(|_| service.request_rescan(&runtime))
+      .count();
+    println!(
+      "notifications=100 accepted={accepted} rejected={} submitted={} elapsed={:?}",
+      100 - accepted,
+      service.scan_sequence - initial,
+      start.elapsed()
+    );
+    assert_eq!(service.scan_sequence - initial, 1);
+    write_game(&root, "data/mod/game", "tail", "Tail");
+    while !service.settled() {
+      poll_async_package_events(&runtime, &mut service, &mut log);
+      service.poll_rescan(&runtime);
+      assert!(start.elapsed() < Duration::from_secs(10));
+      std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(service.scan_sequence - initial, 2);
+    assert_eq!(service.total_count(), 2);
+    println!(
+      "merged=98 submitted=2 published=2 trailing=1 settled={:?}",
+      start.elapsed()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
   fn request_rescan_replaces_snapshot() {
     let root = temp_root("rescan");
     write_game(&root, "data/mod/game", "first", "First");
@@ -4639,6 +4919,27 @@ mod tests {
     assert!(service.request_rescan(&runtime));
     let older_sequence = service.scan_sequence;
     assert!(service.request_rescan_for_language(&runtime, "zh_cn", MISSING));
+    assert_eq!(service.scan_sequence, older_sequence);
+    assert!(
+      service
+        .handle_async_event(
+          PackageAsyncEvent::SnapshotReady {
+            sequence: older_sequence,
+            snapshot: PackageSnapshot::default(),
+            finished: scan_finished_event(&ScanReport {
+              snapshot: PackageSnapshot::default(),
+              events: vec![],
+              errors: 0,
+              duplicates: 0,
+              watched_files: vec![]
+            }),
+            watched_files: vec![]
+          },
+          &mut log
+        )
+        .is_none()
+    );
+    service.poll_rescan(&runtime);
     let latest_sequence = service.scan_sequence;
     assert!(latest_sequence > older_sequence);
     assert_eq!(service.last_scan.as_ref().unwrap().language_code, "zh_cn");
@@ -5109,6 +5410,51 @@ mod tests {
     assert!(entry.truecolor_required);
 
     let _ = std::fs::remove_dir_all(root);
+  }
+
+  #[test]
+  fn screensaver_target_fps_uses_the_game_package_validation() {
+    let root = temp_root("screensaver_fps");
+    let request = ScanRequest {
+      sequence: 0,
+      root: root.clone(),
+      language_code: "en_us".to_owned(),
+      missing_template: MISSING.to_owned(),
+    };
+    write_screensaver(&root, "data/mod/screensaver", "fps_screen", "Screen");
+    let directory = root.join("data/mod/screensaver/fps_screen");
+    let path = directory.join("screensaver.json");
+    let read = || {
+      read_package(
+        &directory,
+        "fps_screen",
+        &PackageType::Screensaver,
+        &PackageSource::Mod,
+        &request,
+      )
+    };
+    assert_eq!(read().unwrap().screensaver.unwrap().target_fps, None);
+    let base: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for rate in [30, 60, 120] {
+      let mut config = base.clone();
+      config["target_fps"] = rate.into();
+      std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+      let package = read().unwrap();
+      assert_eq!(package.screensaver.as_ref().unwrap().target_fps, Some(rate));
+      validate_loaded_package(&package).unwrap();
+    }
+    let mut config = base;
+    config["target_fps"] = 24.into();
+    std::fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let error = read().unwrap_err();
+    let diagnostics = error.into_diagnostics("data/mod/screensaver/fps_screen/package.json".into());
+    assert!(diagnostics.iter().any(|diagnostic| {
+      diagnostic.field_path == "target_fps"
+        && diagnostic
+          .relative_package_path
+          .ends_with("/screensaver.json")
+    }));
+    std::fs::remove_dir_all(root).unwrap();
   }
 
   #[test]
@@ -5588,6 +5934,32 @@ mod tests {
       "best score language resource removal",
     );
     assert_eq!(service.resolve_best_save(&dir, &data).unwrap().0, "Missing");
+    drop(runtime);
+    std::fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
+  fn watcher_restores_a_recreated_entry_without_manifest_changes() {
+    let root = temp_root("entry_repair");
+    write_game(&root, "data/mod/game", "probe", "Probe");
+    let entry = root.join("data/mod/game/probe/scripts/main.lua");
+    let mut service = PackageService::new();
+    let mut log = LogService::new();
+    scan(&mut service, &root, &mut log, "en_us");
+    let id = service.games()[0].id.clone();
+    let mut runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+    assert!(service.start_watcher(&mut runtime));
+    std::thread::sleep(Duration::from_millis(200));
+    std::fs::remove_file(&entry).unwrap();
+    wait_for_watcher_scan(&runtime, &mut service, &mut log, "entry removal");
+    assert!(service.games().is_empty());
+    std::fs::write(entry, "-- restored").unwrap();
+    wait_for_watcher_scan(&runtime, &mut service, &mut log, "entry recovery");
+    let mut reference = PackageService::new();
+    scan(&mut reference, &root, &mut log, "en_us");
+    assert_eq!(service.games()[0].id, id);
+    assert_eq!(service.games().len(), reference.games().len());
+    assert_eq!(reference.games()[0].id, id);
     drop(runtime);
     std::fs::remove_dir_all(root).unwrap();
   }

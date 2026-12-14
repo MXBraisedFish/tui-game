@@ -791,10 +791,11 @@ pub enum LuaEventData {
     /// Whether terminal focus was gained rather than lost.
     gained: bool,
   },
-  /// The overlay started setting for Lua event data.
-  OverlayStarted,
-  /// The overlay stopped setting for Lua event data.
-  OverlayStopped,
+  /// A change in whether the overlay stack owns interaction.
+  Overlay {
+    /// Whether the overlay stack took ownership of interaction.
+    started: bool,
+  },
   /// The timer setting for Lua event data.
   Timer(LuaTimerEvent),
   /// The animation setting for Lua event data.
@@ -833,8 +834,7 @@ impl LuaEventData {
       Self::Mouse { .. } => "mouse",
       Self::Resize { .. } => "resize",
       Self::Focus { .. } => "focus",
-      Self::OverlayStarted => "overlay_started",
-      Self::OverlayStopped => "overlay_stopped",
+      Self::Overlay { .. } => "overlay",
       Self::Timer(_) => "timer",
       Self::Animation(_) => "animation",
       Self::Error(_) => "error",
@@ -957,15 +957,14 @@ impl LuaEventData {
         | Self::Key { .. }
         | Self::Input { .. }
         | Self::Mouse { .. }
-        | Self::OverlayStarted
-        | Self::OverlayStopped
         | Self::HitArea(_)
         | Self::Hyperlink(_)
         | Self::Markdown(_)
         | Self::TextInput(_)
         | Self::ScrollBox(_) => false,
         Self::File(event) => !event.kind.is_write(),
-        Self::Resize { .. }
+        Self::Overlay { .. }
+        | Self::Resize { .. }
         | Self::Focus { .. }
         | Self::Timer(_)
         | Self::Animation(_)
@@ -1024,7 +1023,7 @@ impl LuaEventData {
         data.set("height", *height)?;
       }
       Self::Focus { gained } => data.set("gained", *gained)?,
-      Self::OverlayStarted | Self::OverlayStopped => {}
+      Self::Overlay { started } => data.set("started", *started)?,
       Self::Timer(event) => {
         if let Some(id) = &event.object_id {
           data.set("id", id.as_str())?;
@@ -1544,8 +1543,8 @@ mod tests {
         "resize",
       ),
       (LuaEventData::Focus { gained: true }, "focus"),
-      (LuaEventData::OverlayStarted, "overlay_started"),
-      (LuaEventData::OverlayStopped, "overlay_stopped"),
+      (LuaEventData::Overlay { started: true }, "overlay"),
+      (LuaEventData::Overlay { started: false }, "overlay"),
       (
         LuaEventData::Timer(LuaTimerEvent {
           id: 1,
@@ -1712,6 +1711,29 @@ mod tests {
           _ => unreachable!(),
         };
         assert_eq!(id.to_str().unwrap().as_ref(), expected);
+      }
+    }
+  }
+
+  #[test]
+  fn overlay_and_focus_have_distinct_boolean_payloads() {
+    let lua = Lua::new();
+    for flag in [true, false] {
+      for (event, event_type, key) in [
+        (
+          LuaEventData::Overlay { started: flag },
+          "overlay",
+          "started",
+        ),
+        (LuaEventData::Focus { gained: flag }, "focus", "gained"),
+      ] {
+        assert_eq!(event.event_type(), event_type);
+        let payload = event.to_lua_table(&lua).unwrap();
+        let fields = payload
+          .pairs::<String, Value>()
+          .collect::<mlua::Result<Vec<_>>>()
+          .unwrap();
+        assert_eq!(fields, vec![(key.to_string(), Value::Boolean(flag))]);
       }
     }
   }

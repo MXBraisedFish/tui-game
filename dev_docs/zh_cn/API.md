@@ -43,6 +43,7 @@ Lua 基础语法保持不变，但程序对脚本运行环境的原生 Lua API �
 | `encoding`           | 用于在原始字符串与编码之间相互转换                       | [ENCODING](./api/encoding.md)                       | [教程](./education/API/encoding.md)                           | 方法        |
 | `events`             | 提供对当前游戏输入动作队列的控制                         | [EVENTS](./api/events.md)                           | [教程](./education/API/events.md)                             | 方法        |
 | `file`               | 提供 `assets/` 目录中的异步文件操作                      | [FILE](./api/file.md)                               | [教程](./education/API/file.md)                               | 方法 / 常量 |
+| `frame`              | 提供会话渲染帧率控制与实测帧率查询                       | [FRAME](./api/frame.md)                             | [教程](./education/API/frame.md)                              | 方法        |
 | `game`               | 提供退出游戏、保存继续游戏数据和保存最佳记录的控制       | [GAME](./api/game.md)                               | [教程](./education/API/game.md)                               | 方法        |
 | `i18n`               | 用来异步加载语言资源，并按命名空间和键名读取翻译文本     | [I18N](./api/i18n.md)                               | [教程](./education/API/i18n.md)                               | 方法        |
 | `image`              | 将包内图片转换为终端方块字形富文本，并通过事件交付结果   | [IMAGE](./api/image.md)                             | [教程](./education/API/image.md)                              | 方法 / 常量 |

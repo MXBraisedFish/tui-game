@@ -34,6 +34,7 @@
 | 国际化语言结构规范           | [国际化语言结构规范](./I18N.md)                      |
 | 富文本语法                   | [富文本语法](./RICH_TEXT.md)                         |
 | 脚本的生命周期循环与回调函数 | [脚本的生命周期循环与回调函数](./LIFECYCLE.md)       |
+| `frame` 库 API 使用文档      | [frame](../api/frame.md)                             |
 
 ---
 
@@ -302,7 +303,7 @@ game.json
 
 - `min_width` 和 `min_height` 填写 `0` 时表示不限制。
 - `language` 数组填写对应语言的语言代码，可为空数组。
-- `target_fps` 为期望帧率，实际运行帧率为 $min(target\_fps, 玩家设置帧率, 终端可达帧率)$。
+- `target_fps` 为期望帧率，实际运行帧率为 $min(target\_fps, 玩家设置帧率, 终端可达帧率)$；运行期间可通过 `frame` 库动态调整，见文档⌊[frame](../api/frame.md)⌉。
 - `mouse` 和 `truecolor` 仅起开关界面提示作用。
 - `name`、`detail`、`best_score.empty_text` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
 

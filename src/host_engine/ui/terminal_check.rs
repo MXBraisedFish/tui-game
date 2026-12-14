@@ -878,24 +878,26 @@ impl TerminalCheckUi {
   }
 
   /// Persist the user-selected Unicode or color capability for the current checking step.
-  pub fn persist_current_step(&self, storage: &mut StorageService, log: &mut LogService) {
+  pub fn persist_current_step(&self, storage: &mut StorageService, log: &mut LogService) -> bool {
     match self.step {
-      STEP_UNICODE => {
-        let _ = storage.update_terminal_profile(log, |p| {
+      STEP_UNICODE => storage
+        .update_terminal_profile(log, |p| {
           p.unicode = Some(self.selected_index == 0);
-        });
-      }
+        })
+        .is_ok(),
       STEP_COLOR => {
         let color = if self.selected_index == 0 {
           "truecolor"
         } else {
           "256"
         };
-        let _ = storage.update_terminal_profile(log, |p| {
-          p.color = Some(color.to_string());
-        });
+        storage
+          .update_terminal_profile(log, |p| {
+            p.color = Some(color.to_string());
+          })
+          .is_ok()
       }
-      _ => {}
+      _ => true,
     }
   }
 

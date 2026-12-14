@@ -470,6 +470,29 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
       })))
     }))
   }
+  /// Schedule a cancellable read whose result travels over a caller-owned channel.
+  ///
+  /// # Errors
+  /// Return the admission rejection when the pool is full or closing.
+  pub fn try_submit_read(
+    &self,
+    read: impl FnOnce(&TaskCancellation) + Send + 'static,
+  ) -> Result<TaskId, Rejection> {
+    struct ReadJob<F>(F);
+    impl<E, F: FnOnce(&TaskCancellation) + Send + 'static> AsyncJob<E> for ReadJob<F> {
+      fn run(
+        self: Box<Self>,
+        _: TaskId,
+        _: &Sender<E>,
+        cancel: &TaskCancellation,
+      ) -> Result<(), String> {
+        (self.0)(cancel);
+        Ok(())
+      }
+    }
+    self.try_submit(ReadJob(read))
+  }
+
   /// Submit a job or return a synchronous rejection.
   ///
   /// # Errors
@@ -506,12 +529,8 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
     }
     let closed = q.closed;
     let Some(e) = q.active.iter_mut().find(|e| e.id == id) else {
-      if !q.recent.iter().any(|item| item.id == id) {
-        let _ = self
-          .pool
-          .events
-          .try_send(TaskStatusEvent::Expired { id }.into());
-      }
+      // A live lease cannot have been rolled back. Its task already completed,
+      // even if the bounded diagnostics history no longer contains the result.
       return;
     };
     if e.acquired || e.job.is_some() {
@@ -955,6 +974,37 @@ mod scheduling {
       .collect();
     assert_eq!(expired, ids);
     release.send(()).unwrap();
+  }
+
+  #[test]
+  fn late_reservation_after_history_eviction_has_one_terminal_event() {
+    let mut runtime = AsyncRuntime::<TaskStatusEvent>::with_worker_count(1);
+    let lease = runtime.admission().reserve(0).unwrap();
+    let id = lease.id();
+    runtime.cancel_task(id);
+    assert_eq!(
+      runtime
+        .event_rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap(),
+      TaskStatusEvent::Cancelled { id }
+    );
+    for _ in 0..128 {
+      let next = runtime.try_submit(Check(false)).unwrap();
+      assert_eq!(
+        runtime
+          .event_rx
+          .recv_timeout(Duration::from_secs(2))
+          .unwrap(),
+        TaskStatusEvent::Finished { id: next }
+      );
+    }
+    assert!(runtime.task_info(id).is_none());
+    runtime.submit_reserved(lease, Check(true));
+    assert!(runtime.poll_events().is_empty());
+    assert!(runtime.shutdown());
+    assert!(runtime.shutdown());
+    assert!(runtime.try_submit(Check(false)).is_err());
   }
 
   #[test]

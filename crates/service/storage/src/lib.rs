@@ -44,6 +44,8 @@
 //! }
 //! ```
 
+mod usage;
+pub use usage::{StorageScan, USAGE_PATHS};
 mod bootstrap;
 mod game_save;
 mod layout;

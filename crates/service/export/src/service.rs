@@ -137,38 +137,164 @@ pub enum ExportAsyncEvent {
   },
 }
 
-fn collect_entries(base: &Path, src_dir: &Path) -> io::Result<Vec<Entry>> {
-  let mut entries = Vec::new();
-  collect_recursive(base, src_dir, &mut entries)?;
-  entries.sort_by(|a, b| a.relative.cmp(&b.relative));
-  Ok(entries)
-}
-
 struct Entry {
   relative: PathBuf,
   is_dir: bool,
   full_path: PathBuf,
 }
 
-fn collect_recursive(base: &Path, current: &Path, out: &mut Vec<Entry>) -> io::Result<()> {
-  for entry in fs::read_dir(current)? {
-    let entry = entry?;
-    let path = entry.path();
-    let relative = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-    if relative.as_os_str().is_empty() {
-      continue;
+fn collect_entries(
+  root: &Path,
+  source: &Path,
+  output: &Path,
+  stem: &str,
+  format: ExportFormat,
+  mut cancelled: impl FnMut() -> bool,
+) -> io::Result<Vec<Entry>> {
+  ensure_not_cancelled(&mut cancelled)?;
+  if !root.is_absolute() || !output.is_absolute() || !ExportService::valid_file_stem(stem) {
+    return Err(io::Error::new(
+      io::ErrorKind::InvalidInput,
+      "invalid export destination",
+    ));
+  }
+  let root = root.canonicalize()?;
+  let source_path = source.canonicalize()?;
+  if !source_path.starts_with(&root)
+    || source.is_symlink()
+    || source.parent().is_some_and(Path::is_symlink)
+  {
+    return Err(io::Error::other("linked export source"));
+  }
+  let output = output.canonicalize()?;
+  if !output.is_dir() {
+    return Err(io::ErrorKind::NotADirectory.into());
+  }
+  let base = source_path
+    .parent()
+    .ok_or_else(|| io::Error::other("missing source parent"))?;
+  let mut entries = Vec::new();
+  let mut pending = vec![source_path.clone()];
+  while let Some(dir) = pending.pop() {
+    ensure_not_cancelled(&mut cancelled)?;
+    if dir.canonicalize()? != dir {
+      return Err(io::Error::other("changed export source"));
     }
-    let is_dir = entry.file_type()?.is_dir();
-    out.push(Entry {
-      relative,
-      is_dir,
-      full_path: path.clone(),
-    });
-    if is_dir {
-      collect_recursive(base, &path, out)?;
+    for item in fs::read_dir(&dir)? {
+      ensure_not_cancelled(&mut cancelled)?;
+      let item = item?;
+      let path = item.path();
+      let kind = item.file_type()?;
+      let name = item.file_name();
+      let name = name
+        .to_str()
+        .ok_or_else(|| io::Error::other("invalid archive path"))?;
+      if name.contains('\\') || name.contains(':') {
+        return Err(io::Error::other("unsafe archive path"));
+      }
+      if (!kind.is_dir() && !kind.is_file())
+        || (kind.is_dir() && name.starts_with(".tg-export-"))
+        || (kind.is_file() && name.ends_with(".tmp"))
+      {
+        continue;
+      }
+      if dir == output
+        && let Some(base_name) = name
+          .to_lowercase()
+          .strip_suffix(&format!(".{}", format.extension()))
+        && let Some(suffix) = base_name.strip_prefix(&stem.to_lowercase())
+        && (suffix.is_empty()
+          || suffix
+            .strip_prefix(" (")
+            .and_then(|n| n.strip_suffix(')'))
+            .is_some_and(|n| n.parse::<u32>().is_ok()))
+      {
+        continue;
+      }
+      if path.canonicalize()? != path {
+        continue;
+      }
+      if kind.is_dir() {
+        pending.push(path.clone());
+      }
+      entries.push(Entry {
+        relative: path
+          .strip_prefix(base)
+          .map_err(io::Error::other)?
+          .to_owned(),
+        is_dir: kind.is_dir(),
+        full_path: path,
+      });
     }
   }
-  Ok(())
+  Ok(entries)
+}
+
+// A private staging directory keeps the atomic writer away from user-owned .tmp and .bak files.
+fn publish(
+  output: &Path,
+  stem: &str,
+  format: ExportFormat,
+  write: impl FnOnce(&Path) -> io::Result<()>,
+  mut cancelled: impl FnMut() -> bool,
+) -> io::Result<PathBuf> {
+  static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+  let staging = output.join(format!(
+    ".tg-export-{}-{}",
+    std::process::id(),
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+  ));
+  fs::create_dir(&staging)?;
+  let archive = staging.join("archive");
+  let result = (|| {
+    atomic_replace_with(&archive, true, write)?;
+    for number in 1..=10000 {
+      ensure_not_cancelled(&mut cancelled)?;
+      let suffix = if number == 1 {
+        String::new()
+      } else {
+        format!(" ({number})")
+      };
+      let target = output.join(format!("{stem}{suffix}.{}", format.extension()));
+      let commit = fs::hard_link(&archive, &target);
+      match commit {
+        Ok(()) => return Ok(target),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+        Err(error) => return Err(error),
+      }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+  })();
+  let _ = fs::remove_file(archive);
+  let _ = fs::remove_dir(staging);
+  result
+}
+
+struct CheckedReader<'a> {
+  file: fs::File,
+  cancelled: &'a mut dyn FnMut() -> bool,
+}
+impl io::Read for CheckedReader<'_> {
+  fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    if (self.cancelled)() {
+      return Err(io::Error::other("export cancelled"));
+    }
+    let size = buf.len().min(65536);
+    self.file.read(&mut buf[..size])
+  }
+}
+impl Entry {
+  fn open<'a>(&self, cancelled: &'a mut dyn FnMut() -> bool) -> io::Result<CheckedReader<'a>> {
+    if self.full_path.canonicalize()? != self.full_path
+      || !fs::symlink_metadata(&self.full_path)?.is_file()
+    {
+      return Err(io::Error::other("changed export entry"));
+    }
+    Ok(CheckedReader {
+      file: fs::File::open(&self.full_path)?,
+      cancelled,
+    })
+  }
 }
 
 /// The public entry point for export operations.
@@ -176,6 +302,31 @@ fn collect_recursive(base: &Path, current: &Path, out: &mut Vec<Entry>) -> io::R
 pub struct ExportService;
 
 impl ExportService {
+  /// Check a single portable archive name without its extension.
+  pub fn valid_file_stem(name: &str) -> bool {
+    let device = name
+      .split('.')
+      .next()
+      .unwrap_or_default()
+      .trim_end()
+      .to_ascii_uppercase();
+    !name.is_empty()
+      && name.trim() == name
+      && !name.ends_with('.')
+      && !name
+        .chars()
+        .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+      && !matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+      )
+      && !["COM", "LPT"].iter().any(|prefix| {
+        device
+          .strip_prefix(prefix)
+          .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+      })
+  }
+
   /// Create an export service with its initial state.
   pub fn new() -> Self {
     Self
@@ -219,19 +370,21 @@ impl ExportService {
       ));
     }
 
-    fs::create_dir_all(output_dir)?;
-
-    let out_path = output_dir.join(format!("{}.{}", file_stem, format.extension()));
-
-    // Resolve archive entries from the parent so the source directory name stays in the archive.
-
-    let base = src_dir.parent().unwrap_or(&src_dir);
-    let entries = collect_entries(base, &src_dir)?;
-
-    atomic_replace_with(&out_path, true, |temporary| {
-      self.export_entries(temporary, format, &entries, || false, |_| {})
-    })?;
-
+    let entries = collect_entries(
+      storage.root_dir(),
+      &src_dir,
+      output_dir,
+      file_stem,
+      format,
+      || false,
+    )?;
+    let out_path = publish(
+      output_dir,
+      file_stem,
+      format,
+      |temporary| self.export_entries(temporary, format, &entries, || false, |_| {}),
+      || false,
+    )?;
     log.info_message(
       tg_core_log::LogSource::Storage,
       tg_core_log::HostLogMessage::new(
@@ -314,7 +467,7 @@ impl ExportService {
         zip.add_directory(&relative_str, options)?;
       } else {
         zip.start_file(&relative_str, options)?;
-        let mut file = fs::File::open(&entry.full_path)?;
+        let mut file = entry.open(&mut cancelled)?;
         io::copy(&mut file, &mut zip)?;
       }
       progress(index + 1);
@@ -350,7 +503,10 @@ impl ExportService {
       if entry.is_dir {
         tar.append_dir(&entry.relative, &entry.full_path)?;
       } else {
-        tar.append_file(&entry.relative, &mut fs::File::open(&entry.full_path)?)?;
+        let reader = entry.open(&mut cancelled)?;
+        let mut header = tar::Header::new_gnu();
+        header.set_metadata(&reader.file.metadata()?);
+        tar.append_data(&mut header, &entry.relative, reader)?;
       }
       progress(index + 1);
     }
@@ -386,7 +542,10 @@ impl ExportService {
       if entry.is_dir {
         tar.append_dir(&entry.relative, &entry.full_path)?;
       } else {
-        tar.append_file(&entry.relative, &mut fs::File::open(&entry.full_path)?)?;
+        let reader = entry.open(&mut cancelled)?;
+        let mut header = tar::Header::new_gnu();
+        header.set_metadata(&reader.file.metadata()?);
+        tar.append_data(&mut header, &entry.relative, reader)?;
       }
       progress(index + 1);
     }
@@ -439,33 +598,41 @@ fn run_export_task_inner<E: From<ExportAsyncEvent>>(
     return Err(format!("源目录不存在: {}", src_dir.display()));
   }
 
-  fs::create_dir_all(&task.output_dir).map_err(|error| error.to_string())?;
-
-  let out_path = task
-    .output_dir
-    .join(format!("{}.{}", task.file_stem, task.format.extension()));
-  let base = src_dir.parent().unwrap_or(&src_dir);
-  let entries = collect_entries(base, &src_dir).map_err(|error| error.to_string())?;
+  let entries = collect_entries(
+    &task.root_dir,
+    &src_dir,
+    &task.output_dir,
+    &task.file_stem,
+    task.format,
+    || cancellation.is_cancelled(),
+  )
+  .map_err(|error| error.to_string())?;
   let total = entries.len();
 
   let _ = event_tx.send(E::from(ExportAsyncEvent::Started { task_id, total }));
 
   let service = ExportService::new();
-  atomic_replace_with(&out_path, true, |temporary| {
-    service.export_entries(
-      temporary,
-      task.format,
-      &entries,
-      || cancellation.is_cancelled(),
-      |packed| {
-        let _ = event_tx.send(E::from(ExportAsyncEvent::Progress {
-          task_id,
-          packed,
-          total,
-        }));
-      },
-    )
-  })
+  let out_path = publish(
+    &task.output_dir,
+    &task.file_stem,
+    task.format,
+    |temporary| {
+      service.export_entries(
+        temporary,
+        task.format,
+        &entries,
+        || cancellation.is_cancelled(),
+        |packed| {
+          let _ = event_tx.try_send(E::from(ExportAsyncEvent::Progress {
+            task_id,
+            packed,
+            total,
+          }));
+        },
+      )
+    },
+    || cancellation.is_cancelled(),
+  )
   .map_err(|error| error.to_string())?;
 
   let _ = event_tx.send(E::from(ExportAsyncEvent::Finished {
@@ -497,10 +664,157 @@ impl<E: From<ExportAsyncEvent> + Send + 'static> tg_service_async::AsyncJob<E> f
   }
 
   fn write_target(&self, _id: tg_service_async::TaskId) -> Option<(PathBuf, PathBuf)> {
+    if !ExportService::valid_file_stem(&self.file_stem) || !self.output_dir.is_absolute() {
+      return None;
+    }
     let target = self
       .output_dir
       .join(format!("{}.{}", self.file_stem, self.format.extension()));
     let temporary = tg_core_atomic_fs::temporary_path(&target);
     Some((target, temporary))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::io::Read;
+
+  #[test]
+  fn archive_round_trips_and_never_replaces() {
+    let root = std::env::temp_dir().join(format!(
+      "tg-roundtrip-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+    let data = root.join("data");
+    fs::create_dir_all(&data).unwrap();
+    let storage = StorageService::from_root_for_test(root.clone());
+    let mut log = LogService::new();
+    let service = ExportService::new();
+    for bad in [
+      "../x", "a/b", "a\\b", "NUL", "con.txt", "x.", " ", "x:", "..",
+    ] {
+      assert!(!ExportService::valid_file_stem(bad));
+    }
+    for format in [ExportFormat::Zip, ExportFormat::Tar, ExportFormat::TarGz] {
+      fs::write(data.join("payload"), b"original").unwrap();
+      fs::write(data.join("part.tmp"), b"partial").unwrap();
+      fs::write(root.join("secret"), b"secret").unwrap();
+      #[cfg(unix)]
+      std::os::unix::fs::symlink(&root, data.join("link")).unwrap();
+      #[cfg(windows)]
+      assert!(std::process::Command::new("powershell.exe")
+      .args(["-NoProfile","-NonInteractive","-Command","New-Item -ItemType Junction -Path $env:TG_TEST_LINK -Target $env:TG_TEST_TARGET -ErrorAction Stop | Out-Null"])
+      .env("TG_TEST_LINK",data.join("link")).env("TG_TEST_TARGET",&root)
+      .output().unwrap().status.success());
+      let mut export = || {
+        service
+          .export(
+            ExportScope::Data,
+            &data,
+            "备份 test",
+            format,
+            &storage,
+            &mut log,
+          )
+          .unwrap()
+      };
+      let first = export();
+      let bytes = fs::read(&first).unwrap();
+      let second = export();
+      assert_ne!(first, second);
+      assert_eq!(fs::read(first).unwrap(), bytes);
+      let file = fs::File::open(second).unwrap();
+      let mut payload = Vec::new();
+      match format {
+        ExportFormat::Zip => {
+          let mut zip = zip::ZipArchive::new(file).unwrap();
+          assert_eq!(zip.len(), 2);
+          zip
+            .by_name("data/payload")
+            .unwrap()
+            .read_to_end(&mut payload)
+            .unwrap();
+        }
+        _ => {
+          let reader: Box<dyn Read> = if format == ExportFormat::Tar {
+            Box::new(file)
+          } else {
+            Box::new(flate2::read::GzDecoder::new(file))
+          };
+          let mut tar = tar::Archive::new(reader);
+          let mut entries = tar.entries().unwrap();
+          assert_eq!(
+            entries.next().unwrap().unwrap().path().unwrap(),
+            Path::new("manifest.json")
+          );
+          let mut entry = entries.next().unwrap().unwrap();
+          assert_eq!(entry.path().unwrap(), Path::new("data/payload"));
+          entry.read_to_end(&mut payload).unwrap();
+          assert!(entries.next().is_none());
+        }
+      }
+      assert_eq!(payload, b"original");
+      let mut ticks = 0;
+      assert!(
+        collect_entries(&root, &data, &data, "test", format, || {
+          ticks += 1;
+          ticks > 2
+        })
+        .is_err()
+      );
+      let entries = collect_entries(&root, &data, &data, "备份 test", format, || false).unwrap();
+      let mut checks = 0;
+      assert!(
+        publish(
+          &data,
+          "partial",
+          format,
+          |p| service.export_entries(
+            p,
+            format,
+            &entries,
+            || {
+              checks += 1;
+              checks >= 2
+            },
+            |_| {}
+          ),
+          || false
+        )
+        .is_err()
+      );
+      assert!(
+        !data
+          .join(format!("partial.{}", format.extension()))
+          .exists()
+      );
+      assert!(
+        service
+          .export(
+            ExportScope::Data,
+            &data.join("payload"),
+            "bad",
+            format,
+            &storage,
+            &mut log
+          )
+          .is_err()
+      );
+      assert!(publish(&data, "stop", format, |p| fs::write(p, b"x"), || true).is_err());
+      assert!(!fs::read_dir(&data).unwrap().any(|e| {
+        e.unwrap()
+          .file_name()
+          .to_string_lossy()
+          .starts_with(".tg-export-")
+      }));
+      fs::remove_dir_all(&data).unwrap();
+      fs::create_dir(&data).unwrap();
+    }
+    fs::remove_dir_all(root).unwrap();
   }
 }

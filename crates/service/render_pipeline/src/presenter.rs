@@ -74,6 +74,35 @@ impl FramePresenter {
     self.present_to_writer(frame, writer, text_force_redraw, final_cursor, truecolor)
   }
 
+  /// Restore a previously presented frame when presentation has been invalidated.
+  ///
+  /// # Arguments
+  ///
+  /// * `terminal` - The active terminal.
+  /// * `force` - Whether the canvas requested a redraw.
+  /// * `cursor` - The cursor from the last presentation, when focus permits it.
+  ///
+  /// # Errors
+  ///
+  /// Propagate terminal output errors.
+  pub fn redraw_cached(
+    &mut self,
+    terminal: &mut TerminalService,
+    force: bool,
+    cursor: Option<(u16, u16)>,
+  ) -> io::Result<()> {
+    if (force || self.force_full_redraw)
+      && let Some(frame) = self.previous.take()
+    {
+      let result = self.present(&frame, terminal, true, cursor);
+      if self.previous.is_none() {
+        self.previous = Some(frame);
+      }
+      result?;
+    }
+    Ok(())
+  }
+
   fn present_to_writer(
     &mut self,
     frame: &ComposedFrame,

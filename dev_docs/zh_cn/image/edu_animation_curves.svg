@@ -1,119 +1,102 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 816 440" width="816" height="440" role="img" aria-label="animation 内置插值曲线示意图">
-  <rect width="816" height="440" rx="14" fill="#0f172a"/>
-  <text x="28" y="36" fill="#f8fafc" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">内置 6 种插值函数曲线（横轴：时间进度 0 → 1，纵轴：插值进度 0 → 1）</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 872 456" width="872" height="456" role="img" aria-label="animation 内置插值曲线示意图">
+  <rect x="1" y="1" width="870" height="454" rx="14" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="32" y="40" fill="#0f172a" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="16" font-weight="700">内置 6 种插值曲线</text>
+  <text x="190" y="40" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5">横轴：时间 0 → 1    纵轴：插值进度 0 → 1</text>
   
   <g>
-    <rect x="28" y="56" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
-    <text x="40" y="77" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">STEP</text>
-    <text x="40" y="93" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">步进（末端跳变）</text>
-    <!-- grid & axes -->
-    <line x1="62" y1="102" x2="246" y2="102" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="62" y1="150.0" x2="246" y2="150.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="154.0" y1="102" x2="154.0" y2="198" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="62" y1="102" x2="62" y2="198" stroke="#64748b" stroke-width="1.5"/>
-    <line x1="62" y1="198" x2="246" y2="198" stroke="#64748b" stroke-width="1.5"/>
-    <!-- axis labels -->
-    <text x="56" y="202" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
-    <text x="56" y="107" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
-    <text x="246" y="211" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
-    <!-- curve -->
-    <path d="M 62.0,198.0 L 246.0,198.0 L 246.0,102.0" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="62" cy="198" r="3.2" fill="#f59e0b"/>
-    <circle cx="246" cy="102" r="3.2" fill="#f59e0b"/>
+    <rect x="32" y="62" width="256" height="174" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+    <text x="46" y="84" fill="#0f172a" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="700">STEP</text>
+    <text x="46" y="101" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">步进跳变</text>
+    <line x1="68" y1="114" x2="266" y2="114" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="68" y1="161.0" x2="266" y2="161.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="167.0" y1="114" x2="167.0" y2="208" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="68" y1="114" x2="68" y2="208" stroke="#94a3b8" stroke-width="1.4"/>
+    <line x1="68" y1="208" x2="266" y2="208" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="61" y="212" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">0</text>
+    <text x="61" y="118" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <text x="266" y="222" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <path d="M 68.0,208.0 L 266.0,208.0 L 266.0,114.0" fill="none" stroke="#d97706" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="68" cy="208" r="3.5" fill="#d97706"/>
+    <circle cx="266" cy="114" r="3.5" fill="#d97706"/>
   </g>
   <g>
-    <rect x="288" y="56" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
-    <text x="300" y="77" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">LINEAR</text>
-    <text x="300" y="93" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">线性（匀速变化）</text>
-    <!-- grid & axes -->
-    <line x1="322" y1="102" x2="506" y2="102" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="322" y1="150.0" x2="506" y2="150.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="414.0" y1="102" x2="414.0" y2="198" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="322" y1="102" x2="322" y2="198" stroke="#64748b" stroke-width="1.5"/>
-    <line x1="322" y1="198" x2="506" y2="198" stroke="#64748b" stroke-width="1.5"/>
-    <!-- axis labels -->
-    <text x="316" y="202" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
-    <text x="316" y="107" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
-    <text x="506" y="211" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
-    <!-- curve -->
-    <path d="M 322.0,198.0 L 325.1,196.4 L 328.1,194.8 L 331.2,193.2 L 334.3,191.6 L 337.3,190.0 L 340.4,188.4 L 343.5,186.8 L 346.5,185.2 L 349.6,183.6 L 352.7,182.0 L 355.7,180.4 L 358.8,178.8 L 361.9,177.2 L 364.9,175.6 L 368.0,174.0 L 371.1,172.4 L 374.1,170.8 L 377.2,169.2 L 380.3,167.6 L 383.3,166.0 L 386.4,164.4 L 389.5,162.8 L 392.5,161.2 L 395.6,159.6 L 398.7,158.0 L 401.7,156.4 L 404.8,154.8 L 407.9,153.2 L 410.9,151.6 L 414.0,150.0 L 417.1,148.4 L 420.1,146.8 L 423.2,145.2 L 426.3,143.6 L 429.3,142.0 L 432.4,140.4 L 435.5,138.8 L 438.5,137.2 L 441.6,135.6 L 444.7,134.0 L 447.7,132.4 L 450.8,130.8 L 453.9,129.2 L 456.9,127.6 L 460.0,126.0 L 463.1,124.4 L 466.1,122.8 L 469.2,121.2 L 472.3,119.6 L 475.3,118.0 L 478.4,116.4 L 481.5,114.8 L 484.5,113.2 L 487.6,111.6 L 490.7,110.0 L 493.7,108.4 L 496.8,106.8 L 499.9,105.2 L 502.9,103.6 L 506.0,102.0" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="322" cy="198" r="3.2" fill="#38bdf8"/>
-    <circle cx="506" cy="102" r="3.2" fill="#38bdf8"/>
+    <rect x="308" y="62" width="256" height="174" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+    <text x="322" y="84" fill="#0f172a" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="700">LINEAR</text>
+    <text x="322" y="101" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">匀速线性</text>
+    <line x1="344" y1="114" x2="542" y2="114" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="344" y1="161.0" x2="542" y2="161.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="443.0" y1="114" x2="443.0" y2="208" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="344" y1="114" x2="344" y2="208" stroke="#94a3b8" stroke-width="1.4"/>
+    <line x1="344" y1="208" x2="542" y2="208" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="337" y="212" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">0</text>
+    <text x="337" y="118" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <text x="542" y="222" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <path d="M 344.0,208.0 L 347.3,206.4 L 350.6,204.9 L 353.9,203.3 L 357.2,201.7 L 360.5,200.2 L 363.8,198.6 L 367.1,197.0 L 370.4,195.5 L 373.7,193.9 L 377.0,192.3 L 380.3,190.8 L 383.6,189.2 L 386.9,187.6 L 390.2,186.1 L 393.5,184.5 L 396.8,182.9 L 400.1,181.4 L 403.4,179.8 L 406.7,178.2 L 410.0,176.7 L 413.3,175.1 L 416.6,173.5 L 419.9,172.0 L 423.2,170.4 L 426.5,168.8 L 429.8,167.3 L 433.1,165.7 L 436.4,164.1 L 439.7,162.6 L 443.0,161.0 L 446.3,159.4 L 449.6,157.9 L 452.9,156.3 L 456.2,154.7 L 459.5,153.2 L 462.8,151.6 L 466.1,150.0 L 469.4,148.5 L 472.7,146.9 L 476.0,145.3 L 479.3,143.8 L 482.6,142.2 L 485.9,140.6 L 489.2,139.1 L 492.5,137.5 L 495.8,135.9 L 499.1,134.4 L 502.4,132.8 L 505.7,131.2 L 509.0,129.7 L 512.3,128.1 L 515.6,126.5 L 518.9,125.0 L 522.2,123.4 L 525.5,121.8 L 528.8,120.3 L 532.1,118.7 L 535.4,117.1 L 538.7,115.6 L 542.0,114.0" fill="none" stroke="#2563eb" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="344" cy="208" r="3.5" fill="#2563eb"/>
+    <circle cx="542" cy="114" r="3.5" fill="#2563eb"/>
   </g>
   <g>
-    <rect x="548" y="56" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
-    <text x="560" y="77" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_IN_QUAD</text>
-    <text x="560" y="93" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">缓入快出（先慢后快）</text>
-    <!-- grid & axes -->
-    <line x1="582" y1="102" x2="766" y2="102" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="582" y1="150.0" x2="766" y2="150.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="674.0" y1="102" x2="674.0" y2="198" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="582" y1="102" x2="582" y2="198" stroke="#64748b" stroke-width="1.5"/>
-    <line x1="582" y1="198" x2="766" y2="198" stroke="#64748b" stroke-width="1.5"/>
-    <!-- axis labels -->
-    <text x="576" y="202" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
-    <text x="576" y="107" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
-    <text x="766" y="211" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
-    <!-- curve -->
-    <path d="M 582.0,198.0 L 585.1,198.0 L 588.1,197.9 L 591.2,197.8 L 594.3,197.6 L 597.3,197.3 L 600.4,197.0 L 603.5,196.7 L 606.5,196.3 L 609.6,195.8 L 612.7,195.3 L 615.7,194.8 L 618.8,194.2 L 621.9,193.5 L 624.9,192.8 L 628.0,192.0 L 631.1,191.2 L 634.1,190.3 L 637.2,189.4 L 640.3,188.4 L 643.3,187.3 L 646.4,186.2 L 649.5,185.1 L 652.5,183.9 L 655.6,182.6 L 658.7,181.3 L 661.7,180.0 L 664.8,178.6 L 667.9,177.1 L 670.9,175.6 L 674.0,174.0 L 677.1,172.4 L 680.1,170.7 L 683.2,169.0 L 686.3,167.2 L 689.3,165.3 L 692.4,163.4 L 695.5,161.5 L 698.5,159.5 L 701.6,157.4 L 704.7,155.3 L 707.7,153.2 L 710.8,151.0 L 713.9,148.7 L 716.9,146.4 L 720.0,144.0 L 723.1,141.6 L 726.1,139.1 L 729.2,136.6 L 732.3,134.0 L 735.3,131.3 L 738.4,128.6 L 741.5,125.9 L 744.5,123.1 L 747.6,120.2 L 750.7,117.3 L 753.7,114.4 L 756.8,111.4 L 759.9,108.3 L 762.9,105.2 L 766.0,102.0" fill="none" stroke="#a78bfa" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="582" cy="198" r="3.2" fill="#a78bfa"/>
-    <circle cx="766" cy="102" r="3.2" fill="#a78bfa"/>
+    <rect x="584" y="62" width="256" height="174" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+    <text x="598" y="84" fill="#0f172a" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="700">EASE_IN_QUAD</text>
+    <text x="598" y="101" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">缓入快出</text>
+    <line x1="620" y1="114" x2="818" y2="114" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="620" y1="161.0" x2="818" y2="161.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="719.0" y1="114" x2="719.0" y2="208" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="620" y1="114" x2="620" y2="208" stroke="#94a3b8" stroke-width="1.4"/>
+    <line x1="620" y1="208" x2="818" y2="208" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="613" y="212" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">0</text>
+    <text x="613" y="118" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <text x="818" y="222" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <path d="M 620.0,208.0 L 623.3,208.0 L 626.6,207.9 L 629.9,207.8 L 633.2,207.6 L 636.5,207.3 L 639.8,207.1 L 643.1,206.7 L 646.4,206.3 L 649.7,205.9 L 653.0,205.4 L 656.3,204.8 L 659.6,204.2 L 662.9,203.6 L 666.2,202.9 L 669.5,202.1 L 672.8,201.3 L 676.1,200.5 L 679.4,199.5 L 682.7,198.6 L 686.0,197.6 L 689.3,196.5 L 692.6,195.4 L 695.9,194.2 L 699.2,193.0 L 702.5,191.7 L 705.8,190.3 L 709.1,189.0 L 712.4,187.5 L 715.7,186.0 L 719.0,184.5 L 722.3,182.9 L 725.6,181.3 L 728.9,179.6 L 732.2,177.8 L 735.5,176.0 L 738.8,174.2 L 742.1,172.3 L 745.4,170.3 L 748.7,168.3 L 752.0,166.2 L 755.3,164.1 L 758.6,161.9 L 761.9,159.7 L 765.2,157.4 L 768.5,155.1 L 771.8,152.7 L 775.1,150.3 L 778.4,147.8 L 781.7,145.3 L 785.0,142.7 L 788.3,140.1 L 791.6,137.4 L 794.9,134.7 L 798.2,131.9 L 801.5,129.0 L 804.8,126.1 L 808.1,123.2 L 811.4,120.2 L 814.7,117.1 L 818.0,114.0" fill="none" stroke="#7c3aed" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="620" cy="208" r="3.5" fill="#7c3aed"/>
+    <circle cx="818" cy="114" r="3.5" fill="#7c3aed"/>
   </g>
   <g>
-    <rect x="28" y="241" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
-    <text x="40" y="262" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_OUT_QUAD</text>
-    <text x="40" y="278" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">快入缓出（先快后慢）</text>
-    <!-- grid & axes -->
-    <line x1="62" y1="287" x2="246" y2="287" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="62" y1="335.0" x2="246" y2="335.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="154.0" y1="287" x2="154.0" y2="383" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="62" y1="287" x2="62" y2="383" stroke="#64748b" stroke-width="1.5"/>
-    <line x1="62" y1="383" x2="246" y2="383" stroke="#64748b" stroke-width="1.5"/>
-    <!-- axis labels -->
-    <text x="56" y="387" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
-    <text x="56" y="292" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
-    <text x="246" y="396" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
-    <!-- curve -->
-    <path d="M 62.0,383.0 L 65.1,379.8 L 68.1,376.7 L 71.2,373.6 L 74.3,370.6 L 77.3,367.7 L 80.4,364.8 L 83.5,361.9 L 86.5,359.1 L 89.6,356.4 L 92.7,353.7 L 95.7,351.0 L 98.8,348.4 L 101.9,345.9 L 104.9,343.4 L 108.0,341.0 L 111.1,338.6 L 114.1,336.3 L 117.2,334.0 L 120.3,331.8 L 123.3,329.7 L 126.4,327.6 L 129.5,325.5 L 132.5,323.5 L 135.6,321.6 L 138.7,319.7 L 141.7,317.8 L 144.8,316.0 L 147.9,314.3 L 150.9,312.6 L 154.0,311.0 L 157.1,309.4 L 160.1,307.9 L 163.2,306.4 L 166.3,305.0 L 169.3,303.7 L 172.4,302.4 L 175.5,301.1 L 178.5,299.9 L 181.6,298.8 L 184.7,297.7 L 187.7,296.6 L 190.8,295.6 L 193.9,294.7 L 196.9,293.8 L 200.0,293.0 L 203.1,292.2 L 206.1,291.5 L 209.2,290.8 L 212.3,290.2 L 215.3,289.7 L 218.4,289.2 L 221.5,288.7 L 224.5,288.3 L 227.6,288.0 L 230.7,287.7 L 233.7,287.4 L 236.8,287.2 L 239.9,287.1 L 242.9,287.0 L 246.0,287.0" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="62" cy="383" r="3.2" fill="#34d399"/>
-    <circle cx="246" cy="287" r="3.2" fill="#34d399"/>
+    <rect x="32" y="256" width="256" height="174" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+    <text x="46" y="278" fill="#0f172a" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="700">EASE_OUT_QUAD</text>
+    <text x="46" y="295" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">快入缓出</text>
+    <line x1="68" y1="308" x2="266" y2="308" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="68" y1="355.0" x2="266" y2="355.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="167.0" y1="308" x2="167.0" y2="402" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="68" y1="308" x2="68" y2="402" stroke="#94a3b8" stroke-width="1.4"/>
+    <line x1="68" y1="402" x2="266" y2="402" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="61" y="406" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">0</text>
+    <text x="61" y="312" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <text x="266" y="416" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <path d="M 68.0,402.0 L 71.3,398.9 L 74.6,395.8 L 77.9,392.8 L 81.2,389.9 L 84.5,387.0 L 87.8,384.1 L 91.1,381.3 L 94.4,378.6 L 97.7,375.9 L 101.0,373.3 L 104.3,370.7 L 107.6,368.2 L 110.9,365.7 L 114.2,363.3 L 117.5,360.9 L 120.8,358.6 L 124.1,356.3 L 127.4,354.1 L 130.7,351.9 L 134.0,349.8 L 137.3,347.7 L 140.6,345.7 L 143.9,343.7 L 147.2,341.8 L 150.5,340.0 L 153.8,338.2 L 157.1,336.4 L 160.4,334.7 L 163.7,333.1 L 167.0,331.5 L 170.3,330.0 L 173.6,328.5 L 176.9,327.0 L 180.2,325.7 L 183.5,324.3 L 186.8,323.0 L 190.1,321.8 L 193.4,320.6 L 196.7,319.5 L 200.0,318.4 L 203.3,317.4 L 206.6,316.5 L 209.9,315.5 L 213.2,314.7 L 216.5,313.9 L 219.8,313.1 L 223.1,312.4 L 226.4,311.8 L 229.7,311.2 L 233.0,310.6 L 236.3,310.1 L 239.6,309.7 L 242.9,309.3 L 246.2,308.9 L 249.5,308.7 L 252.8,308.4 L 256.1,308.2 L 259.4,308.1 L 262.7,308.0 L 266.0,308.0" fill="none" stroke="#059669" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="68" cy="402" r="3.5" fill="#059669"/>
+    <circle cx="266" cy="308" r="3.5" fill="#059669"/>
   </g>
   <g>
-    <rect x="288" y="241" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
-    <text x="300" y="262" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_IN_OUT_CUBIC</text>
-    <text x="300" y="278" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">慢 — 快 — 慢</text>
-    <!-- grid & axes -->
-    <line x1="322" y1="287" x2="506" y2="287" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="322" y1="335.0" x2="506" y2="335.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="414.0" y1="287" x2="414.0" y2="383" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="322" y1="287" x2="322" y2="383" stroke="#64748b" stroke-width="1.5"/>
-    <line x1="322" y1="383" x2="506" y2="383" stroke="#64748b" stroke-width="1.5"/>
-    <!-- axis labels -->
-    <text x="316" y="387" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
-    <text x="316" y="292" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
-    <text x="506" y="396" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
-    <!-- curve -->
-    <path d="M 322.0,383.0 L 325.1,383.0 L 328.1,383.0 L 331.2,383.0 L 334.3,382.9 L 337.3,382.8 L 340.4,382.6 L 343.5,382.4 L 346.5,382.1 L 349.6,381.7 L 352.7,381.2 L 355.7,380.6 L 358.8,379.9 L 361.9,379.1 L 364.9,378.1 L 368.0,377.0 L 371.1,375.7 L 374.1,374.3 L 377.2,372.6 L 380.3,370.8 L 383.3,368.8 L 386.4,366.5 L 389.5,364.1 L 392.5,361.4 L 395.6,358.4 L 398.7,355.2 L 401.7,351.8 L 404.8,348.0 L 407.9,344.0 L 410.9,339.6 L 414.0,335.0 L 417.1,330.4 L 420.1,326.0 L 423.2,322.0 L 426.3,318.2 L 429.3,314.8 L 432.4,311.6 L 435.5,308.6 L 438.5,305.9 L 441.6,303.5 L 444.7,301.2 L 447.7,299.2 L 450.8,297.4 L 453.9,295.7 L 456.9,294.3 L 460.0,293.0 L 463.1,291.9 L 466.1,290.9 L 469.2,290.1 L 472.3,289.4 L 475.3,288.8 L 478.4,288.3 L 481.5,287.9 L 484.5,287.6 L 487.6,287.4 L 490.7,287.2 L 493.7,287.1 L 496.8,287.0 L 499.9,287.0 L 502.9,287.0 L 506.0,287.0" fill="none" stroke="#fb7185" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="322" cy="383" r="3.2" fill="#fb7185"/>
-    <circle cx="506" cy="287" r="3.2" fill="#fb7185"/>
+    <rect x="308" y="256" width="256" height="174" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+    <text x="322" y="278" fill="#0f172a" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="700">EASE_IN_OUT_CUBIC</text>
+    <text x="322" y="295" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">慢 — 快 — 慢</text>
+    <line x1="344" y1="308" x2="542" y2="308" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="344" y1="355.0" x2="542" y2="355.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="443.0" y1="308" x2="443.0" y2="402" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="344" y1="308" x2="344" y2="402" stroke="#94a3b8" stroke-width="1.4"/>
+    <line x1="344" y1="402" x2="542" y2="402" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="337" y="406" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">0</text>
+    <text x="337" y="312" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <text x="542" y="416" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <path d="M 344.0,402.0 L 347.3,402.0 L 350.6,402.0 L 353.9,402.0 L 357.2,401.9 L 360.5,401.8 L 363.8,401.6 L 367.1,401.4 L 370.4,401.1 L 373.7,400.7 L 377.0,400.3 L 380.3,399.7 L 383.6,399.0 L 386.9,398.2 L 390.2,397.2 L 393.5,396.1 L 396.8,394.9 L 400.1,393.4 L 403.4,391.8 L 406.7,390.1 L 410.0,388.1 L 413.3,385.9 L 416.6,383.5 L 419.9,380.8 L 423.2,377.9 L 426.5,374.8 L 429.8,371.4 L 433.1,367.7 L 436.4,363.8 L 439.7,359.5 L 443.0,355.0 L 446.3,350.5 L 449.6,346.2 L 452.9,342.3 L 456.2,338.6 L 459.5,335.2 L 462.8,332.1 L 466.1,329.2 L 469.4,326.5 L 472.7,324.1 L 476.0,321.9 L 479.3,319.9 L 482.6,318.2 L 485.9,316.6 L 489.2,315.1 L 492.5,313.9 L 495.8,312.8 L 499.1,311.8 L 502.4,311.0 L 505.7,310.3 L 509.0,309.7 L 512.3,309.3 L 515.6,308.9 L 518.9,308.6 L 522.2,308.4 L 525.5,308.2 L 528.8,308.1 L 532.1,308.0 L 535.4,308.0 L 538.7,308.0 L 542.0,308.0" fill="none" stroke="#e11d48" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="344" cy="402" r="3.5" fill="#e11d48"/>
+    <circle cx="542" cy="308" r="3.5" fill="#e11d48"/>
   </g>
   <g>
-    <rect x="548" y="241" width="240" height="165" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.2"/>
-    <text x="560" y="262" fill="#f8fafc" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700">EASE_IN_OUT_REVERSE_CUBIC</text>
-    <text x="560" y="278" fill="#94a3b8" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">快 — 慢 — 快</text>
-    <!-- grid & axes -->
-    <line x1="582" y1="287" x2="766" y2="287" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="582" y1="335.0" x2="766" y2="335.0" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="674.0" y1="287" x2="674.0" y2="383" stroke="#334155" stroke-width="1" stroke-dasharray="3,3"/>
-    <line x1="582" y1="287" x2="582" y2="383" stroke="#64748b" stroke-width="1.5"/>
-    <line x1="582" y1="383" x2="766" y2="383" stroke="#64748b" stroke-width="1.5"/>
-    <!-- axis labels -->
-    <text x="576" y="387" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">0</text>
-    <text x="576" y="292" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">1</text>
-    <text x="766" y="396" text-anchor="end" fill="#64748b" font-family="ui-monospace, monospace" font-size="10">t = 1</text>
-    <!-- curve -->
-    <path d="M 582.0,383.0 L 585.1,378.4 L 588.1,374.0 L 591.2,370.0 L 594.3,366.2 L 597.3,362.8 L 600.4,359.6 L 603.5,356.6 L 606.5,353.9 L 609.6,351.5 L 612.7,349.2 L 615.7,347.2 L 618.8,345.4 L 621.9,343.7 L 624.9,342.3 L 628.0,341.0 L 631.1,339.9 L 634.1,338.9 L 637.2,338.1 L 640.3,337.4 L 643.3,336.8 L 646.4,336.3 L 649.5,335.9 L 652.5,335.6 L 655.6,335.4 L 658.7,335.2 L 661.7,335.1 L 664.8,335.0 L 667.9,335.0 L 670.9,335.0 L 674.0,335.0 L 677.1,335.0 L 680.1,335.0 L 683.2,335.0 L 686.3,334.9 L 689.3,334.8 L 692.4,334.6 L 695.5,334.4 L 698.5,334.1 L 701.6,333.7 L 704.7,333.2 L 707.7,332.6 L 710.8,331.9 L 713.9,331.1 L 716.9,330.1 L 720.0,329.0 L 723.1,327.7 L 726.1,326.3 L 729.2,324.6 L 732.3,322.8 L 735.3,320.8 L 738.4,318.5 L 741.5,316.1 L 744.5,313.4 L 747.6,310.4 L 750.7,307.2 L 753.7,303.8 L 756.8,300.0 L 759.9,296.0 L 762.9,291.6 L 766.0,287.0" fill="none" stroke="#2dd4bf" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="582" cy="383" r="3.2" fill="#2dd4bf"/>
-    <circle cx="766" cy="287" r="3.2" fill="#2dd4bf"/>
+    <rect x="584" y="256" width="256" height="174" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.2"/>
+    <text x="598" y="278" fill="#0f172a" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11.5" font-weight="700">EASE_IN_OUT_REVERSE_CUBIC</text>
+    <text x="598" y="295" fill="#64748b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">快 — 慢 — 快</text>
+    <line x1="620" y1="308" x2="818" y2="308" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="620" y1="355.0" x2="818" y2="355.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="719.0" y1="308" x2="719.0" y2="402" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3"/>
+    <line x1="620" y1="308" x2="620" y2="402" stroke="#94a3b8" stroke-width="1.4"/>
+    <line x1="620" y1="402" x2="818" y2="402" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="613" y="406" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">0</text>
+    <text x="613" y="312" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <text x="818" y="416" text-anchor="end" fill="#94a3b8" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="10">1</text>
+    <path d="M 620.0,402.0 L 623.3,397.5 L 626.6,393.2 L 629.9,389.3 L 633.2,385.6 L 636.5,382.2 L 639.8,379.1 L 643.1,376.2 L 646.4,373.5 L 649.7,371.1 L 653.0,368.9 L 656.3,366.9 L 659.6,365.2 L 662.9,363.6 L 666.2,362.1 L 669.5,360.9 L 672.8,359.8 L 676.1,358.8 L 679.4,358.0 L 682.7,357.3 L 686.0,356.7 L 689.3,356.3 L 692.6,355.9 L 695.9,355.6 L 699.2,355.4 L 702.5,355.2 L 705.8,355.1 L 709.1,355.0 L 712.4,355.0 L 715.7,355.0 L 719.0,355.0 L 722.3,355.0 L 725.6,355.0 L 728.9,355.0 L 732.2,354.9 L 735.5,354.8 L 738.8,354.6 L 742.1,354.4 L 745.4,354.1 L 748.7,353.7 L 752.0,353.3 L 755.3,352.7 L 758.6,352.0 L 761.9,351.2 L 765.2,350.2 L 768.5,349.1 L 771.8,347.9 L 775.1,346.4 L 778.4,344.8 L 781.7,343.1 L 785.0,341.1 L 788.3,338.9 L 791.6,336.5 L 794.9,333.8 L 798.2,330.9 L 801.5,327.8 L 804.8,324.4 L 808.1,320.7 L 811.4,316.8 L 814.7,312.5 L 818.0,308.0" fill="none" stroke="#0891b2" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="620" cy="402" r="3.5" fill="#0891b2"/>
+    <circle cx="818" cy="308" r="3.5" fill="#0891b2"/>
   </g>
 </svg>

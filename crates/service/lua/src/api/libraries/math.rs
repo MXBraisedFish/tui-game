@@ -57,6 +57,7 @@ fn install_constants(source: &Table) -> mlua::Result<()> {
     ("PI", PI),
     ("E", E),
     ("POSITIVE_INFINITE", f64::INFINITY),
+    ("POSITION_INFINITY", f64::INFINITY),
     ("INFINITE", f64::INFINITY),
     ("NEGATIVE_INFINITE", f64::NEG_INFINITY),
     ("DEG", 180.0 / PI),

@@ -1,15 +1,14 @@
 //! Storage management view page state, user commands, and terminal-cell presentation.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
   HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
-  RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, StorageService, TableBorderMode,
-  TableColumn, TableDrawParams, TableId, TableOptions, TableOverflow, TableRow, TableService,
-  TableStyle, UiEvent, UiObjectPool, UiObjectPoolOwner,
+  RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, StorageScan, StorageService,
+  TableBorderMode, TableColumn, TableDrawParams, TableId, TableOptions, TableOverflow, TableRow,
+  TableService, TableStyle, USAGE_PATHS, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
 const ROW_LEN: usize = 8;
@@ -27,23 +26,12 @@ const ROW_KEYS: &[&str] = &[
   "storage_management_view.name.recording",
 ];
 
-const ROW_RELATIVE_PATHS: &[&str] = &[
-  "",
-  "data",
-  "data/cache",
-  "data/log",
-  "data/profiles",
-  "data/mod",
-  "data/screenshot",
-  "data/recording",
-];
-
 #[derive(Clone)]
 struct StorageRow {
   label_key: &'static str,
   display_path: String,
   full_path: String,
-  bytes: u64,
+  bytes: Option<u64>,
 }
 
 /// The state and owned widgets of the storage management view view.
@@ -54,6 +42,7 @@ pub struct StorageManagementViewUi {
   path_areas: [HitAreaId; ROW_LEN],
   table: TableId,
   rows: Vec<StorageRow>,
+  scan: Option<StorageScan>,
   root_scroll_x: u16,
   root_scroll_forward: bool,
   scroll_elapsed: Duration,
@@ -122,6 +111,7 @@ impl StorageManagementViewUi {
       objects,
       runtime_objects: RuntimeObjectPool::new(),
       rows: Vec::new(),
+      scan: None,
       root_scroll_x: 0,
       root_scroll_forward: true,
       scroll_elapsed: Duration::ZERO,
@@ -268,7 +258,6 @@ impl StorageManagementViewUi {
   /// * `canvas` - The clipped canvas used for drawing.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
-  /// * `storage` - The deployment-relative storage service.
   /// * `hit_area` - The hit area.
   /// * `table` - The Lua table to inspect or convert.
   #[allow(clippy::too_many_arguments)]
@@ -278,14 +267,9 @@ impl StorageManagementViewUi {
     canvas: &mut CanvasService,
     layout: &LayoutService,
     i18n: &I18nService,
-    storage: &StorageService,
     hit_area: &HitAreaService,
     table: &TableService,
   ) {
-    if self.rows.is_empty() {
-      self.refresh(storage);
-    }
-
     let positions = self.compute_positions(layout, i18n);
     self.draw_content(render, canvas, layout, &positions, i18n, table);
 
@@ -318,16 +302,37 @@ impl StorageManagementViewUi {
     }
   }
 
-  fn refresh(&mut self, storage: &StorageService) {
-    let root = absolute_path(storage.root_dir());
+  pub(crate) fn invalidate_usage(&mut self) {
+    self.scan = None;
+    self.rows.clear();
+  }
+
+  pub(crate) fn poll_usage(
+    &mut self,
+    storage: &StorageService,
+    start: impl FnOnce() -> StorageScan,
+  ) {
+    if let Some(scan) = &self.scan
+      && let Some(sizes) = scan.poll()
+    {
+      for (row, bytes) in self.rows.iter_mut().zip(sizes) {
+        row.bytes = bytes;
+      }
+      self.scan = None;
+    }
+    if !self.rows.is_empty() {
+      return;
+    }
+    self.scan = Some(start());
+    let root = storage.root_dir().to_owned();
     self.rows = ROW_KEYS
       .iter()
-      .zip(ROW_RELATIVE_PATHS)
+      .zip(USAGE_PATHS)
       .map(|(&label_key, relative)| {
         let full = if relative.is_empty() {
           root.clone()
         } else {
-          absolute_path(&storage.path(relative))
+          storage.path(relative)
         };
         StorageRow {
           label_key,
@@ -336,7 +341,7 @@ impl StorageManagementViewUi {
           } else {
             format!("[root]/{}", relative.replace('\\', "/"))
           },
-          bytes: dir_size(&full),
+          bytes: None,
           full_path: system_path_string(&full),
         }
       })
@@ -561,7 +566,10 @@ impl StorageManagementViewUi {
       .saturating_sub(width.saturating_sub(1))
   }
 
-  fn format_size(&self, bytes: u64, i18n: &I18nService) -> String {
+  fn format_size(&self, bytes: Option<u64>, i18n: &I18nService) -> String {
+    let Some(bytes) = bytes else {
+      return if self.scan.is_some() { "..." } else { "—" }.into();
+    };
     let mut value = bytes as f64 / 1024.0;
     let mut key = "storage_management_view.size.k";
     if value >= 1024.0 {
@@ -635,10 +643,6 @@ impl StorageManagementViewUi {
   }
 }
 
-fn absolute_path(path: &Path) -> PathBuf {
-  path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}
-
 fn system_path_string(path: &Path) -> String {
   let value = path.to_string_lossy().to_string();
   strip_windows_verbatim_prefix(&value)
@@ -653,22 +657,6 @@ fn strip_windows_verbatim_prefix(path: &str) -> String {
     return format!(r"\\{}", rest);
   }
   path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
-}
-
-fn dir_size(path: &Path) -> u64 {
-  let Ok(meta) = fs::metadata(path) else {
-    return 0;
-  };
-  if meta.is_file() {
-    return meta.len();
-  }
-  let Ok(entries) = fs::read_dir(path) else {
-    return 0;
-  };
-  entries
-    .filter_map(Result::ok)
-    .map(|entry| dir_size(&entry.path()))
-    .sum()
 }
 
 fn scroll_window(text: &str, offset: u16, width: u16, layout: &LayoutService) -> String {

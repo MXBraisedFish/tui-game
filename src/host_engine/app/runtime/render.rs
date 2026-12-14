@@ -194,15 +194,15 @@ pub(super) fn route_render(
     apply_host_viewport(services, false);
     let continue_game = services
       .storage
-      .continue_game_save()
-      .and_then(|slot| services.package.find_by_id(&slot.package))
+      .continue_package_id()
+      .and_then(|slot| services.package.find_by_id(&slot))
       .and_then(|package| package.game.map(|game| game.name))
       .map(|name| services.rich_text.visible_text(&name, None))
       .or_else(|| {
         services
           .storage
-          .continue_game_save()
-          .map(|slot| slot.package.mod_id)
+          .continue_package_id()
+          .map(|slot| slot.mod_id)
       })
       .unwrap_or_default();
     cover_continue_ui.start(continue_game);
@@ -344,26 +344,11 @@ pub(super) fn route_render(
   let mut input_cursor = None;
   match world.state.current_ui_kind() {
     Some(UiNodeKind::Home) => {
-      let continue_name = services.storage.continue_game_save().and_then(|slot| {
-        services
-          .package
-          .find_by_id(&slot.package)
-          .and_then(|package| {
-            package
-              .game
-              .as_ref()
-              .filter(|game| game.save)
-              .map(|game| services.rich_text.visible_text(&game.name, None))
-          })
-      });
-      let continue_name = continue_name.or_else(|| {
-        services.storage.continue_game_save().map(|_| {
-          services
-            .i18n
-            .get_runtime_text("home", "home.continue_unavailable")
-        })
-      });
-      home_ui.set_continue_game_name(continue_name);
+      refresh_continue(
+        services,
+        home_ui,
+        world.state.current_overlay_kind().is_none(),
+      );
       home_ui.render(
         &mut services.render,
         &mut services.canvas,
@@ -546,7 +531,6 @@ pub(super) fn route_render(
         &mut services.canvas,
         &services.layout,
         &services.i18n,
-        &services.storage,
         &services.hit_area,
         &services.table,
       );
@@ -686,6 +670,92 @@ pub(super) fn route_render(
   }
 
   input_cursor
+}
+
+fn refresh_continue(services: &mut EngineServices, home: &mut HomeUi, visible: bool) {
+  let save = services.storage.save_revision();
+  let version = (
+    save,
+    services.storage.package_revision(),
+    services.package.snapshot_revision(),
+    services.package.bindings_revision(),
+    services.i18n.current_language().to_owned(),
+    services.package.settled(),
+  );
+  if home.continue_version.as_ref() != Some(&version)
+    || home
+      .continue_retry
+      .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+  {
+    home.continue_retry = None;
+    home.continue_version = Some(version);
+    home.pending_notice = None;
+    let Some(id) = services.storage.continue_package_id() else {
+      home.set_continue_game_name(None);
+      home.continue_notice = None;
+      return;
+    };
+    if !services.package.settled() {
+      home.set_continue_game_name(None);
+      return;
+    }
+    let Ok(profile) = services.storage.launch_profile() else {
+      home.continue_retry = Some(std::time::Instant::now() + Duration::from_secs(1));
+      home.set_continue_game_name(None);
+      return;
+    };
+    let reason = match services.package.find_by_id(&id) {
+      None if services.package.invalid_package(&id) => Some("broken"),
+      None => Some("missing"),
+      Some(_) if !profile.game_enabled(&id) => Some("disabled"),
+      Some(info)
+        if !info.game.as_ref().is_some_and(|game| game.save)
+          || services.package.validate_for_launch(&info).is_err() =>
+      {
+        Some("broken")
+      }
+      Some(_) => None,
+    };
+    if let Some(reason) = reason {
+      home.set_continue_game_name(None);
+      if home.continue_notice != Some((save, reason)) {
+        home.pending_notice = Some(reason);
+      }
+    } else if let Some(entry) = services.package.entry_by_id(&id) {
+      home.continue_notice = None;
+      let params = crate::host_engine::services::RichTextParams::from_key_action_maps(
+        &entry.key_actions,
+        &entry.key_default_actions,
+      );
+      let title = services.rich_text.parse(&entry.game_name, Some(&params));
+      home.set_continue_title(Some(entry.game_name), title.segments);
+    }
+  }
+  if visible
+    && let Some(reason) = home.pending_notice
+    && services.popup.view().is_none()
+    && let Some(id) = services.storage.continue_package_id()
+  {
+    let text = services
+      .i18n
+      .get_runtime_text("home", &format!("home.continue_{reason}"))
+      .replace("{value:mod_id}", &id.mod_id);
+    if services.popup.show(PopupRequest {
+      text,
+      color: TextColor::Rgb {
+        r: 255,
+        g: 130,
+        b: 85,
+      },
+      duration: Duration::from_secs(5),
+      dismiss_on: vec![PopupDismissEvent::UiInput],
+      replaceable: true,
+      persistent: false,
+    }) {
+      home.continue_notice = Some((save, reason));
+      home.pending_notice = None;
+    }
+  }
 }
 
 #[cfg(test)]
@@ -1032,5 +1102,136 @@ mod tests {
     }
 
     std::fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn resume_rechecks_identity_and_preserves_raw_progress() {
+    use crate::host_engine::services::{PackageId, PackageSource, PackageType};
+    use std::fs;
+    let root = std::env::temp_dir().join(format!(
+      "tg-resume-{}",
+      SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+    fs::create_dir_all(root.join("data/profiles")).unwrap();
+    let mut services = EngineServices::for_test(root.clone());
+    services.i18n.load_embedded_fallback();
+    let mut world = RuntimeWorld::new();
+    world.state.enter_runtime();
+    let mut home = HomeUi::init(
+      &services.hit_area,
+      &services.animation,
+      &services.random,
+      DisplayLogoMode::Classic,
+      1,
+    );
+    let id = PackageId::new(PackageSource::Mod, PackageType::Game, "probe").unwrap();
+    let payload = serde_json::json!({"package":"lua","data":{"nested":[1,2,3]}});
+    services
+      .storage
+      .write_continue_game_save(&id, payload.clone(), &mut services.log)
+      .unwrap();
+    let original = fs::read(services.storage.profile_game_save_path()).unwrap();
+    let scan = |services: &mut EngineServices| {
+      services
+        .package
+        .scan_all(&root, &mut services.log, "en_us", "missing: {key}")
+    };
+    let write = |base: &str, save: bool| {
+      let dir = root.join(base).join("probe");
+      fs::create_dir_all(dir.join("scripts")).unwrap();
+      fs::write(dir.join("package.json"),r#"{"mod_id":"probe","manifest_version":[1],"type":"game","version":"1.0","version_code":1,"api_version":"1.0"}"#).unwrap();
+      fs::write(
+        dir.join("display.json"),
+        r#"{"title":"Probe","description":"Test","author":"Tester"}"#,
+      )
+      .unwrap();
+      fs::write(dir.join("game.json"),serde_json::json!({"name":"Probe","detail":"Test","command":"probe","entry":"main","save_game":save,"language":["en_us"]}).to_string()).unwrap();
+      fs::write(
+        dir.join("scripts/main.lua"),
+        r#"
+      function Init(ctx)
+        debug.assert(ctx.continue_data.package=="lua")
+        debug.assert(ctx.continue_data.data.nested[3]==3)
+        debug.assert(ctx.best_data==nil)
+        progress=ctx.continue_data
+      end
+      function SaveGame() return progress end
+      function HandleEvent(e) end
+      function Update(dt) end
+      function UpdateFrame(dt,alpha) end
+      function Render() end
+    "#,
+      )
+      .unwrap();
+    };
+    refresh_continue(&mut services, &mut home, true);
+    assert!(services.popup.view().is_none());
+    write("scripts/game", true);
+    scan(&mut services);
+    refresh_continue(&mut services, &mut home, false);
+    assert!(services.popup.view().is_none());
+    refresh_continue(&mut services, &mut home, true);
+    assert!(services.popup.view().is_some());
+    services.popup.clear();
+    refresh_continue(&mut services, &mut home, true);
+    assert!(services.popup.view().is_none());
+    write("data/mod/game", false);
+    scan(&mut services);
+    refresh_continue(&mut services, &mut home, true);
+    assert_eq!(home.continue_notice.unwrap().1, "broken");
+    services.popup.clear();
+    write("data/mod/game", true);
+    scan(&mut services);
+    services
+      .storage
+      .update_game_package_state(&id, &mut services.log, |s| s.enabled = false)
+      .unwrap();
+    refresh_continue(&mut services, &mut home, true);
+    assert_eq!(home.continue_notice.unwrap().1, "disabled");
+    services
+      .storage
+      .update_game_package_state(&id, &mut services.log, |s| s.enabled = true)
+      .unwrap();
+    refresh_continue(&mut services, &mut home, true);
+    assert!(home.continue_notice.is_none());
+    let path = services.storage.profile_package_state_path();
+    let valid = fs::read(&path).unwrap();
+    fs::write(&path, "{").unwrap();
+    home.continue_version = None;
+    refresh_continue(&mut services, &mut home, true);
+    assert!(home.continue_retry.is_some());
+    fs::write(path, valid).unwrap();
+    home.continue_retry = Some(std::time::Instant::now());
+    refresh_continue(&mut services, &mut home, true);
+    assert!(home.continue_retry.is_none());
+    fs::remove_file(root.join("data/mod/game/probe/scripts/main.lua")).unwrap();
+    apply_home_command(HomeUiCommand::ContinueGame, &mut services, &mut world);
+    assert!(!services.game.is_active());
+    assert_eq!(
+      fs::read(services.storage.profile_game_save_path()).unwrap(),
+      original
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !services.package.settled() {
+      for event in services.async_runtime.poll_events() {
+        if let crate::host_engine::app::EngineEvent::Package(event) = event {
+          services
+            .package
+            .handle_async_event(event, &mut services.log);
+        }
+      }
+      assert!(std::time::Instant::now() < deadline);
+      std::thread::sleep(Duration::from_millis(2));
+    }
+    write("data/mod/game", true);
+    scan(&mut services);
+    apply_home_command(HomeUiCommand::ContinueGame, &mut services, &mut world);
+    assert!(services.game.is_active());
+    assert_eq!(services.game.save_game().unwrap(), Some(payload));
+    drop(services);
+    fs::remove_dir_all(root).unwrap();
   }
 }

@@ -161,11 +161,11 @@ effect.cells
 
 #### 选填参数
 
-| 参数                   | 类型         | 默认值          | 含义                 |
-| ---------------------- | ------------ | --------------- | -------------------- |
-| `include_continuation_cells` | boolean      | `false`         | 占位符是否命中宽字符 |
-| `scope`                | const-effect | `effect.CANVAS` | 作用层级             |
-| `slice_id`          | string       | `"base"`        | 作用目标画布或图层切片     |
+| 参数                         | 类型         | 默认值          | 含义                   |
+| ---------------------------- | ------------ | --------------- | ---------------------- |
+| `include_continuation_cells` | boolean      | `false`         | 占位符是否命中宽字符   |
+| `scope`                      | const-effect | `effect.CANVAS` | 作用层级               |
+| `slice_id`                   | string       | `"base"`        | 作用目标画布或图层切片 |
 
 ### 返回值
 
@@ -284,12 +284,12 @@ effect.effect
 
 #### 选填参数
 
-| 参数                   | 类型         | 默认值          | 含义                 |
-| ---------------------- | ------------ | --------------- | -------------------- |
-| `process`              | function     | `function(char) return char end` | 处理函数             |
-| `scope`                | const-effect | `effect.CANVAS` | 作用层级             |
-| `include_continuation_cells` | boolean      | `false`         | 占位符是否命中宽字符 |
-| `slice_id`          | string       | `"base"`        | 作用目标画布或图层切片     |
+| 参数                         | 类型         | 默认值                           | 含义                   |
+| ---------------------------- | ------------ | -------------------------------- | ---------------------- |
+| `process`                    | function     | `function(char) return char end` | 处理函数               |
+| `scope`                      | const-effect | `effect.CANVAS`                  | 作用层级               |
+| `include_continuation_cells` | boolean      | `false`                          | 占位符是否命中宽字符   |
+| `slice_id`                   | string       | `"base"`                         | 作用目标画布或图层切片 |
 
 ### 示例
 
@@ -331,11 +331,11 @@ effect.create
 
 #### 选填参数
 
-| 参数                   | 类型         | 默认值          | 含义                 |
-| ---------------------- | ------------ | --------------- | -------------------- |
-| `process`              | function     | `function(char) return char end` | 处理函数             |
-| `scope`                | const-effect | `effect.CANVAS` | 作用层级             |
-| `include_continuation_cells` | boolean      | `false`         | 占位符是否命中宽字符 |
+| 参数                         | 类型         | 默认值                           | 含义                 |
+| ---------------------------- | ------------ | -------------------------------- | -------------------- |
+| `process`                    | function     | `function(char) return char end` | 处理函数             |
+| `scope`                      | const-effect | `effect.CANVAS`                  | 作用层级             |
+| `include_continuation_cells` | boolean      | `false`                          | 占位符是否命中宽字符 |
 
 ### 返回值
 
@@ -580,8 +580,8 @@ effect.apply
 
 #### 选填参数
 
-| 参数名        | 类型   | 默认值   | 说明             |
-| ------------- | ------ | -------- | ---------------- |
+| 参数名     | 类型   | 默认值   | 说明                   |
+| ---------- | ------ | -------- | ---------------------- |
 | `slice_id` | string | `"base"` | 作用目标画布或图层切片 |
 
 ### 示例
@@ -629,12 +629,12 @@ effect.set
 
 #### 选填参数
 
-| 参数                   | 类型         | 默认值   | 含义                 |
-| ---------------------- | ------------ | -------- | -------------------- |
-| `width`                | integer      | 保持原值 | 作用区域宽度         |
-| `height`               | integer      | 保持原值 | 作用区域高度         |
-| `process`              | function     | 保持原值 | 处理函数             |
-| `scope`                | const-effect | 保持原值 | 作用层级             |
+| 参数                         | 类型         | 默认值   | 含义                 |
+| ---------------------------- | ------------ | -------- | -------------------- |
+| `width`                      | integer      | 保持原值 | 作用区域宽度         |
+| `height`                     | integer      | 保持原值 | 作用区域高度         |
+| `process`                    | function     | 保持原值 | 处理函数             |
+| `scope`                      | const-effect | 保持原值 | 作用层级             |
 | `include_continuation_cells` | boolean      | 保持原值 | 占位符是否命中宽字符 |
 
 ### 返回值

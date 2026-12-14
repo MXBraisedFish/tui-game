@@ -55,8 +55,9 @@ fn main() {
         seen[#seen+1] = e.type .. ":" .. (e.data.action or e.data.key) .. ":" .. e.data.state
       elseif e.type == "focus" then
         seen[#seen+1] = "focus:" .. tostring(e.data.gained)
-      elseif e.type == "overlay_started" or e.type == "overlay_stopped" then
-        seen[#seen+1] = e.type
+      elseif e.type == "overlay" then
+        debug.assert(type(e.data.started) == "boolean")
+        seen[#seen+1] = "overlay:" .. tostring(e.data.started)
       elseif e.type == "resize" then
         local fn = e.data.width == 1 and events.disable_focus_release_events or events.enable_focus_release_events
         debug.assert(fn())
@@ -346,7 +347,7 @@ fn main() {
     }
     broker.clear_pending_interactive(LuaSessionKind::Game);
     broker
-      .push_system(frame + 1, LuaEventData::OverlayStarted)
+      .push_system(frame + 1, LuaEventData::Overlay { started: true })
       .unwrap();
     assert!(session.focus_lost_input().is_empty());
     deliver(&mut session, &mut broker);
@@ -355,10 +356,10 @@ fn main() {
       vec![
         serde_json::json!("key:esc:released"),
         serde_json::json!("action:exit:released"),
-        serde_json::json!("overlay_started"),
+        serde_json::json!("overlay:true"),
       ]
     } else {
-      vec![serde_json::json!("overlay_started")]
+      vec![serde_json::json!("overlay:true")]
     };
     assert_eq!(
       &saved["seen"].as_array().unwrap()[before_overlay..],
@@ -367,9 +368,18 @@ fn main() {
     input.begin_frame();
     input.poll();
     broker
-      .push_system(frame + 2, LuaEventData::OverlayStopped)
+      .push_system(frame + 2, LuaEventData::Overlay { started: false })
       .unwrap();
     deliver(&mut session, &mut broker);
+    let saved = session.save_game().unwrap().unwrap();
+    assert_eq!(
+      saved["seen"].as_array().unwrap().last().unwrap(),
+      "overlay:false"
+    );
+    assert_eq!(
+      saved["seen"].as_array().unwrap().len(),
+      before_overlay + expected.len() + 1
+    );
     input.begin_frame();
     input.poll();
     assert!(input.notifications().is_empty());

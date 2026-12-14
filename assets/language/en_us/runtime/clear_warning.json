@@ -1,14 +1,18 @@
 {
   "clear_warning.title": "Clear Data",
-  "clear_warning.description.data": "f%The data/ directory stores all core application data, including cache, mods, settings, logs, and other related files.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all historical data and personalized settings will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
-  "clear_warning.description.cache": "f%The cache/ directory stores all cached assets.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all cached assets will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
+  "clear_warning.description.data": "f%Delete all data including saves, scores, settings, mods, logs, original captures and exported media.\n<fg:red>This action cannot be undone!</fg>",
+  "clear_warning.description.cache": "f%Delete cache and original screenshot and recording list entries. Exported files remain.\n<fg:red>This action cannot be undone!</fg>",
   "clear_warning.description.log": "f%The log/ directory stores all application and script logs.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all historical logs will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
   "clear_warning.description.mod": "f%The mod/ directory stores all installed mods.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all installed mod data will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
-  "clear_warning.description.profile": "f%The profile/ directory stores all settings files.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all saved settings and personal preferences will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
-  "clear_warning.description.screenshot": "f%The screenshot/ directory stores all screenshot files.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all saved screenshots will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
-  "clear_warning.description.recording": "f%The recording/ directory stores all recording files.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all saved recordings will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
+  "clear_warning.description.profile": "f%Delete settings, key bindings, continue saves and best scores.\n<fg:red>This action cannot be undone!</fg>",
+  "clear_warning.description.screenshot": "f%Delete exported screenshots only. Cached list entries remain.\n<fg:red>This action cannot be undone!</fg>",
+  "clear_warning.description.recording": "f%Delete exported recordings only. Cached list entries remain.\n<fg:red>This action cannot be undone!</fg>",
   "clear_warning.path": "Path:",
   "clear_warning.yes": "{key:clear_warning.yes.temporary} Clear",
   "clear_warning.no": "{key:clear_warning.no} Cancel",
-  "clear_warning.second": "s"
+  "clear_warning.second": "s",
+  "clear_warning.save_failed": "Save failed. Check permissions or restore damaged settings and retry.",
+  "clear_warning.busy": "Data in use. Wait for tasks to finish or stop recording and retry.",
+  "clear_warning.clear_failed": "Cleanup incomplete. Some files may already be deleted. Check the target directory.",
+  "clear_warning.export_failed": "Export failed. Check the name, destination and write permissions."
 }

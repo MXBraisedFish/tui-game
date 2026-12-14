@@ -214,6 +214,8 @@ pub struct GameListUi {
   per_page: usize,
   ascending: bool,
   sort_field: GameListSortField,
+  revision: Option<(u64, u64, u64, u64)>,
+  order_cache: std::cell::RefCell<Option<super::ListOrder<GameListSortField>>>,
   entries: Vec<PackageListEntry>,
   best_display_cache: HashMap<PackageId, BestScoreDisplay>,
   search_text: String,
@@ -327,6 +329,8 @@ impl GameListUi {
       per_page: 1,
       ascending: true,
       sort_field: GameListSortField::Title,
+      revision: None,
+      order_cache: Default::default(),
       entries: Vec::new(),
       best_display_cache: HashMap::new(),
       search_text: String::new(),
@@ -597,12 +601,21 @@ impl GameListUi {
   /// Draw the game list view and register interaction regions in its assigned surfaces.
   pub fn render(&mut self, context: &mut GameListRenderContext<'_>) -> Option<(u16, u16)> {
     self.sync_display_settings(context.storage);
-    self.sync_entries(
-      context.package.game_list(),
-      context.package,
-      context.storage,
-      context.log,
+    let revision = (
+      context.package.snapshot_revision(),
+      context.package.bindings_revision(),
+      context.storage.package_revision(),
+      context.storage.save_revision(),
     );
+    if self.revision != Some(revision) {
+      self.revision = Some(revision);
+      self.sync_entries(
+        context.package.game_list(),
+        context.package,
+        context.storage,
+        context.log,
+      );
+    }
     let positions = self.compute_positions(context.layout, context.i18n, context.text_input);
 
     self.sync_selection_for_per_page(positions.visible_items);
@@ -1379,7 +1392,7 @@ impl GameListUi {
   }
 
   fn apply_global_selection(&mut self, index: usize) {
-    let len = self.filtered_entries().len();
+    let len = self.filtered_indices().len();
     if self.per_page == 0 || len == 0 {
       self.page = 1;
       self.selected_index = 0;
@@ -1399,12 +1412,17 @@ impl GameListUi {
 
   fn restore_selection(&mut self, key: Option<PackageId>) {
     let Some(package_id) = key else {
-      self.apply_global_selection(0);
+      self
+        .apply_global_selection(self.page.saturating_sub(1) * self.per_page + self.selected_index);
       return;
     };
-    let entries = self.filtered_entries();
-    let Some(index) = entries.iter().position(|entry| entry.id == package_id) else {
-      self.apply_global_selection(0);
+    let entries = self.filtered_indices();
+    let Some(index) = entries
+      .iter()
+      .position(|&idx| self.entries[idx].id == package_id)
+    else {
+      self
+        .apply_global_selection(self.page.saturating_sub(1) * self.per_page + self.selected_index);
       return;
     };
     self.apply_global_selection(index);
@@ -1700,7 +1718,7 @@ impl GameListUi {
     if per_page == 0 {
       return 1;
     }
-    self.filtered_entries().len().div_ceil(per_page).max(1)
+    self.filtered_indices().len().div_ceil(per_page).max(1)
   }
 
   fn page_entries(&self) -> Vec<PackageListEntry> {
@@ -1709,35 +1727,42 @@ impl GameListUi {
     }
     let start = (self.page.saturating_sub(1)).saturating_mul(self.per_page);
     self
-      .filtered_entries()
-      .into_iter()
+      .filtered_indices()
+      .iter()
       .skip(start)
       .take(self.per_page)
+      .map(|&index| self.entries[index].clone())
       .collect()
   }
 
-  fn filtered_entries(&self) -> Vec<PackageListEntry> {
-    let query = self.search_text.trim().to_lowercase();
-    let mut entries = self
-      .entries
-      .iter()
-      .filter(|entry| entry.source != PackageSource::Mod || entry.enabled)
-      .filter(|entry| {
-        query.is_empty()
-          || Self::package_visible_text(entry, &entry.title)
-            .to_lowercase()
-            .contains(&query)
-          || Self::package_visible_text(entry, Self::game_display_name(entry))
-            .to_lowercase()
-            .contains(&query)
-      })
-      .cloned()
-      .collect::<Vec<_>>();
-    entries.sort_by(|a, b| self.compare_entries(a, b));
-    if !self.ascending {
-      entries.reverse();
-    }
-    entries
+  fn filtered_indices(&self) -> std::rc::Rc<[usize]> {
+    super::ListOrder::resolve(
+      &self.order_cache,
+      &self.search_text,
+      self.sort_field,
+      self.ascending,
+      || {
+        let query = self.search_text.trim().to_lowercase();
+        let mut indices = self
+          .entries
+          .iter()
+          .enumerate()
+          .filter(|(_, entry)| entry.source != PackageSource::Mod || entry.enabled)
+          .filter(|(_, entry)| {
+            query.is_empty()
+              || Self::package_visible_text(entry, &entry.title)
+                .to_lowercase()
+                .contains(&query)
+              || Self::package_visible_text(entry, Self::game_display_name(entry))
+                .to_lowercase()
+                .contains(&query)
+          })
+          .map(|(index, _)| index)
+          .collect::<Vec<_>>();
+        indices.sort_by(|&a, &b| self.compare_entries(&self.entries[a], &self.entries[b]));
+        indices
+      },
+    )
   }
 
   fn sync_display_settings(&mut self, storage: &StorageService) {
@@ -1831,16 +1856,7 @@ impl GameListUi {
       .best_display_cache
       .retain(|id, _| entries.iter().any(|entry| &entry.id == id));
     let selected = self.selected_entry_key();
-    if self
-      .entries
-      .iter()
-      .map(|entry| &entry.id)
-      .eq(entries.iter().map(|entry| &entry.id))
-    {
-      self.entries = entries;
-      self.restore_selection(selected);
-      return;
-    }
+    self.order_cache.get_mut().take();
     self.entries = entries;
     self.restore_selection(selected);
     self.needs_rebuild_areas = true;
@@ -2350,6 +2366,131 @@ mod tests {
     assert_eq!(ui.best_display_cache.len(), 1);
     ui.sync_entries(Vec::new(), &package, &storage, &mut log);
     assert!(ui.best_display_cache.is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
+  fn stable_package_pages_reuse_the_order_and_snapshot() {
+    let nonce = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap()
+      .as_nanos();
+    let root =
+      std::env::temp_dir().join(format!("tg-game-list-mouse-{}-{nonce}", std::process::id()));
+    let mut log = LogService::new();
+    let storage = StorageService::new(root.clone(), &mut log).unwrap();
+    let hit_area = HitAreaService::new();
+    let mut fixtures = Vec::new();
+    let mut previous = 0;
+    for count in [1, 100, 500] {
+      for index in previous..count {
+        let name = format!("game_{index}");
+        let directory = root.join("data/mod/game").join(&name);
+        let detail = (0..1)
+          .map(|line| format!("Detail line {line}"))
+          .collect::<Vec<_>>()
+          .join("\n");
+        for (relative, content) in [
+        ("package.json", serde_json::json!({"mod_id":name,"manifest_version":[1],"type":"game","version":"1.0","version_code":1,"api_version": "1.0"}).to_string()),
+        ("display.json", serde_json::json!({"title":name,"description":"Description","author":"Author"}).to_string()),
+        ("game.json", serde_json::json!({"name":name,"detail":detail,"command":name,"entry":"main","language":["en_us"]}).to_string()),
+        ("scripts/main.lua", "function Render() end".to_string()),
+      ] {
+        let path = directory.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+      }
+      }
+
+      previous = count;
+      let mut package = PackageService::new();
+      package.scan_all(&root, &mut log, "en_us", "missing: {key}");
+      assert_eq!(package.total_count(), count);
+      let text_input = TextInputService::new();
+      let scroll_box = ScrollBoxService::new();
+      let ui = GameListUi::init(&hit_area, &text_input, &scroll_box);
+      fixtures.push((package, ui, text_input, scroll_box, Vec::new(), None));
+    }
+    let mut layout = LayoutService::new();
+    layout.resize_physical(110, 40);
+    let mut canvas = CanvasService::new();
+    let mut render = RenderService::new();
+    let mut i18n = I18nService::new();
+    i18n.load_embedded_fallback();
+    let start = std::time::Instant::now();
+    let duration = if std::env::var_os("TG_BATCH2_PERF").is_some() {
+      std::time::Duration::from_secs(60)
+    } else {
+      std::time::Duration::ZERO
+    };
+    loop {
+      for (package, ui, text_input, scroll_box, times, cached) in &mut fixtures {
+        let tick = std::time::Instant::now();
+        ui.objects.begin_render();
+        canvas.begin_frame(&layout);
+        ui.objects.prepare_canvas(&mut canvas, &layout);
+        ui.render(&mut GameListRenderContext {
+          render: &mut render,
+          canvas: &mut canvas,
+          layout: &layout,
+          i18n: &i18n,
+          hit_area: &hit_area,
+          text_input: &text_input,
+          scroll_box: &scroll_box,
+          package,
+          storage: &storage,
+          log: &mut log,
+          mouse_supported: true,
+          truecolor_supported: true,
+          top_toolbar: false,
+        });
+
+        let indices = ui.filtered_indices();
+        assert_eq!(indices.len(), package.total_count());
+        if let Some(previous) = cached.as_ref() {
+          assert!(std::rc::Rc::ptr_eq(previous, &indices));
+          times.push(tick.elapsed());
+        } else {
+          println!("count={} cold={:?}", package.total_count(), tick.elapsed());
+          *cached = Some(indices);
+        }
+      }
+      if start.elapsed() >= duration && fixtures[0].4.len() >= 2 {
+        break;
+      }
+      std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    for (package, mut ui, _, _, mut times, _) in fixtures {
+      times.sort();
+      println!(
+        "count={} n={} p50={:?} p95={:?} max={:?} elapsed={:?}",
+        package.total_count(),
+        times.len(),
+        times[times.len() / 2],
+        times[times.len() * 95 / 100],
+        times.last().unwrap(),
+        start.elapsed()
+      );
+      if package.total_count() == 100 {
+        ui.search_text = "game_".into();
+        ui.per_page = 10;
+        ui.apply_global_selection(12);
+        let selected = ui.selected_entry_key().unwrap();
+        let next = ui.page_entries()[3].id.clone();
+        let mut entries = ui.entries.clone();
+        entries.reverse();
+        ui.sync_entries(entries.clone(), &package, &storage, &mut log);
+        assert_eq!(ui.selected_entry_key().as_ref(), Some(&selected));
+        assert_eq!(ui.page, 2);
+        entries.retain(|entry| entry.id != selected);
+        ui.sync_entries(entries, &package, &storage, &mut log);
+        assert_eq!(ui.selected_entry_key(), Some(next));
+        assert_eq!(ui.page, 2);
+        ui.sync_entries(Vec::new(), &package, &storage, &mut log);
+        assert!(ui.selected_entry_key().is_none());
+        assert_eq!(ui.page, 1);
+      }
+    }
     std::fs::remove_dir_all(root).unwrap();
   }
 }

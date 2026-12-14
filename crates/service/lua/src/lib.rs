@@ -34,6 +34,8 @@ mod policy;
 mod screensaver;
 mod session;
 
+mod frame;
+
 pub use api::{LuaApiConfig, LuaApiContext, LuaDrawCommand, LuaDrawTarget, LuaHostCommand};
 pub use effects::{LuaCellEffect, LuaEffectRequest, LuaEffectScope};
 pub use events::{

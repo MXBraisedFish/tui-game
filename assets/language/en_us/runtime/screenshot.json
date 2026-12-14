@@ -10,5 +10,9 @@
   "screenshot.mode.copy.failed": "Failed to Copy",
   "screenshot.mode.save_png.loading": "Exporting Image...",
   "screenshot.mode.save_png.success": "Image Exported",
+  "screenshot.mode.history.saved": "History saved",
+  "screenshot.mode.history.failed": "Failed to save history",
+  "screenshot.mode.save_png.rejected": "Image export request rejected",
+  "media.audio.retained": "Associated audio retained",
   "screenshot.mode.save_png.failed": "Failed to Export Image"
 }

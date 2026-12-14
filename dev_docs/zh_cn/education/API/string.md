@@ -2,19 +2,19 @@
 
 ## 前言
 
-`string` 库用于处理游戏中的各种文本：大小写转换、分割、格式化拼接、Lua 模式匹配、正则表达式，以及把带颜色标签的富文本转为纯文本。
+本文档介绍 `string` 库的常用文本处理、格式化拼接、模式与正则表达式匹配以及富文本剥离功能，通过三个示例展示文本操作在脚本开发中的常见写法。
 
 ---
 
 ## 目录
 
-| 章节                   | 说明                                       | 索引                                            |
-| ---------------------- | ------------------------------------------ | ----------------------------------------------- |
-| 与原生 Lua 的重要改进  | 按 Unicode 字符计数与内置正则支持          | [与原生 Lua 的重要改进](#与原生-lua-的重要改进) |
-| 入门：常用文本处理与格式化 | `sub`、`split`、`rep`、`format`          | [入门：常用文本处理与格式化](#入门常用文本处理与格式化) |
-| 进阶：模式匹配与正则表达式 | Lua 模式与 `regex_*` 怎么选              | [进阶：模式匹配与正则表达式](#进阶模式匹配与正则表达式) |
-| 进阶：剥离富文本标签   | 使用 `string.rich_text_to_plain_text`      | [进阶：剥离富文本标签](#进阶剥离富文本标签)     |
-| 常见注意点             | 选项表传参、不使用冒号调用与长度上限       | [常见注意点](#常见注意点)                       |
+| 章节                         | 说明                                       | 索引                                              |
+| ---------------------------- | ------------------------------------------ | ------------------------------------------------- |
+| 与原生 Lua 的主要差异        | Unicode 字符索引、内置正则与选项表传参     | [与原生-lua-的主要差异](#与原生-lua-的主要差异)   |
+| 示例一：基础文本截取与格式化 | 逐步骤演示 `sub`、`split`、`rep` 与 `format` | [示例一：基础文本截取与格式化](#示例一基础文本截取与格式化) |
+| 示例二：模式匹配与正则校验   | 使用 Lua 模式替换与 `regex_*` 校验指令格式 | [示例二：模式匹配与正则校验](#示例二模式匹配与正则校验) |
+| 示例三：提取标签与剥离富文本 | 使用 `gmatch` 与 `rich_text_to_plain_text` | [示例三：提取标签与剥离富文本](#示例三提取标签与剥离富文本) |
+| 常见注意点                   | 禁止冒号调用、空分隔符与长度上限           | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
@@ -26,69 +26,79 @@
 
 ---
 
-## 与原生 Lua 的重要改进
+## 与原生 Lua 的主要差异
 
-1. **按字符而不是按字节索引**：像 `string.sub("你好世界", 1, { finish = 2 })` 会正确截取 `"你好"`，不会把中文截成乱码！
-2. **原生支持正则表达式**：除了轻量级的 Lua 模式（`find`/`match`/`gsub`），还提供了一整套 `regex_*` 方法（`regex_test`、`regex_find`、`regex_gsub`、`regex_split` 等）。
-3. **统一函数调用**：所有方法都写成 `string.xxx(text, ...)`，不支持 `text:xxx()` 冒号调用。
+- **按 Unicode 字符索引**：`string.sub`、`string.reverse` 等均按字符而非字节计算位置，截取多字节字符不会产生乱码。
+- **内置正则表达式**：除 Lua 模式（`find`/`match`/`gsub`）外，额外提供完整的 `regex_*` 方法族。
+- **统一函数形式**：所有方法须写作 `string.xxx(text, ...)`，不支持 `text:xxx()` 冒号调用。
 
 ---
 
-## 入门：常用文本处理与格式化
+## 示例一：基础文本截取与格式化
+
+本示例分两步演示文本截取、拆分、重复拼接与模板格式化。
+
+### 步骤 1：大小写转换、按字符截取与拆分
 
 ```lua
--- 大小写与按字符截取
-local upper = string.upper("score") -- "SCORE"
-local head = string.sub("终端游戏开发", 1, { finish = 4 }) -- "终端游戏"
+local title = string.upper("stage 01")                         -- "STAGE 01"
+local head = string.sub("终端游戏引擎", 1, { finish = 4 })     -- "终端游戏"（按字符截取）
+local parts = string.split("fire,ice,wind", ",")               -- 返回带 n 计数的混合表
+debug.info(title .. " | " .. head .. " | 首元素=" .. parts[1])
+```
 
--- 重复拼接（非常适合画分隔线）
-local line = string.rep("-", 10) -- "----------"
-local joined = string.rep("★", 3, { sep = " " }) -- "★ ★ ★"
+### 步骤 2：重复字符与格式化状态栏
 
--- 按分隔符拆分（返回带 n 计数的混合表）
-local tags = string.split("fire,ice,wind", ",")
-debug.print(tags[1]) -- "fire"
-
--- 格式化模板
-local hud = string.format("HP: %03d / %03d  金币: %d", 45, 100, 320)
+```lua
+local stars = string.rep("★", 3, { sep = " " })                -- "★ ★ ★"
+local hud = string.format("HP %03d/%03d | 金币 %d | %s", 45, 100, 320, stars)
+debug.info(hud)
 ```
 
 ---
 
-## 进阶：模式匹配与正则表达式
+## 示例二：模式匹配与正则校验
 
-简单的提取、替换用 Lua 模式就够了；遇到复杂格式校验（比如校验指令格式、多分支匹配）可以用 `regex_*`，配合长字符串 `[[...]]` 写正则能省去双重反斜杠：
+简单提取与替换可用 Lua 模式；复杂格式校验可使用正则表达式，配合 Lua 长字符串 `[[...]]` 避免双重反斜杠转义：
 
 ```lua
--- Lua 模式：把所有数字加上括号
-local res = string.gsub("Lv12 HP340", "%d+", "[%0]")
--- "Lv[12] HP[340]"
+-- 1. Lua 模式：为文本中的所有整数加上中括号
+local tagged, count = string.gsub("Lv12 HP340", "%d+", "[%0]")
+debug.info(tagged .. "（共替换 " .. tostring(count) .. " 处）")
 
--- 正则表达式：判断是否符合 "/tp x y" 指令格式
-local ok = string.regex_test("/tp 10 20", [[^/tp\s+\d+\s+\d+$]])
--- true
+-- 2. 正则表达式：校验玩家输入的指令是否符合 "/tp x y" 格式
+local cmd = "/tp 12 34"
+if string.regex_test(cmd, [[^/tp\s+\d+\s+\d+$]]) then
+  local captures = string.regex_match(cmd, [[^/tp\s+(\d+)\s+(\d+)$]])
+  debug.info("传送目标：(" .. captures[1] .. ", " .. captures[2] .. ")")
+end
 ```
-
-模式与正则语法速查见文档⌊[Lua 模式与正则表达式语法规范](../../format/REGEX.md)⌉。
 
 ---
 
-## 进阶：剥离富文本标签
+## 示例三：提取标签与剥离富文本
 
-如果你想把一段带颜色标签和占位符的富文本转换成纯文本（比如用来写入日志或剪贴板），可以用 `string.rich_text_to_plain_text`：
+遍历一段文本中的全部匹配项，或将带样式标签的富文本还原为纯文本（适用于写入日志或系统剪贴板）：
 
 ```lua
-local plain = string.rich_text_to_plain_text(
-  "f%得分：<fg:bright_green>{value:score}</fg>",
-  { rich_params = { score = 999 } }
-)
--- "得分：999"
+-- 1. 使用 gmatch 迭代提取所有形如 #tag 的标签
+local note = "任务 #主线 前往 #森林 寻找宝藏"
+for captures in string.gmatch(note, "#([^%s]+)") do
+  debug.info("发现标签：" .. captures[1])
+end
+
+-- 2. 将带动态参数的富文本转为纯文本
+local rich = "f%得分：<fg:bright_green>{value:score}</fg>  状态：<b>通关</b>"
+local plain = string.rich_text_to_plain_text(rich, {
+  rich_params = { score = 1280 },
+})
+debug.info(plain) -- "得分：1280  状态：通关"
 ```
 
 ---
 
 ## 常见注意点
 
-- 选填参数都在末尾选项表里，例如 `string.sub(s, 2, { finish = 4 })`、`string.find(s, "a.b", { plain = true })`。
-- `string.split` 不允许传空分隔符 `""`。
-- 单次字符串输入/输出上限为 **1 MiB**，模式与正则上限 **8 KiB**，详见文档⌊[模组脚本开发安全限制-文本与数据库](../../format/SAFE.md#文本与数据库)⌉。
+- 选填参数均在末尾选项表中，例如 `string.find(text, "a.b", { plain = true })`、`string.gsub(text, "%d+", "0", { limit = 2 })`。
+- `string.split` 禁止传入空分隔串 `""`。
+- 完整模式与正则语法见文档⌊[Lua 模式与正则表达式语法规范](../../format/REGEX.md)⌉；安全上限见文档⌊[模组脚本开发安全限制-文本与数据库](../../format/SAFE.md#文本与数据库)⌉。

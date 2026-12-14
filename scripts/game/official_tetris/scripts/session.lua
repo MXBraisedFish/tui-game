@@ -28,10 +28,8 @@ local function random_piece()
 end
 
 -- Create a stopped game session with its initial state and saved results.
-function Session.new(ctx)
+function Session.new(best_data)
   return setmetatable({
-    -- The game canvas width used to lay out the control hints.
-    viewport_width = ctx and ctx.base and ctx.base.width or 100,
     -- The game phase, selected mode, mode-menu visibility, and landing-preview setting.
     phase = "stop", mode = "normal", mode_menu = false, landing_preview = false,
     -- The translation status, board, current piece cells, and piece position.
@@ -41,7 +39,7 @@ function Session.new(ctx)
     -- The counts of cleared lines and placed pieces in this round.
     line_counts = counters(config.line_order), piece_counts = counters(config.piece_order),
     -- The saved best results and the current colors of the three piece groups.
-    best = records.load(ctx and ctx.best_data), colors = rules.colors(0),
+    best = records.load(best_data), colors = rules.colors(0),
     -- The falling delay, elapsed step time, and faster-falling setting.
     drop_interval = 1, drop_timer = 0, soft_drop = false,
     -- The movement direction, repeat timer, and held left and right keys.
@@ -84,7 +82,7 @@ function Session:start()
   self.drop_timer, self.elapsed_time, self.ready_timer = 0, 0, 0
   self.end_timer, self.end_rows = 0, 0
   -- The round start timestamp, saved-result flag, and mode-menu visibility.
-  self.started_at, self.result_committed, self.mode_menu = nil, false, false
+  self.result_committed, self.mode_menu = false, false
   -- The game phase to return to after a pause.
   self.paused_phase = nil
   if self.mode == "challenge" then self.landing_preview = false end
@@ -250,7 +248,7 @@ function Session:update(dt)
   if self.phase == "ready" then
     self.ready_timer = self.ready_timer + dt
     if self.ready_timer + epsilon >= config.ready_duration then
-      self.phase, self.started_at = "running", date.now()
+      self.phase = "running"
       self.drop_timer = 0
     end
     return

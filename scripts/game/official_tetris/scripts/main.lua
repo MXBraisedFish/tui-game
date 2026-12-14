@@ -11,9 +11,9 @@ local session
 
 -- Create the game session and request its translations.
 function Init(ctx)
-  session = Session.new(ctx)
+  session = Session.new(ctx.best_data)
   -- The request ID used to recognize the translation loading result.
-  session.i18n_request_id = i18n.create()
+  session.i18n_request_id = i18n.create({ callback_language_code = "en_us" })
 end
 
 -- Pass an incoming event to the game input handler.

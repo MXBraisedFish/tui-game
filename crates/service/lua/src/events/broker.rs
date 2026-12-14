@@ -196,6 +196,8 @@ struct SessionQueue {
   token: Option<LuaSessionToken>,
   events: VecDeque<LuaEventDelivery>,
   overflowed: bool,
+  dispatch_window: Option<std::time::Instant>,
+  dispatched: usize,
 }
 
 impl SessionQueue {
@@ -206,6 +208,8 @@ impl SessionQueue {
     self.token = token;
     self.events.clear();
     self.overflowed = false;
+    self.dispatch_window = None;
+    self.dispatched = 0;
     true
   }
 
@@ -347,7 +351,7 @@ impl LuaEventBroker {
       LuaEventData::Resize { .. } | LuaEventData::Focus { .. } => {
         &[LuaSessionKind::Game, LuaSessionKind::Screensaver]
       }
-      LuaEventData::OverlayStarted | LuaEventData::OverlayStopped => &[LuaSessionKind::Game],
+      LuaEventData::Overlay { .. } => &[LuaSessionKind::Game],
       _ => {
         return Err(LuaEnqueueError::EventNotAllowed {
           target: LuaSessionKind::Game,
@@ -620,6 +624,25 @@ impl LuaEventBroker {
   /// Extract the current frame's event batch without including events produced by its callbacks.
   pub fn drain_frame(&mut self, kind: LuaSessionKind) -> Vec<LuaEventDelivery> {
     self.queue_mut(kind).drain_frame()
+  }
+
+  /// Return the remaining callback allowance in this session's current 60 Hz time window.
+  pub fn event_allowance(&mut self, kind: LuaSessionKind, now: std::time::Instant) -> usize {
+    let queue = self.queue_mut(kind);
+    let window = std::time::Duration::from_secs_f64(1.0 / 60.0);
+    if queue
+      .dispatch_window
+      .is_none_or(|start| now.saturating_duration_since(start) >= window)
+    {
+      queue.dispatch_window = Some(now);
+      queue.dispatched = 0;
+    }
+    MAX_LUA_EVENTS_PER_FRAME.saturating_sub(queue.dispatched)
+  }
+
+  /// Charge one delivery to the active dispatch window.
+  pub fn charge_event(&mut self, kind: LuaSessionKind) {
+    self.queue_mut(kind).dispatched += 1;
   }
 
   /// Return an undelivered batch to the front of its session queue in delivery order.
@@ -1274,11 +1297,16 @@ mod tests {
     broker.clear_pending_actions(LuaSessionKind::Game);
     broker.clear_pending_keys(LuaSessionKind::Game);
     broker.clear_pending_interactive(LuaSessionKind::Game);
-    broker.push_system(1, LuaEventData::OverlayStarted).unwrap();
+    broker
+      .push_system(1, LuaEventData::Overlay { started: true })
+      .unwrap();
     let batch = broker.drain_frame(LuaSessionKind::Game);
     assert_eq!(batch.len(), 2);
     assert_eq!(batch[0].route, LuaEventRoute::InputRelease);
-    assert!(matches!(batch[1].event.data, LuaEventData::OverlayStarted));
+    assert!(matches!(
+      batch[1].event.data,
+      LuaEventData::Overlay { started: true }
+    ));
     broker.requeue_front(LuaSessionKind::Game, batch);
     broker.synchronize_sessions(Some(token(LuaSessionKind::Game, 2)), None);
     assert!(broker.drain_frame(LuaSessionKind::Game).is_empty());
@@ -1299,11 +1327,16 @@ mod tests {
       )
       .unwrap();
     broker.clear_pending_interactive(LuaSessionKind::Game);
-    broker.push_system(1, LuaEventData::OverlayStarted).unwrap();
+    broker
+      .push_system(1, LuaEventData::Overlay { started: true })
+      .unwrap();
 
     let events = broker.drain_frame(LuaSessionKind::Game);
     assert_eq!(events.len(), 1);
-    assert!(matches!(events[0].event.data, LuaEventData::OverlayStarted));
+    assert!(matches!(
+      events[0].event.data,
+      LuaEventData::Overlay { started: true }
+    ));
   }
 
   #[test]
@@ -1329,14 +1362,19 @@ mod tests {
         },
       )
       .unwrap();
-    broker.push_system(1, LuaEventData::OverlayStarted).unwrap();
+    broker
+      .push_system(1, LuaEventData::Overlay { started: true })
+      .unwrap();
 
     broker.clear_pending_actions(LuaSessionKind::Game);
 
     let events = broker.drain_frame(LuaSessionKind::Game);
     assert_eq!(events.len(), 2);
     assert!(matches!(events[0].event.data, LuaEventData::Resize { .. }));
-    assert!(matches!(events[1].event.data, LuaEventData::OverlayStarted));
+    assert!(matches!(
+      events[1].event.data,
+      LuaEventData::Overlay { started: true }
+    ));
   }
 
   #[test]
@@ -1405,6 +1443,36 @@ mod tests {
       .unwrap();
     assert_eq!(broker.pending_len(LuaSessionKind::Game), 1);
     assert_eq!(broker.pending_len(LuaSessionKind::Screensaver), 1);
+  }
+
+  #[test]
+  fn dispatch_budget_uses_time_and_resets_with_session_identity() {
+    let game = LuaSessionKind::Game;
+    let saver = LuaSessionKind::Screensaver;
+    let mut broker = LuaEventBroker::new();
+    broker.synchronize_sessions(Some(token(game, 1)), Some(token(saver, 1)));
+    let start = std::time::Instant::now();
+    assert_eq!(broker.event_allowance(game, start), 128);
+    for _ in 0..128 {
+      broker.charge_event(game);
+    }
+    for ms in [1, 4, 8, 16] {
+      assert_eq!(
+        broker.event_allowance(game, start + std::time::Duration::from_millis(ms)),
+        0
+      );
+    }
+    assert_eq!(broker.event_allowance(saver, start), 128);
+    assert_eq!(
+      broker.event_allowance(game, start + std::time::Duration::from_millis(17)),
+      128
+    );
+    broker.charge_event(game);
+    broker.synchronize_sessions(Some(token(game, 2)), Some(token(saver, 1)));
+    assert_eq!(
+      broker.event_allowance(game, start + std::time::Duration::from_millis(18)),
+      128
+    );
   }
 
   #[test]

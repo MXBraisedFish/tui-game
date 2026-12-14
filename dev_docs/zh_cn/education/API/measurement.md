@@ -2,18 +2,19 @@
 
 ## 前言
 
-在终端里，英文字母占 1 列，中文字符和大部分 Emoji 占 2 列，富文本标签（如 `<fg:red>`）本身不占宽度。`measurement` 库帮你提前算出一段文字真正占用的「列数」和「行数」，方便做边框包裹、气泡对话框和精确居中。
+本文档介绍 `measurement` 库的终端文本显示宽高测量方法，通过三个示例展示贴合文本框、带自动换行的富文本测量以及多行菜单项统一宽度计算的常见用法。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 三个测量方法         | 同时测宽高，或只测宽/高                  | [三个测量方法](#三个测量方法)                 |
-| 入门：给动态文本包上贴合边框 | 根据实测宽度画刚好的对话框边框         | [入门：给动态文本包上贴合边框](#入门给动态文本包上贴合边框) |
-| 进阶：测量富文本与自动换行高度 | 带 `rich_params` 与 `max_width` 的精准测量 | [进阶：测量富文本与自动换行高度](#进阶测量富文本与自动换行高度) |
-| 常见注意点           | 测量参数须与绘制参数保持一致             | [常见注意点](#常见注意点)                     |
+| 章节                       | 说明                                         | 索引                                              |
+| -------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| 三个测量方法               | 同步测量宽高或单测宽/高                      | [三个测量方法](#三个测量方法)                     |
+| 示例一：绘制贴合内容的对话框 | 逐步骤测量宽高、计算居中位置并绘制边框       | [示例一：绘制贴合内容的对话框](#示例一绘制贴合内容的对话框) |
+| 示例二：测量自动换行的富文本 | 传入 `max_width` 与 `rich_params` 预估总行数 | [示例二：测量自动换行的富文本](#示例二测量自动换行的富文本) |
+| 示例三：计算多行菜单的最大列宽 | 遍历选项取最大显示宽度以统一菜单外框         | [示例三：计算多行菜单的最大列宽](#示例三计算多行菜单的最大列宽) |
+| 常见注意点                 | 保持测量选项与绘制选项一致                   | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
@@ -28,52 +29,89 @@
 
 ## 三个测量方法
 
-- `measurement.get_text_size(text, ...)`：一次返回 `width, height`（最常用）。
-- `measurement.get_text_width(text, ...)`：只返回占用的最大列数。
-- `measurement.get_text_height(text, ...)`：只返回占用的总行数。
+- `measurement.get_text_size(text, ...)`：返回 `width, height`（占用的最大列数与总行数）。
+- `measurement.get_text_width(text, ...)`：仅返回占用的最大列数。
+- `measurement.get_text_height(text, ...)`：仅返回占用的总行数。
 
 ---
 
-## 入门：给动态文本包上贴合边框
+## 示例一：绘制贴合内容的对话框
 
-不管提示文字是英文还是中文，先测宽高再画边框，边框永远不会撑破或空出一大截：
+本示例分三步根据任意文本的实际显示宽度画出居中且大小刚好的边框。
+
+### 步骤 1：测量文本显示宽高
+
+```lua
+local msg = "欢迎来到地下城！"
+local text_w, text_h = measurement.get_text_size(msg)
+```
+
+### 步骤 2：加上内边距与边框厚度，算出外框尺寸与居中坐标
+
+```lua
+-- 左右边框各占 1 列 + 左右留白各 1 列 = +4；上下边框各占 1 行 = +2
+local box_w = text_w + 4
+local box_h = text_h + 2
+local box_x, box_y = align.resolve_rect(box_w, box_h, align.CENTER, align.CENTER)
+```
+
+### 步骤 3：依次绘制边框与文本
 
 ```lua
 function Render()
-  local msg = "欢迎来到地下城！"
-  local w, h = measurement.get_text_size(msg)
-
-  -- 左右各留 1 格内边距 + 左右边框共 +4，上下边框 +2
-  local box_w = w + 4
-  local box_h = h + 2
-  local x, y = align.resolve_rect(box_w, box_h, align.CENTER, align.CENTER)
-
-  draw.stroke_rect(x, y, box_w, box_h, { border_chars = char.ROUNDED_LINE })
-  draw.text(x + 2, y + 1, msg, { fg = color.BRIGHT_YELLOW })
+  draw.stroke_rect(box_x, box_y, box_w, box_h, { border_chars = char.ROUNDED_LINE })
+  draw.text(box_x + 2, box_y + 1, msg, { fg = color.BRIGHT_YELLOW })
 end
 ```
 
 ---
 
-## 进阶：测量富文本与自动换行高度
+## 示例二：测量自动换行的富文本
 
-当文本里包含富文本标签、动态参数，或者限制了最大行宽（`max_width`）自动换行时，把同样的选项传给 `measurement`，就能提前知道换行后一共占几行：
+当文本包含 `f%` 样式标签、动态替换参数或限制了最大行宽 `max_width` 时，将同一份选项表分别传给 `measurement` 与 `draw.text`，即可准确获知换行后的高度：
 
 ```lua
-local story = "f%<fg:bright_cyan>{value:hero}</fg> 推开了沉重的石门，前方传来低沉的轰鸣声。"
-local opts = {
+local story = "f%<fg:bright_cyan>{value:hero}</fg> 推开石门，前方走廊深处传来低沉回响。"
+
+-- 测量与绘制复用同一份选项表，确保结果一致
+local text_opts = {
   max_width = 24,
+  auto_wrap = true,
   rich_params = { hero = "勇者" },
 }
 
-local w, h = measurement.get_text_size(story, opts)
-draw.stroke_rect(2, 1, w + 4, h + 2)
-draw.text(4, 2, story, opts)
+local w, h = measurement.get_text_size(story, text_opts)
+draw.stroke_rect(2, 1, w + 4, h + 2, { border_chars = char.LINE })
+draw.text(4, 2, story, text_opts)
+```
+
+---
+
+## 示例三：计算多行菜单的最大列宽
+
+制作垂直菜单时，先遍历所有菜单项找出最宽的一项，再按统一宽度绘制选中高亮条与外框：
+
+```lua
+local menu_items = { "开始新游戏", "继续冒险", "游戏设置", "退出" }
+
+local function calc_menu_width(items)
+  local max_w = 0
+  for _, label in ipairs(items) do
+    local w = measurement.get_text_width(label)
+    if w > max_w then
+      max_w = w
+    end
+  end
+  return max_w
+end
+
+local item_w = calc_menu_width(menu_items)
+local panel_w = item_w + 6 -- 预留光标前缀与右侧留白
 ```
 
 ---
 
 ## 常见注意点
 
-- 想让测量结果和实际绘制严丝合缝，传给 `measurement.get_text_size` 的 `max_width`、`auto_wrap`、`rich_params`、`parse_mode` 应与 `draw.text` 保持一致。
-- 如只想统计字符个数或字节数，请用 `utf8.len` / `utf8.byte_len`。
+- `measurement` 返回的是终端显示列数/行数；若只需统计字符个数或字节数，请使用 `utf8.len` / `utf8.byte_len`。
+- 测量时传入的 `max_width`、`auto_wrap`、`parse_mode`、`rich_params` 应与后续 `draw.text` 保持一致。

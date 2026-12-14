@@ -103,6 +103,10 @@ impl ClearWarningUi {
     self.target
   }
 
+  pub(crate) fn target_path(&self) -> &std::path::Path {
+    &self.path
+  }
+
   /// Advance the clear warning view's transient state for this host frame.
   pub fn update(&mut self, dt: Duration) {
     self.elapsed = self.elapsed.saturating_add(dt);

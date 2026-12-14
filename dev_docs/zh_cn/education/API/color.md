@@ -2,71 +2,85 @@
 
 ## 前言
 
-`color` 库用来给终端文字、背景、边框和组件配色。它既内置了 16 种基础终端色和特殊颜色常量，也支持用 `color.rgb` / `color.hex` 构造任意真彩色。
+本文档介绍 `color` 库的基础终端色常量、特殊颜色常量与真彩色构造方法，通过三个示例展示面板配色、动态 RGB 渐变以及透明背景叠加与富文本颜色的搭配方式。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 三类颜色写法         | 基础常量、特殊常量与自定义真彩色         | [三类颜色写法](#三类颜色写法)                 |
-| 入门：给文字和背景配色 | 搭配 `draw.text` 与 `draw.fill_rect`   | [入门：给文字和背景配色](#入门给文字和背景配色) |
-| 进阶：动态渐变与透明背景 | 用 `color.rgb` 做渐变、分清 `NONE` 与 `TRANSPARENT` | [进阶：动态渐变与透明背景](#进阶动态渐变与透明背景) |
-| 常见注意点           | `TRANSPARENT` 仅限背景色                 | [常见注意点](#常见注意点)                     |
+| 章节                       | 说明                                         | 索引                                              |
+| -------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| 三类颜色写法               | 基础终端色、特殊常量与自定义真彩色           | [三类颜色写法](#三类颜色写法)                     |
+| 示例一：为面板与文字配色   | 逐步骤搭配前景色、背景色与文字粗体           | [示例一：为面板与文字配色](#示例一为面板与文字配色) |
+| 示例二：绘制动态 RGB 渐变与透明叠加 | 用 `color.rgb` 画色带并用 `TRANSPARENT` 叠字 | [示例二：绘制动态-rgb-渐变与透明叠加](#示例二绘制动态-rgb-渐变与透明叠加) |
+| 示例三：使用 `color.hex` 拼接富文本 | 将十六进制颜色字符串嵌入 `f%` 富文本标签     | [示例三：使用-colorhex-拼接富文本](#示例三使用-colorhex-拼接富文本) |
+| 常见注意点                 | `TRANSPARENT` 仅限背景与分量范围校验         | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
-| 说明                    | 链接                                        |
-| ----------------------- | ------------------------------------------- |
-| `color` 库 API 使用文档 | [color](../../api/color.md)                 |
-| 富文本语法              | [富文本语法](../../format/RICH_TEXT.md)     |
-| `draw` 使用教程         | [draw](./draw.md)                           |
+| 说明                    | 链接                                    |
+| ----------------------- | --------------------------------------- |
+| `color` 库 API 使用文档 | [color](../../api/color.md)             |
+| 富文本语法              | [富文本语法](../../format/RICH_TEXT.md) |
+| `draw` 使用教程         | [draw](./draw.md)                       |
 
 ---
 
 ## 三类颜色写法
 
-1. **16 种基础终端色**：`color.RED`、`color.BRIGHT_CYAN`、`color.WHITE`、`color.GRAY` 等，会随玩家终端主题自适应。
-2. **自定义真彩色**：
-   - `color.rgb(255, 128, 0)` → `"rgb(255,128,0)"`
-   - `color.hex(255, 128, 0)` → `"#ff8000"`
-3. **两个特殊常量**：
-   - `color.NONE`：恢复终端默认前景色/背景色。
-   - `color.TRANSPARENT`：背景完全透明，透出下层画布或切片的内容（**仅可用于背景 `bg`**）。
+- **16 种基础终端色**：如 `color.RED`、`color.BRIGHT_CYAN`、`color.WHITE`、`color.GRAY`，实际色值会跟随玩家终端主题自适应。
+- **自定义真彩色**：`color.rgb(r, g, b)` 生成 `"rgb(r,g,b)"`，`color.hex(r, g, b)` 生成 `"#rrggbb"`。
+- **特殊常量**：`color.NONE` 表示恢复终端默认色；`color.TRANSPARENT` 表示透明背景（透出下层内容，**仅限背景色参数**）。
 
 ---
 
-## 入门：给文字和背景配色
+## 示例一：为面板与文字配色
+
+本示例分两步为一个状态卡片设置统一背景色与高对比度文字颜色。
+
+### 步骤 1：用 `draw.fill_rect` 铺设底色
+
+```lua
+local function draw_card_bg(x, y)
+  -- 先填充 22x5 的深蓝色背景块
+  draw.fill_rect(x, y, 22, 5, { bg = color.BLUE })
+end
+```
+
+### 步骤 2：在底色上绘制高亮标题与正文
 
 ```lua
 function Render()
-  -- 画一个深蓝底色面板，上面写亮黄色标题
-  draw.fill_rect(2, 1, 20, 5, { bg = color.BLUE })
-  draw.text(4, 3, "TUI GAME", {
+  draw_card_bg(2, 1)
+  -- 文字 bg 同样设为 color.BLUE，保持与底板背景一致
+  draw.text(4, 2, "TUI GAME", {
     fg = color.BRIGHT_YELLOW,
     bg = color.BLUE,
     bold = true,
+  })
+  draw.text(4, 4, "HP: 95 / 100", {
+    fg = color.BRIGHT_GREEN,
+    bg = color.BLUE,
   })
 end
 ```
 
 ---
 
-## 进阶：动态渐变与透明背景
+## 示例二：绘制动态 RGB 渐变与透明叠加
 
-利用 `color.rgb` 可以很轻松地在循环中画出彩色渐变条；在叠加文字到彩色背景上时，把 `bg` 设为 `color.TRANSPARENT` 可以保留底色不被抹掉：
+利用 `color.rgb` 逐列插值绘制平滑色带；在渐变底色上叠写文字时将 `bg` 设为 `color.TRANSPARENT`，可保留下方每格各自的底色不被覆盖：
 
 ```lua
 function Render()
-  -- 画一条红到黄的横向渐变色带
+  -- 1. 绘制从红 (255, 40, 40) 到黄 (255, 220, 40) 的 20 格色带
   for i = 0, 19 do
-    local g = math.floor(i * 255 / 19)
-    draw.fill_rect(2 + i, 2, 1, 3, { bg = color.rgb(255, g, 0) })
+    local g = math.floor(40 + i * 180 / 19)
+    draw.fill_rect(2 + i, 2, 1, 3, { bg = color.rgb(255, g, 40) })
   end
 
-  -- 使用透明背景叠加黑色文字，底下的渐变色不会被盖住
-  draw.text(6, 3, "GRADIENT", {
+  -- 2. 使用透明背景叠加黑色粗体字，底下渐变背景完整透出
+  draw.text(7, 3, "GRADIENT", {
     fg = color.BLACK,
     bg = color.TRANSPARENT,
     bold = true,
@@ -76,8 +90,26 @@ end
 
 ---
 
+## 示例三：使用 `color.hex` 拼接富文本
+
+需要根据血量或稀有度动态决定一段富文本的局部颜色时，可用 `color.hex` 生成 `#rrggbb` 字符串拼入 `<fg:...>` 标签：
+
+```lua
+local function draw_hp_label(x, y, ratio)
+  -- 血量高时偏绿，血量低时偏红
+  local r = math.round((1 - ratio) * 240)
+  local g = math.round(ratio * 220)
+  local hex = color.hex(r, g, 60)
+
+  local text = "f%生命值：<fg:" .. hex .. "><b>" .. tostring(math.round(ratio * 100)) .. "%</b></fg>"
+  draw.text(x, y, text)
+end
+```
+
+---
+
 ## 常见注意点
 
-- `color.TRANSPARENT` **只能传给背景色参数（如 `bg`）**，传给前景色（`fg`）会报错。
-- `color.rgb` 与 `color.hex` 的三个分量都必须是 $[0, 255]$ 内的整数。
-- 想在一段文字里混用多种颜色，可以直接在富文本字符串里写 `<fg:...>` 标签，见文档⌊[富文本语法](../../format/RICH_TEXT.md)⌉。
+- `color.TRANSPARENT` **只能用于背景色（如 `bg`）**，传入前景色（`fg`）会抛出同步异常。
+- `color.rgb` 与 `color.hex` 的三个通道均须为 $[0, 255]$ 内的整数。
+- 富文本支持的颜色标签写法见文档⌊[富文本语法-附录-颜色代码](../../format/RICH_TEXT.md#颜色代码)⌉。

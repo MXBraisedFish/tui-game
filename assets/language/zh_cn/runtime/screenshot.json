@@ -10,5 +10,9 @@
   "screenshot.mode.copy.failed": "复制失败",
   "screenshot.mode.save_png.loading": "图片正在导出",
   "screenshot.mode.save_png.success": "图片已导出",
+  "screenshot.mode.history.saved": "已保存历史记录",
+  "screenshot.mode.history.failed": "保存历史记录失败",
+  "screenshot.mode.save_png.rejected": "图片导出请求未受理",
+  "media.audio.retained": "已保留关联音频",
   "screenshot.mode.save_png.failed": "图片导出失败"
 }

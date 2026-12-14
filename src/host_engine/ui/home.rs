@@ -41,8 +41,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::host_engine::services::{
   ActionMapEntry, AnimationService, CanvasService, DisplayLogoMode, DrawTextParams, HOST_VERSION,
   HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService, KeyState, LayoutService, MouseButton,
-  RandomService, Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner,
-  TextColor, UiEvent, UiObjectPool, UiObjectPoolOwner,
+  RandomService, Rect, RenderService, RichTextParams, RichTextSegment, RichTextService,
+  RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle, UiEvent,
+  UiObjectPool, UiObjectPoolOwner,
 };
 
 use crate::host_engine::services::I18nService;
@@ -58,6 +59,43 @@ const LOGO_LINES: &[&str] = &[
 ];
 
 const HOME_MENU_LEN: usize = 5;
+
+// Cache indices only. Pages retain ownership of entries and clone only visible rows.
+struct ListOrder<S> {
+  query: String,
+  field: S,
+  ascending: bool,
+  indices: std::rc::Rc<[usize]>,
+}
+impl<S: Copy + Eq> ListOrder<S> {
+  fn resolve(
+    cache: &std::cell::RefCell<Option<Self>>,
+    query: &str,
+    field: S,
+    ascending: bool,
+    build: impl FnOnce() -> Vec<usize>,
+  ) -> std::rc::Rc<[usize]> {
+    if let Some(order) = cache.borrow().as_ref()
+      && order.query == query
+      && order.field == field
+      && order.ascending == ascending
+    {
+      return order.indices.clone();
+    }
+    let mut indices = build();
+    if !ascending {
+      indices.reverse();
+    }
+    let indices = std::rc::Rc::<[usize]>::from(indices);
+    *cache.borrow_mut() = Some(Self {
+      query: query.to_owned(),
+      field,
+      ascending,
+      indices: indices.clone(),
+    });
+    indices
+  }
+}
 
 fn style_logo(lines: &[&str]) -> String {
   let plain = lines.join("\n");
@@ -89,6 +127,7 @@ fn style_logo(lines: &[&str]) -> String {
 pub(crate) struct HomeLayout {
   logo_x: u16,
   logo_y: u16,
+  continue_row: Vec<RichTextSegment>,
   menu_item_xs: [u16; HOME_MENU_LEN],
   menu_item_rects: [Rect; HOME_MENU_LEN],
   menu_y: u16,
@@ -102,6 +141,11 @@ pub(crate) struct HomeLayout {
 pub struct HomeUi {
   selected_index: usize,
   continue_game_name: Option<String>,
+  continue_segments: Vec<RichTextSegment>,
+  pub(crate) continue_retry: Option<std::time::Instant>,
+  pub(crate) continue_version: Option<(u64, u64, u64, u64, String, bool)>,
+  pub(crate) pending_notice: Option<&'static str>,
+  pub(crate) continue_notice: Option<(u64, &'static str)>,
   objects: UiObjectPool,
   runtime_objects: RuntimeObjectPool,
   menu_areas: [HitAreaId; HOME_MENU_LEN],
@@ -177,6 +221,11 @@ impl HomeUi {
     Self {
       selected_index: 0,
       continue_game_name: None,
+      continue_segments: vec![],
+      continue_retry: None,
+      continue_version: None,
+      pending_notice: None,
+      continue_notice: None,
       menu_areas: std::array::from_fn(|_| hit_area.create(&mut objects, HitAreaOptions::default())),
       objects,
       runtime_objects,
@@ -242,7 +291,11 @@ impl HomeUi {
   pub fn handle_event(&mut self, event: &UiEvent) -> Option<HomeUiCommand> {
     match event {
       UiEvent::HitArea(HitAreaEvent::HoverEnter { id, .. }) => {
-        self.selected_index = self.menu_areas.iter().position(|area| area == id)?;
+        let index = self.menu_areas.iter().position(|area| area == id)?;
+        if index == 1 && self.continue_game_name.is_none() {
+          return None;
+        }
+        self.selected_index = index;
         None
       }
       UiEvent::HitArea(HitAreaEvent::Click {
@@ -250,7 +303,11 @@ impl HomeUi {
         button: MouseButton::Left,
         ..
       }) => {
-        self.selected_index = self.menu_areas.iter().position(|area| area == id)?;
+        let index = self.menu_areas.iter().position(|area| area == id)?;
+        if index == 1 && self.continue_game_name.is_none() {
+          return None;
+        }
+        self.selected_index = index;
         self.confirm_selected()
       }
       UiEvent::Action(event) if event.state == KeyState::Pressed => match event.action.as_str() {
@@ -349,7 +406,20 @@ impl HomeUi {
 
   /// Update the continue game name used by this home ui.
   pub fn set_continue_game_name(&mut self, name: Option<String>) {
-    self.continue_game_name = name.map(|name| truncate_visible(&name, 12));
+    let segments = name
+      .as_deref()
+      .map(|n| RichTextService::new().parse(n, None).segments)
+      .unwrap_or_default();
+    self.set_continue_title(name, segments);
+  }
+
+  pub(crate) fn set_continue_title(
+    &mut self,
+    name: Option<String>,
+    segments: Vec<RichTextSegment>,
+  ) {
+    self.continue_game_name = name;
+    self.continue_segments = segments;
     if self.continue_game_name.is_none() && self.selected_index == 1 {
       self.selected_index = 0;
     }
@@ -391,17 +461,7 @@ impl HomeUi {
   fn menu_items(&self, i18n: &I18nService) -> [String; HOME_MENU_LEN] {
     let labels = [
       i18n.get_runtime_text("home", "home.game_list"),
-      self
-        .continue_game_name
-        .as_ref()
-        .map(|name| {
-          format!(
-            "{} - {}",
-            i18n.get_runtime_text("home", "home.countinue"),
-            name
-          )
-        })
-        .unwrap_or_else(|| i18n.get_runtime_text("home", "home.countinue")),
+      i18n.get_runtime_text("home", "home.countinue"),
       i18n.get_runtime_text("home", "home.settings"),
       i18n.get_runtime_text("home", "home.about"),
       i18n.get_runtime_text("home", "home.exit"),
@@ -432,9 +492,21 @@ impl HomeUi {
     let logo_size = layout.get_text_size(&logo, None);
 
     let menu_items = self.menu_items(i18n);
-    let menu_item_widths: [u16; HOME_MENU_LEN] =
+    let continue_row = continue_row(
+      &i18n.get_runtime_text("home", "home.countinue"),
+      &self.continue_segments,
+      viewport.width as usize,
+      self.selected_index == 1,
+    );
+    let mut menu_item_widths: [u16; HOME_MENU_LEN] =
       std::array::from_fn(|i| layout.get_text_width(&menu_items[i], None));
 
+    if self.continue_game_name.is_some() {
+      menu_item_widths[1] = continue_row
+        .iter()
+        .map(|s| UnicodeWidthStr::width(s.text.as_str()) as u16)
+        .sum();
+    }
     let menu_item_xs: [u16; HOME_MENU_LEN] = std::array::from_fn(|i| {
       viewport.x.saturating_add(layout.resolve_x(
         LayoutService::ALIGN_CENTER,
@@ -496,6 +568,7 @@ impl HomeUi {
     let action_hint_y = version_y.saturating_add(2);
 
     HomeLayout {
+      continue_row,
       logo_x,
       logo_y,
       menu_item_xs,
@@ -533,6 +606,17 @@ impl HomeUi {
 
     let menu_items = self.menu_items(i18n);
     for (i, item) in menu_items.iter().enumerate() {
+      if i == 1 && self.continue_game_name.is_some() {
+        canvas.host_rich_text_segments(
+          &positions.continue_row,
+          &DrawTextParams {
+            x: positions.menu_item_xs[i],
+            y: positions.menu_y.saturating_add(1),
+            ..Default::default()
+          },
+        );
+        continue;
+      }
       render.draw_host_text(
         canvas,
         &DrawTextParams {
@@ -573,29 +657,66 @@ impl HomeUi {
   }
 }
 
-fn truncate_visible(text: &str, max_width: usize) -> String {
-  if UnicodeWidthStr::width(text) <= max_width {
-    return text.to_string();
-  }
-
-  const ELLIPSIS: &str = "...";
-  let ellipsis_width = UnicodeWidthStr::width(ELLIPSIS);
-  if max_width <= ellipsis_width {
-    return ELLIPSIS.chars().take(max_width).collect();
-  }
-
-  let mut result = String::new();
-  let mut width = 0;
-  for grapheme in UnicodeSegmentation::graphemes(text, true) {
-    let grapheme_width = UnicodeWidthStr::width(grapheme);
-    if width + grapheme_width + ellipsis_width > max_width {
-      break;
+fn continue_row(
+  prefix: &str,
+  title: &[RichTextSegment],
+  width: usize,
+  selected: bool,
+) -> Vec<RichTextSegment> {
+  let color = TextColor::Terminal(if selected {
+    TerminalColor::BrightCyan
+  } else {
+    TerminalColor::White
+  });
+  let host = |text: String| RichTextSegment {
+    text,
+    style: TextStyle {
+      foreground: Some(color.clone()),
+      ..Default::default()
+    },
+  };
+  let prefix_width = UnicodeWidthStr::width(prefix);
+  let markers = selected && width >= prefix_width + 4;
+  let mut row = vec![host(if markers {
+    format!("❯ {prefix}")
+  } else {
+    prefix.to_owned()
+  })];
+  // Reserve both markers even when unselected so the visible title stays stable.
+  let budget = width.saturating_sub(prefix_width + 7).min(12);
+  let plain = title.iter().map(|s| s.text.as_str()).collect::<String>();
+  let line = plain.split(['\r', '\n']).next().unwrap_or_default();
+  if budget >= 3 && !line.is_empty() {
+    row.push(host(" - ".into()));
+    let clipped = UnicodeWidthStr::width(line) > budget;
+    let mut remaining = budget - if clipped { 3 } else { 0 };
+    let mut end = 0;
+    for cluster in line.graphemes(true) {
+      let columns = UnicodeWidthStr::width(cluster);
+      if columns > remaining {
+        break;
+      }
+      remaining -= columns;
+      end += cluster.len();
     }
-    result.push_str(grapheme);
-    width += grapheme_width;
+    for segment in title {
+      if end == 0 {
+        break;
+      }
+      let mut part = segment.clone();
+      part.text.truncate(end.min(part.text.len()));
+      end -= part.text.len();
+      part.style.foreground.get_or_insert(color.clone());
+      row.push(part);
+    }
+    if clipped {
+      row.push(host("...".into()));
+    }
   }
-  result.push_str(ELLIPSIS);
-  result
+  if markers {
+    row.push(host(" ❮".into()));
+  }
+  row
 }
 
 #[cfg(test)]
@@ -648,5 +769,42 @@ mod tests {
 
     ui.set_continue_game_name(None);
     assert_eq!(ui.selected_index, 0);
+  }
+
+  #[test]
+  fn resume_label_reuses_styled_clusters_and_never_reparses_literals() {
+    let row = |name: &str, width, selected| {
+      continue_row(
+        "Continue",
+        &RichTextService::new().parse(name, None).segments,
+        width,
+        selected,
+      )
+    };
+    let text =
+      |row: Vec<RichTextSegment>| row.into_iter().map(|part| part.text).collect::<String>();
+    assert_eq!(text(row("<b>x</b>", 60, true)), "❯ Continue - <b>x</b> ❮");
+    assert_eq!(
+      text(row("123456789012", 60, false)),
+      "Continue - 123456789012"
+    );
+    assert_eq!(
+      text(row("1234567890123", 60, false)),
+      "Continue - 123456789..."
+    );
+    assert_eq!(text(row("1234567890123", 16, true)), "❯ Continue ❮");
+    let pieces = row("f%<b>é</b><fg:red>中文</fg>", 60, true);
+    assert!(pieces[2].style.bold);
+    assert_ne!(pieces[3].style.foreground, pieces[0].style.foreground);
+    assert_eq!(pieces.last().unwrap().style, pieces[0].style);
+    let joined = "12345678";
+    let title = format!(
+      "{}{}1234",
+      joined,
+      char::from_u32(0x1f469).unwrap().to_string()
+        + &char::from_u32(0x200d).unwrap().to_string()
+        + &char::from_u32(0x1f4bb).unwrap().to_string()
+    );
+    assert_eq!(text(row(&title, 60, false)), "Continue - 12345678...");
   }
 }

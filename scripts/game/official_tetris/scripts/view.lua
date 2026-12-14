@@ -131,7 +131,7 @@ local function draw_controls(session)
   -- The text currently being drawn.
   local text = tr(key, "")
   -- The width limit and alignment used for both measuring and drawing.
-  local options = { max_width = session.viewport_width, horizontal_align = align.CENTER }
+  local options = { max_width = base.width, horizontal_align = align.CENTER }
   -- The displayed width and height of the text block.
   local w, h = measurement.get_text_size(text, options)
   if w == 0 or h == 0 then return end
@@ -160,7 +160,7 @@ function view.render(session)
     if session.mode_menu then
       text = tr("switch_mode.action", "f%{key:normal_mode} Normal Mode\n{key:challenge_mode} Challenge Mode")
     else
-      text = tr(session.mode .. "_mode", session.mode == "normal" and "Normal Mode" or "Challenge Mode")
+      text = tr(session.mode .. "_mode", session.mode == "normal" and "f%Normal Mode" or "f%Challenge Mode")
         .. "\n\n{key:start-resume}\n" .. tr("start", "Start")
     end
     centered_board_text(text, stroke_x, stroke_y)

@@ -71,7 +71,7 @@ TUI GAME 提供了一些主流代码编辑器的辅助插件，可帮助开发�
 
 ## 独立教程
 
-专题教程与全部 36 个内置 API 库的独立上手指南，可按需查阅。
+专题教程与全部 37 个内置 API 库的独立上手指南，可按需查阅。
 
 ### 专题教程
 
@@ -96,6 +96,7 @@ TUI GAME 提供了一些主流代码编辑器的辅助插件，可帮助开发�
 | [`encoding` 库使用教程](./education/API/encoding.md)              | Base64、Hex 与 URL 编解码                      |
 | [`events` 库使用教程](./education/API/events.md)                  | 失焦防卡键控制与调试期动作队列管理             |
 | [`file` 库使用教程](./education/API/file.md)                      | 异步文件读写、目录操作与统一错误处理           |
+| [`frame` 库使用教程](./education/API/frame.md)                    | 渲染帧率上限控制、动态切帧与实测 FPS 监控      |
 | [`game` 库使用教程](./education/API/game.md)                      | 退出游戏、触发续玩存档与最佳记录保存           |
 | [`i18n` 库使用教程](./education/API/i18n.md)                      | 异步多语言加载、查询与热重载                   |
 | [`image` 库使用教程](./education/API/image.md)                    | 图片转终端方块字符画、裁剪与异步加载           |

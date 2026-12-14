@@ -73,7 +73,7 @@ pub use storage::{
   GameSaveCapabilities, KeyBindingsProfile, PackageDefaultState, PackageStateProfile,
   RecordingExportFrameRate, RecordingExportQuality, RecordingFrameRate, RecordingGpuAcceleration,
   RecordingPixelScale, RecordingPopupMode, RecordingProfile, ScreensaverPackageState,
-  ScreenshotDoubleAction, ScreenshotProfile, StorageService,
+  ScreenshotDoubleAction, ScreenshotProfile, StorageScan, StorageService, USAGE_PATHS,
 };
 pub use tg_service_async::TaskId;
 pub use tg_service_clipboard::ClipboardService;
@@ -82,7 +82,7 @@ pub use tg_service_host_object::{HostAreaKind, HostObjectPool};
 pub use tg_service_input_method::{ImPolicy, InputMethodService};
 pub use tg_service_popup::{PopupDismissEvent, PopupRequest, PopupService};
 pub use tg_service_rich_text::{
-  RichTextParams, RichTextService, TerminalColor, TextColor, TextMode, TextStyle,
+  RichTextParams, RichTextSegment, RichTextService, TerminalColor, TextColor, TextMode, TextStyle,
 };
 pub use tg_service_terminal::TerminalService;
 pub use tg_service_text_layout::{DrawTextParams, TextAlign};

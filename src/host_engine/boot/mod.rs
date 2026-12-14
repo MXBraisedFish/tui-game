@@ -93,7 +93,6 @@ fn prepare_supervised(
             .param("in_reg", in_registry.to_string())
             .param("avail", available.to_string()),
           );
-          let _ = services.storage.write_language_code("");
           default_code
         }
       }

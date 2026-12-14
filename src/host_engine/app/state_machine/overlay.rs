@@ -12,13 +12,17 @@ pub struct OverlayStackState {
   transitions: Vec<OverlayStackTransition>,
 }
 
-/// A transition between an empty overlay stack and one containing visible overlays.
+/// A change in coverage of the main page or the screensaver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayStackTransition {
   /// The first overlay has appeared above the active page.
   Started,
   /// The last overlay has been removed, uncovering the active page.
   Stopped,
+  /// A higher layer covered a screensaver.
+  ScreensaverCovered,
+  /// A higher layer yielded control to the screensaver.
+  ScreensaverUncovered,
 }
 
 /// The retained state of overlay.
@@ -111,11 +115,36 @@ impl OverlayStackState {
       .map(|(index, _)| index)
   }
 
+  fn saver_covered(&self) -> bool {
+    self.get(OverlayKind::Screensaver).is_some()
+      && self.current_kind() != Some(OverlayKind::Screensaver)
+  }
+
+  fn record_saver_change(&mut self, previous: bool) {
+    if self.get(OverlayKind::Screensaver).is_none() {
+      // Never deliver undrained edges to a replacement session.
+      self.transitions.retain(|edge| {
+        matches!(
+          edge,
+          OverlayStackTransition::Started | OverlayStackTransition::Stopped
+        )
+      });
+    } else if self.saver_covered() != previous {
+      self.transitions.push(if previous {
+        OverlayStackTransition::ScreensaverUncovered
+      } else {
+        OverlayStackTransition::ScreensaverCovered
+      });
+    }
+  }
+
   /// Show or replace an overlay and report stack activation when it was previously empty.
   pub fn push(&mut self, overlay: OverlayState) {
+    let covered = self.saver_covered();
     let was_empty = self.stack.is_empty();
     self.stack.retain(|item| item.kind != overlay.kind);
     self.stack.push(overlay);
+    self.record_saver_change(covered);
     if was_empty {
       self.transitions.push(OverlayStackTransition::Started);
     }
@@ -124,7 +153,9 @@ impl OverlayStackState {
   /// Remove and return the highest-priority overlay, reporting deactivation if the stack empties.
   pub fn pop(&mut self) -> Option<OverlayState> {
     let index = self.current_index()?;
+    let covered = self.saver_covered();
     let overlay = self.stack.remove(index);
+    self.record_saver_change(covered);
     if self.stack.is_empty() {
       self.transitions.push(OverlayStackTransition::Stopped);
     }
@@ -139,7 +170,9 @@ impl OverlayStackState {
   /// Remove the requested overlay, reporting deactivation when the last entry disappears.
   pub fn remove_kind(&mut self, kind: OverlayKind) -> Option<OverlayState> {
     let index = self.stack.iter().position(|overlay| overlay.kind == kind)?;
+    let covered = self.saver_covered();
     let overlay = self.stack.remove(index);
+    self.record_saver_change(covered);
     if self.stack.is_empty() {
       self.transitions.push(OverlayStackTransition::Stopped);
     }
@@ -365,17 +398,46 @@ mod tests {
   }
 
   #[test]
-  fn lifecycle_transitions_only_follow_empty_stack_boundaries() {
+  fn removing_a_covered_saver_does_not_resume_it_or_the_game() {
+    let mut stack = OverlayStackState::new();
+    stack.push(overlay(OverlayKind::Screensaver));
+    stack.push(overlay(OverlayKind::WindowSizeWarning));
+    stack.push(overlay(OverlayKind::ScreenshotCapture));
+    stack.remove_kind(OverlayKind::WindowSizeWarning);
+    assert_eq!(
+      stack.drain_transitions(),
+      vec![
+        OverlayStackTransition::Started,
+        OverlayStackTransition::ScreensaverCovered
+      ]
+    );
+    stack.remove_kind(OverlayKind::Screensaver);
+    assert!(stack.drain_transitions().is_empty());
+    stack.pop();
+    assert_eq!(
+      stack.drain_transitions(),
+      vec![OverlayStackTransition::Stopped]
+    );
+  }
+
+  #[test]
+  fn lifecycle_transitions_follow_each_session() {
     let mut stack = OverlayStackState::new();
     stack.push(overlay(OverlayKind::Screensaver));
     stack.push(overlay(OverlayKind::WindowSizeWarning));
     assert_eq!(
       stack.drain_transitions(),
-      vec![OverlayStackTransition::Started]
+      vec![
+        OverlayStackTransition::Started,
+        OverlayStackTransition::ScreensaverCovered
+      ]
     );
 
     stack.remove_kind(OverlayKind::WindowSizeWarning);
-    assert!(stack.drain_transitions().is_empty());
+    assert_eq!(
+      stack.drain_transitions(),
+      vec![OverlayStackTransition::ScreensaverUncovered]
+    );
     stack.remove_kind(OverlayKind::Screensaver);
     assert_eq!(
       stack.drain_transitions(),

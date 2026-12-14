@@ -14,3 +14,6 @@ tg-core-style = { path = "../../core/style" }
 tg-core-version = { path = "../../core/version" }
 tg-service-async = { path = "../async" }
 tg-service-storage = { path = "../storage" }
+
+[dev-dependencies]
+tg-service-storage = { path = "../storage", features = ["test-support"] }

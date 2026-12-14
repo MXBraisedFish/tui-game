@@ -2,74 +2,96 @@
 
 ## 前言
 
-游戏里到处都需要定时逻辑：3 秒后刷怪、技能冷却 5 秒、每隔 1 秒倒计时减一。`timer` 库可以帮你管理这些倒计时对象，时间一到自动通过 `HandleEvent` 通知你，不用自己在 `Update` 里到处累加 `dt`。
+本文档介绍 `timer` 库的计时器管理方式，通过三个由浅入深的示例，展示单次延迟、循环定时任务以及动态暂停、重置与剩余时间查询的常见用法。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 计时器的工作流程     | 创建 → 启动 → 在 `HandleEvent` 中接收    | [计时器的工作流程](#计时器的工作流程)         |
-| 入门：单次延迟计时器 | 3 秒后触发一次效果                       | [入门：单次延迟计时器](#入门单次延迟计时器)   |
-| 进阶：循环计时与动态控制 | 循环刷怪、暂停/恢复与查询剩余时间    | [进阶：循环计时与动态控制](#进阶循环计时与动态控制) |
-| 常见注意点           | 记得启动与及时删除                       | [常见注意点](#常见注意点)                     |
+| 章节                       | 说明                                         | 索引                                              |
+| -------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| 计时器的基本流程           | 创建、启动、监听事件与释放名额               | [计时器的基本流程](#计时器的基本流程)             |
+| 示例一：单次延迟计时器     | 逐步骤实现 2 秒后自动隐藏提示文本            | [示例一：单次延迟计时器](#示例一单次延迟计时器)   |
+| 示例二：带延迟与次数的循环计时 | 使用 `delay`、`loop`、`repeat` 实现分波刷怪  | [示例二：带延迟与次数的循环计时](#示例二带延迟与次数的循环计时) |
+| 示例三：暂停、修改与技能冷却显示 | 结合 `pause`/`restart`/`get_info` 显示倒计时 | [示例三：暂停修改与技能冷却显示](#示例三暂停修改与技能冷却显示) |
+| 常见注意点                 | 必须显式启动、`repeat` 键名与及时清理        | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
-| 说明                    | 链接                                        |
-| ----------------------- | ------------------------------------------- |
-| `timer` 库 API 使用文档 | [timer](../../api/timer.md)                 |
-| 事件协议规范            | [事件协议规范](../../format/EVENT.md)       |
+| 说明                    | 链接                                         |
+| ----------------------- | -------------------------------------------- |
+| `timer` 库 API 使用文档 | [timer](../../api/timer.md)                  |
+| 事件协议规范            | [事件协议规范](../../format/EVENT.md)        |
 | 模组脚本开发安全限制    | [模组脚本开发安全限制](../../format/SAFE.md) |
 
 ---
 
-## 计时器的工作流程
+## 计时器的基本流程
 
-1. `timer.create(...)`：创建计时器并拿到它的 ID（此时处于未启动状态，不会立刻开始计时）。
-2. `timer.start(id)`：开始计时。
-3. 到达时间后，程序会往 `HandleEvent(event)` 发送一条 `event.type == "timer"` 事件，用 `event.data.id` 区分是哪一个计时器触发了。
+1. 调用 `timer.create(duration, options)` 创建计时器并获得 ID（此时处于未启动状态）。
+2. 调用 `timer.start(id)` 开始计时。
+3. 计时结束后，在 `HandleEvent(event)` 中监听 `event.type == "timer"` 并按 `event.data.id` 匹配。
+4. 不再需要时调用 `timer.delete(id)` 释放对象名额。
 
 ---
 
-## 入门：单次延迟计时器
+## 示例一：单次延迟计时器
 
-创建一个 2 秒后触发一次的提示计时器：
+本示例分三步实现一条在 2 秒后自动消失的提示信息。
+
+### 步骤 1：在 `Init` 中创建并启动计时器
 
 ```lua
 local tip_timer = nil
-local show_tip = true
+local tip_visible = true
 
 function Init(ctx)
-  tip_timer = timer.create(2)
-  timer.start(tip_timer)
+  tip_timer = timer.create(2.0) -- 创建 2 秒单次计时器
+  timer.start(tip_timer)        -- 必须调用 start 才会开始倒计时
 end
+```
 
+### 步骤 2：在 `HandleEvent` 中接收结束事件并回收
+
+```lua
 function HandleEvent(event)
   if event.type == "timer" and event.data.id == tip_timer then
-    show_tip = false
-    timer.delete(tip_timer)
+    tip_visible = false
+    timer.delete(tip_timer) -- 一次性计时器用完后及时删除
     tip_timer = nil
+  end
+end
+```
+
+### 步骤 3：按状态绘制提示文本
+
+```lua
+function Update(dt) end
+function UpdateFrame(dt, alpha) end
+
+function Render()
+  if tip_visible then
+    draw.text(2, 1, "关卡开始！", { fg = color.BRIGHT_YELLOW })
   end
 end
 ```
 
 ---
 
-## 进阶：循环计时与动态控制
+## 示例二：带延迟与次数的循环计时
 
-通过选项表里的 `loop`、`repeat`、`interval`、`delay`，可以组合出各种周期任务；随时可以用 `timer.pause` / `timer.start` / `timer.restart` / `timer.get_info` 控制和查看进度：
+使用 `delay`、`loop`、`interval` 与 `["repeat"]` 可以精确控制周期事件（注意 `repeat` 是 Lua 关键字，在表中须写作 `["repeat"]`）：
 
 ```lua
 local spawn_timer = nil
-local wave = 0
+local current_wave = 0
 
 function Init(ctx)
-  -- 首次延迟 1 秒启动，每轮 2 秒，总共循环 5 次
-  spawn_timer = timer.create(2, {
-    delay = 1,
+  -- 延迟 1 秒启动，每轮计时 3 秒，轮间间隔 0.5 秒，共触发 5 波
+  spawn_timer = timer.create(3.0, {
+    delay = 1.0,
     loop = true,
+    interval = 0.5,
     ["repeat"] = 5,
   })
   timer.start(spawn_timer)
@@ -77,28 +99,53 @@ end
 
 function HandleEvent(event)
   if event.type == "timer" and event.data.id == spawn_timer then
-    wave = event.data.executed_count
-    debug.info("第 " .. tostring(wave) .. " 波敌人来袭！")
-  end
-end
-
--- 游戏暂停菜单打开时暂停计时器
-local function on_pause(paused)
-  if paused then
-    timer.pause(spawn_timer)
-  else
-    timer.start(spawn_timer)
+    -- executed_count 为累计已触发次数
+    current_wave = event.data.executed_count
+    debug.info("刷新第 " .. tostring(current_wave) .. " 波敌人")
   end
 end
 ```
 
-> 注意：`repeat` 是 Lua 关键字，在表里作键名时必须写成 `["repeat"] = 5`。
+---
+
+## 示例三：暂停、修改与技能冷却显示
+
+借助 `timer.get_info` 读取剩余时间，可在界面中实时显示技能冷却秒数；暂停菜单打开时调用 `timer.pause`，再次施法时调用 `timer.restart`：
+
+```lua
+local skill_cd = nil
+local skill_ready = true
+
+function Init(ctx)
+  skill_cd = timer.create(5.0) -- 5 秒冷却，初始不启动
+end
+
+local function cast_skill()
+  if not skill_ready then return end
+  skill_ready = false
+  timer.restart(skill_cd) -- 清零并重新开始 5 秒倒计时
+end
+
+function HandleEvent(event)
+  if event.type == "timer" and event.data.id == skill_cd then
+    skill_ready = true
+  end
+end
+
+function Render()
+  if skill_ready then
+    draw.text(2, 2, "技能：就绪", { fg = color.BRIGHT_GREEN })
+  else
+    local info = timer.get_info(skill_cd)
+    draw.text(2, 2, string.format("技能冷却：%.1f s", info.remaining), { fg = color.GRAY })
+  end
+end
+```
 
 ---
 
 ## 常见注意点
 
-- `timer.create` 只是创建对象，**必须调用 `timer.start(id)`** 才会开始走时。
-- 单会话最多创建 **1024** 个计时器；用完的一次性计时器建议随手 `timer.delete(id)` 释放名额。
-- 修改或删除计时器后，之前尚未投递的旧事件会自动作废，不会误触发。
-- 事件字段详情见文档⌊[事件协议规范-`timer` 事件](../../format/EVENT.md#timer-事件)⌉。
+- 单会话最多同时存在 **1024** 个计时器；达到上限时 `timer.create` 返回 `nil`。
+- 修改（`set`）或删除（`delete`/`clear`）计时器后，尚未投递的旧事件会自动失效，不会误触发。
+- 事件字段完整定义见文档⌊[事件协议规范-`timer` 事件](../../format/EVENT.md#timer-事件)⌉。

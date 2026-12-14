@@ -467,12 +467,7 @@ impl ExportSettingsUi {
   }
 
   fn validate_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-      return false;
-    }
-    !trimmed.contains(&['<', '>', ':', '"', '|', '?', '*'][..])
-      && trimmed.find(|c: char| c.is_ascii_control()).is_none()
+    crate::host_engine::services::ExportService::valid_file_stem(name)
   }
 
   fn validate_path(path_str: &str) -> bool {

@@ -2,74 +2,122 @@
 
 ## 前言
 
-玩终端游戏时，最常见的小尴尬之一就是忘记切回英文直出状态，一按 `W/A/S/D` 满屏弹出输入法候选框。`ime` 库负责控制输入法锁定、接收终端提交的文字，以及向系统剪贴板写入文本。
+本文档介绍 `ime` 库提供的输入法控制、终端文本提交事件开关与系统剪贴板写入功能，通过三个示例展示剪贴板分享、自定义文本输入及输入态安全切换的常见用法。
 
 ---
 
 ## 目录
 
-| 章节                     | 说明                                     | 索引                                          |
-| ------------------------ | ---------------------------------------- | --------------------------------------------- |
-| 为什么默认锁定输入法     | 游戏默认状态与三类能力简介               | [为什么默认锁定输入法](#为什么默认锁定输入法) |
-| 入门：写入剪贴板         | 一键复制兑换码、地图种子或战绩分享文本   | [入门：写入剪贴板](#入门写入剪贴板)           |
-| 进阶：接收玩家自由输入文字 | 解锁输入法并监听 `input` 文本提交事件    | [进阶：接收玩家自由输入文字](#进阶接收玩家自由输入文字) |
-| 常见注意点               | 只写剪贴板、冷却时间与 `widget.input`    | [常见注意点](#常见注意点)                     |
+| 章节                     | 说明                                         | 索引                                              |
+| ------------------------ | -------------------------------------------- | ------------------------------------------------- |
+| 默认状态与适用场景       | 了解输入法默认锁定机制及与 `widget.input` 的关系 | [默认状态与适用场景](#默认状态与适用场景)     |
+| 示例一：向系统剪贴板写入文本 | 逐步骤实现复制分享码并处理冷却返回值         | [示例一：向系统剪贴板写入文本](#示例一向系统剪贴板写入文本) |
+| 示例二：接收终端文本提交事件 | 解锁输入法、开启 `input` 事件并拼接输入内容  | [示例二：接收终端文本提交事件](#示例二接收终端文本提交事件) |
+| 示例三：在输入态与游玩态间切换 | 配合键盘动作与失焦事件安全恢复输入法锁定     | [示例三：在输入态与游玩态间切换](#示例三在输入态与游玩态间切换) |
+| 常见注意点               | 只写剪贴板、冷却阈值与会话权限               | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
-| 说明                  | 链接                                        |
-| --------------------- | ------------------------------------------- |
-| `ime` 库 API 使用文档 | [ime](../../api/ime.md)                     |
-| 事件协议规范          | [事件协议规范](../../format/EVENT.md)       |
-| 模组脚本开发安全限制  | [模组脚本开发安全限制](../../format/SAFE.md) |
+| 说明                     | 链接                                         |
+| ------------------------ | -------------------------------------------- |
+| `ime` 库 API 使用文档    | [ime](../../api/ime.md)                      |
+| 事件协议规范             | [事件协议规范](../../format/EVENT.md)        |
+| `widget.input` 使用教程  | [widget.input](./widget/input.md)            |
+| 模组脚本开发安全限制     | [模组脚本开发安全限制](../../format/SAFE.md) |
 
 ---
 
-## 为什么默认锁定输入法
+## 默认状态与适用场景
 
-游戏启动时，程序默认会：
-- **锁定输入法**（避免按下方向或技能键时触发输入法组合与候选框）；
-- **关闭终端文本提交事件（`input`）**。
+游戏会话启动时，程序默认**锁定输入法**并**关闭 `input` 文本提交事件**，以防止玩家操作方向键或快捷键时误触发各类输入法组合候选框。
 
-如果游戏里只是需要一个标准输入框（如输入玩家昵称、聊天框），优先直接使用 `widget.input`——它聚焦时会自动处理输入法，比自己手写输入状态机省心得多。只有在你想自定义文字输入交互、或使用剪贴板复制时，才需要直接调用 `ime` 库。
+- 如需标准单行/多行输入框，优先使用 `widget.input`（聚焦时自动管理输入法）。
+- 如需自定义命令行/打字交互，或向玩家系统剪贴板写入分享文本，则直接调用 `ime` 库。
 
 ---
 
-## 入门：写入剪贴板
+## 示例一：向系统剪贴板写入文本
 
-例如把当前关卡的随机种子一键复制到玩家剪贴板：
+本示例分两步实现复制种子码，并向玩家反馈复制结果。
+
+### 步骤 1：封装带提示信息的复制函数
 
 ```lua
-local ok = ime.write_clipboard("SEED-2026-AB12")
-if ok then
-  debug.info("已复制到剪贴板")
-else
-  debug.warn("写入过快或系统剪贴板不可用")
+local tip_text = ""
+
+local function copy_seed(seed_text)
+  -- 写入剪贴板受 250 ms 冷却限制，成功返回 true，冷却中或不可用返回 false
+  local ok = ime.write_clipboard(seed_text)
+  if ok then
+    tip_text = "已复制种子：" .. seed_text
+  else
+    tip_text = "操作过于频繁或系统剪贴板不可用"
+  end
+end
+```
+
+### 步骤 2：在按键动作中触发复制
+
+```lua
+function HandleEvent(event)
+  if event.type == "action" and event.data.state == "pressed" then
+    if event.data.action == "copy_seed" then
+      copy_seed("SEED-2026-AB12")
+    end
+  end
 end
 ```
 
 ---
 
-## 进阶：接收玩家自由输入文字
+## 示例二：接收终端文本提交事件
 
-假设你想做一个不借助 `widget.input` 的自定义终端打字框，可以在进入输入态时解锁输入法并开启 `input` 事件，退出时再锁回：
+实现自定义文本录入（例如游戏内控制台指令行）时，先解锁输入法并开启 `input` 事件，再在 `HandleEvent` 中接收提交的文字：
 
 ```lua
-local buffer = ""
+local command_line = ""
 
-local function begin_typing()
-  ime.unlock({ restore_ime = true })
-  ime.enable_input_event()
-end
-
-local function end_typing()
-  ime.disable_input_event()
-  ime.lock()
+function Init(ctx)
+  ime.unlock({ restore_ime = true }) -- 允许输入法组合输入，并恢复玩家原先的输入法状态
+  ime.enable_input_event()           -- 开启接收终端提交的文本
 end
 
 function HandleEvent(event)
   if event.type == "input" then
-    buffer = buffer .. event.data.text
+    -- event.data.text 包含本次提交的完整 UTF-8 字符串
+    command_line = command_line .. event.data.text
+  end
+end
+```
+
+---
+
+## 示例三：在输入态与游玩态间切换
+
+在动作游戏里打开/关闭聊天栏时，将输入法解锁、开启文本事件与关闭游戏动作打包成切换函数，并在窗口失焦时主动退出输入态：
+
+```lua
+local typing = false
+local draft = ""
+
+local function set_typing_mode(active)
+  typing = active
+  if active then
+    keyboard.disable_action_event()    -- 暂停常规游戏动作
+    ime.unlock({ restore_ime = true }) -- 解锁输入法
+    ime.enable_input_event()           -- 开始接收输入文本
+  else
+    ime.disable_input_event()          -- 停止接收输入文本
+    ime.lock()                         -- 重新锁定输入法
+    keyboard.enable_action_event()     -- 恢复常规游戏动作
+  end
+end
+
+function HandleEvent(event)
+  if event.type == "focus" and not event.data.gained and typing then
+    set_typing_mode(false)
+  elseif typing and event.type == "input" then
+    draft = draft .. event.data.text
   end
 end
 ```
@@ -78,6 +126,6 @@ end
 
 ## 常见注意点
 
-- `ime` 库**仅限游戏脚本使用**，屏保调用会报错。
-- 出于隐私保护，剪贴板**只支持写入，不提供读取能力**；且两次写入之间有 **250 ms** 冷却，冷却期内会返回 `false`。
-- `input` 事件字段说明见文档⌊[事件协议规范-`input` 事件](../../format/EVENT.md#input-事件)⌉。
+- `ime` 库**仅限游戏脚本使用**，屏保调用会抛出 `E_PERMISSION`。
+- 系统剪贴板为**只写接口**（不可读取），文本须为有效 UTF-8、不超过 **1 MiB** 且不含 `\0`，写入冷却 **250 ms**。
+- `input` 事件结构见文档⌊[事件协议规范-`input` 事件](../../format/EVENT.md#input-事件)⌉。

@@ -23,6 +23,17 @@ fn main() {
       .render(&frame, rect, RecordingPixelScale::Original, |_, _| true)
       .expect("render preview");
     let rendered = start.elapsed() - loaded;
+    let warm = std::time::Instant::now();
+    let second = TerminalFrameRasterizer::load(&[], &root).unwrap();
+    let warm_load = warm.elapsed();
+    let repeated = second
+      .render(&frame, rect, RecordingPixelScale::Original, |_, _| true)
+      .unwrap();
+    println!(
+      "warm load {warm_load:?}, render {:?}",
+      warm.elapsed() - warm_load
+    );
+    assert!(image == repeated);
     image.save(output).expect("save preview PNG");
     println!(
       "{}x{}; font loading {loaded:?}; render {rendered:?}",

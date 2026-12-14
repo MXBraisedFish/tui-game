@@ -139,6 +139,24 @@ impl StorageService {
         GameSaveProfile::default()
       });
     *self.game_save.borrow_mut() = profile;
+    self
+      .save_revision
+      .set(self.save_revision.get().wrapping_add(1));
+  }
+
+  /// Return the saved identity without cloning the Lua payload.
+  pub fn continue_package_id(&self) -> Option<PackageId> {
+    self
+      .game_save
+      .borrow()
+      .continue_slot
+      .as_ref()
+      .map(|slot| slot.package.clone())
+  }
+
+  /// Identify changes to save data for presentation caches.
+  pub fn save_revision(&self) -> u64 {
+    self.save_revision.get()
   }
 
   /// Return the retained continue-save value for the package when available.
@@ -174,7 +192,8 @@ impl StorageService {
     data: Value,
     log: &mut LogService,
   ) -> io::Result<()> {
-    let mut profile = self.game_save.borrow().clone();
+    let mut profile: GameSaveProfile =
+      super::profile::read_checked(&self.profile_game_save_path())?;
     profile.continue_slot = Some(ContinueGameSave {
       package: package_id.clone(),
       data,
@@ -188,7 +207,8 @@ impl StorageService {
   ///
   /// Return an error when the updated game-save profile cannot be persisted.
   pub fn clear_continue_game_save(&self, log: &mut LogService) -> io::Result<()> {
-    let mut profile = self.game_save.borrow().clone();
+    let mut profile: GameSaveProfile =
+      super::profile::read_checked(&self.profile_game_save_path())?;
     if profile.continue_slot.is_none() {
       return Ok(());
     }
@@ -226,7 +246,8 @@ impl StorageService {
     best: BestGameSave,
     log: &mut LogService,
   ) -> io::Result<()> {
-    let mut profile = self.game_save.borrow().clone();
+    let mut profile: GameSaveProfile =
+      super::profile::read_checked(&self.profile_game_save_path())?;
     profile.best.insert(package_id.storage_key(), best);
     self.write_game_save_profile(profile, log)
   }
@@ -254,7 +275,8 @@ impl StorageService {
     if game.is_none() && best.is_none() {
       return Ok(());
     }
-    let mut profile = self.game_save.borrow().clone();
+    let mut profile: GameSaveProfile =
+      super::profile::read_checked(&self.profile_game_save_path())?;
     if let Some(data) = game {
       profile.continue_slot = Some(ContinueGameSave {
         package: package_id.clone(),
@@ -298,6 +320,9 @@ impl StorageService {
       );
     })?;
     *self.game_save.borrow_mut() = profile;
+    self
+      .save_revision
+      .set(self.save_revision.get().wrapping_add(1));
     Ok(())
   }
 }

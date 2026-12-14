@@ -1,57 +1,59 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 270" width="820" height="270" role="img" aria-label="异步任务执行与事件回调流程图">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 280" width="860" height="280" role="img" aria-label="异步任务执行与事件回调流程图">
   <defs>
-    <marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
     </marker>
-    <marker id="aGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    <marker id="aok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
     </marker>
-    <marker id="aRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    <marker id="aerr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444"/>
     </marker>
   </defs>
-  <rect width="820" height="270" rx="14" fill="#0f172a"/>
-  <text x="28" y="34" fill="#f8fafc" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="16" font-weight="700">异步资源库统一工作流程（file / i18n / image）</text>
 
-  <!-- Step 1: Call -->
-  <rect x="28" y="64" width="150" height="68" rx="10" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
-  <text x="103" y="92" text-anchor="middle" fill="#f8fafc" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700">① 发起调用</text>
-  <text x="103" y="114" text-anchor="middle" fill="#94a3b8" font-family="ui-monospace, monospace" font-size="11">file / i18n / image</text>
+  <rect x="1" y="1" width="858" height="278" rx="14" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="32" y="38" fill="#0f172a" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="16" font-weight="700">异步任务统一流程（file / i18n / image）</text>
 
-  <line x1="178" y1="98" x2="212" y2="98" stroke="#64748b" stroke-width="2" marker-end="url(#a1)"/>
+  <!-- Step 1 -->
+  <rect x="32" y="72" width="144" height="64" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+  <text x="104" y="99" text-anchor="middle" fill="#0f172a" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13" font-weight="700">1. 发起调用</text>
+  <text x="104" y="120" text-anchor="middle" fill="#64748b" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11">file / i18n / image</text>
 
-  <!-- Step 2: Sync check -->
-  <rect x="216" y="64" width="166" height="68" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-width="1.8"/>
-  <text x="299" y="90" text-anchor="middle" fill="#fef08a" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700">② 同步参数与额度校验</text>
-  <text x="299" y="112" text-anchor="middle" fill="#cbd5e1" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11.5">通过则立刻返回请求 ID</text>
+  <line x1="176" y1="104" x2="212" y2="104" stroke="#64748b" stroke-width="1.8" marker-end="url(#ag)"/>
 
-  <!-- Sync fail branch down -->
-  <line x1="299" y1="132" x2="299" y2="178" stroke="#f87171" stroke-width="2" marker-end="url(#aRed)"/>
-  <rect x="196" y="184" width="206" height="58" rx="10" fill="#450a0a" stroke="#f87171" stroke-width="1.5"/>
-  <text x="299" y="208" text-anchor="middle" fill="#fecaca" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700">校验失败：当场抛同步异常</text>
-  <text x="299" y="228" text-anchor="middle" fill="#fca5a5" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">可用 debug.pcall 捕获（无事件）</text>
+  <!-- Step 2 -->
+  <rect x="218" y="72" width="176" height="64" rx="10" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.6"/>
+  <text x="306" y="99" text-anchor="middle" fill="#92400e" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13" font-weight="700">2. 同步校验</text>
+  <text x="306" y="120" text-anchor="middle" fill="#b45309" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">通过则立即返回请求 ID</text>
 
-  <line x1="382" y1="98" x2="418" y2="98" stroke="#64748b" stroke-width="2" marker-end="url(#a1)"/>
+  <!-- Down branch: sync fail -->
+  <line x1="306" y1="136" x2="306" y2="180" stroke="#ef4444" stroke-width="1.8" marker-end="url(#aerr)"/>
+  <text x="316" y="164" fill="#dc2626" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11">校验失败</text>
 
-  <!-- Step 3: Background -->
-  <rect x="422" y="64" width="144" height="68" rx="10" fill="#172554" stroke="#60a5fa" stroke-width="1.8"/>
-  <text x="494" y="90" text-anchor="middle" fill="#bfdbfe" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="13" font-weight="700">③ 后台异步执行</text>
-  <text x="494" y="112" text-anchor="middle" fill="#93c5fd" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11.5">不阻塞游戏画面渲染</text>
+  <rect x="206" y="186" width="200" height="62" rx="10" fill="#fef2f2" stroke="#f87171" stroke-width="1.4"/>
+  <text x="306" y="212" text-anchor="middle" fill="#991b1b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">当场抛出同步异常</text>
+  <text x="306" y="233" text-anchor="middle" fill="#dc2626" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">无事件，可用 pcall 捕获</text>
 
-  <!-- Branch to success & error -->
-  <polyline points="566,84 596,84 596,82 612,82" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#aGreen)"/>
-  <polyline points="566,112 596,112 596,192 612,192" fill="none" stroke="#f87171" stroke-width="2" marker-end="url(#aRed)"/>
+  <line x1="394" y1="104" x2="430" y2="104" stroke="#64748b" stroke-width="1.8" marker-end="url(#ag)"/>
 
-  <!-- Success Event -->
-  <rect x="616" y="48" width="176" height="72" rx="10" fill="#064e3b" stroke="#34d399" stroke-width="1.8"/>
-  <text x="704" y="72" text-anchor="middle" fill="#a7f3d0" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700">成功 → HandleEvent</text>
-  <text x="704" y="92" text-anchor="middle" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="11">type = "file"/"i18n"/"image"</text>
-  <text x="704" y="109" text-anchor="middle" fill="#d1fae5" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="11">用 data.request_id 对应请求</text>
+  <!-- Step 3 -->
+  <rect x="436" y="72" width="144" height="64" rx="10" fill="#eef2ff" stroke="#818cf8" stroke-width="1.6"/>
+  <text x="508" y="99" text-anchor="middle" fill="#3730a3" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="13" font-weight="700">3. 后台执行</text>
+  <text x="508" y="120" text-anchor="middle" fill="#4f46e5" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11.5">不阻塞渲染帧</text>
 
-  <!-- Error Event -->
-  <rect x="616" y="154" width="176" height="84" rx="10" fill="#450a0a" stroke="#f87171" stroke-width="1.8"/>
-  <text x="704" y="178" text-anchor="middle" fill="#fecaca" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="12.5" font-weight="700">失败 → HandleEvent</text>
-  <text x="704" y="198" text-anchor="middle" fill="#fca5a5" font-family="ui-monospace, monospace" font-size="11">type = "error"</text>
-  <text x="704" y="216" text-anchor="middle" fill="#fee2e2" font-family="ui-monospace, monospace" font-size="10.5">data.{code,type,id,message}</text>
-  <text x="704" y="230" text-anchor="middle" fill="#fca5a5" font-family="system-ui, -apple-system, 'Microsoft YaHei', sans-serif" font-size="10.5">按整数 code 分支兜底</text>
+  <!-- Branches to Success / Error -->
+  <polyline points="580,92 612,92 612,92 630,92" fill="none" stroke="#10b981" stroke-width="1.8" marker-end="url(#aok)"/>
+  <polyline points="580,118 606,118 606,214 630,214" fill="none" stroke="#ef4444" stroke-width="1.8" marker-end="url(#aerr)"/>
+
+  <!-- Success box -->
+  <rect x="636" y="60" width="192" height="72" rx="10" fill="#ecfdf5" stroke="#34d399" stroke-width="1.6"/>
+  <text x="732" y="84" text-anchor="middle" fill="#065f46" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">成功 → HandleEvent</text>
+  <text x="732" y="103" text-anchor="middle" fill="#047857" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11">type = "file"/"i18n"/"image"</text>
+  <text x="732" y="121" text-anchor="middle" fill="#059669" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11">按 data.request_id 匹配</text>
+
+  <!-- Error box -->
+  <rect x="636" y="178" width="192" height="72" rx="10" fill="#fef2f2" stroke="#f87171" stroke-width="1.6"/>
+  <text x="732" y="202" text-anchor="middle" fill="#991b1b" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">失败 → HandleEvent</text>
+  <text x="732" y="221" text-anchor="middle" fill="#dc2626" font-family="Consolas, 'Cascadia Mono', ui-monospace, monospace" font-size="11">type = "error"</text>
+  <text x="732" y="239" text-anchor="middle" fill="#b91c1c" font-family="'Microsoft YaHei', 'PingFang SC', 'Segoe UI', sans-serif" font-size="11">按 data.id 与 code 兜底</text>
 </svg>

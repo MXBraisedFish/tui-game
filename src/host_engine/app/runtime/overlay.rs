@@ -5,13 +5,7 @@ use super::*;
 /// Maintain the size warning against physical terminal requirements for the currently visible
 /// surface.
 pub(super) fn manage_window_size_overlay(services: &EngineServices, world: &mut RuntimeWorld) {
-  if world.state.current_overlay_kind() == Some(OverlayKind::ScreenshotCapture) {
-    let _ = world
-      .state
-      .remove_overlay_kind(OverlayKind::WindowSizeWarning);
-    return;
-  }
-
+  // Keep the underlying size warning current even while capture owns the screen.
   let physical = services.layout.physical_size();
   let required_base = get_min_base_size(services, world);
   let screensaver_overlay_active = world
@@ -26,17 +20,18 @@ pub(super) fn manage_window_size_overlay(services: &EngineServices, world: &mut 
   let too_small = base_size_is_too_small(current_base, required_base);
   let required_terminal = host_viewport::required_physical_size(required_base, top_toolbar);
 
-  match world.state.current_overlay_kind() {
-    Some(OverlayKind::WindowSizeWarning) => {
+  let warning = world.state.runtime_mut().and_then(|runtime| {
+    runtime
+      .overlays_mut()
+      .get_mut(OverlayKind::WindowSizeWarning)
+  });
+  match warning {
+    Some(overlay) => {
       if !too_small {
         world
           .state
           .remove_overlay_kind(OverlayKind::WindowSizeWarning);
-      } else if let Some(overlay) = world.state.runtime_mut().and_then(|runtime| {
-        runtime
-          .overlays_mut()
-          .get_mut(OverlayKind::WindowSizeWarning)
-      }) {
+      } else {
         overlay.render.required_width = required_terminal.0;
         overlay.render.required_height = required_terminal.1;
       }

@@ -7,5 +7,9 @@
   "home.action.focus": "{key:home.focus_start_game}/{key:home.focus_continue_game}/{key:home.focus_settings}/{key:home.focus_about}/{key:home.focus_exit} 聚焦",
   "home.action.select": "{key:home.focus_up}/{key:home.focus_down} 选择",
   "home.action.confirm": "{key:home.confirm} 确认",
-  "home.continue_unavailable": "续玩暂不可用，存档已保留"
+  "home.continue_unavailable": "续玩暂不可用，存档已保留",
+  "home.continue_missing": "无法找到模组包「{value:mod_id}」\n暂时无法继续游戏，存档已保留",
+  "home.continue_disabled": "模组包「{value:mod_id}」已停用\n暂时无法继续游戏，存档已保留",
+  "home.continue_broken": "模组包「{value:mod_id}」无法加载或不支持续玩\n存档已保留",
+  "home.continue_scan_failed": "包扫描失败，保留上次结果并自动重试。"
 }

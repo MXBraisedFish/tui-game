@@ -193,6 +193,11 @@ impl ScreenshotCaptureUi {
     log: &mut LogService,
     actions: &[InputActionEvent],
   ) -> Option<ScreenshotCaptureCommand> {
+    if let Some(menu) = &mut self.menu {
+      let size = layout.physical_size();
+      menu.x = menu.x.min(size.width.saturating_sub(menu.width));
+      menu.y = menu.y.min(size.height.saturating_sub(menu.height));
+    }
     let raw_keys = input.take_raw_key_events();
     let system_events = input.drain_system_events();
     if self.guide_visible
@@ -315,11 +320,19 @@ impl ScreenshotCaptureUi {
     let Some(frame) = &self.frame else {
       return;
     };
+    canvas.prepare(0, Vec::new(), layout);
     let origin = self.frame_origin(layout);
     let normalized = self
       .selection
       .and_then(|rect| ScreenshotService::normalize_selection(frame, rect));
-    self.draw_frame(canvas, frame, origin, normalized);
+    self.draw_frame(
+      canvas,
+      frame,
+      origin,
+      normalized,
+      layout.physical_size().width,
+      layout.physical_size().height,
+    );
     if self.guide_visible {
       self.draw_guide(render, canvas, layout, i18n);
     }
@@ -407,8 +420,8 @@ impl ScreenshotCaptureUi {
       y.saturating_sub(height.saturating_sub(1))
     };
     self.menu = Some(MenuState {
-      x: mx,
-      y: my,
+      x: mx.min(size.width.saturating_sub(width)),
+      y: my.min(size.height.saturating_sub(height)),
       width,
       height,
     });
@@ -434,15 +447,22 @@ impl ScreenshotCaptureUi {
     frame: &ComposedFrame,
     origin: (u16, u16),
     selection: Option<ScreenshotRect>,
+    width: u16,
+    height: u16,
   ) {
-    for y in 0..frame.height() {
-      for x in 0..frame.width() {
+    for y in 0..frame.height().min(height) {
+      for x in 0..frame.width().min(width) {
         let tx = origin.0.saturating_add(x);
         let ty = origin.1.saturating_add(y);
         let mut cell = match frame.get(x, y) {
           Some(ComposedCell::Text(cell)) => cell.clone(),
           _ => CanvasCell::blank(),
         };
+        if tx + 1 == width
+          && matches!(frame.get(x+1,y),Some(ComposedCell::Text(next)) if next.is_continuation())
+        {
+          cell = CanvasCell::blank();
+        }
         if selection.is_some_and(|r| contains(r, x, y)) {
           cell.style.reverse = !cell.style.reverse;
         }

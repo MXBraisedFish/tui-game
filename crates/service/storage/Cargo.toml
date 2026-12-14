@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+crossbeam-channel = "0.5"
+tg-service-async = { path = "../async" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tg-core-atomic-fs = { path = "../../core/atomic_fs" }

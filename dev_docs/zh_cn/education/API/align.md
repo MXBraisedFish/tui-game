@@ -2,18 +2,19 @@
 
 ## 前言
 
-手写 `(canvas_width - text_width) // 2` 来算居中坐标虽然不难，但满屏都是这类算式很快就会眼花。`align` 库就是专门帮你按对齐方式自动算绘制左上角坐标的排版小助手。
+本文档介绍 `align` 库的对齐常量与坐标解析方法，通过三个示例展示画布居中排版、带边距的贴边布局以及图层切片内和自定义锚点的精确对齐方式。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 对齐常量与三个计算方法 | 快速认识水平/垂直对齐常量与 `resolve_*` | [对齐常量与三个计算方法](#对齐常量与三个计算方法) |
-| 入门：把标题居中画到画布 | `measurement` + `align` 黄金搭档        | [入门：把标题居中画到画布](#入门把标题居中画到画布) |
-| 进阶：在图层切片内排版与偏移 | 指定 `slice_id`、`offset_*` 与自定义锚点 | [进阶：在图层切片内排版与偏移](#进阶在图层切片内排版与偏移) |
-| 常见注意点           | 水平与垂直常量不要传混                   | [常见注意点](#常见注意点)                     |
+| 章节                       | 说明                                         | 索引                                              |
+| -------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| 常量与三个计算方法         | 水平/垂直常量及 `resolve_x`/`y`/`rect`       | [常量与三个计算方法](#常量与三个计算方法)         |
+| 示例一：将标题居中绘制到画布 | 逐步骤搭配 `measurement` 实现自适应居中      | [示例一：将标题居中绘制到画布](#示例一将标题居中绘制到画布) |
+| 示例二：贴边布局与边距偏移 | 使用 `offset_x`/`offset_y` 摆放角落 HUD      | [示例二：贴边布局与边距偏移](#示例二贴边布局与边距偏移) |
+| 示例三：在切片内对齐与自定义锚点 | 使用 `slice_id` 与 `anchor_x`/`anchor_y`   | [示例三：在切片内对齐与自定义锚点](#示例三在切片内对齐与自定义锚点) |
+| 常见注意点                 | 尺寸正整数要求与轴向常量匹配                 | [常见注意点](#常见注意点)                         |
 
 ## 链接
 
@@ -25,25 +26,32 @@
 
 ---
 
-## 对齐常量与三个计算方法
+## 常量与三个计算方法
 
-- **水平方向**：`align.LEFT`、`align.HORIZONTAL_CENTER`、`align.RIGHT`、`align.CENTER`、`align.AUTO`
-- **垂直方向**：`align.TOP`、`align.VERTICAL_CENTER`、`align.BOTTOM`、`align.CENTER`、`align.AUTO`
-- **计算方法**：
-  - `align.resolve_x(width, horizontal_align, ...)`：只算 x
-  - `align.resolve_y(height, vertical_align, ...)`：只算 y
-  - `align.resolve_rect(width, height, horizontal_align, vertical_align, ...)`：一次算出 `(x, y)`
+- **水平常量**：`align.LEFT`、`align.HORIZONTAL_CENTER`、`align.RIGHT`、`align.CENTER`、`align.AUTO`
+- **垂直常量**：`align.TOP`、`align.VERTICAL_CENTER`、`align.BOTTOM`、`align.CENTER`、`align.AUTO`
+- **方法**：`align.resolve_x`（仅算 x）、`align.resolve_y`（仅算 y）、`align.resolve_rect`（同时算 x 与 y）
 
 ---
 
-## 入门：把标题居中画到画布
+## 示例一：将标题居中绘制到画布
 
-先用 `measurement.get_text_size` 量出文本宽高，再交给 `align.resolve_rect` 算坐标，哪怕窗口大小变化也能稳稳居中：
+本示例分两步实现窗口尺寸变化时依然自动居中的标题绘制。
+
+### 步骤 1：测量文本的实际显示宽高
+
+```lua
+local title = "欢迎来到 TUI GAME"
+-- 获取终端实际占用的列数与行数（宽字符自动按 2 列计）
+local w, h = measurement.get_text_size(title)
+```
+
+### 步骤 2：调用 `align.resolve_rect` 算出左上角坐标并绘制
 
 ```lua
 function Render()
-  local title = "欢迎来到 TUI GAME"
   local w, h = measurement.get_text_size(title)
+  -- 默认以画布（"base"）为参考容器，算出水平与垂直双居中的左上角坐标
   local x, y = align.resolve_rect(w, h, align.CENTER, align.CENTER)
   draw.text(x, y, title, { fg = color.BRIGHT_YELLOW, bold = true })
 end
@@ -51,31 +59,47 @@ end
 
 ---
 
-## 进阶：在图层切片内排版与偏移
+## 示例二：贴边布局与边距偏移
 
-- 传 `slice_id` 可以直接按某个图层切片（或滚动框）的尺寸来算居中/右对齐。
-- 传 `offset_x` / `offset_y` 可以在对齐结果上微调几格（比如底部往上留 1 行边距）。
+将版本号或按键提示贴靠在画布右下角时，可以通过 `offset_x` 与 `offset_y` 往内回缩几格作为留白边距：
 
 ```lua
--- 把版本号画在画布右下角，往左留 2 格、往上留 1 格边距
-local ver = "v1.0"
-local vw, vh = measurement.get_text_size(ver)
-local vx, vy = align.resolve_rect(vw, vh, align.RIGHT, align.BOTTOM, {
-  offset_x = -2,
-  offset_y = -1,
-})
-draw.text(vx, vy, ver, { fg = color.GRAY })
+function Render()
+  local hint = "ESC 暂停 | R 重开"
+  local w, h = measurement.get_text_size(hint)
 
--- 在弹窗图层切片 popup 内水平居中画按钮文字
-local btn = "[ 确 认 ]"
-local bw = measurement.get_text_width(btn)
+  -- 右下角对齐，再向左缩进 2 格、向上缩进 1 格
+  local x, y = align.resolve_rect(w, h, align.RIGHT, align.BOTTOM, {
+    offset_x = -2,
+    offset_y = -1,
+  })
+  draw.text(x, y, hint, { fg = color.GRAY })
+end
+```
+
+---
+
+## 示例三：在切片内对齐与自定义锚点
+
+传入 `slice_id` 可直接按某个图层切片（或滚动框）的宽高计算对齐；若想围绕某个任意列坐标居中（例如角色头顶的血量文字），可传入 `anchor_x`：
+
+```lua
+-- 1. 在弹窗切片 popup 内部水平居中放置确认按钮
+local btn_text = "[ 确 认 ]"
+local bw = measurement.get_text_width(btn_text)
 local bx = align.resolve_x(bw, align.HORIZONTAL_CENTER, { slice_id = popup })
-draw.text(bx, 6, btn, { slice_id = popup, fg = color.BRIGHT_GREEN })
+draw.text(bx, 5, btn_text, { slice_id = popup, fg = color.BRIGHT_GREEN })
+
+-- 2. 以角色中心列 player_x 为锚点，在头顶一行居中显示名字
+local label = "勇者"
+local lw = measurement.get_text_width(label)
+local lx = align.resolve_x(lw, align.CENTER, { anchor_x = player_x })
+draw.text(lx, player_y - 1, label, { fg = color.BRIGHT_CYAN })
 ```
 
 ---
 
 ## 常见注意点
 
-- 传给 `resolve_x` / `resolve_y` 的 `width`、`height` 必须是 $[1, 65535]$ 内的正整数。
-- 不要把垂直常量（如 `align.TOP`）传给水平参数，反之亦然（`align.CENTER` 与 `align.AUTO` 两个轴都可用）。
+- `width` 与 `height` 须为 $[1, 65535]$ 内的正整数。
+- 水平与垂直常量不可混传（例如不可将 `align.TOP` 传给 `resolve_x`）；`align.CENTER` 与 `align.AUTO` 在两个轴向上均可使用。

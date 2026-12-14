@@ -33,6 +33,7 @@ mod date;
 mod debug;
 mod draw;
 mod effect;
+mod frame;
 pub(crate) use effect::process_buffer as process_effect_buffer;
 mod encoding;
 mod events;
@@ -134,6 +135,7 @@ pub fn install(lua: &Lua, environment: &Table, state: SharedApiState) -> mlua::R
   environment.set("encoding", encoding::encoding(lua)?)?;
   environment.set("draw", draw::draw(lua, state.clone())?)?;
   environment.set("debug", debug::debug(lua, state.clone())?)?;
+  environment.set("frame", frame::frame(lua, state.clone())?)?;
   environment.set("game", game::game(lua, state.clone())?)?;
   environment.set("i18n", i18n::i18n(lua, state.clone())?)?;
   environment.set("image", image::image(lua, state.clone())?)?;

@@ -7,10 +7,36 @@
 use std::{
   fs,
   path::{Path, PathBuf},
-  time::{Duration, SystemTime, UNIX_EPOCH},
+  time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tg_service_layout::Size;
-use tg_service_lua::{LuaService, LuaSessionKind, LuaSessionSpec};
+use tg_service_async::{AsyncRuntime, TaskStatusEvent};
+use tg_service_canvas::CanvasService;
+use tg_service_file::FileEvent;
+use tg_service_layout::{LayoutService, Size};
+use tg_service_log::LogService;
+use tg_service_lua::{
+  LuaApiConfig, LuaEventBroker, LuaEventRoute, LuaHostCommand, LuaRoutableEvent, LuaService,
+  LuaSessionKind, LuaSessionSpec, LuaSessionToken, LuaTaskOperation,
+};
+use tg_service_package::{PackageService, PackageSource};
+use tg_service_render::RenderService;
+
+enum Event {
+  File(FileEvent),
+  Status,
+}
+
+impl From<FileEvent> for Event {
+  fn from(event: FileEvent) -> Self {
+    Self::File(event)
+  }
+}
+
+impl From<TaskStatusEvent> for Event {
+  fn from(_: TaskStatusEvent) -> Self {
+    Self::Status
+  }
+}
 
 struct Deployment(PathBuf);
 impl Drop for Deployment {
@@ -41,30 +67,45 @@ pub fn main() {
     std::env::temp_dir().join(format!("tg-official-tetris-{}-{nonce}", std::process::id())),
   );
   let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/game/official_tetris");
-  copy_directory(&package.join("scripts"), &root.0.join("scripts"));
-  copy_directory(&package.join("assets"), &root.0.join("assets"));
-  let entry = root.0.join("scripts/main.lua");
+  copy_directory(&package, &root.0.join("scripts/game/official_tetris"));
+  for locale in ["en_us", "zh_cn"] {
+    check_package(&root.0, locale);
+  }
+  println!(
+    "official Tetris ok: package scan, English and Chinese resources, event routing, canvas replay and best-score payload"
+  );
+}
+
+fn check_package(root: &Path, locale: &str) {
+  let mut packages = PackageService::new();
+  packages.scan_all(root, &mut LogService::new(), locale, "{value:missing_key}");
+  let games = packages.games();
+  let [package] = games.as_slice() else {
+    panic!("expected one official game")
+  };
+  assert_eq!(package.source, PackageSource::Official);
+  let game = package.game.as_ref().unwrap();
+  let entry = packages
+    .validate_for_launch(package)
+    .expect("validate deployed official package");
   let mut source = fs::read_to_string(&entry).unwrap();
   source.push_str(
     r#"
-    local initialize = Init
-    function Init(ctx)
-      initialize(ctx)
-      -- Supply the current event payload without starting the host runtime.
-      debug.assert(session.i18n_request_id == "i18n_001")
-      HandleEvent({type="i18n", data={request_id="i18n_002", kind="created"}})
-      HandleEvent({type="i18n", data={request_id="i18n_001", kind="reloaded"}})
-      debug.assert(not session.i18n_ready)
-      HandleEvent({type="i18n", data={
-        request_id="i18n_001", kind="created", language_code="en_us", callback_language_code="en_us",
-      }})
-      debug.assert(session.i18n_ready and session.phase == "stop")
+    local handle = HandleEvent
+    function HandleEvent(event)
+      handle(event)
+      if event.type ~= "i18n" then return end
+      debug.assert(event.data.request_id == "i18n_001" and event.data.kind == "created")
+      debug.assert(session.i18n_ready and session.phase == "stop" and session.i18n_request_id == nil)
+      local expected = event.data.language_code == "zh_cn" and "最佳分数" or "High Score"
+      debug.assert(i18n.get_value("ui", "right.high_score") == expected)
+      debug.assert(frame.get_target_fps() == 60)
       local function action(name, state)
-        HandleEvent({type="action", data={action=name, state=state}})
+        handle({type="action", data={action=name, state=state}})
       end
       action("start-resume", "pressed")
       debug.assert(session.phase == "ready")
-      Update(2)
+      session:update(2)
       debug.assert(session.phase == "running")
       local origin = session.x
       action("move_left", "pressed")
@@ -79,14 +120,18 @@ pub fn main() {
       action("soft_drop", "released")
       debug.assert(not session.soft_drop)
       action("move_right", "pressed")
-      HandleEvent({type="focus", data={gained=false}})
+      handle({type="focus", data={gained=false}})
       debug.assert(session.phase == "pause" and not session.move_held[1])
       action("start-resume", "pressed")
       debug.assert(session.phase == "running")
       action("move_left", "pressed")
       action("soft_drop", "pressed")
-      HandleEvent({type="overlay_started", data={}})
+      handle({type="overlay", data={started=true}})
       debug.assert(not session.move_held[-1] and not session.soft_drop)
+      action("move_left", "pressed")
+      action("soft_drop", "pressed")
+      handle({type="overlay", data={started=false}})
+      debug.assert(session.move_held[-1] and session.soft_drop)
       action("pause", "pressed")
       debug.assert(session.phase == "pause")
     end
@@ -98,33 +143,136 @@ pub fn main() {
     end
   "#,
   );
+  let original = fs::read_to_string(&entry).unwrap();
   fs::write(&entry, source).unwrap();
+  let key_actions: std::collections::HashMap<_, _> = game
+    .actions
+    .iter()
+    .map(|(name, action)| (name.clone(), action.keys.clone()))
+    .collect();
   let mut session = LuaService::new()
-    .create_session(LuaSessionSpec {
-      package_id: "official_tetris".into(),
-      session_kind: LuaSessionKind::Game,
-      entry_path: entry,
-      fixed_delta: Duration::from_secs_f64(1.0 / 60.0),
-      base_size: Size {
-        width: 100,
-        height: 40,
+    .create_session_with_api(
+      LuaSessionSpec {
+        package_id: package.mod_id.clone(),
+        session_kind: LuaSessionKind::Game,
+        entry_path: entry.clone(),
+        fixed_delta: Duration::from_secs_f64(1.0 / 60.0),
+        base_size: Size {
+          width: 100,
+          height: 40,
+        },
+        continue_data: None,
+        best_data: None,
+        save_game_enabled: game.save,
+        save_best_enabled: game.score.as_ref().is_some_and(|score| score.enabled),
       },
-      continue_data: None,
-      best_data: None,
-      save_game_enabled: false,
-      save_best_enabled: true,
-    })
-    .expect("official Tetris event handling");
-  session.update().unwrap();
-  for _ in 0..5 {
-    session.update_frame(Duration::ZERO, 0.0).unwrap();
-    session
-      .render()
-      .expect("render official Tetris phases with automatic slice anchors");
+      LuaApiConfig {
+        key_actions: key_actions.clone(),
+        key_default_actions: key_actions,
+        package_target_fps: game.target_fps.map(|fps| fps as u16),
+        player_fps_limit: Some(120),
+        language_code: locale.into(),
+        ..Default::default()
+      },
+    )
+    .expect("official Tetris initialization");
+  fs::write(entry, original).unwrap();
+
+  let runtime = AsyncRuntime::<Event>::with_worker_count(1);
+  let owner = LuaSessionToken {
+    kind: LuaSessionKind::Game,
+    generation: 1,
+  };
+  let mut broker = LuaEventBroker::new();
+  broker.synchronize_sessions(Some(owner), None);
+  let commands = session.take_host_commands();
+  let [
+    LuaHostCommand::I18nRequest {
+      request_id,
+      task,
+      kind,
+      language_code,
+      callback_language_code,
+      ..
+    },
+  ] = commands.as_slice()
+  else {
+    panic!("expected one i18n request")
+  };
+  let id = runtime
+    .try_submit(task.clone())
+    .expect("submit translation load");
+  broker
+    .register_task(
+      id,
+      owner,
+      LuaTaskOperation::I18n {
+        request_id: *request_id,
+        kind: *kind,
+        language_code: language_code.clone(),
+        callback_language_code: callback_language_code.clone(),
+      },
+      LuaEventRoute::HandleEvent,
+    )
+    .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(5);
+  loop {
+    for event in runtime.poll_events() {
+      if let Event::File(event) = event {
+        broker
+          .route_service_event(1, LuaRoutableEvent::File(&event))
+          .unwrap();
+      }
+    }
+    let deliveries = broker.drain_frame(owner.kind);
+    if let Some(delivery) = deliveries.first() {
+      assert!(matches!(
+        delivery.event.data,
+        tg_service_lua::LuaEventData::I18n(_)
+      ));
+      session
+        .dispatch_event(delivery)
+        .expect("official Tetris i18n and input");
+      break;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "official Tetris translations timed out"
+    );
+    std::thread::sleep(Duration::from_millis(2));
   }
+
+  let mut layout = LayoutService::new();
+  let mut canvas = CanvasService::new();
+  let mut render = RenderService::new();
+  session.update().unwrap();
+  for width in [100, 116, 102, 120, 100] {
+    let size = Size { width, height: 40 };
+    layout.resize_physical(size.width, size.height);
+    layout.set_developer_viewport(tg_service_layout::Rect {
+      x: 0,
+      y: 0,
+      width,
+      height: 40,
+    });
+    session.set_base_size(size);
+    session.update_frame(Duration::ZERO, 0.0).unwrap();
+    session.render().expect("render official Tetris phase");
+    canvas.begin_frame(&layout);
+    session
+      .with_objects_mut(|objects| {
+        objects.ui_mut().begin_render();
+        objects.ui().prepare_canvas(&mut canvas, &layout);
+      })
+      .unwrap();
+    session
+      .replay_draw_commands(&mut render, &mut canvas)
+      .expect("replay official Tetris frame");
+    assert_eq!(canvas.base_size(), size);
+  }
+  let saved = session.save_best().unwrap().unwrap();
+  assert_eq!(saved["records"]["normal_score"], 0);
+  assert_eq!(saved["best_string"]["key"], "best_string.string");
   session.stop();
   assert!(!session.has_objects());
-  println!(
-    "official Tetris ok: i18n completion, action press/hold/release, focus loss, overlay input cleanup and phase rendering"
-  );
 }

@@ -2,91 +2,128 @@
 
 ## 前言
 
-项目代码一多，全都塞在一个入口文件里会非常难维护。`loader` 库专门用来拆分和加载模组 `scripts/` 目录下的多个 Lua 模块文件，替代原生 Lua 的 `require` / `dofile` / `loadfile`。
+本文档介绍 `loader` 库的模块拆分与加载方式，通过三个示例说明如何使用 `require`、`loadfile` 与 `dofile` 组织模组 `scripts/` 目录下的多文件脚本。
 
 ---
 
 ## 目录
 
-| 章节                 | 说明                                     | 索引                                          |
-| -------------------- | ---------------------------------------- | --------------------------------------------- |
-| 三个方法怎么选       | `require`、`dofile`、`loadfile` 的区别   | [三个方法怎么选](#三个方法怎么选)             |
-| 入门：拆分第一个模块 | 用 `loader.require` 组织公共工具函数     | [入门：拆分第一个模块](#入门拆分第一个模块)   |
-| 进阶：动态执行与延迟加载 | 什么时候用 `dofile` 和 `loadfile`    | [进阶：动态执行与延迟加载](#进阶动态执行与延迟加载) |
-| 常见注意点           | 路径规则与防循环依赖                     | [常见注意点](#常见注意点)                     |
+| 章节                     | 说明                                     | 索引                                          |
+| ------------------------ | ---------------------------------------- | --------------------------------------------- |
+| 三个方法对比             | 根据是否缓存与是否立即执行选择合适的方法 | [三个方法对比](#三个方法对比)                 |
+| 示例一：拆分并加载公共模块 | 逐步骤完成目录组织、模块导出与 `require` | [示例一：拆分并加载公共模块](#示例一拆分并加载公共模块) |
+| 示例二：按需编译与传参执行 | 使用 `loadfile` 实现延迟加载与参数注入   | [示例二：按需编译与传参执行](#示例二按需编译与传参执行) |
+| 示例三：每次重新执行脚本   | 使用 `dofile` 获取独立的新配置实例       | [示例三：每次重新执行脚本](#示例三每次重新执行脚本) |
+| 常见注意点               | 路径沙箱、缓存共享与循环依赖             | [常见注意点](#常见注意点)                     |
 
 ## 链接
 
-| 说明                     | 链接                                        |
-| ------------------------ | ------------------------------------------- |
-| `loader` 库 API 使用文档 | [loader](../../api/loader.md)               |
-| Lua 模块基础             | [Lua 模块](../LUA/6_module.md)              |
+| 说明                     | 链接                                         |
+| ------------------------ | -------------------------------------------- |
+| `loader` 库 API 使用文档 | [loader](../../api/loader.md)                |
+| Lua 模块基础             | [Lua 模块](../LUA/6_module.md)               |
 | 模组脚本开发安全限制     | [模组脚本开发安全限制](../../format/SAFE.md) |
 
 ---
 
-## 三个方法怎么选
+## 三个方法对比
 
-| 方法              | 做什么                         | 是否缓存结果 | 常见场景                             |
-| ----------------- | ------------------------------ | ------------ | ------------------------------------ |
-| `loader.require`  | 加载、执行并返回模块（最常用） | 是           | 拆分子系统：角色、地图、UI、工具函数 |
-| `loader.dofile`   | 每次调用都重新读取并执行文件   | 否           | 需要重复执行的独立脚本片段           |
-| `loader.loadfile` | 只编译不执行，返回函数由你决定何时调用 | 否   | 延迟执行、或给脚本传参再运行         |
+| 方法              | 执行时机     | 是否缓存返回值 | 典型场景                         |
+| ----------------- | ------------ | -------------- | -------------------------------- |
+| `loader.require`  | 首次调用执行 | 是             | 拆分常规子模块（最常用）         |
+| `loader.loadfile` | 手动调用函数 | 否             | 延迟执行、向模块传入初始化参数   |
+| `loader.dofile`   | 每次调用执行 | 否             | 每次生成全新状态表或重复执行脚本 |
 
 ---
 
-## 入门：拆分第一个模块
+## 示例一：拆分并加载公共模块
 
-假设你的模组 `scripts/` 目录结构如下：
+本示例分三步将工具函数拆分到独立模块，并在入口脚本中复用。
+
+### 步骤 1：规划 `scripts/` 目录结构
+
+所有可加载模块均存放在模组的 `scripts/` 目录下：
 
 ```text
 scripts/
 ├── main.lua
 └── utils/
-    └── clamp.lua
+    └── grid.lua
 ```
 
-在 `scripts/utils/clamp.lua` 中导出一个表：
+### 步骤 2：编写并导出模块表
+
+在 `scripts/utils/grid.lua` 中使用局部表 `M` 挂载需要公开的函数，并在文件末尾返回 `M`：
 
 ```lua
+-- scripts/utils/grid.lua
 local M = {}
 
-function M.clamp(value, min_val, max_val)
-  if value < min_val then return min_val end
-  if value > max_val then return max_val end
+-- 将坐标限制在 [0, max_val - 1] 范围内
+function M.clamp_pos(value, max_val)
+  if value < 0 then return 0 end
+  if value >= max_val then return max_val - 1 end
   return value
 end
 
 return M
 ```
 
-在 `scripts/main.lua` 中加载使用（`.lua` 后缀可以省略）：
+### 步骤 3：在入口脚本中使用 `loader.require` 引入
+
+在 `scripts/main.lua` 中按相对 `scripts/` 的路径加载（`.lua` 扩展名可省略）：
 
 ```lua
-local clamp_util = loader.require("utils/clamp")
+-- scripts/main.lua
+local grid = loader.require("utils/grid")
 
 function Init(ctx)
-  debug.print(clamp_util.clamp(15, 0, 10)) -- 10
+  local x = grid.clamp_pos(120, ctx.base.width) -- 自动夹紧到画布右边界内
+  debug.info("夹紧后的坐标：" .. tostring(x))
 end
 ```
 
 ---
 
-## 进阶：动态执行与延迟加载
+## 示例二：按需编译与传参执行
 
-如果你希望把某个文件编译成一个函数，之后再传参调用，可以使用 `loader.loadfile`：
+使用 `loader.loadfile` 可以先将文件编译为函数，等到真正需要时再传入参数执行（例如按玩家选择的难度生成关卡数据）：
 
 ```lua
-local chunk = loader.loadfile("levels/level_1")
-local level_data = chunk("hard") -- 传入难度参数再执行
+-- scripts/levels/stage_1.lua
+local difficulty = ... -- 接收调用时传入的参数
+local enemy_hp = (difficulty == "hard") and 80 or 40
+return { name = "第一关", enemy_hp = enemy_hp }
 ```
 
-如果文件每次被调用都需要重新运行一遍（不缓存上一次的返回值），则改用 `loader.dofile("scripts_sub/reset_state")`。
+```lua
+-- scripts/main.lua
+local build_stage = loader.loadfile("levels/stage_1") -- 仅编译，此时尚未执行
+local stage = build_stage("hard")                     -- 传入难度参数并执行
+debug.info(stage.name .. " 敌人血量：" .. tostring(stage.enemy_hp))
+```
+
+---
+
+## 示例三：每次重新执行脚本
+
+`loader.require` 会缓存返回的表，如果两处修改了同一个表会互相影响；若希望每次都重新执行文件并拿到一份全新的初始数据，可以使用 `loader.dofile`：
+
+```lua
+-- 每次重新开局时调用，获取一份干净的初始关卡配置
+local function reset_level()
+  return loader.dofile("config/default_state")
+end
+
+local run_1 = reset_level()
+run_1.score = 500
+local run_2 = reset_level() -- 全新表，run_2.score 仍为初始值 0
+```
 
 ---
 
 ## 常见注意点
 
-- 所有路径都是**相对于模组 `scripts/` 目录**的，不能用 `..` 跳出 `scripts/`，也只支持 `.lua` 文本源码（不支持预编译字节码）。
-- 不要写出循环依赖（例如 `a.lua` `require` `b.lua`，同时 `b.lua` 又 `require` `a.lua`），会直接报错；把共用数据抽到第三个模块里即可。
-- 模块嵌套深度与大小限制见文档⌊[模组脚本开发安全限制-模组包与入口脚本](../../format/SAFE.md#模组包与入口脚本)⌉。
+- 路径严格限定在当前模组的 `scripts/` 内，仅接受 `.lua` UTF-8 文本源码，拒绝预编译字节码。
+- 禁止循环依赖（`A` 加载 `B` 且 `B` 加载 `A`），共享数据应抽离至独立的第三个模块。
+- 单模块源码上限 **1 MiB**、嵌套加载深度上限 **16** 层，详见文档⌊[模组脚本开发安全限制-模组包与入口脚本](../../format/SAFE.md#模组包与入口脚本)⌉。

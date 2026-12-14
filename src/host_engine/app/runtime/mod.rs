@@ -3,10 +3,14 @@
 mod action_map;
 mod commands;
 mod engine_events;
+#[cfg(test)]
+mod frame_tests;
 mod host_viewport;
 mod overlay;
 mod render;
 mod router;
+#[cfg(test)]
+mod storage_tests;
 mod toolbar;
 
 pub(crate) use host_viewport::required_physical_size;
@@ -58,47 +62,11 @@ use crate::host_engine::ui::{
 };
 use std::{
   collections::HashMap,
-  time::{Duration, SystemTime, UNIX_EPOCH},
+  time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const SCREENSHOT_DOUBLE_ACTION_WINDOW: Duration = Duration::from_millis(300);
 const HOST_KEY_CHORD_WINDOW: Duration = Duration::from_millis(100);
-
-fn effective_game_target_fps(
-  player_limit: Option<u16>,
-  package_target: Option<u32>,
-) -> Option<u16> {
-  let package_limit = package_target.and_then(|fps| u16::try_from(fps).ok());
-  match (player_limit, package_limit) {
-    (Some(player), Some(package)) => Some(player.min(package)),
-    (Some(player), None) => Some(player),
-    (None, Some(package)) => Some(package),
-    (None, None) => None,
-  }
-}
-
-#[cfg(test)]
-mod game_fps_tests {
-  use super::effective_game_target_fps;
-
-  #[test]
-  fn game_frame_limit_uses_the_lower_player_or_package_limit() {
-    for (player, package, expected) in [
-      (Some(30), Some(120), Some(30)),
-      (Some(120), Some(30), Some(30)),
-      (Some(120), None, Some(120)),
-      (None, Some(60), Some(60)),
-      (None, Some(120), Some(120)),
-      (None, None, None),
-    ] {
-      assert_eq!(
-        effective_game_target_fps(player, package),
-        expected,
-        "player={player:?}, package={package:?}"
-      );
-    }
-  }
-}
 
 /// The language loading runtime representation used by this module.
 #[derive(Default)]
@@ -132,6 +100,9 @@ enum ScreenshotModeToastKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScreenshotSaveState {
+  HistorySaved,
+  HistoryFailed,
+  Rejected,
   Loading,
   Succeeded,
   Failed,
@@ -186,6 +157,8 @@ struct AutoRecordingRuntime {
   profile_revision: u64,
   startup_mode: AutoRecordingMode,
   host_started: bool,
+  game_owner: Option<tg_service_lua::LuaSessionToken>,
+  seen_game: Option<tg_service_lua::LuaSessionToken>,
   manually_stopped: bool,
   restart_after_split: bool,
 }
@@ -198,6 +171,8 @@ impl AutoRecordingRuntime {
       profile_revision,
       startup_mode,
       host_started: false,
+      game_owner: None,
+      seen_game: None,
       manually_stopped: false,
       restart_after_split: false,
     }
@@ -425,14 +400,13 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
   let host_key_profile = load_host_key_action_map(services);
   reconcile_game_save_profile(services);
 
-  let mut scheduler = FrameScheduler::new(60);
-  scheduler.set_target_fps(
-    services
-      .storage
-      .display_settings_profile()
-      .game_list_fps
-      .target_fps(),
-  );
+  let mut scheduler = FrameScheduler::default();
+  let mut clocks = SessionClocks::default();
+  let mut previous_view = None;
+  let mut previous_owner = None;
+  let mut game_bindings_owner = None;
+  let mut scan_failure_notified = false;
+  let mut previous_cursor = None;
 
   world.state.enter_init();
   set_crash_phase(world.state.crash_phase());
@@ -448,9 +422,13 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
   let logo_mode = if display_profile.logo_mode == DisplayLogoMode::Order {
     let mode = HomeUi::sequential_logo_mode(display_profile.logo_sequence_cursor);
     display_profile.logo_sequence_cursor = display_profile.logo_sequence_cursor.wrapping_add(1);
-    let _ = services
+    if services
       .storage
-      .write_display_settings_profile(&display_profile, &mut services.log);
+      .write_display_settings_profile(&display_profile, &mut services.log)
+      .is_err()
+    {
+      storage_notice(services, "save_failed");
+    }
     mode
   } else {
     display_profile.logo_mode
@@ -612,7 +590,11 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
   let mut logged_overlay = world.state.current_overlay_kind();
 
   while !world.state.is_shutdown() && !world.is_stopped() {
-    let frame = scheduler.begin_frame();
+    end_finished_game_recording(services, &mut auto_recording);
+    let frame = scheduler.frame_number();
+    let player_limit = player_fps_limit(services);
+    services.game.set_player_fps_limit(player_limit);
+    services.screensaver.set_player_fps_limit(player_limit);
     if let Some(status) = services.ffmpeg.poll_once() {
       use tg_service_ffmpeg::DependencyStatus::*;
       if !matches!(status, Available | Disabled) {
@@ -626,11 +608,8 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         );
       }
     }
-    services.previous_lua_frame = [
-      services.game.take_frame_stats(),
-      services.screensaver.take_frame_stats(),
-    ];
 
+    let host_tick = Instant::now();
     world.clock.tick();
     let frame_delta = world.clock.delta_time();
     services.popup.update(frame_delta);
@@ -672,13 +651,30 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       )
     });
 
+    if world.state.current_ui_kind() != Some(UiNodeKind::Home) {
+      home_ui.continue_version = None;
+    }
     let batch_owner = (
       world.state.current_ui_kind(),
       world.state.current_overlay_kind(),
     );
     with_fault_domain(HostFaultDomain::Input, || {
       services.input.begin_frame();
-      let previous_bindings = services.input.key_bindings().to_vec();
+      let owner = if world.state.is_game_mode() && world.state.current_overlay_kind().is_none() {
+        services.game.session_token().map(|token| {
+          (
+            token,
+            services.package.snapshot_revision(),
+            services.package.bindings_revision(),
+          )
+        })
+      } else {
+        None
+      };
+      let reuse = owner.is_some() && owner == game_bindings_owner;
+      game_bindings_owner = owner;
+      let previous_bindings =
+        (!reuse && world.state.is_game_mode()).then(|| services.input.key_bindings().to_vec());
       match world.state.current_overlay_kind() {
         Some(OverlayKind::WindowSizeWarning) => load_window_size_action_map(services),
         Some(OverlayKind::GameWarning) => load_game_warning_action_map(services),
@@ -686,16 +682,49 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         Some(OverlayKind::ExportSettings) => load_export_settings_action_map(services),
         Some(OverlayKind::ScreenshotCapture) => load_screenshot_capture_action_map(services),
         Some(_) => services.input.load_key_bindings(Vec::new()),
+        None if reuse => {}
         None if world.state.is_game_mode() => load_game_action_map(services),
         None => load_current_action_map(services, &world),
       }
-      if world.state.is_game_mode() && previous_bindings != services.input.key_bindings() {
+      if previous_bindings.is_some_and(|previous| previous != services.input.key_bindings()) {
         let releases = services.game.close_input(true, false);
         queue_game_input_releases(services, &mut lua_event_router, frame, releases);
         lua_event_router.clear_pending_actions(LuaSessionKind::Game);
       }
       services.input.poll();
     });
+    if !services.package.scan_failed() {
+      scan_failure_notified = false;
+    } else if !scan_failure_notified
+      && world.state.current_overlay_kind().is_none()
+      && services.popup.view().is_none()
+    {
+      scan_failure_notified = services.popup.show(PopupRequest {
+        text: services
+          .i18n
+          .get_runtime_text("home", "home.continue_scan_failed"),
+        color: TextColor::Rgb {
+          r: 255,
+          g: 130,
+          b: 85,
+        },
+        duration: Duration::from_secs(5),
+        dismiss_on: vec![PopupDismissEvent::UiInput],
+        replaceable: true,
+        persistent: false,
+      });
+    }
+    let packages_changed = engine_events
+      .package
+      .iter()
+      .any(|e| matches!(e, PackageEvent::ScanFinished { .. }));
+    if world.state.current_ui_kind() == Some(UiNodeKind::GameKeyBindings) && packages_changed {
+      let profile = synchronize_key_bindings_profile(services, false);
+      settings_ui
+        .key_bindings_mut()
+        .game_mut()
+        .refresh(services.package.games(), profile);
+    }
     apply_language_loading_package_events(
       &engine_events.package,
       &mut language_loading,
@@ -710,6 +739,23 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       services,
       world,
     );
+    if engine_events
+      .screenshot
+      .iter()
+      .any(|e| matches!(e, ScreenshotAsyncEvent::Saved { .. }))
+      || engine_events
+        .video
+        .iter()
+        .any(|e| matches!(e, VideoAsyncEvent::Saved { .. }))
+      || engine_events.export.iter().any(|e| {
+        matches!(
+          e,
+          crate::host_engine::services::ExportAsyncEvent::Finished { .. }
+        )
+      })
+    {
+      storage_management_view_ui.invalidate_usage();
+    }
     apply_screenshot_events(
       &engine_events.screenshot,
       &mut pending_screenshot_saves,
@@ -747,9 +793,8 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       );
     });
 
-    services.canvas.begin_frame(&services.layout);
-
     manage_window_size_overlay(services, world);
+    cancel_interrupted_capture(services, world, &mut settings_ui, packages_changed);
     if batch_owner
       != (
         world.state.current_ui_kind(),
@@ -808,6 +853,9 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       &mut pending_screenshot_hotkey,
     );
     queue_lua_overlay_transitions(services, world, &mut lua_event_router, frame);
+    let player_limit = player_fps_limit(services);
+    services.game.set_player_fps_limit(player_limit);
+    services.screensaver.set_player_fps_limit(player_limit);
     dispatch_lua_events(services, world, &mut lua_event_router);
     let dismiss_screenshot_toast = screenshot_capture_ui.take_mode_toast_dismiss_requested();
     let dismiss_screenshot_operation_toast =
@@ -855,6 +903,78 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       break;
     }
 
+    // A frame-rate change requested in UpdateFrame affects the next scheduling decision.
+    let scheduled_owner = visible_script(services, world);
+    let scheduled_limit = presentation_limit(services, world);
+    let frame_deadline = with_fault_domain(HostFaultDomain::Lua, || {
+      clocks.advance(services, world, &mut lua_event_router, Instant::now())
+    });
+    if world.state.is_shutdown() || world.is_stopped() {
+      break;
+    }
+    end_finished_game_recording(services, &mut auto_recording);
+    let next_update = [
+      services.game.time_until_update(),
+      services.screensaver.time_until_update(),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .map(|wait| host_tick + wait)
+    .into_iter()
+    .chain(frame_deadline)
+    .min();
+    let owner = visible_script(services, world);
+    let view = (
+      world.state.current_ui_kind(),
+      world.state.current_overlay_kind(),
+      owner,
+      services.layout.physical_size(),
+      services.storage.display_settings_profile().top_toolbar,
+    );
+    if previous_owner != owner {
+      services.game.reset_frame_samples();
+      services.screensaver.reset_frame_samples();
+      scheduler.reset();
+      previous_owner = owner;
+    }
+
+    let limit = if owner == scheduled_owner {
+      scheduled_limit
+    } else {
+      presentation_limit(services, world)
+    };
+    let now = Instant::now();
+    let view_changed = previous_view != Some(view);
+    if !view_changed
+      && scheduler
+        .deadline(limit)
+        .is_some_and(|deadline| now < deadline)
+    {
+      let force = services.canvas.take_render_requested();
+      let cursor = cursor_when_terminal_focused(previous_cursor, services.input.is_focused());
+      with_fault_domain(HostFaultDomain::Render, || {
+        services
+          .presenter
+          .redraw_cached(&mut services.terminal, force, cursor)
+          .unwrap_or_else(|error| panic!("cached frame presentation failed: {error}"));
+      });
+      wait_for_host_work(&scheduler, limit, next_update);
+      continue;
+    }
+    if view_changed {
+      previous_view = Some(view);
+    }
+    scheduler.begin(now, limit);
+    let frame = scheduler.frame_number();
+    lua_event_router.set_current_frame(frame);
+    services.canvas.begin_frame(&services.layout);
+    render_lua_session(services, world, &mut lua_event_router, owner);
+    services.previous_lua_frame = [
+      services.game.take_frame_stats(),
+      services.screensaver.take_frame_stats(),
+    ];
+
     let input_cursor =
       if let Some(ExitWarningMode::Exception { seconds_left }) = exit_warning_mode(world) {
         let video_progress = video_exit_progress(services);
@@ -879,6 +999,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
           game_warning_seconds_left(game_warning_elapsed),
         )
       };
+    previous_cursor = input_cursor;
     let input_cursor = cursor_when_terminal_focused(input_cursor, services.input.is_focused());
     draw_popup(services);
     let text_force_redraw = services.canvas.take_render_requested();
@@ -901,19 +1022,26 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
           .screenshot
           .remember_presented_frame(composed.clone());
       }
+      end_finished_game_recording(services, &mut auto_recording);
       services.recording.capture_presented_frame(&composed);
-      update_auto_recording(services, &mut auto_recording);
+      top_toolbar.record_frame();
+      if world.state.closing_state().is_none() {
+        let presented_game = owner.filter(|token| {
+          token.kind == LuaSessionKind::Game && Some(*token) == services.game.session_token()
+        });
+        update_auto_recording(services, &mut auto_recording, presented_game);
+      }
     }
 
-    scheduler.set_target_fps(effective_game_target_fps(
-      services
-        .storage
-        .display_settings_profile()
-        .game_list_fps
-        .target_fps(),
-      services.game.target_fps(),
-    ));
-    scheduler.wait_for_next_frame();
+    if presented && services.terminal.is_active() && visible_script(services, world) == owner {
+      let completed = Instant::now();
+      match owner.map(|token| token.kind) {
+        Some(LuaSessionKind::Game) => services.game.record_presented_frame(completed),
+        Some(LuaSessionKind::Screensaver) => services.screensaver.record_presented_frame(completed),
+        None => {}
+      }
+    }
+    wait_for_host_work(&scheduler, presentation_limit(services, world), next_update);
   }
 
   // Detach broker task ownership and request cancellation before shutdown waits for work whose
@@ -999,13 +1127,13 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
   load_exit_warning_action_map(services, false);
 
   let mut ui = ExitWarningUi::init(&services.progress_bar, &services.hit_area);
-  let mut scheduler = FrameScheduler::new(30);
+  let mut scheduler = FrameScheduler::default();
   let mut remaining: u8 = 3;
   let mut elapsed = Duration::ZERO;
 
   let deadline = std::time::Instant::now() + Duration::from_secs(3);
   while remaining > 0 && !world.state.is_shutdown() && std::time::Instant::now() < deadline {
-    let _frame = scheduler.begin_frame();
+    scheduler.begin(Instant::now(), Some(30));
     world.clock.tick();
     let delta = world.clock.delta_time();
     elapsed = elapsed.saturating_add(delta);
@@ -1065,7 +1193,9 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
     {
       panic!("exception page presentation failed: {error}");
     }
-    scheduler.wait_for_next_frame();
+    if let Some(deadline) = scheduler.deadline(Some(30)) {
+      std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+    }
   }
 
   world.state.enter_shutdown();
@@ -1127,6 +1257,12 @@ fn update_exit_preparation(
         return;
       }
       services.important_write_failed = true;
+      services.log.warn_operation_failed(
+        LogSource::Runtime,
+        "finalize_recording",
+        "shutdown",
+        "recording did not finish within 3 seconds",
+      );
     }
   } else {
     *recording_stop_started = None;
@@ -1417,14 +1553,23 @@ fn draw_popup(services: &mut EngineServices) {
     .saturating_add(4)
     .min(size.width);
   let x = size.width.saturating_sub(width) / 2;
-  let y = 1.min(size.height.saturating_sub(3));
+  let height = if text.contains('\n') {
+    4.min(size.height)
+  } else {
+    3
+  };
+  let y = if height > 3 {
+    size.height.saturating_sub(height + 1)
+  } else {
+    1.min(size.height.saturating_sub(3))
+  };
   let color = popup.color;
   services.render.draw_top_border_rect(
     &mut services.canvas,
     x,
     y,
     width,
-    3,
+    height,
     &BorderStyle::Circle,
     Some(color.clone()),
     Some(TextColor::Rgb { r: 0, g: 0, b: 0 }),
@@ -1466,7 +1611,16 @@ fn popup_color(kind: ScreenshotModeToastKind) -> TextColor {
       copy_succeeded,
       save,
     } => {
-      if copy_succeeded == Some(false) || save == Some(ScreenshotSaveState::Failed) {
+      if copy_succeeded == Some(false)
+        || matches!(
+          save,
+          Some(
+            ScreenshotSaveState::Failed
+              | ScreenshotSaveState::HistoryFailed
+              | ScreenshotSaveState::Rejected
+          )
+        )
+      {
         TextColor::Rgb {
           r: 255,
           g: 76,
@@ -1567,6 +1721,9 @@ fn screenshot_toast_text(services: &EngineServices, kind: ScreenshotModeToastKin
       }
       if let Some(state) = save {
         parts.push(text(match state {
+          ScreenshotSaveState::HistorySaved => "screenshot.mode.history.saved",
+          ScreenshotSaveState::HistoryFailed => "screenshot.mode.history.failed",
+          ScreenshotSaveState::Rejected => "screenshot.mode.save_png.rejected",
           ScreenshotSaveState::Loading => "screenshot.mode.save_png.loading",
           ScreenshotSaveState::Succeeded => "screenshot.mode.save_png.success",
           ScreenshotSaveState::Failed => "screenshot.mode.save_png.failed",
@@ -1610,6 +1767,34 @@ fn apply_media_list_notices(services: &mut EngineServices, settings_ui: &mut Set
           .dismiss(PopupDismissEvent::MediaRenameResolved);
       }
     }
+  }
+}
+
+fn cancel_interrupted_capture(
+  services: &mut EngineServices,
+  world: &RuntimeWorld,
+  settings: &mut SettingsUi,
+  rescanned: bool,
+) {
+  let interrupted = rescanned
+    || world.state.current_overlay_kind().is_some()
+    || !services.input.is_focused()
+    || services
+      .input
+      .notifications()
+      .iter()
+      .any(|event| matches!(event, InputNotification::Focus { gained: false }));
+  let page = world.state.current_ui_kind();
+  let bindings = settings.key_bindings_mut();
+  let global = (interrupted || page != Some(UiNodeKind::GlobalKeyBindings))
+    && bindings.global_mut().cancel_capture();
+  let game = (interrupted || page != Some(UiNodeKind::GameKeyBindings))
+    && bindings.game_mut().cancel_capture();
+  if global || game {
+    services.input.take_raw_key_events();
+    services.input.clear();
+    apply_input_mode_policy(services, input_mode_policy(world));
+    services.canvas.request_render();
   }
 }
 
@@ -2068,26 +2253,27 @@ fn dispatch_lua_events(
   ] {
     let mut deliveries = std::collections::VecDeque::from(deliveries);
     let mut delivered_count = 0;
+    let started = Instant::now();
+    let allowance = router.event_allowance(kind, started);
     loop {
-      let current_owner = match kind {
-        LuaSessionKind::Game => services.game.session_token(),
-        LuaSessionKind::Screensaver => services.screensaver.session_token(),
-      };
-      if owner != current_owner {
+      if world.state.is_shutdown() || world.is_stopped() || owner != session_owner(services, kind) {
+        break;
+      }
+      if delivered_count >= allowance
+        || delivered_count > 0 && started.elapsed() >= Duration::from_millis(4)
+      {
+        router.requeue_front(kind, deliveries.into_iter());
         break;
       }
       let releases = router.take_input_releases(kind);
       for release in releases.into_iter().rev() {
         deliveries.push_front(release);
       }
-      if delivered_count >= tg_service_lua::MAX_LUA_EVENTS_PER_FRAME {
-        router.requeue_front(kind, deliveries.into_iter());
-        break;
-      }
       let Some(mut delivery) = deliveries.pop_front() else {
         break;
       };
       delivered_count += 1;
+      router.charge_event(kind);
       if let LuaEventData::Resize { width, height } = &delivery.event.data {
         let physical = crate::host_engine::services::Size {
           width: *width,
@@ -2223,6 +2409,9 @@ fn handle_lua_queue_overflow(
   world: &mut RuntimeWorld,
   token: LuaSessionToken,
 ) {
+  if session_owner(services, token.kind) != Some(token) {
+    return;
+  }
   let package_id = match token.kind {
     LuaSessionKind::Game => services.game.package_id(),
     LuaSessionKind::Screensaver => services.screensaver.package_id(),
@@ -2261,21 +2450,34 @@ fn queue_lua_overlay_transitions(
   frame: u64,
 ) {
   for transition in world.state.take_overlay_transitions() {
-    let data = match transition {
-      OverlayStackTransition::Started => {
-        services
-          .game
-          .with_objects_mut(|objects| services.hit_area.deactivate(objects.ui_mut()));
-        let releases = services.game.focus_lost_input();
-        queue_game_input_releases(services, router, frame, releases);
-        // Discard undelivered script input when an overlay acquires interaction ownership.
-
-        router.clear_pending_interactive(LuaSessionKind::Game);
-        LuaEventData::OverlayStarted
+    if matches!(
+      transition,
+      OverlayStackTransition::ScreensaverCovered | OverlayStackTransition::ScreensaverUncovered
+    ) {
+      let started = transition == OverlayStackTransition::ScreensaverCovered;
+      if let Some(token) = services.screensaver.session_token()
+        && let Err(error) = router.push_owned(
+          token,
+          frame,
+          LuaEventData::Overlay { started },
+          LuaEventRoute::HandleEvent,
+        )
+      {
+        log_lua_enqueue_error(services, error);
       }
-      OverlayStackTransition::Stopped => LuaEventData::OverlayStopped,
-    };
-    if let Err(error) = router.push_system(frame, data) {
+      continue;
+    }
+    let started = matches!(transition, OverlayStackTransition::Started);
+    if started {
+      services
+        .game
+        .with_objects_mut(|objects| services.hit_area.deactivate(objects.ui_mut()));
+      let releases = services.game.focus_lost_input();
+      queue_game_input_releases(services, router, frame, releases);
+      // Discard undelivered script input when an overlay acquires interaction ownership.
+      router.clear_pending_interactive(LuaSessionKind::Game);
+    }
+    if let Err(error) = router.push_system(frame, LuaEventData::Overlay { started }) {
       log_lua_enqueue_error(services, error);
     }
   }
@@ -2298,45 +2500,169 @@ fn update_lua_sessions(
     handle_lua_fault(services, world, error);
   }
   let _ = apply_lua_host_commands(LuaSessionKind::Game, services, world, router);
+  if world.is_stopped() || world.state.is_shutdown() {
+    return;
+  }
   if services.screensaver.is_active()
     && let Err(error) = services.screensaver.advance(frame_delta)
   {
     handle_lua_fault(services, world, error);
   }
   let _ = apply_lua_host_commands(LuaSessionKind::Screensaver, services, world, router);
+}
 
-  let visible_session = match world.state.current_overlay_kind() {
-    Some(OverlayKind::Screensaver) if services.screensaver.is_active() => {
-      Some(LuaSessionKind::Screensaver)
-    }
-    None if services.game.is_active() => Some(LuaSessionKind::Game),
+fn visible_script(
+  services: &EngineServices,
+  world: &RuntimeWorld,
+) -> Option<tg_service_lua::LuaSessionToken> {
+  match world.state.current_overlay_kind() {
+    Some(OverlayKind::Screensaver) => services.screensaver.session_token(),
+    None if world.state.current_ui_kind().is_none() => services.game.session_token(),
     _ => None,
+  }
+}
+
+fn player_fps_limit(services: &EngineServices) -> Option<u16> {
+  services
+    .storage
+    .display_settings_profile()
+    .game_list_fps
+    .target_fps()
+}
+
+fn presentation_limit(services: &EngineServices, world: &RuntimeWorld) -> Option<u16> {
+  match visible_script(services, world).map(|token| token.kind) {
+    Some(kind) => session_limit(services, kind),
+    None => player_fps_limit(services),
+  }
+}
+
+fn wait_for_host_work(schedule: &FrameScheduler, limit: Option<u16>, next_update: Option<Instant>) {
+  // The input and async queues have separate producers. Bound polling latency without
+  // sleeping through a presentation deadline or spinning while on a capped display.
+  const POLL_INTERVAL: Duration = Duration::from_millis(4);
+  if let Some(deadline) = schedule.deadline(limit) {
+    let deadline = next_update.map_or(deadline, |update| deadline.min(update));
+    let wait = deadline
+      .saturating_duration_since(Instant::now())
+      .min(POLL_INTERVAL);
+    if !wait.is_zero() {
+      std::thread::sleep(wait);
+    }
+  } else {
+    std::thread::yield_now();
+  }
+}
+
+#[derive(Default)]
+struct SessionClocks {
+  slots: [Option<(tg_service_lua::LuaSessionToken, FrameScheduler)>; 2],
+}
+
+fn session_owner(
+  services: &EngineServices,
+  kind: LuaSessionKind,
+) -> Option<tg_service_lua::LuaSessionToken> {
+  match kind {
+    LuaSessionKind::Game => services.game.session_token(),
+    LuaSessionKind::Screensaver => services.screensaver.session_token(),
+  }
+}
+
+impl SessionClocks {
+  fn advance(
+    &mut self,
+    services: &mut EngineServices,
+    world: &mut RuntimeWorld,
+    router: &mut LuaEventBroker,
+    now: Instant,
+  ) -> Option<Instant> {
+    let mut wake: Option<Instant> = None;
+    for (slot, kind) in self
+      .slots
+      .iter_mut()
+      .zip([LuaSessionKind::Game, LuaSessionKind::Screensaver])
+    {
+      if world.state.is_shutdown()
+        || world.is_stopped()
+        || matches!(
+          world.state.closing_state(),
+          Some(RuntimeClosingState::Exception { .. })
+        )
+      {
+        break;
+      }
+      let Some(token) = session_owner(services, kind) else {
+        *slot = None;
+        continue;
+      };
+      if slot
+        .as_ref()
+        .is_some_and(|(previous, _)| *previous != token)
+      {
+        *slot = None;
+      }
+      let (_, clock) = slot.get_or_insert_with(|| (token, FrameScheduler::default()));
+      let limit = session_limit(services, kind);
+      if clock.deadline(limit).is_none_or(|deadline| now >= deadline) {
+        let delta = clock.begin(now, limit);
+        let result = match kind {
+          LuaSessionKind::Game => services.game.update_frame(delta),
+          LuaSessionKind::Screensaver => services.screensaver.update_frame(delta),
+        };
+        if let Err(error) = result {
+          handle_lua_fault(services, world, error);
+          continue;
+        }
+        let _ = apply_lua_host_commands(kind, services, world, router);
+      }
+      if session_owner(services, kind) != Some(token) {
+        continue;
+      }
+      if visible_script(services, world) != Some(token) {
+        match kind {
+          LuaSessionKind::Game => {
+            services.game.take_draw_commands();
+          }
+          LuaSessionKind::Screensaver => {
+            services.screensaver.take_draw_commands();
+          }
+        }
+      }
+      // Uncapped sessions run once per host turn without scheduling an extra wakeup.
+      if let Some(deadline) = clock.deadline(session_limit(services, kind)) {
+        wake = Some(wake.map_or(deadline, |old| old.min(deadline)));
+      }
+    }
+    wake
+  }
+}
+
+fn session_limit(services: &EngineServices, kind: LuaSessionKind) -> Option<u16> {
+  match kind {
+    LuaSessionKind::Game => services.game.effective_fps_limit(),
+    LuaSessionKind::Screensaver => services.screensaver.effective_fps_limit(),
+  }
+}
+
+fn render_lua_session(
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+  router: &mut LuaEventBroker,
+  owner: Option<tg_service_lua::LuaSessionToken>,
+) {
+  let Some(kind) = owner.map(|token| token.kind) else {
+    return;
   };
-  match visible_session {
-    Some(LuaSessionKind::Game) => {
-      if let Err(error) = services.game.render() {
-        handle_lua_fault(services, world, error);
-      }
-      let _ = apply_lua_host_commands(LuaSessionKind::Game, services, world, router);
-    }
-    Some(LuaSessionKind::Screensaver) => {
-      if let Err(error) = services.screensaver.render() {
-        handle_lua_fault(services, world, error);
-      }
-      let _ = apply_lua_host_commands(LuaSessionKind::Screensaver, services, world, router);
-    }
-    None => {}
+  let result = match kind {
+    LuaSessionKind::Game => services.game.render(),
+    LuaSessionKind::Screensaver => services.screensaver.render(),
+  };
+  if let Err(error) = result {
+    handle_lua_fault(services, world, error);
+    return;
   }
-
-  // Hidden sessions can update, but their draw commands must be drained at frame end so invisible
-  // work cannot accumulate against the drawing budget.
-
-  if visible_session != Some(LuaSessionKind::Game) {
-    let _ = services.game.take_draw_commands();
-  }
-  if visible_session != Some(LuaSessionKind::Screensaver) {
-    let _ = services.screensaver.take_draw_commands();
-  }
+  let _ = apply_lua_host_commands(kind, services, world, router);
 }
 
 fn lua_session_base_size(services: &EngineServices, kind: LuaSessionKind) -> Size {
@@ -2377,9 +2703,17 @@ fn apply_lua_host_commands(
   world: &mut RuntimeWorld,
   router: &mut LuaEventBroker,
 ) -> LuaEventFlow {
+  let owner = session_owner(services, kind);
   let commands = take_lua_host_commands(kind, services);
   let mut flow = LuaEventFlow::Continue;
   for command in commands {
+    if owner.is_none()
+      || session_owner(services, kind) != owner
+      || world.is_stopped()
+      || world.state.is_shutdown()
+    {
+      break;
+    }
     if apply_lua_diagnostic_host_command(services, kind, &command) {
       continue;
     }
@@ -3120,6 +3454,16 @@ fn toggle_screensaver(
     save_best_enabled: false,
   };
   let api = crate::host_engine::services::LuaApiConfig {
+    package_target_fps: package
+      .screensaver
+      .as_ref()
+      .and_then(|config| config.target_fps)
+      .map(|fps| fps as u16),
+    player_fps_limit: services
+      .storage
+      .display_settings_profile()
+      .game_list_fps
+      .target_fps(),
     admission: Some(services.async_runtime.admission()),
     input_method: None,
     clipboard: None,
@@ -3168,6 +3512,17 @@ fn toggle_screensaver(
   let _ = world
     .state
     .remove_overlay_kind(OverlayKind::WindowSizeWarning);
+  let mut display = services.storage.display_settings_profile().clone();
+  if display.screensaver_order == DisplayOrderMode::Order {
+    display.screensaver_sequence_cursor = display.screensaver_sequence_cursor.wrapping_add(1);
+    if services
+      .storage
+      .write_display_settings_profile(&display, &mut services.log)
+      .is_err()
+    {
+      storage_notice(services, "save_failed");
+    }
+  }
   screensaver_ui.start(&entry);
   world
     .state
@@ -3330,6 +3685,8 @@ fn toggle_recording(services: &mut EngineServices, auto: &mut AutoRecordingRunti
   match services.recording.state() {
     RecordingState::Stopped => {
       if start_recording(services) {
+        auto.game_owner = None;
+        auto.restart_after_split = false;
         auto.manually_stopped = false;
         services.log.info_message(
           LogSource::Runtime,
@@ -3345,6 +3702,8 @@ fn toggle_recording(services: &mut EngineServices, auto: &mut AutoRecordingRunti
     }
     RecordingState::Recording | RecordingState::Paused => {
       if stop_recording(services) {
+        auto.seen_game = services.game.session_token();
+        auto.game_owner = None;
         auto.manually_stopped = true;
         auto.restart_after_split = false;
         services.log.info_message(
@@ -3418,7 +3777,24 @@ fn stop_recording(services: &mut EngineServices) -> bool {
   services.recording.stop(&services.async_runtime)
 }
 
-fn update_auto_recording(services: &mut EngineServices, auto: &mut AutoRecordingRuntime) {
+fn end_finished_game_recording(services: &mut EngineServices, auto: &mut AutoRecordingRuntime) {
+  if auto.game_owner.is_some() && auto.game_owner != services.game.session_token() {
+    auto.game_owner = None;
+    auto.restart_after_split = false;
+    if matches!(
+      services.recording.state(),
+      RecordingState::Recording | RecordingState::Paused
+    ) {
+      stop_recording(services);
+    }
+  }
+}
+
+fn update_auto_recording(
+  services: &mut EngineServices,
+  auto: &mut AutoRecordingRuntime,
+  presented_game: Option<tg_service_lua::LuaSessionToken>,
+) {
   let profile_revision = services.storage.recording_profile_revision();
   if auto.profile_revision != profile_revision {
     auto.profile = services
@@ -3427,11 +3803,29 @@ fn update_auto_recording(services: &mut EngineServices, auto: &mut AutoRecording
     auto.profile_revision = services.storage.recording_profile_revision();
   }
   let profile = &auto.profile;
+  if let Some(token) = presented_game
+    && auto.seen_game != Some(token)
+    && services.recording.state() != RecordingState::Finalizing
+  {
+    auto.seen_game = Some(token);
+    if profile.auto_recording == AutoRecordingMode::Game
+      && auto.startup_mode != AutoRecordingMode::Host
+      && services.recording.state() == RecordingState::Stopped
+      && !auto.restart_after_split
+    {
+      if start_recording(services) {
+        auto.game_owner = Some(token);
+        show_recording_popup(services, RecordingPopupKind::Start);
+      }
+      return;
+    }
+  }
   if services.recording.state() == RecordingState::Recording
-    && profile
-      .auto_split
-      .duration()
-      .is_some_and(|duration| services.recording.snapshot().active_duration >= duration)
+    && (services.recording.segment_full()
+      || profile
+        .auto_split
+        .duration()
+        .is_some_and(|duration| services.recording.snapshot().active_duration >= duration))
   {
     if stop_recording(services) {
       auto.restart_after_split = true;
@@ -3440,8 +3834,8 @@ fn update_auto_recording(services: &mut EngineServices, auto: &mut AutoRecording
   }
 
   if services.recording.state() == RecordingState::Stopped && auto.restart_after_split {
+    auto.restart_after_split = false;
     if start_recording(services) {
-      auto.restart_after_split = false;
       show_recording_popup(services, RecordingPopupKind::AutoSplit);
     }
     return;
@@ -3539,6 +3933,8 @@ fn toggle_toolbar_enabled(
     .is_ok()
   {
     display_settings_ui.set_top_toolbar(profile.top_toolbar);
+  } else {
+    storage_notice(services, "save_failed");
   }
 }
 
@@ -3546,38 +3942,19 @@ fn select_screensaver(
   services: &mut EngineServices,
   random_id: RandomGeneratorId,
 ) -> Option<PackageListEntry> {
-  let package_state = services
-    .storage
-    .read_package_state_or_default(&mut services.log);
-  let defaults = &package_state.defaults;
-  let mut entries = services
-    .package
-    .screensaver_list()
-    .into_iter()
-    .filter(|entry| {
-      package_state
-        .screensaver(&entry.id)
-        .map_or(defaults.enabled, |state| state.enabled)
-    })
-    .collect::<Vec<_>>();
+  let profile = services.storage.launch_profile().ok()?;
+  let mut entries = services.package.screensaver_list();
+  entries.retain(|entry| profile.in_rotation(&entry.id));
+  for entry in &mut entries {
+    entry.debug = profile
+      .screensaver(&entry.id)
+      .map_or(profile.defaults.debug, |state| state.debug);
+  }
   if entries.is_empty() {
     return None;
   }
-  entries.sort_by(|left, right| {
-    let left_order = package_state
-      .screensaver(&left.id)
-      .and_then(|state| state.order)
-      .unwrap_or(u32::MAX);
-    let right_order = package_state
-      .screensaver(&right.id)
-      .and_then(|state| state.order)
-      .unwrap_or(u32::MAX);
-    left_order
-      .cmp(&right_order)
-      .then_with(|| left.mod_id.cmp(&right.mod_id))
-  });
-
-  let mut display = services.storage.display_settings_profile().clone();
+  entries.sort_by(|a, b| profile.compare_rotation(&a.id, &b.id));
+  let display = services.storage.display_settings_profile();
   let index = match display.screensaver_order {
     DisplayOrderMode::Random => services.random.int_range(
       &mut services.runtime_objects.random_generators,
@@ -3586,12 +3963,7 @@ fn select_screensaver(
       entries.len() as i64,
     )? as usize,
     DisplayOrderMode::Order => {
-      let index = sequential_screensaver_index(display.screensaver_sequence_cursor, entries.len())?;
-      display.screensaver_sequence_cursor = display.screensaver_sequence_cursor.wrapping_add(1);
-      let _ = services
-        .storage
-        .write_display_settings_profile(&display, &mut services.log);
-      index
+      sequential_screensaver_index(display.screensaver_sequence_cursor, entries.len())?
     }
   };
   entries.get(index).cloned()
@@ -3636,7 +4008,7 @@ fn start_screenshot_capture(
     .storage
     .read_screenshot_profile_or_default(&mut services.log);
   let show_guide = !screenshot_profile.guide_seen;
-  let profile = synchronize_key_bindings_profile(services);
+  let profile = synchronize_key_bindings_profile(services, false);
   screenshot_ui.set_host_key_params(host_key_rich_text_params(&profile));
   screenshot_ui.start(frame, show_guide, screenshot_profile.auto_exit);
   world.state.push_screenshot_capture_overlay();
@@ -3667,32 +4039,64 @@ fn run_quick_screenshot_action(
     .storage
     .read_screenshot_profile_or_default(&mut services.log)
     .double_action;
-  let copy_succeeded = match action {
-    ScreenshotDoubleAction::Copy => Some(copy_screenshot_text(services, &frame, rect)),
-    ScreenshotDoubleAction::CopyRichText => Some(copy_screenshot_rich_text(services, &frame, rect)),
-    ScreenshotDoubleAction::All => Some(copy_screenshot_text(services, &frame, rect)),
-    ScreenshotDoubleAction::SavePng => None,
+  let command = match action {
+    ScreenshotDoubleAction::Copy => ScreenshotCaptureCommand::Copy,
+    ScreenshotDoubleAction::CopyRichText => ScreenshotCaptureCommand::CopyRichText,
+    ScreenshotDoubleAction::All => ScreenshotCaptureCommand::All,
+    ScreenshotDoubleAction::SavePng => ScreenshotCaptureCommand::SavePng,
   };
-  let saves_png = matches!(
-    action,
-    ScreenshotDoubleAction::SavePng | ScreenshotDoubleAction::All
-  );
-  if saves_png {
-    let task_id = submit_screenshot_png(services, frame.clone(), rect);
-    pending_screenshot_saves.insert(task_id, PendingScreenshotSave { progress: 0.0 });
+  execute_capture(services, frame, rect, command, pending_screenshot_saves);
+}
+
+fn execute_capture(
+  services: &mut EngineServices,
+  frame: crate::host_engine::services::ComposedFrame,
+  rect: crate::host_engine::services::ScreenshotRect,
+  command: ScreenshotCaptureCommand,
+  pending: &mut HashMap<TaskId, PendingScreenshotSave>,
+) -> bool {
+  let copy_succeeded = match command {
+    ScreenshotCaptureCommand::Copy | ScreenshotCaptureCommand::All => {
+      Some(copy_screenshot_text(services, &frame, rect))
+    }
+    ScreenshotCaptureCommand::CopyRichText => {
+      Some(copy_screenshot_rich_text(services, &frame, rect))
+    }
+    ScreenshotCaptureCommand::SavePng => None,
+    ScreenshotCaptureCommand::Exit => return false,
+  };
+  let save = if matches!(
+    command,
+    ScreenshotCaptureCommand::SavePng | ScreenshotCaptureCommand::All
+  ) {
+    match submit_screenshot_png(services, frame, rect) {
+      Ok(task_id) => {
+        pending.insert(task_id, PendingScreenshotSave { progress: 0.0 });
+        ScreenshotSaveState::Loading
+      }
+      Err(error) => error,
+    }
+  } else if services
+    .screenshot
+    .write_json(&services.storage, &frame, rect, None, &mut services.log)
+    .is_some()
+  {
+    ScreenshotSaveState::HistorySaved
   } else {
-    let _ =
-      services
-        .screenshot
-        .write_json(&services.storage, &frame, rect, None, &mut services.log);
-  }
+    ScreenshotSaveState::HistoryFailed
+  };
   show_popup(
     services,
     ScreenshotModeToastKind::Operation {
       copy_succeeded,
-      save: saves_png.then_some(ScreenshotSaveState::Loading),
+      save: Some(save),
     },
   );
+  copy_succeeded != Some(false)
+    && matches!(
+      save,
+      ScreenshotSaveState::HistorySaved | ScreenshotSaveState::Loading
+    )
 }
 
 fn apply_screenshot_capture_command(
@@ -3702,81 +4106,15 @@ fn apply_screenshot_capture_command(
   screenshot_ui: &mut ScreenshotCaptureUi,
   pending_screenshot_saves: &mut HashMap<TaskId, PendingScreenshotSave>,
 ) {
-  let mut completed_operation = false;
-  match command {
-    ScreenshotCaptureCommand::Exit => {
+  if command == ScreenshotCaptureCommand::Exit {
+    finish_screenshot_capture(services, world, screenshot_ui);
+  } else if let Some((frame, rect)) = screenshot_ui.current_selection()
+    && execute_capture(services, frame, rect, command, pending_screenshot_saves)
+  {
+    screenshot_ui.clear_selection();
+    if screenshot_ui.auto_exit() {
       finish_screenshot_capture(services, world, screenshot_ui);
     }
-    ScreenshotCaptureCommand::Copy => {
-      if let Some((frame, rect)) = screenshot_ui.current_selection() {
-        completed_operation = true;
-        let copied = copy_screenshot_text(services, &frame, rect);
-        let _ =
-          services
-            .screenshot
-            .write_json(&services.storage, &frame, rect, None, &mut services.log);
-        screenshot_ui.clear_selection();
-        show_popup(
-          services,
-          ScreenshotModeToastKind::Operation {
-            copy_succeeded: Some(copied),
-            save: None,
-          },
-        );
-      }
-    }
-    ScreenshotCaptureCommand::CopyRichText => {
-      if let Some((frame, rect)) = screenshot_ui.current_selection() {
-        completed_operation = true;
-        let copied = copy_screenshot_rich_text(services, &frame, rect);
-        let _ =
-          services
-            .screenshot
-            .write_json(&services.storage, &frame, rect, None, &mut services.log);
-        screenshot_ui.clear_selection();
-        show_popup(
-          services,
-          ScreenshotModeToastKind::Operation {
-            copy_succeeded: Some(copied),
-            save: None,
-          },
-        );
-      }
-    }
-    ScreenshotCaptureCommand::SavePng => {
-      if let Some((frame, rect)) = screenshot_ui.current_selection() {
-        completed_operation = true;
-        let task_id = submit_screenshot_png(services, frame, rect);
-        pending_screenshot_saves.insert(task_id, PendingScreenshotSave { progress: 0.0 });
-        screenshot_ui.clear_selection();
-        show_popup(
-          services,
-          ScreenshotModeToastKind::Operation {
-            copy_succeeded: None,
-            save: Some(ScreenshotSaveState::Loading),
-          },
-        );
-      }
-    }
-    ScreenshotCaptureCommand::All => {
-      if let Some((frame, rect)) = screenshot_ui.current_selection() {
-        completed_operation = true;
-        let copied = copy_screenshot_text(services, &frame, rect);
-        let task_id = submit_screenshot_png(services, frame, rect);
-        pending_screenshot_saves.insert(task_id, PendingScreenshotSave { progress: 0.0 });
-        screenshot_ui.clear_selection();
-        show_popup(
-          services,
-          ScreenshotModeToastKind::Operation {
-            copy_succeeded: Some(copied),
-            save: Some(ScreenshotSaveState::Loading),
-          },
-        );
-      }
-    }
-  }
-  if completed_operation && screenshot_ui.auto_exit() {
-    finish_screenshot_capture(services, world, screenshot_ui);
   }
 }
 
@@ -3855,35 +4193,54 @@ pub(super) fn copy_screenshot_rich_text(
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `frame` - The composed terminal-cell frame.
 /// * `rect` - The rectangular region in terminal cells.
-pub(super) fn submit_screenshot_png(
+fn submit_screenshot_png(
   services: &mut EngineServices,
   frame: crate::host_engine::services::ComposedFrame,
   rect: crate::host_engine::services::ScreenshotRect,
-) -> TaskId {
+) -> Result<TaskId, ScreenshotSaveState> {
+  let fonts = services
+    .storage
+    .read_screenshot_profile_or_default(&mut services.log)
+    .fonts;
+  submit_png_with_fonts(services, frame, rect, fonts)
+}
+
+fn submit_png_with_fonts(
+  services: &mut EngineServices,
+  frame: crate::host_engine::services::ComposedFrame,
+  rect: crate::host_engine::services::ScreenshotRect,
+  fonts: Vec<String>,
+) -> Result<TaskId, ScreenshotSaveState> {
   let png_path = ScreenshotService::next_png_path(&services.storage);
-  let source_path = services.screenshot.write_json(
-    &services.storage,
-    &frame,
-    rect,
-    Some(&png_path),
-    &mut services.log,
-  );
-  let task_id = services.async_runtime.submit(ScreenshotTask {
+  let task = ScreenshotTask {
     frame,
     selection: rect,
     png_path,
-    fonts: services
-      .storage
-      .read_screenshot_profile_or_default(&mut services.log)
-      .fonts,
+    fonts,
     deployment_root: services.storage.root_dir().to_path_buf(),
-  });
-  if let Some(source_path) = source_path {
-    services
-      .screenshot
-      .register_source_export(task_id, source_path);
-  }
-  task_id
+  };
+  use tg_service_async::AsyncJob;
+  let bytes =
+    <ScreenshotTask as AsyncJob<crate::host_engine::app::EngineEvent>>::retained_bytes(&task);
+  let lease = services
+    .async_runtime
+    .admission()
+    .reserve(bytes)
+    .map_err(|_| ScreenshotSaveState::Rejected)?;
+  let source = services
+    .screenshot
+    .write_json(
+      &services.storage,
+      &task.frame,
+      rect,
+      Some(&task.png_path),
+      &mut services.log,
+    )
+    .ok_or(ScreenshotSaveState::HistoryFailed)?;
+  let id = lease.id();
+  services.async_runtime.submit_reserved(lease, task);
+  services.screenshot.register_source_export(id, source);
+  Ok(id)
 }
 
 fn submit_font_preview_png(
@@ -3895,26 +4252,19 @@ fn submit_font_preview_png(
   let Some(rect) = ScreenshotService::whole_frame_rect(&frame) else {
     return;
   };
-  let png_path = ScreenshotService::next_png_path(&services.storage);
-  let source_path = services.screenshot.write_json(
-    &services.storage,
-    &frame,
-    rect,
-    Some(&png_path),
-    &mut services.log,
-  );
-  let task_id = services.async_runtime.submit(ScreenshotTask {
-    frame,
-    selection: rect,
-    png_path,
-    fonts,
-    deployment_root: services.storage.root_dir().to_path_buf(),
-  });
-  if let Some(source_path) = source_path {
-    services
-      .screenshot
-      .register_source_export(task_id, source_path);
-  }
+  let task_id = match submit_png_with_fonts(services, frame, rect, fonts) {
+    Ok(id) => id,
+    Err(error) => {
+      show_popup(
+        services,
+        ScreenshotModeToastKind::Operation {
+          copy_succeeded: None,
+          save: Some(error),
+        },
+      );
+      return;
+    }
+  };
   pending_screenshot_saves.insert(task_id, PendingScreenshotSave { progress: 0.0 });
   show_popup(
     services,
@@ -3941,6 +4291,62 @@ mod tests {
     LuaSessionToken, MouseEvent, MouseEventKind, RecordingProfile, RecordingState, Rect,
     SystemEvent,
   };
+
+  #[test]
+  fn overlay_stack_preserves_game_edges_without_live_saver() {
+    use super::{EngineServices, OverlayKind, RuntimeWorld, queue_lua_overlay_transitions};
+    let root = std::env::temp_dir().join(format!(
+      "tg-overlay-test-{}-{}",
+      std::process::id(),
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let mut services = EngineServices::for_test(root.clone());
+    let mut world = RuntimeWorld::new();
+    world.state.enter_runtime();
+    let mut broker = LuaEventBroker::new();
+    broker.synchronize_sessions(
+      Some(LuaSessionToken {
+        kind: LuaSessionKind::Game,
+        generation: 1,
+      }),
+      Some(LuaSessionToken {
+        kind: LuaSessionKind::Screensaver,
+        generation: 1,
+      }),
+    );
+
+    world.state.push_screensaver_overlay(0, 0);
+    world.state.push_window_size_overlay(100, 30);
+    world.state.push_window_size_overlay(110, 30);
+    world
+      .state
+      .remove_overlay_kind(OverlayKind::WindowSizeWarning);
+    world.state.remove_overlay_kind(OverlayKind::Screensaver);
+    world.state.push_screensaver_overlay(0, 0);
+    world.state.pop_overlay();
+    queue_lua_overlay_transitions(&mut services, &mut world, &mut broker, 42);
+    queue_lua_overlay_transitions(&mut services, &mut world, &mut broker, 43);
+
+    let game = broker.drain_frame(LuaSessionKind::Game);
+    assert_eq!(game.len(), 4);
+    assert!(
+      game
+        .windows(2)
+        .all(|pair| pair[0].event.sequence < pair[1].event.sequence)
+    );
+    for (delivery, started) in game.iter().zip([true, false, true, false]) {
+      assert_eq!(delivery.event.frame, 42);
+      assert_eq!(delivery.event.data, LuaEventData::Overlay { started });
+    }
+    assert!(broker.drain_frame(LuaSessionKind::Screensaver).is_empty());
+    assert!(broker.drain_frame(LuaSessionKind::Game).is_empty());
+    drop(services);
+    std::fs::remove_dir_all(root).unwrap();
+  }
 
   #[test]
   fn skipping_actions_defers_both_tap_edges_but_keeps_keys_and_closing_releases() {
@@ -4405,4 +4811,93 @@ mod tests {
       }
     );
   }
+}
+
+#[cfg(test)]
+#[test]
+fn rotation_cursor_commits_only_after_successful_init() {
+  use std::fs;
+  let root = std::env::temp_dir().join(format!(
+    "tg-rotation-{}",
+    SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .unwrap()
+      .as_nanos()
+  ));
+  let dir = root.join("data/mod/screensaver/probe");
+  fs::create_dir_all(dir.join("scripts")).unwrap();
+  fs::create_dir_all(root.join("data/profiles")).unwrap();
+  fs::write(dir.join("package.json"),r#"{"mod_id":"probe","manifest_version":[1],"type":"screensaver","version":"1.0","version_code":1,"api_version":"1.0"}"#).unwrap();
+  fs::write(
+    dir.join("display.json"),
+    r#"{"title":"Probe","description":"Test","author":"Tester"}"#,
+  )
+  .unwrap();
+  fs::write(
+    dir.join("screensaver.json"),
+    r#"{"name":"Probe","entry":"main","command":"screen"}"#,
+  )
+  .unwrap();
+  let entry = dir.join("scripts/main.lua");
+  fs::write(
+    &entry,
+    "function Init() debug.assert(false) end function HandleEvent() end function Update() end function UpdateFrame() end function Render() end",
+  )
+  .unwrap();
+  let mut services = EngineServices::for_test(root.clone());
+  services
+    .package
+    .scan_all(&root, &mut services.log, "en_us", "missing");
+  let mut display = services.storage.display_settings_profile().clone();
+  display.screensaver_order = DisplayOrderMode::Order;
+  services
+    .storage
+    .write_display_settings_profile(&display, &mut services.log)
+    .unwrap();
+  let random = services.random.create(
+    &mut services.runtime_objects.random_generators,
+    RandomSeed::U64(1),
+  );
+  let mut world = RuntimeWorld::new();
+  world.state.enter_runtime();
+  let mut ui = ScreensaverOverlayUi::init();
+  let mut broker = LuaEventBroker::new();
+  let id = select_screensaver(&mut services, random).unwrap().id;
+  services
+    .storage
+    .update_screensaver_package_state(&id, &mut services.log, |s| {
+      s.playlist_enabled = false;
+      s.order = Some(0);
+    })
+    .unwrap();
+  assert!(select_screensaver(&mut services, random).is_none());
+  services
+    .storage
+    .update_screensaver_package_state(&id, &mut services.log, |s| s.playlist_enabled = true)
+    .unwrap();
+  toggle_screensaver(&mut services, &mut world, &mut ui, random, &mut broker);
+  assert!(!services.screensaver.is_active());
+  assert_eq!(
+    services
+      .storage
+      .display_settings_profile()
+      .screensaver_sequence_cursor,
+    0
+  );
+  fs::write(
+    entry,
+    "function Init() end function HandleEvent() end function Update() end function UpdateFrame() end function Render() end",
+  )
+  .unwrap();
+  toggle_screensaver(&mut services, &mut world, &mut ui, random, &mut broker);
+  assert!(services.screensaver.is_active());
+  assert_eq!(
+    services
+      .storage
+      .reload_display_settings_profile(&mut services.log)
+      .screensaver_sequence_cursor,
+    1
+  );
+  drop(services);
+  fs::remove_dir_all(root).unwrap();
 }

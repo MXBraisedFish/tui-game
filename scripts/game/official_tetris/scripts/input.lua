@@ -4,17 +4,13 @@ local input = {}
 -- Apply a game event to the current session.
 function input.handle(session, event)
   -- The details carried by the incoming event.
-  local data = event.data or {}
-  if event.type == "resize" then
-    session.viewport_width = data.width
-    return
-  end
+  local data = event.data
   if event.type == "focus" and data.gained == false then
     session:clear_inputs()
     session:pause()
     return
   end
-  if event.type == "overlay_started" then
+  if event.type == "overlay" and data.started then
     session:clear_inputs()
     return
   end
@@ -25,6 +21,7 @@ function input.handle(session, event)
   end
 
   if event.type == "i18n" and data.kind == "created" and data.request_id == session.i18n_request_id then
+    session.i18n_request_id = nil
     session.i18n_ready = true
     return
   end

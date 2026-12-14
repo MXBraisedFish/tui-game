@@ -174,6 +174,11 @@ impl GlobalKeyBindingsUi {
     self.capture.is_some()
   }
 
+  /// Discard only the unfinished chord, retaining the edited bindings.
+  pub(crate) fn cancel_capture(&mut self) -> bool {
+    self.capture.take().is_some()
+  }
+
   /// Interpret a global UI event and return the requested application command.
   pub fn handle_event(&mut self, event: &UiEvent) -> Option<GlobalKeyBindingsCommand> {
     if self.capture.is_some() {
@@ -1099,6 +1104,11 @@ mod tests {
     assert!(!ui.handle_raw_key_events(&mut input, Duration::from_millis(79)));
     assert!(ui.rows[0].keys.is_empty());
     assert!(ui.handle_raw_key_events(&mut input, Duration::from_millis(1)));
+    assert_eq!(ui.rows[0].keys, vec![vec!["a".to_string()]]);
+    ui.activate_slot(1);
+    assert!(ui.cancel_capture());
+    assert!(!ui.cancel_capture());
+    assert!(!ui.is_capturing());
     assert_eq!(ui.rows[0].keys, vec![vec!["a".to_string()]]);
   }
 
