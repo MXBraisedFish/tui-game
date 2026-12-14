@@ -4,18 +4,18 @@
 
 ---@class (exact) tg.AlignResolveXOptions
 ---@field offset_x? integer 锚点上的水平偏移（默认: `0`）
----@field anchor_x? integer 自定义水平锚点（默认: 图层切片锚点）
----@field slice_id? string 目标图层切片（默认: `"base"`）
+---@field anchor_x? integer 自定义水平锚点（默认: 目标画布或图层切片锚点）
+---@field slice_id? string 目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.AlignResolveYOptions
 ---@field offset_y? integer 锚点上的垂直偏移（默认: `0`）
----@field anchor_y? integer 自定义垂直锚点（默认: 图层切片锚点）
----@field slice_id? string 目标图层切片（默认: `"base"`）
+---@field anchor_y? integer 自定义垂直锚点（默认: 目标画布或图层切片锚点）
+---@field slice_id? string 目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.AlignResolveRectOptions
 ---@field offset_x? integer 锚点上的水平偏移（默认: `0`）
 ---@field offset_y? integer 锚点上的垂直偏移（默认: `0`）
----@field anchor_x? integer 自定义水平锚点（默认: 图层切片锚点）
----@field anchor_y? integer 自定义垂直锚点（默认: 图层切片锚点）
----@field slice_id? string 目标图层切片（默认: `"base"`）
+---@field anchor_x? integer 自定义水平锚点（默认: 目标画布或图层切片锚点）
+---@field anchor_y? integer 自定义垂直锚点（默认: 目标画布或图层切片锚点）
+---@field slice_id? string 目标画布或图层切片（默认: `"base"`）
 
 --- `align` 用于计算绘制坐标。
 ---@class align
@@ -220,8 +220,8 @@ align.CENTER = ""
 ---
 --- **选填参数**
 --- - `offset_x` (`integer`，默认 `0`) — 锚点上的水平偏移
---- - `anchor_x` (`integer`，默认 图层切片锚点) — 自定义水平锚点
---- - `slice_id` (`string`，默认 `"base"`) — 目标图层切片
+--- - `anchor_x` (`integer`，默认 目标画布或图层切片锚点) — 自定义水平锚点
+--- - `slice_id` (`string`，默认 `"base"`) — 目标画布或图层切片
 ---
 --- ---
 ---
@@ -260,8 +260,8 @@ function align.resolve_x(width, horizontal_align, options) end
 ---
 --- **选填参数**
 --- - `offset_y` (`integer`，默认 `0`) — 锚点上的垂直偏移
---- - `anchor_y` (`integer`，默认 图层切片锚点) — 自定义垂直锚点
---- - `slice_id` (`string`，默认 `"base"`) — 目标图层切片
+--- - `anchor_y` (`integer`，默认 目标画布或图层切片锚点) — 自定义垂直锚点
+--- - `slice_id` (`string`，默认 `"base"`) — 目标画布或图层切片
 ---
 --- ---
 ---
@@ -303,9 +303,9 @@ function align.resolve_y(height, vertical_align, options) end
 --- **选填参数**
 --- - `offset_x` (`integer`，默认 `0`) — 锚点上的水平偏移
 --- - `offset_y` (`integer`，默认 `0`) — 锚点上的垂直偏移
---- - `anchor_x` (`integer`，默认 图层切片锚点) — 自定义水平锚点
---- - `anchor_y` (`integer`，默认 图层切片锚点) — 自定义垂直锚点
---- - `slice_id` (`string`，默认 `"base"`) — 目标图层切片
+--- - `anchor_x` (`integer`，默认 目标画布或图层切片锚点) — 自定义水平锚点
+--- - `anchor_y` (`integer`，默认 目标画布或图层切片锚点) — 自定义垂直锚点
+--- - `slice_id` (`string`，默认 `"base"`) — 目标画布或图层切片
 ---
 --- ---
 ---

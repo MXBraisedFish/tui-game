@@ -19,7 +19,7 @@
 ---@field dim? boolean 暗淡（默认: `false`）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: `false`）
 ---@class (exact) tg.WidgetLinkDrawOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.WidgetLinkSetOptions
 ---@field text? string 链接展示文本（默认: 保持原值）
 ---@field link? string 链接目标（默认: 保持原值）
@@ -282,7 +282,7 @@ function widget.link.count() end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---

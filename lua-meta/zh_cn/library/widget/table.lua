@@ -11,7 +11,7 @@
 ---@field fixed_width? boolean 固定列宽（默认: `true`）
 ---@field fixed_height? boolean 固定行高（默认: `true`）
 ---@class (exact) tg.WidgetTableDrawOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.WidgetTableSetOptions
 ---@field content? table 表格内容（默认: 保持原值）
 ---@field auto_wrap? boolean 是否自动换行（默认: 保持原值）
@@ -262,7 +262,7 @@ function widget.table.count() end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---

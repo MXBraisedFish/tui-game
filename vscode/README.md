@@ -30,7 +30,7 @@
    - 入口脚本检查 `Init(ctx)`、`HandleEvent(event)`、`Update(dt)`、`UpdateFrame(dt, alpha)`、`Render()`、`SaveGame()`、`SaveBest()` 的参数数量（少写/多写/可变参数均报 Warning 并提供一键 QuickFix 与回调签名补全）及返回值规范（忽略返回值的回调带值 `return` 报 Warning，`SaveGame` / `SaveBest` 缺失或非法返回值报 Error）。
    - 手动直接调用官方生命周期回调（如 `Init()`、`Render()`）报 Warning（自动排除成员方法调用与局部变量遮蔽）。
    - 在非 `Render` 回调或顶层作用域中调用绘制提交接口（`draw.*`、`slice.draw`、`effect.effect`、`effect.apply`、`widget.*.draw`）报 Warning，建议统一在 `Render()` 中管理绘制（不误报 `view.lua` 等独立渲染模块与 `Render` 辅助函数）。
-   - 阶段禁用检查：`Init` 中调用 `game.exit_game()`、`SaveGame` 中调用 `game.exit_game()` / `game.save_game()`、`SaveBest` 中调用 `game.exit_game()` / `game.save_best()` 以及屏保脚本中调用 `game.*` 报 Error。
+   - 阶段禁用检查：`Init` 中调用 `game.exit_game()`、`SaveGame` / `SaveBest` 中调用 `game.exit_game()` / `game.save_*()` / `frame.set_target_fps()` / `frame.reset_target_fps()`、`effect` 着色器 `process` 回调中调用 `frame.set_target_fps()` / `frame.reset_target_fps()`、脚本顶层加载阶段调用 `debug.get_callback_*()` 或 `frame.*()`，以及屏保脚本中调用 `game.*` 均报 Error。
 6. **Lua & JSON 富文本字符串支持（`f%` 语法）**
    - 完整适配 Lua 的 `"..."`、`'...'`、`[[...]]` / `[=[...]=]` 以及模组配置文件/翻译文件中的 `"f%..."` 富文本字符串。
    - 提供声明头、样式标签、颜色色块、替换占位符、转义符与正文实时样式预览高亮；检查未知标签/大小写错误、非法颜色、非法替换标签、未闭合标签以及 `actions.json` 未定义动作引用；在 `<`、`</`、`<fg:`/`<bg:`、`{`、`{key:` 等位置提供上下文补全。

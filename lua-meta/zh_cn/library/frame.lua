@@ -1,0 +1,175 @@
+---@meta tui_game.frame
+-- Auto-generated from dev_docs/zh_cn/api/frame.md
+-- Do not edit manually; regenerate with tools/generate_lua_meta.py.
+
+--- `frame` 提供会话渲染帧率控制与实测帧率查询。
+---@class frame
+frame = {}
+
+--- 设置当前会话的期望渲染帧率上限。
+---
+--- ---
+---
+--- ▌ **限制**：仅允许在 `Init`、`HandleEvent`、`Update`、`UpdateFrame`、`Render` 回调中调用。
+---
+--- ---
+---
+--- **必填参数**
+--- - `fps` (`integer / const-math`) — 目标渲染帧率上限（`[1, 240]` 整数，或 `math.POSITIVE_INFINITE` 表示不限制）
+---
+--- ---
+---
+--- **返回值**：无
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   frame.set_target_fps(30)
+---   debug.print(frame.get_target_fps())
+---
+---   frame.set_target_fps(math.POSITIVE_INFINITE)
+---   debug.print(frame.get_target_fps())
+--- end
+--- ```
+---
+--- ---
+---
+--- **额外说明**
+---
+--- - 仅影响当前会话的呈现帧率（`UpdateFrame` 与 `Render`），不会改变 `Update` 的固定 60 Hz 物理步长。
+--- - 实际生效帧率上限仍受玩家全局帧率设置约束；脚本无法突破玩家设置的上限。
+--- - 传入整数超出 `[1, 240]`、传入小数（如 `60.0`）、`NaN` 或负无穷均会抛出异常。
+--- - 不可在顶层脚本加载阶段、非回调期间、`effect` 着色器回调、`SaveGame` 或 `SaveBest` 中调用。
+---@param fps integer|tg.const.math
+function frame.set_target_fps(fps) end
+
+--- 清除脚本通过 `frame.set_target_fps` 设置的目标帧率，恢复继承模组包配置的 `target_fps`。
+---
+--- ---
+---
+--- ▌ **限制**：仅允许在 `Init`、`HandleEvent`、`Update`、`UpdateFrame`、`Render` 回调中调用。
+---
+--- ---
+---
+--- **返回值**：无
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   frame.set_target_fps(30)
+---   debug.print(frame.get_target_fps())
+---
+---   frame.reset_target_fps()
+---   debug.print(frame.get_target_fps())
+--- end
+--- ```
+---
+--- ---
+---
+--- **额外说明**
+---
+--- - 若模组包配置文件（`game.json` 或 `screensaver.json`）未配置 `target_fps`，重置后 `frame.get_target_fps()` 返回 `nil`。
+--- - 不可在顶层脚本加载阶段、非回调期间、`effect` 着色器回调、`SaveGame` 或 `SaveBest` 中调用。
+function frame.reset_target_fps() end
+
+--- 获取当前会话的目标渲染帧率设置。
+---
+--- ---
+---
+--- ▌ **限制**：仅可在活动回调期间调用（不可在顶层脚本加载阶段或非回调期间调用）。
+---
+--- ---
+---
+--- **返回值**
+--- - (`integer / const-math / nil`) — 当前会话目标帧率（有限整数、`math.POSITIVE_INFINITE`，或未设置时为 `nil`）
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   debug.print(frame.get_target_fps())
+---   frame.set_target_fps(60)
+---   debug.print(frame.get_target_fps())
+--- end
+--- ```
+---
+--- ---
+---
+--- **额外说明**
+---
+--- - 若脚本未调用 `frame.set_target_fps` 覆盖，返回模组包配置的 `target_fps`；两者均未配置时返回 `nil`。
+--- - 可在所有活动回调中调用，包括 `effect` 着色器回调、`SaveGame` 与 `SaveBest`。
+---@return integer|tg.const.math|nil
+function frame.get_target_fps() end
+
+--- 获取当前会话实际生效的渲染帧率上限。
+---
+--- ---
+---
+--- ▌ **限制**：仅可在活动回调期间调用（不可在顶层脚本加载阶段或非回调期间调用）。
+---
+--- ---
+---
+--- **返回值**
+--- - (`integer / const-math`) — 当前会话实际生效的渲染帧率上限（无限制时为 `math.POSITIVE_INFINITE`）
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Init(ctx)
+---   frame.set_target_fps(120)
+---   debug.print(frame.get_effective_fps_limit())
+--- end
+--- ```
+---
+--- ---
+---
+--- **额外说明**
+---
+--- - 取当前会话目标帧率与玩家全局帧率设置中的较低者；仅当两者均无限制时返回 `math.POSITIVE_INFINITE`。
+--- - 若玩家在运行期间更改全局帧率设置，返回值会实时反映新上限。
+--- - 可在所有活动回调中调用，包括 `effect` 着色器回调、`SaveGame` 与 `SaveBest`。
+---@return integer|tg.const.math
+function frame.get_effective_fps_limit() end
+
+--- 获取当前会话的实测平滑渲染帧率。
+---
+--- ---
+---
+--- ▌ **限制**：仅可在活动回调期间调用（不可在顶层脚本加载阶段或非回调期间调用）。
+---
+--- ---
+---
+--- **返回值**
+--- - (`float`) — 当前会话实测平滑渲染帧率（FPS）
+---
+--- ---
+---
+--- **示例**
+---
+--- ```lua
+--- function Render()
+---   local fps = frame.get_fps()
+---   draw.text(0, 0, string.format("FPS: %.1f", fps))
+--- end
+--- ```
+---
+--- ---
+---
+--- **额外说明**
+---
+--- - 数值按当前会话相邻两次完成呈现的真实时间间隔做指数平滑计算。
+--- - 会话刚启动尚未完成 2 帧呈现前，或画面归属切换后重置采样时，返回 `0.0`。
+--- - 可在所有活动回调中调用，包括 `effect` 着色器回调、`SaveGame` 与 `SaveBest`。
+---@return number
+function frame.get_fps() end

@@ -19,7 +19,7 @@
 ---@field scroll_step_horizontal? integer 水平滚动步长（默认: `3`）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: `false`）
 ---@class (exact) tg.WidgetScrollboxDrawOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.WidgetScrollboxSetOptions
 ---@field width? integer 滚动框宽度（默认: 保持原值）
 ---@field height? integer 滚动框高度（默认: 保持原值）
@@ -450,7 +450,7 @@ function widget.scrollbox.count() end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---

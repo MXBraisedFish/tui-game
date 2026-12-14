@@ -125,7 +125,9 @@ export const zhCnMessages = {
   lifecycleManualCallbackCall: "不建议手动调用官方生命周期回调 \"{name}()\"，该回调应由引擎按生命周期自动调度。",
   lifecycleDrawOutsideRender: "不建议在 \"{phase}\" 回调中调用绘制接口 \"{api}\"，建议统一在 Render() 中管理所有绘制调用。",
   lifecycleDrawTopLevel: "不建议在脚本顶层作用域调用绘制接口 \"{api}\"，建议统一在 Render() 中管理所有绘制调用。",
-  lifecycleForbiddenCallInPhase: "禁止在 \"{phase}\" 回调中调用 \"{api}()\"，运行时会直接触发 invalid_state 错误。",
+  lifecycleForbiddenCallInPhase: "禁止在 \"{phase}\" 回调中调用 \"{api}()\"，运行时会直接触发阶段错误。",
+  lifecycleRequiresActiveCallback: "\"{api}()\" 仅允许在活动回调期间调用，不可在脚本顶层加载阶段调用（运行时会触发 E_PHASE 错误）。",
+  lifecycleForbiddenCallInEffect: "禁止在 effect 着色器回调中调用 \"{api}()\"，运行时会直接触发 E_PHASE 错误。",
   lifecycleGameApiInScreensaver: "屏保脚本中禁止调用仅游戏可用的接口 \"{api}()\"。",
   lifecycleQuickFixParams: "将 {name} 参数修正为 {signature}",
 

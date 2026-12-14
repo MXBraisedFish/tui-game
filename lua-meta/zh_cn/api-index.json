@@ -24,14 +24,14 @@
         {
           "name": "anchor_x",
           "type": "integer",
-          "default": "图层切片锚点",
+          "default": "目标画布或图层切片锚点",
           "description": "自定义水平锚点"
         },
         {
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "目标图层切片"
+          "description": "目标画布或图层切片"
         }
       ],
       "returns": [
@@ -62,14 +62,14 @@
         {
           "name": "anchor_y",
           "type": "integer",
-          "default": "图层切片锚点",
+          "default": "目标画布或图层切片锚点",
           "description": "自定义垂直锚点"
         },
         {
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "目标图层切片"
+          "description": "目标画布或图层切片"
         }
       ],
       "returns": [
@@ -116,20 +116,20 @@
         {
           "name": "anchor_x",
           "type": "integer",
-          "default": "图层切片锚点",
+          "default": "目标画布或图层切片锚点",
           "description": "自定义水平锚点"
         },
         {
           "name": "anchor_y",
           "type": "integer",
-          "default": "图层切片锚点",
+          "default": "目标画布或图层切片锚点",
           "description": "自定义垂直锚点"
         },
         {
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "目标图层切片"
+          "description": "目标画布或图层切片"
         }
       ],
       "returns": [
@@ -1429,7 +1429,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -1483,7 +1483,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -1538,7 +1538,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -1572,7 +1572,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -1619,7 +1619,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "作用目标图层切片"
+          "description": "作用目标画布或图层切片"
         }
       ],
       "returns": [
@@ -1674,7 +1674,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "作用目标图层切片"
+          "description": "作用目标画布或图层切片"
         }
       ],
       "returns": []
@@ -1780,7 +1780,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "作用目标画布或图层切片"
         }
       ],
       "returns": []
@@ -2121,6 +2121,48 @@
       "optional": [],
       "returns": [
         "boolean"
+      ]
+    },
+    "frame.set_target_fps": {
+      "summary": "设置当前会话的期望渲染帧率上限。",
+      "required": [
+        {
+          "name": "fps",
+          "type": "integer / const-math",
+          "description": "目标渲染帧率上限（`[1, 240]` 整数，或 `math.POSITIVE_INFINITE` 表示不限制）"
+        }
+      ],
+      "optional": [],
+      "returns": []
+    },
+    "frame.reset_target_fps": {
+      "summary": "清除脚本通过 `frame.set_target_fps` 设置的目标帧率，恢复继承模组包配置的 `target_fps`。",
+      "required": [],
+      "optional": [],
+      "returns": []
+    },
+    "frame.get_target_fps": {
+      "summary": "获取当前会话的目标渲染帧率设置。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "integer|tg.const.math|nil"
+      ]
+    },
+    "frame.get_effective_fps_limit": {
+      "summary": "获取当前会话实际生效的渲染帧率上限。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "integer|tg.const.math"
+      ]
+    },
+    "frame.get_fps": {
+      "summary": "获取当前会话的实测平滑渲染帧率。",
+      "required": [],
+      "optional": [],
+      "returns": [
+        "number"
       ]
     },
     "game.exit_game": {
@@ -2521,7 +2563,7 @@
       ]
     },
     "math.pow": {
-      "summary": "计算幂运算 $x^y$。",
+      "summary": "计算幂运算 `x^y`。",
       "required": [
         {
           "name": "x",
@@ -2540,7 +2582,7 @@
       ]
     },
     "math.exp": {
-      "summary": "计算 $e^{value}$。",
+      "summary": "计算 `e^{value}`。",
       "required": [
         {
           "name": "value",
@@ -2615,7 +2657,7 @@
       ]
     },
     "math.ldexp": {
-      "summary": "计算 $x \\times 2^{exp}$。",
+      "summary": "计算 `x \\times 2^{exp}`。",
       "required": [
         {
           "name": "x",
@@ -2910,7 +2952,7 @@
       ]
     },
     "math.ratio": {
-      "summary": "计算 $value / total$。",
+      "summary": "计算 `value / total`。",
       "required": [
         {
           "name": "value",
@@ -2936,7 +2978,7 @@
       ]
     },
     "math.factorial": {
-      "summary": "计算阶乘 $n!$。",
+      "summary": "计算阶乘 `n!`。",
       "required": [
         {
           "name": "n",
@@ -2950,7 +2992,7 @@
       ]
     },
     "math.combination": {
-      "summary": "计算组合数 $C_n^k$。",
+      "summary": "计算组合数 `C_n^k`。",
       "required": [
         {
           "name": "n",
@@ -4983,7 +5025,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -5283,7 +5325,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -5681,7 +5723,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -5974,7 +6016,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -6240,7 +6282,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -6525,7 +6567,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []
@@ -6835,7 +6877,7 @@
           "name": "slice_id",
           "type": "string",
           "default": "`\"base\"`",
-          "description": "绘制目标图层切片"
+          "description": "绘制目标画布或图层切片"
         }
       ],
       "returns": []

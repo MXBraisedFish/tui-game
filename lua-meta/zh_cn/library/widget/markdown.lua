@@ -8,7 +8,7 @@
 ---@field allow_overflow? boolean 是否允许超宽内容保持原行宽并横向滚动（默认: `false`）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: `false`）
 ---@class (exact) tg.WidgetMarkdownDrawOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.WidgetMarkdownScrollOptions
 ---@field scroll_times_horizontal? integer|tg.const.scrollbox 水平滚动次数（默认: `0`）
 ---@class (exact) tg.WidgetMarkdownSetOptions
@@ -45,7 +45,7 @@ widget.markdown = {}
 --- ````lua
 --- local markdown = widget.markdown.markdown_to_rich_text([[This is a **test Markdown document**.
 ---
---- ▌ This method can convert Markdown into rich text for rendering.
+--- > This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")
@@ -104,7 +104,7 @@ function widget.markdown.markdown_to_rich_text(markdown) end
 --- function Init(ctx)
 ---   markdown = widget.markdown.create(40, 15, [[This is a **test Markdown document**.
 ---
---- ▌ This method can convert Markdown into rich text for rendering.
+--- > This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")
@@ -294,7 +294,7 @@ function widget.markdown.count() end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---
@@ -308,7 +308,7 @@ function widget.markdown.count() end
 --- function Init(ctx)
 ---   markdown = widget.markdown.create(40, 15, [[This is a **test Markdown document**.
 ---
---- ▌ This method can convert Markdown into rich text for rendering.
+--- > This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")
@@ -354,7 +354,7 @@ function widget.markdown.draw(id, x, y, options) end
 --- function Init(ctx)
 ---   markdown = widget.markdown.create(40, 5, [[This is a **test Markdown document**.
 ---
---- ▌ This method can convert Markdown into rich text for rendering.
+--- > This method can convert Markdown into rich text for rendering.
 ---
 --- ```lua
 --- print("This is a Lua example code block")

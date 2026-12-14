@@ -1282,6 +1282,133 @@ test("generated zh_cn meta includes new debug metrics APIs and official doc refe
   const lifecycleMeta = fs.readFileSync(path.join(metaRoot, "library", "lifecycle.lua"), "utf8");
   assert.ok(lifecycleMeta.includes("使用细节见文档⌊官方文档-脚本的生命周期循环与回调函数⌉"));
   assert.ok(!lifecycleMeta.includes("../format/LIFECYCLE.md"));
+
+  // Verify `frame` library exists with all 5 methods and clean popup formatting
+  const expectedFrameApis: Array<[string, string[]]> = [
+    ["frame.set_target_fps", []],
+    ["frame.reset_target_fps", []],
+    ["frame.get_target_fps", ["integer|tg.const.math|nil"]],
+    ["frame.get_effective_fps_limit", ["integer|tg.const.math"]],
+    ["frame.get_fps", ["number"]],
+  ];
+  for (const [methodName, expectedRets] of expectedFrameApis) {
+    const meta = index.methods[methodName];
+    assert.ok(meta, `missing ${methodName} in api-index.json`);
+    assert.deepEqual(meta.returns, expectedRets);
+  }
+  const frameMeta = fs.readFileSync(path.join(metaRoot, "library", "frame.lua"), "utf8");
+  assert.ok(!frameMeta.includes("$[1, 240]$"));
+  assert.ok(frameMeta.includes("`[1, 240]`"));
+  assert.ok(!frameMeta.includes("**输出：**"));
+
+  // `frame` is highlighted as a TUI GAME library namespace
+  const frameTokens = tokenizeTuiGameLua("frame.set_target_fps(60)");
+  assert.ok(
+    frameTokens.some(
+      (t) =>
+        t.line === 0 &&
+        t.startChar === 0 &&
+        t.length === 5 &&
+        t.tokenType === TOKEN_TYPE_NAMESPACE
+    )
+  );
+});
+
+test("luaLifecycleAnalyzer enforces callback-phase limits for debug.get_callback_* and frame.*", () => {
+  const topLevelSrc = [
+    "local m1 = debug.get_memory_used()",
+    "local m2 = debug.get_memory_available()",
+    "local m3 = debug.get_memory_limit()",
+    "local t1 = debug.get_callback_time()",
+    "local t2 = debug.get_callback_time_limit()",
+    "local i1 = debug.get_callback_instructions()",
+    "local i2 = debug.get_callback_instruction_limit()",
+    "frame.set_target_fps(60)",
+    "frame.reset_target_fps()",
+    "local f1 = frame.get_target_fps()",
+    "local f2 = frame.get_effective_fps_limit()",
+    "local f3 = frame.get_fps()",
+  ].join("\n");
+  const topIssues = analyzeLuaLifecycle(topLevelSrc, {
+    isEntryScript: false,
+    packageType: "game",
+    locale: "zh_cn",
+  });
+  // Exactly the 4 debug.get_callback_* + 5 frame.* = 9 top-level errors; debug.get_memory_* allowed
+  const reqCbIssues = topIssues.filter(
+    (i) => i.code === "lifecycle-requires-active-callback" && i.severity === "error"
+  );
+  assert.equal(reqCbIssues.length, 9);
+
+  // Inside callbacks: SaveGame/SaveBest/effect shader forbid set_target_fps & reset_target_fps,
+  // while get_* and debug.get_callback_* are allowed.
+  const cbSrc = [
+    "function Init(ctx)",
+    "  frame.set_target_fps(60)",
+    "  frame.reset_target_fps()",
+    "  local _ = debug.get_callback_time() + frame.get_fps()",
+    "end",
+    "function Render()",
+    "  effect.effect(0, 0, 10, 5, {",
+    "    process = function(cell)",
+    "      frame.set_target_fps(30)",
+    "      frame.reset_target_fps()",
+    "      local _ = frame.get_fps() + debug.get_callback_instructions()",
+    "      return cell",
+    "    end,",
+    "  })",
+    "end",
+    "function SaveGame()",
+    "  frame.set_target_fps(30)",
+    "  local _ = frame.get_target_fps()",
+    "  return { ok = true }",
+    "end",
+    "function SaveBest()",
+    "  frame.reset_target_fps()",
+    "  local _ = frame.get_effective_fps_limit()",
+    '  return { best_string = "ok" }',
+    "end",
+  ].join("\n");
+  const cbIssues = analyzeLuaLifecycle(cbSrc, {
+    isEntryScript: true,
+    packageType: "game",
+    locale: "zh_cn",
+  });
+  assert.equal(
+    cbIssues.filter((i) => i.code === "lifecycle-forbidden-call-in-phase" && i.severity === "error")
+      .length,
+    2
+  );
+  assert.equal(
+    cbIssues.filter((i) => i.code === "lifecycle-forbidden-call-in-effect" && i.severity === "error")
+      .length,
+    2
+  );
+  assert.equal(
+    cbIssues.filter((i) => i.code === "lifecycle-requires-active-callback").length,
+    0
+  );
+});
+
+test("validateScreensaverJson accepts target_fps (30 | 60 | 120) and rejects invalid values", () => {
+  const validSs = JSON.stringify({
+    name: "Clock",
+    command: "clock",
+    entry: "main",
+    target_fps: 60,
+  });
+  assert.deepEqual(validateScreensaverJson(validSs, "zh_cn"), []);
+
+  const invalidSs = JSON.stringify({
+    name: "Clock",
+    command: "clock",
+    entry: "main",
+    target_fps: 45,
+  });
+  const issues = validateScreensaverJson(invalidSs, "zh_cn");
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].severity, "error");
+  assert.equal(issues[0].code, "invalid-value");
 });
 
 test("requiredFilesChecker detects missing required configs/scripts dir and resolves entry script", async () => {

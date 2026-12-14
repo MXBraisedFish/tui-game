@@ -272,13 +272,36 @@ def clean_inline_links(text: str) -> str:
         text,
     )
     text = re.sub(r"(?<!!)\[([^\]]+)\]\((?!https?://)[^)]+\)", r"`\1`", text)
+    # VS Code completion/hover Markdown does not render KaTeX `$...$`; format inline math cleanly as code
+    text = re.sub(r"(?<!\\)\$([^$\r\n]+)\$", r"`\1`", text)
     return text
+
+
+def clean_inline_links_outside_code(text: str) -> str:
+    """Apply `clean_inline_links` only to prose lines outside fenced code blocks."""
+    out_lines: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            out_lines.append(line)
+        elif in_fence:
+            out_lines.append(line)
+        else:
+            out_lines.append(clean_inline_links(line))
+    return "\n".join(out_lines)
 
 
 def clean_markdown_block(raw_body: str) -> str:
     """Clean an example or extra-notes block for VS Code popup rendering."""
     body = re.sub(r"\n?---\s*$", "", raw_body.strip())
-    body = clean_inline_links(body)
+    # Strip empty `**输出：**` + empty fenced code block pairs (e.g. `frame.md`, `game.md`)
+    body = re.sub(
+        r"(?:\r?\n)*\*\*输出[：:]\*\*\s*\r?\n\s*```[a-zA-Z0-9_-]*\s*\r?\n\s*```(?:\s*(?=\r?\n|$))",
+        "",
+        body,
+    )
+    body = clean_inline_links_outside_code(body)
 
     lines = body.splitlines()
     filtered = [line for line in lines if not re.match(r"^\s*!\[[^\]]*\]\([^)]*\)\s*$", line)]
@@ -301,7 +324,15 @@ def clean_markdown_block(raw_body: str) -> str:
     # Replace Markdown blockquote lines `> ...` inside examples/notes with `▌ ...`
     # because LuaLS renders `>` as plain indented text without a left bar.
     normalized_lines: list[str] = []
+    in_fence = False
     for line in pruned:
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            normalized_lines.append(line.rstrip())
+            continue
+        if in_fence:
+            normalized_lines.append(line.rstrip())
+            continue
         bq = re.match(r"^>\s?(.*)$", line.strip())
         if bq:
             normalized_lines.append(f"▌ {bq.group(1).strip()}" if bq.group(1).strip() else "▌")

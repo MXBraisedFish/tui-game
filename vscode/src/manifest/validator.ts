@@ -539,6 +539,27 @@ export function validateDisplayJson(text: string, locale: SupportedLocale): Mani
   return ctx.issues;
 }
 
+function validateTargetFpsField(
+  ctx: ValidationContext,
+  fpsProp: JsonProperty | undefined
+): void {
+  if (!fpsProp) {
+    return;
+  }
+  if (
+    fpsProp.value.kind !== "number" ||
+    !fpsProp.value.isInteger ||
+    !TARGET_FPS_VALUES.has(fpsProp.value.value)
+  ) {
+    ctx.error(
+      { start: fpsProp.value.start, end: fpsProp.value.end },
+      "invalid-value",
+      "expectedAllowedValue",
+      { field: "target_fps", allowed: "30、60、120" }
+    );
+  }
+}
+
 /** Validate `game.json` per `PACKAGE_GAME.md`. */
 export function validateGameJson(text: string, locale: SupportedLocale): ManifestIssue[] {
   const ctx = new ValidationContext(locale);
@@ -580,21 +601,7 @@ export function validateGameJson(text: string, locale: SupportedLocale): Manifes
   validateBooleanField(ctx, props.get("mouse"), "mouse", false, anchor);
   validateBooleanField(ctx, props.get("truecolor"), "truecolor", false, anchor);
 
-  const fpsProp = props.get("target_fps");
-  if (fpsProp) {
-    if (
-      fpsProp.value.kind !== "number" ||
-      !fpsProp.value.isInteger ||
-      !TARGET_FPS_VALUES.has(fpsProp.value.value)
-    ) {
-      ctx.error(
-        { start: fpsProp.value.start, end: fpsProp.value.end },
-        "invalid-value",
-        "expectedAllowedValue",
-        { field: "target_fps", allowed: "30、60、120" }
-      );
-    }
-  }
+  validateTargetFpsField(ctx, props.get("target_fps"));
 
   const langProp = props.get("language");
   if (!langProp) {
@@ -666,6 +673,7 @@ export function validateScreensaverJson(text: string, locale: SupportedLocale): 
     "min_width",
     "min_height",
     "truecolor",
+    "target_fps",
   ]);
   const props = indexObjectProperties(ctx, root, allowed);
   const anchor = objectAnchorSpan(root);
@@ -682,6 +690,7 @@ export function validateScreensaverJson(text: string, locale: SupportedLocale): 
   validateNonNegativeIntField(ctx, props.get("min_width"), "min_width", false, anchor);
   validateNonNegativeIntField(ctx, props.get("min_height"), "min_height", false, anchor);
   validateBooleanField(ctx, props.get("truecolor"), "truecolor", false, anchor);
+  validateTargetFpsField(ctx, props.get("target_fps"));
 
   return ctx.issues;
 }

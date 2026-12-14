@@ -7,7 +7,7 @@
 ---@field drag_event? boolean 按住鼠标拖动时，是否产生 `dragged` 事件（默认: `false`）
 ---@field event_passthrough? boolean 事件是否穿透到下方（默认: `false`）
 ---@class (exact) tg.WidgetHitboxDrawOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.WidgetHitboxSetOptions
 ---@field width? integer 鼠标响应区域宽度（默认: 保持原值）
 ---@field height? integer 鼠标响应区域高度（默认: 保持原值）
@@ -258,7 +258,7 @@ function widget.hitbox.count() end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---

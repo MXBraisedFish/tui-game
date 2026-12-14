@@ -13,7 +13,7 @@
 ---@field remaining_fg? string|tg.const.color 未完成部分进度条颜色（默认: `color.WHITE`）
 ---@field fill_direction? tg.const.align 填充方向（默认: `align.LEFT`）
 ---@class (exact) tg.WidgetProgressbarDrawOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.WidgetProgressbarSetOptions
 ---@field width? integer 进度条宽度（默认: 保持原值）
 ---@field completed_ratio? integer|number 已完成部分占比（默认: 保持原值）
@@ -247,7 +247,7 @@ function widget.progressbar.count() end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---

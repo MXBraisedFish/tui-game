@@ -46,6 +46,7 @@ export const TUI_GAME_LIBRARIES = new Set<string>([
   "encoding",
   "events",
   "file",
+  "frame",
   "game",
   "i18n",
   "image",

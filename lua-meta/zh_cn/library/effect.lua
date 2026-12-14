@@ -5,18 +5,18 @@
 ---@class (exact) tg.EffectCellsOptions
 ---@field include_continuation_cells? boolean 占位符是否命中宽字符（默认: `false`）
 ---@field scope? tg.const.effect 作用层级（默认: `effect.CANVAS`）
----@field slice_id? string 作用目标图层切片（默认: `"base"`）
+---@field slice_id? string 作用目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.EffectEffectOptions
 ---@field process? function 处理函数（默认: `function(char) return char end`）
 ---@field scope? tg.const.effect 作用层级（默认: `effect.CANVAS`）
 ---@field include_continuation_cells? boolean 占位符是否命中宽字符（默认: `false`）
----@field slice_id? string 作用目标图层切片（默认: `"base"`）
+---@field slice_id? string 作用目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.EffectCreateOptions
 ---@field process? function 处理函数（默认: `function(char) return char end`）
 ---@field scope? tg.const.effect 作用层级（默认: `effect.CANVAS`）
 ---@field include_continuation_cells? boolean 占位符是否命中宽字符（默认: `false`）
 ---@class (exact) tg.EffectApplyOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 作用目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.EffectSetOptions
 ---@field width? integer 作用区域宽度（默认: 保持原值）
 ---@field height? integer 作用区域高度（默认: 保持原值）
@@ -122,7 +122,7 @@ effect.SLICE = ""
 --- **选填参数**
 --- - `include_continuation_cells` (`boolean`，默认 `false`) — 占位符是否命中宽字符
 --- - `scope` (`const-effect`，默认 `effect.CANVAS`) — 作用层级
---- - `slice_id` (`string`，默认 `"base"`) — 作用目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 作用目标画布或图层切片
 ---
 --- ---
 ---
@@ -240,7 +240,7 @@ function effect.cells(x, y, width, height, options) end
 --- - `process` (`function`，默认 `function(char) return char end`) — 处理函数
 --- - `scope` (`const-effect`，默认 `effect.CANVAS`) — 作用层级
 --- - `include_continuation_cells` (`boolean`，默认 `false`) — 占位符是否命中宽字符
---- - `slice_id` (`string`，默认 `"base"`) — 作用目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 作用目标画布或图层切片
 ---
 --- ---
 ---
@@ -477,7 +477,7 @@ function effect.count() end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 作用目标画布或图层切片
 ---
 --- ---
 ---

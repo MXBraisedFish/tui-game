@@ -6,6 +6,7 @@
     "widget%.%w+",
     "loader%.require",
     "debug%.print",
+    "frame%.%w+",
     "mouse%.%w+"
   ],
   "files": [

@@ -2,11 +2,14 @@ import { TuiGamePackageType } from "../core/projectDetector";
 import { SupportedLocale, formatMessage } from "../i18n";
 import { decodeLuaShortString } from "../paths/luaPathScanner";
 import {
+  ACTIVE_CALLBACK_REQUIRED_APIS,
   DRAW_SUBMISSION_APIS,
+  EFFECT_SHADER_FORBIDDEN_APIS,
   GAME_ONLY_LIFECYCLE_APIS,
   LIFECYCLE_CALLBACK_SPECS,
   LifecycleCallbackName,
   PHASE_FORBIDDEN_APIS,
+  PHASE_TRACKED_APIS,
   isLifecycleCallbackName,
 } from "./luaLifecycleSpec";
 
@@ -68,6 +71,7 @@ interface FunctionFrame {
   readonly kind: "lifecycle" | "helper" | "anonymous";
   readonly lifecycleName?: LifecycleCallbackName;
   readonly helperName?: string;
+  readonly isEffectProcess?: boolean;
   readonly headerStart: number;
   readonly headerEnd: number;
   readonly paramsStart: number;
@@ -640,7 +644,9 @@ export function analyzeLuaLifecycle(
   const stack: BlockFrame[] = [{ kind: "chunk", locals: new Set() }];
   const lifecycleFrames: FunctionFrame[] = [];
   const helperFramesByName = new Map<string, FunctionFrame[]>();
+  const effectProcessFrames: FunctionFrame[] = [];
   const topLevelDrawCalls: ApiCallRecord[] = [];
+  const topLevelCallbackRequiredCalls: ApiCallRecord[] = [];
   const screensaverGameCalls: ApiCallRecord[] = [];
   const manualCallbackCalls: Array<{ name: LifecycleCallbackName; start: number; end: number }> = [];
 
@@ -870,8 +876,21 @@ export function analyzeLuaLifecycle(
           list.push(fnFrame);
           helperFramesByName.set(assignedIdent.text, list);
         } else {
+          // Detect `process = function(...)` or `["process"] = function(...)` inside an options table
+          const isProcessOption =
+            braceDepth > 0 &&
+            prev?.kind === "punct" &&
+            prev.text === "=" &&
+            ((prev2?.kind === "ident" && prev2.text === "process") ||
+              (prev2?.kind === "punct" &&
+                prev2.text === "]" &&
+                i >= 3 &&
+                tokens[i - 3].kind === "string" &&
+                tokens[i - 3].stringValue === "process"));
+
           fnFrame = {
             kind: "anonymous",
+            isEffectProcess: isProcessOption,
             headerStart: tok.start,
             headerEnd: tokens[closeParenIdx].end,
             paramsStart: next.start,
@@ -883,6 +902,9 @@ export function analyzeLuaLifecycle(
             forbiddenCalls: new Map(),
             calledHelpers: new Set(),
           };
+          if (isProcessOption) {
+            effectProcessFrames.push(fnFrame);
+          }
         }
 
         stack.push({ kind: "function", locals: new Set(params), fn: fnFrame });
@@ -940,11 +962,15 @@ export function analyzeLuaLifecycle(
           }
         }
 
-        if (GAME_ONLY_LIFECYCLE_APIS.has(apiName)) {
-          if (options.packageType === "screensaver") {
+        if (PHASE_TRACKED_APIS.has(apiName)) {
+          if (GAME_ONLY_LIFECYCLE_APIS.has(apiName) && options.packageType === "screensaver") {
             screensaverGameCalls.push(callRecord);
           }
-          if (fn) {
+          if (!fn) {
+            if (ACTIVE_CALLBACK_REQUIRED_APIS.has(apiName)) {
+              topLevelCallbackRequiredCalls.push(callRecord);
+            }
+          } else {
             const list = fn.forbiddenCalls.get(apiName) ?? [];
             list.push(callRecord);
             fn.forbiddenCalls.set(apiName, list);
@@ -1300,8 +1326,23 @@ export function analyzeLuaLifecycle(
     }
   }
 
-  // --- Rule 4: Forbidden `game.*` calls in `Init` / `SaveGame` / `SaveBest` & screensavers ---
+  // --- Rule 4: Phase-forbidden calls (`game.*`, `frame.*`, `debug.get_callback_*`) ---
   const reportedForbiddenSpans = new Set<string>();
+
+  for (const call of topLevelCallbackRequiredCalls) {
+    const key = `${call.start}:${call.end}`;
+    reportedForbiddenSpans.add(key);
+    issues.push({
+      severity: "error",
+      code: "lifecycle-requires-active-callback",
+      message: formatMessage(options.locale, "lifecycleRequiresActiveCallback", {
+        api: call.api,
+      }),
+      start: call.start,
+      end: call.end,
+    });
+  }
+
   for (const fn of lifecycleFrames) {
     const cbName = fn.lifecycleName!;
     const forbiddenSet = PHASE_FORBIDDEN_APIS[cbName];
@@ -1316,6 +1357,26 @@ export function analyzeLuaLifecycle(
           code: "lifecycle-forbidden-call-in-phase",
           message: formatMessage(options.locale, "lifecycleForbiddenCallInPhase", {
             phase: cbName,
+            api,
+          }),
+          start: call.start,
+          end: call.end,
+        });
+      }
+    }
+  }
+
+  for (const fn of effectProcessFrames) {
+    for (const [api, calls] of fn.forbiddenCalls.entries()) {
+      if (!EFFECT_SHADER_FORBIDDEN_APIS.has(api)) continue;
+      for (const call of calls) {
+        const key = `${call.start}:${call.end}`;
+        if (reportedForbiddenSpans.has(key)) continue;
+        reportedForbiddenSpans.add(key);
+        issues.push({
+          severity: "error",
+          code: "lifecycle-forbidden-call-in-effect",
+          message: formatMessage(options.locale, "lifecycleForbiddenCallInEffect", {
             api,
           }),
           start: call.start,

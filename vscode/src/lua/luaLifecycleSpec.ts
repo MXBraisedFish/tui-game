@@ -113,20 +113,59 @@ export const DRAW_SUBMISSION_APIS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
- * APIs forbidden inside specific lifecycle callbacks (see `format/LIFECYCLE.md`
- * and `crates/service/lua/src/api/libraries/game.rs`).
+ * APIs forbidden inside specific lifecycle callbacks (see `format/LIFECYCLE.md`,
+ * `format/SAFE.md`, `crates/service/lua/src/api/libraries/game.rs`, and `frame.rs`).
  */
 export const PHASE_FORBIDDEN_APIS: Readonly<
   Partial<Record<LifecycleCallbackName, ReadonlySet<string>>>
 > = Object.freeze({
   Init: new Set(["game.exit_game"]),
-  SaveGame: new Set(["game.exit_game", "game.save_game"]),
-  SaveBest: new Set(["game.exit_game", "game.save_best"]),
+  SaveGame: new Set([
+    "game.exit_game",
+    "game.save_game",
+    "frame.set_target_fps",
+    "frame.reset_target_fps",
+  ]),
+  SaveBest: new Set([
+    "game.exit_game",
+    "game.save_best",
+    "frame.set_target_fps",
+    "frame.reset_target_fps",
+  ]),
 });
+
+/**
+ * APIs that require an active callback and raise `E_PHASE` when invoked during top-level
+ * script loading (`LuaCallPhase::Loading` / `Idle`), verified from `debug.rs` & `frame.rs`.
+ */
+export const ACTIVE_CALLBACK_REQUIRED_APIS: ReadonlySet<string> = new Set<string>([
+  "debug.get_callback_time",
+  "debug.get_callback_time_limit",
+  "debug.get_callback_instructions",
+  "debug.get_callback_instruction_limit",
+  "frame.set_target_fps",
+  "frame.reset_target_fps",
+  "frame.get_target_fps",
+  "frame.get_effective_fps_limit",
+  "frame.get_fps",
+]);
+
+/** APIs forbidden inside `effect` shader `process` callbacks (verified from `frame.rs`). */
+export const EFFECT_SHADER_FORBIDDEN_APIS: ReadonlySet<string> = new Set<string>([
+  "frame.set_target_fps",
+  "frame.reset_target_fps",
+]);
 
 /** APIs restricted exclusively to game sessions (disallowed in screensaver packages). */
 export const GAME_ONLY_LIFECYCLE_APIS: ReadonlySet<string> = new Set<string>([
   "game.exit_game",
   "game.save_game",
   "game.save_best",
+]);
+
+/** Union of all APIs that have any callback-phase restriction. */
+export const PHASE_TRACKED_APIS: ReadonlySet<string> = new Set<string>([
+  ...GAME_ONLY_LIFECYCLE_APIS,
+  ...ACTIVE_CALLBACK_REQUIRED_APIS,
+  ...EFFECT_SHADER_FORBIDDEN_APIS,
 ]);

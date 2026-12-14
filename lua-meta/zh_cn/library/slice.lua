@@ -102,7 +102,7 @@ function slice.create(width, height, options) end
 ---
 --- **额外说明**
 ---
---- - `"base"` 图层不可删除。
+--- - 画布（`"base"`）不可删除。
 --- - 删除位于层级中间的图层切片会自动将后面的图层切片层级向前移动。
 ---@param id string
 ---@return boolean
@@ -204,7 +204,7 @@ function slice.clear() end
 --- ```
 ---
 --- - 返回值混合表按照图层切片层级依次排序。
---- - 返回值混合表不包含 `"base"` 图层。
+--- - 返回值混合表不包含画布（`"base"`）。
 ---@return table
 function slice.list() end
 
@@ -236,7 +236,7 @@ function slice.list() end
 ---
 --- **额外说明**
 ---
---- - 返回值数字不包含 `"base"` 图层。
+--- - 返回值数字不包含画布（`"base"`）。
 ---@return integer
 function slice.count() end
 
@@ -322,7 +322,7 @@ function slice.draw(id, x, y) end
 ---
 --- **额外说明**
 ---
---- - `"base"` 图层不可修改。
+--- - 画布（`"base"`）不可修改。
 --- - 图层层级之间不允许空洞图层，选填参数 `layer` 超过最大层级时自动修正为置顶。
 ---@param id string
 ---@param options? tg.SliceSetOptions

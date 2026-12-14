@@ -119,7 +119,7 @@ random.FLOAT = ""
 ---
 --- **额外说明**
 ---
---- - 随机区间为闭区间 $[min, max]$。
+--- - 随机区间为闭区间 `[min, max]`。
 ---@param options? tg.RandomRandintOptions
 ---@return integer
 function random.randint(options) end
@@ -164,7 +164,7 @@ function random.randint(options) end
 ---
 --- **额外说明**
 ---
---- - 随机区间为闭区间 $[min, max]$。
+--- - 随机区间为闭区间 `[min, max]`。
 ---@param options? tg.RandomRandfloatOptions
 ---@return number
 function random.randfloat(options) end
@@ -233,7 +233,7 @@ function random.randfloat(options) end
 ---
 --- **额外说明**
 ---
---- - 随机区间为闭区间 $[min, max]$。
+--- - 随机区间为闭区间 `[min, max]`。
 --- - 参数 `type` 为 `random.INT` 时，参数 `min` 默认值为 `-2147483648`，参数 `max` 默认值为 `2147483647`。
 --- - 参数 `type` 为 `random.FLOAT` 时，参数 `min` 默认值为 `0`，参数 `max` 默认值为 `1`。
 ---@param options? tg.RandomCreateOptions
@@ -505,7 +505,7 @@ function random.generate(id) end
 ---
 --- **额外说明**
 ---
---- - 随机区间为闭区间 $[min, max]$。
+--- - 随机区间为闭区间 `[min, max]`。
 ---@param id string
 ---@param options? tg.RandomSetOptions
 ---@return boolean

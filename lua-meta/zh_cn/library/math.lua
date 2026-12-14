@@ -445,7 +445,7 @@ function math.round_to(value, precision) end
 ---@return integer
 function math.fmod(x, y) end
 
---- 计算幂运算 $x^y$。
+--- 计算幂运算 `x^y`。
 ---
 --- ---
 ---
@@ -481,7 +481,7 @@ function math.fmod(x, y) end
 ---@return number
 function math.pow(x, y) end
 
---- 计算 $e^{value}$。
+--- 计算 `e^{value}`。
 ---
 --- ---
 ---
@@ -495,7 +495,7 @@ function math.pow(x, y) end
 --- ---
 ---
 --- **返回值**
---- - (`float`) — $e^{value}$ 的计算值
+--- - (`float`) — `e^{value}` 的计算值
 ---
 --- ---
 ---
@@ -645,7 +645,7 @@ function math.ln(value) end
 ---@return number
 function math.sqrt(value) end
 
---- 计算 $x \times 2^{exp}$。
+--- 计算 `x \times 2^{exp}`。
 ---
 --- ---
 ---
@@ -1322,7 +1322,7 @@ function math.ult(left, right) end
 ---@return boolean
 function math.approx_equal(left, right, options) end
 
---- 计算 $value / total$。
+--- 计算 `value / total`。
 ---
 --- ---
 ---
@@ -1364,7 +1364,7 @@ function math.approx_equal(left, right, options) end
 ---@return number
 function math.ratio(value, total, options) end
 
---- 计算阶乘 $n!$。
+--- 计算阶乘 `n!`。
 ---
 --- ---
 ---
@@ -1394,7 +1394,7 @@ function math.ratio(value, total, options) end
 ---@return number
 function math.factorial(n) end
 
---- 计算组合数 $C_n^k$。
+--- 计算组合数 `C_n^k`。
 ---
 --- ---
 ---

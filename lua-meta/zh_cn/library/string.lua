@@ -944,7 +944,7 @@ function string.regex_gmatch(text, pattern) end
 ---
 --- **额外说明**
 ---
---- - 必填参数 `repl` 中用 `$0` 引用完整匹配、`$1` 至 `$9` 引用捕获。
+--- - 必填参数 `repl` 中用 ``0` 引用完整匹配、``1` 至 `$9` 引用捕获。
 ---@param text string
 ---@param pattern string
 ---@param repl string|table|function

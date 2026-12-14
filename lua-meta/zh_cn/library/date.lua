@@ -1148,12 +1148,12 @@ date.DATETIME = ""
 --- }
 --- ```
 ---
---- - 返回的时间对象表字段 `month` 取值范围为 $[1, 12]$。
---- - 返回的时间对象表字段 `day` 取值范围为 $[1, x]$，$x$ 为当前月份总日数。
---- - 返回的时间对象表字段 `hour` 取值范围为 $[0, 23]$。
---- - 返回的时间对象表字段 `minute` 取值范围为 $[0, 59]$。
---- - 返回的时间对象表字段 `second` 取值范围为 $[0, 59]$。
---- - 返回的时间对象表字段 `millisecond` 取值范围为 $[0, 999]$。
+--- - 返回的时间对象表字段 `month` 取值范围为 `[1, 12]`。
+--- - 返回的时间对象表字段 `day` 取值范围为 `[1, x]`，`x` 为当前月份总日数。
+--- - 返回的时间对象表字段 `hour` 取值范围为 `[0, 23]`。
+--- - 返回的时间对象表字段 `minute` 取值范围为 `[0, 59]`。
+--- - 返回的时间对象表字段 `second` 取值范围为 `[0, 59]`。
+--- - 返回的时间对象表字段 `millisecond` 取值范围为 `[0, 999]`。
 ---@param options? tg.DateNowOptions
 ---@return integer|table
 function date.now(options) end
@@ -1201,12 +1201,12 @@ function date.now(options) end
 ---
 --- **额外说明**
 ---
---- - 必填参数 `month` 取值范围为 $[1, 12]$。
---- - 必填参数 `day` 取值范围为 $[1, x]$，$x$ 为当前月份总日数。
---- - 必填参数 `hour` 取值范围为 $[0, 23]$。
---- - 必填参数 `minute` 取值范围为 $[0, 59]$。
---- - 必填参数 `second` 取值范围为 $[0, 59]$。
---- - 必填参数 `millisecond` 取值范围为 $[0, 999]$。
+--- - 必填参数 `month` 取值范围为 `[1, 12]`。
+--- - 必填参数 `day` 取值范围为 `[1, x]`，`x` 为当前月份总日数。
+--- - 必填参数 `hour` 取值范围为 `[0, 23]`。
+--- - 必填参数 `minute` 取值范围为 `[0, 59]`。
+--- - 必填参数 `second` 取值范围为 `[0, 59]`。
+--- - 必填参数 `millisecond` 取值范围为 `[0, 999]`。
 ---@param year integer
 ---@param month integer
 ---@param day integer
@@ -1277,12 +1277,12 @@ function date.date_to_timestamp(year, month, day, hour, minute, second, millisec
 --- }
 --- ```
 ---
---- - 返回的时间对象表字段 `month` 取值范围为 $[1, 12]$。
---- - 返回的时间对象表字段 `day` 取值范围为 $[1, x]$，$x$ 为当前月份总日数。
---- - 返回的时间对象表字段 `hour` 取值范围为 $[0, 23]$。
---- - 返回的时间对象表字段 `minute` 取值范围为 $[0, 59]$。
---- - 返回的时间对象表字段 `second` 取值范围为 $[0, 59]$。
---- - 返回的时间对象表字段 `millisecond` 取值范围为 $[0, 999]$。
+--- - 返回的时间对象表字段 `month` 取值范围为 `[1, 12]`。
+--- - 返回的时间对象表字段 `day` 取值范围为 `[1, x]`，`x` 为当前月份总日数。
+--- - 返回的时间对象表字段 `hour` 取值范围为 `[0, 23]`。
+--- - 返回的时间对象表字段 `minute` 取值范围为 `[0, 59]`。
+--- - 返回的时间对象表字段 `second` 取值范围为 `[0, 59]`。
+--- - 返回的时间对象表字段 `millisecond` 取值范围为 `[0, 999]`。
 ---@param timestamp integer
 ---@param options? tg.DateTimestampToDateOptions
 ---@return table
@@ -1350,12 +1350,12 @@ function date.timestamp_to_date(timestamp, options) end
 --- }
 --- ```
 ---
---- - 日期表字段 `month` 取值范围为 $[1, 12]$。
---- - 日期表字段 `day` 取值范围为 $[1, x]$，$x$ 为当前月份总日数。
---- - 日期表字段 `hour` 取值范围为 $[0, 23]$。
---- - 日期表字段 `minute` 取值范围为 $[0, 59]$。
---- - 日期表字段 `second` 取值范围为 $[0, 59]$。
---- - 日期表字段 `millisecond` 取值范围为 $[0, 999]$。
+--- - 日期表字段 `month` 取值范围为 `[1, 12]`。
+--- - 日期表字段 `day` 取值范围为 `[1, x]`，`x` 为当前月份总日数。
+--- - 日期表字段 `hour` 取值范围为 `[0, 23]`。
+--- - 日期表字段 `minute` 取值范围为 `[0, 59]`。
+--- - 日期表字段 `second` 取值范围为 `[0, 59]`。
+--- - 日期表字段 `millisecond` 取值范围为 `[0, 999]`。
 ---@param start_time integer|table
 ---@param end_time integer|table
 ---@param options? tg.DateTimestampDiffOptions

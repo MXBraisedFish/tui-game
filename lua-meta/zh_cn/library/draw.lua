@@ -21,19 +21,19 @@
 ---@field reverse? boolean 反显（默认: `false`）
 ---@field hidden? boolean 隐藏（默认: `false`）
 ---@field dim? boolean 暗淡（默认: `false`）
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.DrawFillRectOptions
 ---@field char? string 填充字符（默认: `" "`）
 ---@field fg? string|tg.const.color 前景色（默认: `color.NONE`）
 ---@field bg? string|tg.const.color 背景色（默认: `color.NONE`）
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.DrawStrokeRectOptions
 ---@field fg? string|tg.const.color 边框前景色（默认: `color.NONE`）
 ---@field bg? string|tg.const.color 边框背景色（默认: `color.NONE`）
 ---@field border_chars? table|tg.const.char 边框字符对象表（默认: `char.LINE`）
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 ---@class (exact) tg.DrawEraseRectOptions
----@field slice_id? string 绘制目标图层切片（默认: `"base"`）
+---@field slice_id? string 绘制目标画布或图层切片（默认: `"base"`）
 
 --- `draw` 提供终端画布绘制指令。
 ---@class draw
@@ -69,7 +69,7 @@ draw = {}
 --- - `reverse` (`boolean`，默认 `false`) — 反显
 --- - `hidden` (`boolean`，默认 `false`) — 隐藏
 --- - `dim` (`boolean`，默认 `false`) — 暗淡
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---
@@ -105,7 +105,7 @@ function draw.text(x, y, text, options) end
 --- - `char` (`string`，默认 `" "`) — 填充字符
 --- - `fg` (`string / const-color`，默认 `color.NONE`) — 前景色
 --- - `bg` (`string / const-color`，默认 `color.NONE`) — 背景色
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---
@@ -142,7 +142,7 @@ function draw.fill_rect(x, y, width, height, options) end
 --- - `fg` (`string / const-color`，默认 `color.NONE`) — 边框前景色
 --- - `bg` (`string / const-color`，默认 `color.NONE`) — 边框背景色
 --- - `border_chars` (`table / const-char`，默认 `char.LINE`) — 边框字符对象表
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---
@@ -206,7 +206,7 @@ function draw.stroke_rect(x, y, width, height, options) end
 --- ---
 ---
 --- **选填参数**
---- - `slice_id` (`string`，默认 `"base"`) — 绘制目标图层切片
+--- - `slice_id` (`string`，默认 `"base"`) — 绘制目标画布或图层切片
 ---
 --- ---
 ---
