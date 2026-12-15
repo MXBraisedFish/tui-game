@@ -39,14 +39,14 @@
 ## 目录结构
 
 ```text
-<screensaver_package>/
+[屏保包目录]/
 ├── package.json
 ├── display.json
 ├── screensaver.json
 ├── scripts/
 └── assets/
     └── language/
-        └── <语言代码>/
+        └── [语言代码]/
             └── package/
 ```
 
@@ -57,7 +57,7 @@
 | `screensaver.json`                    | 必须     | 屏保运行配置与展示信息           |
 | `scripts/`                            | 必须     | Lua 脚本目录               |
 | `assets/`                             | 可选     | 资源目录                           |
-| `assets/language/<语言代码>/package/` | 可选     | 配置文件的专属翻译目录               |
+| `assets/language/[语言代码]/package/` | 可选     | 配置文件的专属翻译目录               |
 
 ---
 
@@ -283,10 +283,10 @@ screensaver.json
 ### 目录结构
 
 ```text
-<game_package>/
+[屏保包目录]/
 └── assets/
     └── language/
-        └── <语言代码>/
+        └── [语言代码]/
             └── package/
                 ├── display.json
                 └── screensaver.json
@@ -339,16 +339,16 @@ screensaver.json
 
 **翻译文件映射与查找规则**
 
-- 每个配置文件固定读取 `assets/language/<语言代码>/package/` 下与其同名的 JSON 文件。
+- 每个配置文件固定读取 `assets/language/[语言代码]/package/` 下与其同名的 JSON 文件。
 - 查找优先级依次为：**当前界面语言** → **回退语言 `en_us`** → **`callback` 回退文本**。
 
 **屏保包支持语言配置表的字段总览**
 
 | 配置文件           | 支持字段                        | 对应翻译文件                            |
 | ------------------ | ------------------------------- | ----------------------------------------------------- |
-| `package.json`     | `version`                       | `assets/language/<语言代码>/package/package.json`     |
-| `display.json`     | `title`、`description`、`author` | `assets/language/<语言代码>/package/display.json`     |
-| `screensaver.json` | `name`                          | `assets/language/<语言代码>/package/screensaver.json` |
+| `package.json`     | `version`                       | `assets/language/[语言代码]/package/package.json`     |
+| `display.json`     | `title`、`description`、`author` | `assets/language/[语言代码]/package/display.json`     |
+| `screensaver.json` | `name`                          | `assets/language/[语言代码]/package/screensaver.json` |
 
 ### API 版本区间语法
 

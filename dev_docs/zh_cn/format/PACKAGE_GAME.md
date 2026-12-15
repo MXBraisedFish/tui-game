@@ -41,7 +41,7 @@
 ## 目录结构
 
 ```text
-<game_package>/
+[游戏包目录]/
 ├── package.json
 ├── display.json
 ├── game.json
@@ -49,7 +49,7 @@
 ├── scripts/
 └── assets/
     └── language/
-        └── <语言代码>/
+        └── [语言代码]/
             └── package/
 ```
 
@@ -61,7 +61,7 @@
 | `actions.json`                        | 可选     | 游戏动作与物理按键映射表             |
 | `scripts/`                            | 必须     | Lua 脚本目录                         |
 | `assets/`                             | 可选     | 资源目录                             |
-| `assets/language/<语言代码>/package/` | 可选     | 配置文件与最佳记录文本的专属翻译目录 |
+| `assets/language/[语言代码]/package/` | 可选     | 配置文件与最佳记录文本的专属翻译目录 |
 
 ---
 
@@ -315,19 +315,19 @@ game.json
 
 ### 字段表
 
-| 字段                      | 类型            | 限定值 | 是否必填 | 默认值  | 说明                           |
-| ------------------------- | --------------- | ------ | -------- | ------- | ------------------------------ |
-| `<action_id>`             | object          | -      | 否       | -       | 动作注册名                     |
-| `<action_id>.description` | string / object | -      | 是       | -       | 动作用途说明（支持语言配置表） |
-| `<action_id>.keys`        | array           | -      | 是       | -       | 物理按键绑定列表               |
-| `<action_id>.lock`        | boolean         | -      | 否       | `false` | 是否锁定该动作禁止玩家改键     |
-| `<action_id>.priority`    | integer         | -      | 否       | `0`     | 命中优先级                     |
+| 字段                   | 类型            | 限定值 | 是否必填 | 默认值  | 说明                           |
+| ---------------------- | --------------- | ------ | -------- | ------- | ------------------------------ |
+| `[动作名]`             | object          | -      | 否       | -       | 动作注册名                     |
+| `[动作名].description` | string / object | -      | 是       | -       | 动作用途说明（支持语言配置表） |
+| `[动作名].keys`        | array           | -      | 是       | -       | 物理按键绑定列表               |
+| `[动作名].lock`        | boolean         | -      | 否       | `false` | 是否锁定该动作禁止玩家改键     |
+| `[动作名].priority`    | integer         | -      | 否       | `0`     | 命中优先级                     |
 
 **树形图**
 
 ```text
 actions.json
-└── <action_id>          (object, 可选)
+└── [动作名]             (object, 可选)
     ├── description      (string | object, 必填)
     ├── keys             (string[][], 必填)
     ├── lock             (boolean, 可选)
@@ -358,10 +358,10 @@ actions.json
 ### 额外说明
 
 - 文件顶层为 `{}` 对象结构。
-- `<action_id>` 可在对象结构中注册多个。
-- `<action_id>.keys` 为二维数组，最大数据量 $2 \times 2$，可为空数组，按键代码字符串见文档⌊[物理按键与代码字符串对照表](./KEY.md)⌉。
-- `<action_id>.priority` 决定了动作触发后的事件发送顺序，所有命中的动作均会发送事件，不填写时程序按照默认顺序处理优先级。
-- `<action_id>.description` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
+- `[动作名]` 可在对象结构中注册多个。
+- `[动作名].keys` 为二维数组，最大数据量 $2 \times 2$，可为空数组，按键代码字符串见文档⌊[物理按键与代码字符串对照表](./KEY.md)⌉。
+- `[动作名].priority` 决定了动作触发后的事件发送顺序，所有命中的动作均会发送事件，不填写时程序按照默认顺序处理优先级。
+- `[动作名].description` 支持语言配置表，普通文本与 i18n 写法见[语言配置表](#语言配置表)。
 
 ---
 
@@ -370,10 +370,10 @@ actions.json
 ### 目录结构
 
 ```text
-<game_package>/
+[游戏包目录]/
 └── assets/
     └── language/
-        └── <语言代码>/
+        └── [语言代码]/
             └── package/
                 ├── best_string.json
                 ├── actions.json
@@ -430,17 +430,17 @@ actions.json
 
 **翻译文件映射与查找规则**
 
-- 每个配置文件固定读取 `assets/language/<语言代码>/package/` 下与其同名的 JSON 文件。
+- 每个配置文件固定读取 `assets/language/[语言代码]/package/` 下与其同名的 JSON 文件。
 - 查找优先级依次为：**当前界面语言** → **回退语言 `en_us`** → **`callback` 回退文本**。
 
 **游戏包支持语言配置表的字段总览**
 
 | 配置文件       | 支持字段                                  | 对应翻译文件                                      |
 | -------------- | ----------------------------------------- | ------------------------------------------------- |
-| `package.json` | `version`                                 | `assets/language/<语言代码>/package/package.json` |
-| `display.json` | `title`、`description`、`author`          | `assets/language/<语言代码>/package/display.json` |
-| `game.json`    | `name`、`detail`、`best_score.empty_text` | `assets/language/<语言代码>/package/game.json`    |
-| `actions.json` | `<action_id>.description`                 | `assets/language/<语言代码>/package/actions.json` |
+| `package.json` | `version`                                 | `assets/language/[语言代码]/package/package.json` |
+| `display.json` | `title`、`description`、`author`          | `assets/language/[语言代码]/package/display.json` |
+| `game.json`    | `name`、`detail`、`best_score.empty_text` | `assets/language/[语言代码]/package/game.json`    |
+| `actions.json` | `[动作名].description`                    | `assets/language/[语言代码]/package/actions.json` |
 
 ### API 版本区间语法
 

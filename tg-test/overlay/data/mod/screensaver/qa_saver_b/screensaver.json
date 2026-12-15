@@ -1,6 +1,0 @@
-{
-  "name": "QA Saver B",
-  "command": "qa_saver_b",
-  "entry": "main",
-  "target_fps": 60
-}

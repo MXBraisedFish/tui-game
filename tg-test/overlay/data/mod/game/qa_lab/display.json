@@ -1,9 +1,0 @@
-{
-  "title": "QA Lab",
-  "description": "Local QA",
-  "author": "QA 中文 é 👍🏽",
-  "icon": {
-    "type": "text",
-    "path": "ui/icon.txt"
-  }
-}

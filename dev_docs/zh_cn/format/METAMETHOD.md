@@ -982,7 +982,7 @@ end
 closed
 error!!!
 [运行][Lua][yyyy-mm-dd hh:mm:ss.ms][错误] Lua game session 'test.package' failed during Callback (Update): runtime error: assertion failed
-stack traceback: [Error Message]
+stack traceback: [错误信息]
 【脚本终止运行】
 ```
 

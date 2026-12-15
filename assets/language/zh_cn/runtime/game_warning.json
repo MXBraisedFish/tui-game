@@ -5,5 +5,5 @@
   "game_warning.back": "{key:game_warning.back} 立即返回",
   "game_warning.memory_exceeded": "游戏内存使用超过允许上限。",
   "game_warning.time_exceeded": "游戏脚本执行时间过长。",
-  "game_warning.save_preserved": "游戏加载失败，原有存档已保留。"
+  "game_warning.save_preserved": "游戏加载失败。"
 }
