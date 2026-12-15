@@ -2,6 +2,36 @@
 -- Auto-generated from dev_docs/zh_cn/api/widget/input.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.WidgetInputInfo
+---@field id string 输入框 ID
+---@field width integer 输入框宽度
+---@field height integer 输入框高度
+---@field fg string 前景色
+---@field bg string 背景色
+---@field vertical_align string 文本内容垂直对齐方式
+---@field horizontal_align string 各行相对于最长显示行的水平对齐方式
+---@field text string 已输入的文本
+---@field max_chars integer|tg.const.math 最大字符数
+---@field input_mode tg.const.input 输入模式
+---@field mouse boolean 是否允许鼠标操作
+---@field enter_submit boolean 提交按键模式
+---@field placeholder string 空内容提示文本
+---@field placeholder_fg string 空内容提示文本前景色
+---@field cursor_shape string|tg.const.input 光标样式
+---@field cursor_blink boolean 光标是否闪烁
+---@field bold boolean 粗体
+---@field italic boolean 斜体
+---@field underline boolean 下划线
+---@field strike boolean 删除线
+---@field blink boolean 闪烁
+---@field reverse boolean 反显
+---@field hidden boolean 隐藏
+---@field dim boolean 暗淡
+---@field event_passthrough boolean 事件是否穿透到下方
+---@class tg.WidgetInputList
+---@field [integer] tg.WidgetInputInfo
+---@field n integer 输入框数量
+
 ---@class (exact) tg.WidgetInputCreateOptions
 ---@field fg? string|tg.const.color 前景色（默认: `color.NONE`）
 ---@field bg? string|tg.const.color 背景色（默认: `color.NONE`）
@@ -522,7 +552,7 @@ function widget.input.clear() end
 ---   n = 1,                                -- integer（输入框数量）
 --- }
 --- ```
----@return table
+---@return tg.WidgetInputList
 function widget.input.list() end
 
 --- 返回当前输入框的总数。
@@ -838,7 +868,7 @@ function widget.input.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table|nil
+---@return tg.WidgetInputInfo|nil
 function widget.input.get_info(id) end
 
 --- 检查输入框是否存在。

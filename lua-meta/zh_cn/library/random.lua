@@ -2,6 +2,17 @@
 -- Auto-generated from dev_docs/zh_cn/api/random.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.RandomInfo
+---@field id string 生成器 ID
+---@field type string 生成器类型
+---@field min number|integer 生成器区间下界
+---@field max number|integer 生成器区间上界
+---@field seed integer 生成器种子
+---@field offset integer 生成器序列偏移值
+---@class tg.RandomList
+---@field [integer] tg.RandomInfo
+---@field n integer 生成器数量
+
 ---@class (exact) tg.RandomRandintOptions
 ---@field min? integer 区间下界（含）（默认: `-2147483648`）
 ---@field max? integer 区间上界（含）（默认: `2147483647`）
@@ -374,7 +385,7 @@ function random.clear() end
 ---   n = 1,            -- integer（生成器数量）
 --- }
 --- ```
----@return table
+---@return tg.RandomList
 function random.list() end
 
 --- 返回当前生成器的总数。
@@ -562,7 +573,7 @@ function random.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.RandomInfo
 function random.get_info(id) end
 
 --- 检查生成器是否存在。

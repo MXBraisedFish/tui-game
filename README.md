@@ -13,7 +13,7 @@
 │   │   └── tui_game_loader.lua    # LuaLS ResolveRequire 插件（兼容可选 .lua、./ 与 \ 模块路径）
 │   ├── zh_cn/
 │   │   ├── config.json            # LuaLS 插件配置（Lua 5.4、禁用原生标准库、loader.require 映射）
-│   │   └── library/               # 38 个自动生成的 LuaCATS 元数据文件（含完整 Markdown 文档）
+│   │   └── library/               # 39 个自动生成的 LuaCATS 元数据文件（含完整 Markdown 文档与结构化返回表类型）
 │   └── en_us/                     # 预留英文元数据目录（缺失时自动回退至 zh_cn）
 ├── tools/
 │   └── generate_lua_meta.py       # 文档同步生成器：dev_docs/<locale>/api/*.md → lua-meta/<locale>/library/*.lua
@@ -38,7 +38,7 @@ npm run package
 本地安装测试包：
 
 ```powershell
-code --install-extension ..\build\vscode\tui-game-vscode-0.5.2.vsix --force
+code --install-extension ..\build\vscode\tui-game-vscode-0.7.1.vsix --force
 ```
 
 ---

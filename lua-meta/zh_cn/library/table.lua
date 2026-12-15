@@ -2,6 +2,10 @@
 -- Auto-generated from dev_docs/zh_cn/api/table.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.TablePackList
+---@field [integer] any 参数1
+---@field n integer 元素数量
+
 ---@class (exact) tg.TableConcatOptions
 ---@field separator? string 相邻元素间的分隔符（默认: `""`）
 ---@field start_index? integer 起始索引（默认: `1`）
@@ -257,7 +261,7 @@ function table.move(source, start_index, end_index, target_start_index, options)
 --- }
 --- ```
 ---@param ... any
----@return table
+---@return tg.TablePackList
 function table.pack(...) end
 
 --- 将数组表元素作为多个返回值展开。

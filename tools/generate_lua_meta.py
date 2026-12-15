@@ -117,6 +117,23 @@ class ConstantSpec:
 
 
 @dataclass
+class ReturnTableField:
+    name: str
+    raw_type: str
+    description: str
+
+
+@dataclass
+class ReturnTableSchema:
+    kind: str  # "object" | "object_list" | "primitive_list"
+    fields: list[ReturnTableField] = field(default_factory=list)
+    element_type: str | None = None
+    element_desc: str = ""
+    count_desc: str = ""
+    target_slot_name: str | None = None
+
+
+@dataclass
 class MethodSpec:
     name: str
     summary: str
@@ -128,6 +145,7 @@ class MethodSpec:
     redirect: str | None = None
     example_md: str = ""
     extra_notes_md: str = ""
+    return_table: ReturnTableSchema | None = None
 
 
 @dataclass
@@ -369,6 +387,187 @@ def emit_markdown_doc_comments(markdown: str) -> list[str]:
     return lines
 
 
+RETURN_TABLE_HEADING_RE = re.compile(
+    r"^(?:-\s*)?返回(?:值|的)?(?:\s*`([A-Za-z_][A-Za-z0-9_]*)`\s*)?(?:时间)?(?:对象|混合)?表"
+)
+
+RETURN_CLASS_NAME_OVERRIDES: dict[tuple[str, str], str] = {
+    ("date", "now"): "tg.DateTime",
+    ("date", "timestamp_to_date"): "tg.DateTime",
+}
+
+
+def strip_lua_strings_and_comment(line: str) -> tuple[str, str]:
+    """Split a Lua line into (code_without_string_contents, trailing_comment)."""
+    in_quote: str | None = None
+    escaped = False
+    code_chars: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            i += 1
+            continue
+        if ch == "-" and i + 1 < n and line[i + 1] == "-":
+            return "".join(code_chars), line[i + 2 :].strip()
+        code_chars.append(ch)
+        i += 1
+    return "".join(code_chars), ""
+
+
+def parse_type_and_desc_comment(comment: str) -> tuple[str, str] | None:
+    """Parse `type（description）` or `type` from a Lua inline field comment."""
+    c = comment.strip()
+    if not c:
+        return None
+    m = re.match(r"^([^（(]+?)(?:[（(](.+?)[）)])?\s*$", c)
+    if not m:
+        return None
+    raw_type = m.group(1).strip()
+    desc = clean_inline_links((m.group(2) or "").strip())
+    # Verify raw_type looks like a documented Lua type expression (not Chinese prose)
+    if not re.fullmatch(
+        r"(?:`?[A-Za-z0-9_.\"-]+`?(?:\s*/\s*`?[A-Za-z0-9_.\"-]+`?)*)",
+        raw_type,
+    ):
+        return None
+    return raw_type, desc
+
+
+def parse_return_table_schema(raw_extra_md: str) -> ReturnTableSchema | None:
+    """Extract a structured return-table schema from a method's `### 额外说明` section."""
+    if not raw_extra_md or "```lua" not in raw_extra_md:
+        return None
+
+    lines = raw_extra_md.splitlines()
+    target_slot_name: str | None = None
+    code_lines: list[str] | None = None
+
+    i = 0
+    while i < len(lines):
+        s = lines[i].strip()
+        hm = RETURN_TABLE_HEADING_RE.match(s)
+        if hm:
+            target_slot_name = hm.group(1)
+            j = i + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines) and lines[j].strip().startswith("```lua"):
+                j += 1
+                buf: list[str] = []
+                while j < len(lines) and not lines[j].strip().startswith("```"):
+                    buf.append(lines[j])
+                    j += 1
+                code_lines = buf
+                break
+        i += 1
+
+    if not code_lines:
+        return None
+
+    depth = 0
+    in_item_object = False
+    is_object_list = False
+    object_fields: list[ReturnTableField] = []
+    item_fields: list[ReturnTableField] = []
+    primitive_elem_types: list[str] = []
+    primitive_elem_desc = ""
+    primitive_nullable = False
+    count_desc = ""
+    has_count_field = False
+
+    field_key_re = re.compile(
+        r'^\s*(?:\[\s*"([^"]+)"\s*\]|([A-Za-z_][A-Za-z0-9_]*))\s*='
+    )
+    index_key_re = re.compile(r"^\s*\[\s*\d+\s*\]\s*=\s*(.*)$")
+
+    for line in code_lines:
+        code_part, comment = strip_lua_strings_and_comment(line)
+        code_trim = code_part.strip()
+        open_braces = code_part.count("{")
+        close_braces = code_part.count("}")
+        line_depth = depth
+
+        if line_depth == 1:
+            if code_trim == "{" or re.match(r"^\[\s*\d+\s*\]\s*=\s*\{$", code_trim):
+                in_item_object = True
+                is_object_list = True
+            else:
+                im = index_key_re.match(code_trim)
+                if im:
+                    parsed = parse_type_and_desc_comment(comment)
+                    if parsed:
+                        rt, desc = parsed
+                        mapped, _ = map_type_expr(rt)
+                        for part in mapped.split("|"):
+                            if part not in primitive_elem_types:
+                                primitive_elem_types.append(part)
+                        if not primitive_elem_desc and desc:
+                            primitive_elem_desc = desc
+                elif not code_trim and comment and "nil" in comment:
+                    primitive_nullable = True
+                else:
+                    fm = field_key_re.match(line.split("--", 1)[0])
+                    if fm:
+                        fname = fm.group(1) or fm.group(2)
+                        parsed = parse_type_and_desc_comment(comment)
+                        if parsed:
+                            rt, desc = parsed
+                            if fname == "n" and (is_object_list or primitive_elem_types):
+                                has_count_field = True
+                                count_desc = desc
+                            else:
+                                object_fields.append(ReturnTableField(name=fname, raw_type=rt, description=desc))
+        elif line_depth == 2 and in_item_object:
+            fm = field_key_re.match(line.split("--", 1)[0])
+            if fm:
+                fname = fm.group(1) or fm.group(2)
+                parsed = parse_type_and_desc_comment(comment)
+                if parsed:
+                    rt, desc = parsed
+                    item_fields.append(ReturnTableField(name=fname, raw_type=rt, description=desc))
+
+        depth += open_braces - close_braces
+        if in_item_object and depth < 2:
+            in_item_object = False
+
+    if is_object_list and item_fields:
+        return ReturnTableSchema(
+            kind="object_list",
+            fields=item_fields,
+            count_desc=count_desc,
+            target_slot_name=target_slot_name,
+        )
+    if primitive_elem_types and has_count_field:
+        if primitive_nullable and "nil" not in primitive_elem_types and "any" not in primitive_elem_types:
+            primitive_elem_types.append("nil")
+        return ReturnTableSchema(
+            kind="primitive_list",
+            element_type="|".join(primitive_elem_types),
+            element_desc=primitive_elem_desc,
+            count_desc=count_desc,
+            target_slot_name=target_slot_name,
+        )
+    if object_fields:
+        return ReturnTableSchema(
+            kind="object",
+            fields=object_fields,
+            target_slot_name=target_slot_name,
+        )
+    return None
+
+
 def parse_return_section(body: str) -> tuple[list[ReturnBranch], list[str]]:
     if not body or body.startswith("无返回值") or body.startswith("无。"):
         return [], []
@@ -516,7 +715,9 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
 
                 returns, ret_notes = parse_return_section(subsecs.get("返回值", ""))
                 example_md = clean_markdown_block(subsecs.get("示例", "")) if "示例" in subsecs else ""
-                extra_md = clean_markdown_block(subsecs.get("额外说明", "")) if "额外说明" in subsecs else ""
+                raw_extra = subsecs.get("额外说明", "")
+                extra_md = clean_markdown_block(raw_extra) if raw_extra else ""
+                return_table = parse_return_table_schema(raw_extra) if raw_extra else None
 
                 doc.methods.append(MethodSpec(
                     name=mname,
@@ -529,6 +730,7 @@ def parse_library_doc(path: Path, api_root: Path) -> LibraryDoc:
                     redirect=redirect,
                     example_md=example_md,
                     extra_notes_md=extra_md,
+                    return_table=return_table,
                 ))
 
     return doc
@@ -664,11 +866,126 @@ def const_placeholder_value(const_type: str) -> str:
     return '""'
 
 
+def emit_return_table_classes(
+    lib_name: str,
+    methods: list[MethodSpec],
+) -> tuple[list[str], dict[str, str]]:
+    """Build `---@class` definitions for structured return tables and return `{ method_name: class_name }`."""
+    class_blocks: list[str] = []
+    method_return_class: dict[str, str] = {}
+    emitted_object_classes: dict[tuple[tuple[str, str], ...], str] = {}
+    emitted_names: set[str] = set()
+
+    def field_sig(fields: list[ReturnTableField]) -> tuple[tuple[str, str], ...]:
+        return tuple((f.name, map_type_expr(f.raw_type)[0]) for f in fields)
+
+    def ensure_object_class(class_name: str, fields: list[ReturnTableField]) -> str:
+        sig = field_sig(fields)
+        if sig in emitted_object_classes:
+            return emitted_object_classes[sig]
+        if class_name in emitted_names:
+            return class_name
+        cls_lines = [f"---@class {class_name}"]
+        for f in fields:
+            ftype, _ = map_type_expr(f.raw_type)
+            fkey = format_field_key(f.name)
+            desc_part = f" {f.description}" if f.description else ""
+            cls_lines.append(f"---@field {fkey} {ftype}{desc_part}")
+        class_blocks.append("\n".join(cls_lines))
+        emitted_object_classes[sig] = class_name
+        emitted_names.add(class_name)
+        return class_name
+
+    # Pass 1: emit single-object return classes first so `list` methods can reuse `tg.<Lib>Info`
+    for m in methods:
+        rt = m.return_table
+        if not rt or rt.kind != "object":
+            continue
+        default_name = (
+            f"tg.{pascal_case(lib_name)}Info"
+            if m.name == "get_info"
+            else f"tg.{pascal_case(lib_name)}{pascal_case(m.name)}Info"
+        )
+        cname = RETURN_CLASS_NAME_OVERRIDES.get((lib_name, m.name), default_name)
+        method_return_class[m.name] = ensure_object_class(cname, rt.fields)
+
+    # Pass 2: emit list return classes (object_list and primitive_list)
+    for m in methods:
+        rt = m.return_table
+        if not rt or rt.kind == "object":
+            continue
+        if rt.kind == "object_list":
+            default_item = (
+                f"tg.{pascal_case(lib_name)}Info"
+                if m.name == "list"
+                else f"tg.{pascal_case(lib_name)}{pascal_case(m.name)}Item"
+            )
+            item_class = ensure_object_class(default_item, rt.fields)
+            list_class = (
+                f"tg.{pascal_case(lib_name)}List"
+                if m.name == "list"
+                else f"tg.{pascal_case(lib_name)}{pascal_case(m.name)}List"
+            )
+            count_part = f" {rt.count_desc}" if rt.count_desc else ""
+            cls_lines = [
+                f"---@class {list_class}",
+                f"---@field [integer] {item_class}",
+                f"---@field n integer{count_part}",
+            ]
+            if list_class not in emitted_names:
+                class_blocks.append("\n".join(cls_lines))
+                emitted_names.add(list_class)
+            method_return_class[m.name] = list_class
+        elif rt.kind == "primitive_list" and rt.element_type:
+            suffix = pascal_case(rt.target_slot_name) if rt.target_slot_name else "List"
+            list_class = f"tg.{pascal_case(lib_name)}{pascal_case(m.name)}{suffix}"
+            elem_part = f" {rt.element_desc}" if rt.element_desc else ""
+            count_part = f" {rt.count_desc}" if rt.count_desc else ""
+            cls_lines = [
+                f"---@class {list_class}",
+                f"---@field [integer] {rt.element_type}{elem_part}",
+                f"---@field n integer{count_part}",
+            ]
+            if list_class not in emitted_names:
+                class_blocks.append("\n".join(cls_lines))
+                emitted_names.add(list_class)
+            method_return_class[m.name] = list_class
+
+    return class_blocks, method_return_class
+
+
+def apply_return_class_to_slots(
+    slots: list[tuple[str | None, str]],
+    return_class: str | None,
+    target_slot_name: str | None,
+) -> list[tuple[str | None, str]]:
+    """Replace the `table` return type in the appropriate return slot with `return_class`."""
+    if not return_class:
+        return slots
+    out: list[tuple[str | None, str]] = []
+    replaced = False
+    for rname, rtype in slots:
+        parts = rtype.split("|")
+        matches_slot = (
+            not replaced
+            and "table" in parts
+            and (target_slot_name is None or rname == target_slot_name)
+        )
+        if matches_slot:
+            new_parts = [return_class if p == "table" else p for p in parts]
+            out.append((rname, "|".join(new_parts)))
+            replaced = True
+        else:
+            out.append((rname, rtype))
+    return out
+
+
 def render_method(
     prefix: str,
     lib_name: str,
     method: MethodSpec,
     option_classes: list[str],
+    return_class: str | None = None,
 ) -> list[str]:
     lines: list[str] = []
 
@@ -702,7 +1019,13 @@ def render_method(
         sig_params.append("options")
         lines.append(f"---@param options? {opt_class_name}")
 
-    for rname, rtype in merge_return_branches(method.returns):
+    target_slot_name = method.return_table.target_slot_name if method.return_table else None
+    return_slots = apply_return_class_to_slots(
+        merge_return_branches(method.returns),
+        return_class,
+        target_slot_name,
+    )
+    for rname, rtype in return_slots:
         if rname:
             lines.append(f"---@return {rtype} {rname}")
         else:
@@ -725,10 +1048,23 @@ def render_library_lua(doc: LibraryDoc, locale: str) -> str:
         "",
     ]
 
+    return_classes, method_return_class = emit_return_table_classes(lib_name, doc.methods)
     option_classes: list[str] = []
     method_blocks: list[list[str]] = []
     for m in doc.methods:
-        method_blocks.append(render_method(f"{lib_name}.", lib_name, m, option_classes))
+        method_blocks.append(
+            render_method(
+                f"{lib_name}.",
+                lib_name,
+                m,
+                option_classes,
+                method_return_class.get(m.name),
+            )
+        )
+
+    if return_classes:
+        out.extend(return_classes)
+        out.append("")
 
     if option_classes:
         out.extend(option_classes)
@@ -901,42 +1237,64 @@ def render_lifecycle_lua(api_dir: Path) -> str:
 -- TUI GAME script lifecycle callbacks and runtime context / event structures.
 
 ---@class tg.BaseSurfaceInfo
----@field width integer 基础图层切片宽度（终端字符格）
----@field height integer 基础图层切片高度（终端字符格）
+---@field width integer Base 画布初始宽度（单位：单元格）
+---@field height integer Base 画布初始高度（单位：单元格）
 
 ---@class tg.InitContext
----@field package_id string 模组包 ID
----@field package_type "game"|"screensaver" 模组包类型
----@field base tg.BaseSurfaceInfo 基础图层切片状态信息
----@field api_version number API 版本号（当前为 1.0）
----@field start_mode "new"|"continue" 游戏启动模式
----@field continue_data? any 继续游戏数据（来自此前 `SaveGame` 保存的数据）
----@field best_data? table 最佳记录数据（来自此前 `SaveBest` 保存的数据）
+---@field package_id string 当前模组包的 `mod_id`
+---@field package_type "game"|"screensaver" 模组包类型（`"game"` 或 `"screensaver"`）
+---@field base tg.BaseSurfaceInfo 启动时的 Base 画布尺寸快照（包含 `width` 与 `height`）
+---@field start_mode "new"|"continue" 启动方式：`"new"` 为普通启动，`"continue"` 为继续游戏启动（屏保恒为 `"new"`）
+---@field api_version number 当前 TUI GAME Lua API 版本号（当前为 `1.0`）
+---@field continue_data? any 从继续游戏启动时提供，为上一次 `SaveGame` 返回的数据；不存在时为 `nil`
+---@field best_data? table 已有最佳记录时提供，为上一次 `SaveBest` 返回的完整表；无记录时为 `nil`
+
+---@class tg.ScreensaverInitContext
+---@field package_id string 当前屏保模组包的 `mod_id`
+---@field package_type "screensaver" 模组包类型（屏保恒为 `"screensaver"`）
+---@field base tg.BaseSurfaceInfo 启动时的 Base 画布尺寸快照（包含 `width` 与 `height`）
+---@field start_mode "new" 启动方式（屏保恒为 `"new"`）
+---@field api_version number 当前 TUI GAME Lua API 版本号（当前为 `1.0`）
 
 ---@alias tg.EventType
----| "action"
----| "key"
----| "input"
----| "mouse"
----| "resize"
----| "focus"
----| "overlay_started"
----| "overlay_stopped"
----| "timer"
----| "animation"
----| "file"
----| "image"
----| "i18n"
----| "hitbox"
----| "link"
----| "markdown"
----| "scroll_box"
+---| "action" 游戏动作触发事件（仅游戏会话）
+---| "error" 异步任务失败事件
+---| "file" 文件异步操作事件
+---| "focus" 终端窗口焦点变化事件
+---| "hitbox" 鼠标响应区域事件（仅游戏会话）
+---| "i18n" 国际化语言事件
+---| "image" 图片加载转换事件
+---| "input" 文本输入事件（仅游戏会话）
+---| "key" 物理按键触发事件（仅游戏会话）
+---| "link" 链接内容事件（仅游戏会话）
+---| "markdown" Markdown 文档事件（仅游戏会话）
+---| "mouse" 鼠标事件（仅游戏会话）
+---| "overlay" 覆盖屏接管交互状态变化事件（仅游戏会话）
+---| "resize" 画布尺寸变化事件
+---| "scrollbox" 滚动框事件（仅游戏会话）
+---| "timer" 计时器结束事件
+---| "widget_input" 输入框事件（仅游戏会话）
+
+---@alias tg.ScreensaverEventType
+---| "error" 异步任务失败事件
+---| "file" 文件异步操作事件（屏保仅触发读取类操作）
+---| "focus" 终端窗口焦点变化事件
+---| "i18n" 国际化语言事件
+---| "image" 图片加载转换事件
+---| "resize" 画布尺寸变化事件
+---| "timer" 计时器结束事件
 
 ---@class tg.Event
----@field type tg.EventType 事件类型
----@field sequence integer 事件全局序号
----@field frame integer 运行时系统帧序号
----@field data table<string, any> 事件数据
+---@field type tg.EventType 事件类型，用于判断 `data` 的具体结构
+---@field sequence integer 程序运行期间单调递增的事件序号
+---@field frame integer 事件入队时的程序帧号
+---@field data table<string, any> 事件载荷表（结构随 `type` 变化，无额外数据时为空表 `{{}}`）
+
+---@class tg.ScreensaverEvent
+---@field type tg.ScreensaverEventType 屏保会话事件类型（仅包含屏保可接收的 7 类事件）
+---@field sequence integer 程序运行期间单调递增的事件序号
+---@field frame integer 事件入队时的程序帧号
+---@field data table<string, any> 事件载荷表（结构随 `type` 变化，无额外数据时为空表 `{{}}`）
 
 ---@class tg.SaveBestResult
 ---@field best_string string|table 用于游戏列表展示的最佳记录文本（字符串或 text/i18n 语言配置表）

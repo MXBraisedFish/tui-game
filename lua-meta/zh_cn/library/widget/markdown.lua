@@ -2,6 +2,21 @@
 -- Auto-generated from dev_docs/zh_cn/api/widget/markdown.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.WidgetMarkdownInfo
+---@field id string Markdown 文档 ID
+---@field width integer Markdown 文档宽度
+---@field height integer Markdown 文档高度
+---@field markdown string Markdown 文档内容
+---@field allow_overflow boolean 是否允许超宽内容保持原行宽并横向滚动
+---@field scroll_step_vertical integer 垂直滚动步长
+---@field scroll_step_horizontal integer 水平滚动步长
+---@field scroll_offset_vertical integer 垂直已滚动距离
+---@field scroll_offset_horizontal integer 水平已滚动距离
+---@field event_passthrough boolean 事件是否穿透到下方
+---@class tg.WidgetMarkdownList
+---@field [integer] tg.WidgetMarkdownInfo
+---@field n integer Markdown 文档数量
+
 ---@class (exact) tg.WidgetMarkdownCreateOptions
 ---@field scroll_step_vertical? integer 垂直滚动步长（默认: `2`）
 ---@field scroll_step_horizontal? integer 水平滚动步长（默认: `3`）
@@ -253,7 +268,7 @@ function widget.markdown.clear() end
 ---   n = 1,                          -- integer（ Markdown 文档数量）
 --- }
 --- ```
----@return table
+---@return tg.WidgetMarkdownList
 function widget.markdown.list() end
 
 --- 返回当前 Markdown 文档的总数。
@@ -504,7 +519,7 @@ function widget.markdown.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table|nil
+---@return tg.WidgetMarkdownInfo|nil
 function widget.markdown.get_info(id) end
 
 --- 检查 Markdown 文档是否存在。

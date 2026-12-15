@@ -2,6 +2,19 @@
 -- Auto-generated from dev_docs/zh_cn/api/string.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.StringFindCaptures
+---@field [integer] string 捕获值
+---@field n integer 捕获值数量
+---@class tg.StringMatchList
+---@field [integer] string 捕获值
+---@field n integer 捕获值数量
+---@class tg.StringRegexFindCaptures
+---@field [integer] string 捕获值
+---@field n integer 捕获值数量
+---@class tg.StringRegexMatchList
+---@field [integer] string 捕获值
+---@field n integer 捕获值数量
+
 ---@class (exact) tg.StringSubOptions
 ---@field finish? integer 结束字符位置（默认: 目标字符串长度）
 ---@class (exact) tg.StringRepOptions
@@ -443,7 +456,7 @@ function string.rep(text, times, options) end
 ---@param options? tg.StringFindOptions
 ---@return integer|nil start
 ---@return integer|nil finish
----@return table|nil captures
+---@return tg.StringFindCaptures|nil captures
 function string.find(text, pattern, options) end
 
 --- 按照模式字符串，匹配目标字符串中首个满足要求的内容或捕获组。
@@ -513,7 +526,7 @@ function string.find(text, pattern, options) end
 ---@param text string
 ---@param pattern string
 ---@param options? tg.StringMatchOptions
----@return table|nil
+---@return tg.StringMatchList|nil
 function string.match(text, pattern, options) end
 
 --- 按照模式字符串，遍历并匹配目标字符串中所有满足要求的内容或捕获组。
@@ -755,7 +768,7 @@ function string.regex_escape(text) end
 ---@param options? tg.StringRegexFindOptions
 ---@return integer|nil start
 ---@return integer|nil finish
----@return table|nil captures
+---@return tg.StringRegexFindCaptures|nil captures
 function string.regex_find(text, pattern, options) end
 
 --- 按照正则表达式，匹配目标字符串中首个满足要求的内容或捕获组。
@@ -821,7 +834,7 @@ function string.regex_find(text, pattern, options) end
 ---@param text string
 ---@param pattern string
 ---@param options? tg.StringRegexMatchOptions
----@return table|nil
+---@return tg.StringRegexMatchList|nil
 function string.regex_match(text, pattern, options) end
 
 --- 返回用正则迭代全部匹配的迭代函数。

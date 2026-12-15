@@ -2,6 +2,17 @@
 -- Auto-generated from dev_docs/zh_cn/api/slice.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.SliceInfo
+---@field id string 图层切片 ID
+---@field width integer 图层切片宽度
+---@field height integer 图层切片高度
+---@field bg string 图层切片背景颜色
+---@field layer integer 图层切片序号
+---@field event_passthrough boolean 控件事件是否穿透
+---@class tg.SliceList
+---@field [integer] tg.SliceInfo
+---@field n integer 图层切片数量
+
 ---@class (exact) tg.SliceCreateOptions
 ---@field bg? string|tg.const.color 图层切片背景颜色（默认: `color.NONE`）
 ---@field layer? integer 图层切片层级（默认: 自动向上递增）
@@ -205,7 +216,7 @@ function slice.clear() end
 ---
 --- - 返回值混合表按照图层切片层级依次排序。
 --- - 返回值混合表不包含画布（`"base"`）。
----@return table
+---@return tg.SliceList
 function slice.list() end
 
 --- 返回当前图层切片的总数。
@@ -381,7 +392,7 @@ function slice.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.SliceInfo
 function slice.get_info(id) end
 
 --- 检查图层切片是否存在。

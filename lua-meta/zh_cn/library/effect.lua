@@ -2,6 +2,34 @@
 -- Auto-generated from dev_docs/zh_cn/api/effect.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.EffectInfo
+---@field id string 字符着色器 ID
+---@field width integer 作用区域宽度
+---@field height integer 作用区域高度
+---@field process function 处理函数
+---@field scope string 作用层级
+---@field include_continuation_cells boolean 占位符是否命中宽字符
+---@class tg.EffectCellsItem
+---@field char string 字符
+---@field x integer 当前字符起始 x 坐标
+---@field y integer 当前字符起始 y 坐标
+---@field fg string 前景色
+---@field bg string 背景色
+---@field bold boolean 加粗
+---@field italic boolean 斜体
+---@field underline boolean 下划线
+---@field strike boolean 删除线
+---@field blink boolean 闪烁
+---@field reverse boolean 反转
+---@field hidden boolean 隐藏
+---@field dim boolean 暗淡
+---@class tg.EffectCellsList
+---@field [integer] tg.EffectCellsItem
+---@field n integer 字符数量
+---@class tg.EffectList
+---@field [integer] tg.EffectInfo
+---@field n integer 字符着色器数量
+
 ---@class (exact) tg.EffectCellsOptions
 ---@field include_continuation_cells? boolean 占位符是否命中宽字符（默认: `false`）
 ---@field scope? tg.const.effect 作用层级（默认: `effect.CANVAS`）
@@ -221,7 +249,7 @@ effect.SLICE = ""
 ---@param width integer
 ---@param height integer
 ---@param options? tg.EffectCellsOptions
----@return table
+---@return tg.EffectCellsList
 function effect.cells(x, y, width, height, options) end
 
 --- 使用临时字符着色器作用于区域字符。
@@ -436,7 +464,7 @@ function effect.clear() end
 ---   n = 1,                               -- integer（字符着色器数量）
 --- }
 --- ```
----@return table
+---@return tg.EffectList
 function effect.list() end
 
 --- 返回当前字符着色器的总数。
@@ -612,7 +640,7 @@ function effect.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.EffectInfo
 function effect.get_info(id) end
 
 --- 检查字符着色器是否存在。

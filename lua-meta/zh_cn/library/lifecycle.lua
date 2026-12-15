@@ -2,42 +2,64 @@
 -- TUI GAME script lifecycle callbacks and runtime context / event structures.
 
 ---@class tg.BaseSurfaceInfo
----@field width integer 基础图层切片宽度（终端字符格）
----@field height integer 基础图层切片高度（终端字符格）
+---@field width integer Base 画布初始宽度（单位：单元格）
+---@field height integer Base 画布初始高度（单位：单元格）
 
 ---@class tg.InitContext
----@field package_id string 模组包 ID
----@field package_type "game"|"screensaver" 模组包类型
----@field base tg.BaseSurfaceInfo 基础图层切片状态信息
----@field api_version number API 版本号（当前为 1.0）
----@field start_mode "new"|"continue" 游戏启动模式
----@field continue_data? any 继续游戏数据（来自此前 `SaveGame` 保存的数据）
----@field best_data? table 最佳记录数据（来自此前 `SaveBest` 保存的数据）
+---@field package_id string 当前模组包的 `mod_id`
+---@field package_type "game"|"screensaver" 模组包类型（`"game"` 或 `"screensaver"`）
+---@field base tg.BaseSurfaceInfo 启动时的 Base 画布尺寸快照（包含 `width` 与 `height`）
+---@field start_mode "new"|"continue" 启动方式：`"new"` 为普通启动，`"continue"` 为继续游戏启动（屏保恒为 `"new"`）
+---@field api_version number 当前 TUI GAME Lua API 版本号（当前为 `1.0`）
+---@field continue_data? any 从继续游戏启动时提供，为上一次 `SaveGame` 返回的数据；不存在时为 `nil`
+---@field best_data? table 已有最佳记录时提供，为上一次 `SaveBest` 返回的完整表；无记录时为 `nil`
+
+---@class tg.ScreensaverInitContext
+---@field package_id string 当前屏保模组包的 `mod_id`
+---@field package_type "screensaver" 模组包类型（屏保恒为 `"screensaver"`）
+---@field base tg.BaseSurfaceInfo 启动时的 Base 画布尺寸快照（包含 `width` 与 `height`）
+---@field start_mode "new" 启动方式（屏保恒为 `"new"`）
+---@field api_version number 当前 TUI GAME Lua API 版本号（当前为 `1.0`）
 
 ---@alias tg.EventType
----| "action"
----| "key"
----| "input"
----| "mouse"
----| "resize"
----| "focus"
----| "overlay_started"
----| "overlay_stopped"
----| "timer"
----| "animation"
----| "file"
----| "image"
----| "i18n"
----| "hitbox"
----| "link"
----| "markdown"
----| "scroll_box"
+---| "action" 游戏动作触发事件（仅游戏会话）
+---| "error" 异步任务失败事件
+---| "file" 文件异步操作事件
+---| "focus" 终端窗口焦点变化事件
+---| "hitbox" 鼠标响应区域事件（仅游戏会话）
+---| "i18n" 国际化语言事件
+---| "image" 图片加载转换事件
+---| "input" 文本输入事件（仅游戏会话）
+---| "key" 物理按键触发事件（仅游戏会话）
+---| "link" 链接内容事件（仅游戏会话）
+---| "markdown" Markdown 文档事件（仅游戏会话）
+---| "mouse" 鼠标事件（仅游戏会话）
+---| "overlay" 覆盖屏接管交互状态变化事件（仅游戏会话）
+---| "resize" 画布尺寸变化事件
+---| "scrollbox" 滚动框事件（仅游戏会话）
+---| "timer" 计时器结束事件
+---| "widget_input" 输入框事件（仅游戏会话）
+
+---@alias tg.ScreensaverEventType
+---| "error" 异步任务失败事件
+---| "file" 文件异步操作事件（屏保仅触发读取类操作）
+---| "focus" 终端窗口焦点变化事件
+---| "i18n" 国际化语言事件
+---| "image" 图片加载转换事件
+---| "resize" 画布尺寸变化事件
+---| "timer" 计时器结束事件
 
 ---@class tg.Event
----@field type tg.EventType 事件类型
----@field sequence integer 事件全局序号
----@field frame integer 运行时系统帧序号
----@field data table<string, any> 事件数据
+---@field type tg.EventType 事件类型，用于判断 `data` 的具体结构
+---@field sequence integer 程序运行期间单调递增的事件序号
+---@field frame integer 事件入队时的程序帧号
+---@field data table<string, any> 事件载荷表（结构随 `type` 变化，无额外数据时为空表 `{}`）
+
+---@class tg.ScreensaverEvent
+---@field type tg.ScreensaverEventType 屏保会话事件类型（仅包含屏保可接收的 7 类事件）
+---@field sequence integer 程序运行期间单调递增的事件序号
+---@field frame integer 事件入队时的程序帧号
+---@field data table<string, any> 事件载荷表（结构随 `type` 变化，无额外数据时为空表 `{}`）
 
 ---@class tg.SaveBestResult
 ---@field best_string string|table 用于游戏列表展示的最佳记录文本（字符串或 text/i18n 语言配置表）

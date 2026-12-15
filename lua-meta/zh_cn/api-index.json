@@ -2129,14 +2129,14 @@
         {
           "name": "fps",
           "type": "integer / const-math",
-          "description": "目标渲染帧率上限（`[1, 240]` 整数，或 `math.POSITIVE_INFINITE` 表示不限制）"
+          "description": "目标渲染帧率上限"
         }
       ],
       "optional": [],
       "returns": []
     },
     "frame.reset_target_fps": {
-      "summary": "清除脚本通过 `frame.set_target_fps` 设置的目标帧率，恢复继承模组包配置的 `target_fps`。",
+      "summary": "清除脚本自定义帧率并恢复继承模组包默认配置。",
       "required": [],
       "optional": [],
       "returns": []

@@ -2,6 +2,13 @@
 -- Auto-generated from dev_docs/zh_cn/api/utf8.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.Utf8CharToCodepointList
+---@field [integer] integer Unicode 码点
+---@field n integer 元素数量
+---@class tg.Utf8CharToAsciiList
+---@field [integer] integer|nil ASCII 码
+---@field n integer 元素数量
+
 ---@class (exact) tg.Utf8CharToCodepointOptions
 ---@field start? integer 起始 Unicode 标量位置（默认: `1`）
 ---@field finish? integer 结束 Unicode 标量位置（默认: Unicode 标量数量）
@@ -281,7 +288,7 @@ function utf8.ascii_to_char(values) end
 --- ```
 ---@param text string
 ---@param options? tg.Utf8CharToCodepointOptions
----@return table
+---@return tg.Utf8CharToCodepointList
 function utf8.char_to_codepoint(text, options) end
 
 --- 将字符串指定区间的 Unicode 标量转换为 ASCII 码。
@@ -346,7 +353,7 @@ function utf8.char_to_codepoint(text, options) end
 --- ```
 ---@param text string
 ---@param options? tg.Utf8CharToAsciiOptions
----@return table
+---@return tg.Utf8CharToAsciiList
 function utf8.char_to_ascii(text, options) end
 
 --- 定位文本中指定序号的 Unicode 标量的首个 UTF-8 字节位置。

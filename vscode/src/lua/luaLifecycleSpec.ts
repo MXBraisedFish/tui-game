@@ -156,16 +156,44 @@ export const EFFECT_SHADER_FORBIDDEN_APIS: ReadonlySet<string> = new Set<string>
   "frame.reset_target_fps",
 ]);
 
-/** APIs restricted exclusively to game sessions (disallowed in screensaver packages). */
-export const GAME_ONLY_LIFECYCLE_APIS: ReadonlySet<string> = new Set<string>([
+/**
+ * All Lua APIs restricted exclusively to game sessions (`require_game` in Rust
+ * `crates/service/lua/src/api/libraries/`), disallowed in screensaver packages.
+ */
+export const GAME_ONLY_APIS: ReadonlySet<string> = new Set<string>([
+  // game library
   "game.exit_game",
   "game.save_game",
   "game.save_best",
+  // events library
+  "events.skip_actions",
+  "events.clear_actions",
+  "events.enable_focus_release_events",
+  "events.disable_focus_release_events",
+  // keyboard library
+  "keyboard.enable_action_event",
+  "keyboard.disable_action_event",
+  "keyboard.enable_key_event",
+  "keyboard.disable_key_event",
+  // mouse library
+  "mouse.enable_mouse_event",
+  "mouse.disable_mouse_event",
+  // ime library
+  "ime.write_clipboard",
+  "ime.lock",
+  "ime.unlock",
+  "ime.enable_input_event",
+  "ime.disable_input_event",
+  // file write/dir/remove operations (file.read & file.exists remain allowed)
+  "file.write",
+  "file.create_dir",
+  "file.remove",
+  "file.list_dir",
 ]);
 
-/** Union of all APIs that have any callback-phase restriction. */
+/** Union of all APIs that have any callback-phase or session-type restriction. */
 export const PHASE_TRACKED_APIS: ReadonlySet<string> = new Set<string>([
-  ...GAME_ONLY_LIFECYCLE_APIS,
+  ...GAME_ONLY_APIS,
   ...ACTIVE_CALLBACK_REQUIRED_APIS,
   ...EFFECT_SHADER_FORBIDDEN_APIS,
 ]);

@@ -11,6 +11,22 @@ import {
 } from "../core/projectDetector";
 import { formatMessage, resolveLocale } from "../i18n";
 import {
+  findLuaI18nCompletionContext,
+  loadLuaI18nIndex,
+  resolveLuaI18nHover,
+  resolveLuaI18nLinks,
+  scanLuaI18nCalls,
+  validateLuaI18nCalls,
+} from "../i18n/luaI18nIndex";
+import {
+  collectFieldsForEventTypes,
+  computeActiveEventNarrowing,
+  findEventDataCompletionContext,
+  findEventTypeComparisonIssues,
+  resolveEventDataHover,
+} from "../lua/luaEventContext";
+import { getEventSchemasForPackage } from "../lua/luaEventDataSpec";
+import {
   analyzeLuaCallContext,
   formatLuaTableKey,
 } from "../lua/luaCallContext";
@@ -63,8 +79,20 @@ import {
   tokenizeTuiGameLua,
 } from "../lua/luaLexer";
 import { analyzeLuaLifecycle } from "../lua/luaLifecycleAnalyzer";
+import { scanLuaPatternHighlights } from "../lua/luaPatternHighlighter";
 import { validateApiVersionExpression } from "../manifest/apiVersionParser";
-import { isValidPhysicalKeyCode } from "../manifest/keyCodes";
+import { getPhysicalKeyCodeInfo, isValidPhysicalKeyCode } from "../manifest/keyCodes";
+import {
+  analyzeJsonCursorContext,
+  extractActionSummaries,
+  getManifestCompletions,
+  resolveManifestHover,
+} from "../manifest/manifestIntellisense";
+import {
+  formatColorLiteral,
+  scanJsonColorLiterals,
+  scanLuaColorLiterals,
+} from "../theme/colorLiteralScanner";
 import {
   inspectEntryScriptCallbacks,
   validateEntryScriptCallbacks,
@@ -1226,12 +1254,22 @@ test("luaLifecycleAnalyzer validates callback params, returns, manual calls, dra
     issues.some((i) => i.code === "lifecycle-savebest-invalid-value" && i.severity === "error")
   );
 
-  // 4. Local shadowing prevents false-positive manual callback warning; screensaver forbids game.*
+  // 4. Local shadowing prevents false-positive manual callback warning; screensaver forbids all game-only APIs
   const screensaverSrc = [
     "local function Init() end",
     "Init()",
     "function Update(dt)",
     "  game.exit_game()",
+    "  events.skip_actions()",
+    "  keyboard.enable_key_event()",
+    "  mouse.enable_mouse_event()",
+    '  ime.write_clipboard("hi")',
+    '  file.write("a.txt", "x")',
+    '  file.create_dir("d")',
+    '  file.remove("a.txt")',
+    '  file.list_dir(".")',
+    '  file.read("ok.txt")',
+    '  file.exists("ok.txt")',
     "end",
   ].join("\n");
   const ssIssues = analyzeLuaLifecycle(screensaverSrc, {
@@ -1240,8 +1278,11 @@ test("luaLifecycleAnalyzer validates callback params, returns, manual calls, dra
     locale: "zh_cn",
   });
   assert.ok(!ssIssues.some((i) => i.code === "lifecycle-manual-call"));
-  assert.ok(
-    ssIssues.some((i) => i.code === "lifecycle-game-api-in-screensaver" && i.severity === "error")
+  // 9 game-only API calls flagged (file.read & file.exists are allowed in screensavers)
+  assert.equal(
+    ssIssues.filter((i) => i.code === "lifecycle-game-api-in-screensaver" && i.severity === "error")
+      .length,
+    9
   );
 
   // 5. All forbidden `game.*` calls in Init / SaveGame / SaveBest emit Error
@@ -1411,6 +1452,54 @@ test("validateScreensaverJson accepts target_fps (30 | 60 | 120) and rejects inv
   assert.equal(issues[0].code, "invalid-value");
 });
 
+test("scanLuaPatternHighlights colors binary, regex, Lua pattern, and format strings accurately", () => {
+  const src = [
+    'local b = serialization.binary_pack("<I4 c16 f x ?", 1, "hi", 1.5)',
+    'local f = string.format("Pi=%.2f %04X %% %z", 3.14, 15)',
+    'local r1 = string.regex_find(s, "^(?P<word>\\\\w+)[0-9]{1,3}$")',
+    "local r2 = string.regex_split(s, [[\\s*[,;]\\s*]])",
+    'local p1 = string.match(s, "^(%a+)=(%d+)$")',
+    'local p2 = string.find(s, "a+b", { plain = true })',
+  ].join("\n");
+
+  const spans = scanLuaPatternHighlights(src);
+  const textOf = (span: { start: number; end: number }) => src.slice(span.start, span.end);
+
+  // Binary pack: `<` anchor, `I`/`c`/`f` specifier, `4`/`16` quantifier, `x` escape, `?` invalid
+  const binSpans = spans.filter((sp) => sp.kind === "binary");
+  assert.ok(binSpans.some((sp) => sp.category === "anchor" && textOf(sp) === "<"));
+  assert.ok(binSpans.some((sp) => sp.category === "specifier" && textOf(sp) === "I"));
+  assert.ok(binSpans.some((sp) => sp.category === "quantifier" && textOf(sp) === "4"));
+  assert.ok(binSpans.some((sp) => sp.category === "specifier" && textOf(sp) === "c"));
+  assert.ok(binSpans.some((sp) => sp.category === "quantifier" && textOf(sp) === "16"));
+  assert.ok(binSpans.some((sp) => sp.category === "escape" && textOf(sp) === "x"));
+  assert.ok(binSpans.some((sp) => sp.category === "invalid" && textOf(sp) === "?"));
+
+  // Format string: `%.2` quantifier + `f` specifier, `%%` escape, `%z` invalid
+  const fmtSpans = spans.filter((sp) => sp.kind === "format");
+  assert.ok(fmtSpans.some((sp) => sp.category === "quantifier" && textOf(sp) === "%.2"));
+  assert.ok(fmtSpans.some((sp) => sp.category === "specifier" && textOf(sp) === "f"));
+  assert.ok(fmtSpans.some((sp) => sp.category === "escape" && textOf(sp) === "%%"));
+  assert.ok(fmtSpans.some((sp) => sp.category === "invalid" && textOf(sp) === "%z"));
+
+  // Regex in quoted string (escaped `\\w`) and long string (`\s`)
+  const rxSpans = spans.filter((sp) => sp.kind === "regex");
+  assert.ok(rxSpans.some((sp) => sp.category === "group" && textOf(sp) === "(?P<word>"));
+  assert.ok(rxSpans.some((sp) => sp.category === "escape" && textOf(sp) === "\\\\w"));
+  assert.ok(rxSpans.some((sp) => sp.category === "charClass" && textOf(sp) === "[0-9]"));
+  assert.ok(rxSpans.some((sp) => sp.category === "quantifier" && textOf(sp) === "{1,3}"));
+  assert.ok(rxSpans.some((sp) => sp.category === "escape" && textOf(sp) === "\\s"));
+  assert.ok(rxSpans.some((sp) => sp.category === "charClass" && textOf(sp) === "[,;]"));
+
+  // Lua pattern: `string.match` highlighted, `string.find(..., { plain = true })` skipped
+  const patSpans = spans.filter((sp) => sp.kind === "lua-pattern");
+  assert.ok(patSpans.some((sp) => sp.category === "anchor" && textOf(sp) === "^"));
+  assert.ok(patSpans.some((sp) => sp.category === "escape" && textOf(sp) === "%a"));
+  assert.ok(patSpans.some((sp) => sp.category === "group" && textOf(sp) === "("));
+  const plainStart = src.indexOf('"a+b"');
+  assert.ok(!patSpans.some((sp) => sp.start >= plainStart));
+});
+
 test("requiredFilesChecker detects missing required configs/scripts dir and resolves entry script", async () => {
   const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tg-req-files-"));
   try {
@@ -1439,4 +1528,365 @@ test("requiredFilesChecker detects missing required configs/scripts dir and reso
   } finally {
     await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("manifestIntellisense provides field/enum/path/key completions and hover for all 5 config files", async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tg-manifest-intelli-"));
+  try {
+    await fs.promises.mkdir(path.join(tmpDir, "scripts", "sub"), { recursive: true });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "img"), { recursive: true });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "language", "zh_cn", "package"), {
+      recursive: true,
+    });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "language", "en_us", "package"), {
+      recursive: true,
+    });
+    await fs.promises.writeFile(path.join(tmpDir, "scripts", "main.lua"), "", "utf8");
+    await fs.promises.writeFile(path.join(tmpDir, "scripts", "sub", "boot.lua"), "", "utf8");
+    await fs.promises.writeFile(path.join(tmpDir, "assets", "img", "icon.png"), "png", "utf8");
+    await fs.promises.writeFile(path.join(tmpDir, "assets", "img", "logo.txt"), "ascii", "utf8");
+    await fs.promises.writeFile(
+      path.join(tmpDir, "assets", "language", "zh_cn", "package", "display.json"),
+      JSON.stringify({ game_title: "俄罗斯方块" }),
+      "utf8"
+    );
+
+    // 1. Root field completion excludes already-existing keys
+    const gamePartial = '{\n  "name": "Demo",\n  \n}';
+    const keyOffset = gamePartial.indexOf("  \n}") + 2;
+    const gameFields = getManifestCompletions("game.json", gamePartial, keyOffset, tmpDir);
+    const fieldLabels = gameFields.map((c) => c.label);
+    assert.ok(!fieldLabels.includes("name"));
+    assert.ok(fieldLabels.includes("target_fps"));
+    assert.ok(fieldLabels.includes("entry"));
+    assert.ok(fieldLabels.includes("best_score"));
+
+    // 2. target_fps enum completion
+    const fpsText = '{\n  "target_fps": \n}';
+    const fpsItems = getManifestCompletions(
+      "screensaver.json",
+      fpsText,
+      fpsText.indexOf(": ") + 2,
+      tmpDir
+    );
+    assert.deepEqual(
+      fpsItems.map((c) => c.label),
+      ["30", "60", "120"]
+    );
+
+    // 3. entry script completion lists scripts/*.lua
+    const entryText = '{\n  "entry": ""\n}';
+    const entryItems = getManifestCompletions(
+      "game.json",
+      entryText,
+      entryText.indexOf('""') + 1,
+      tmpDir
+    );
+    assert.deepEqual(
+      entryItems.map((c) => c.label),
+      ["main.lua", "sub/boot.lua"]
+    );
+
+    // 4. display.json icon.path filters by sibling `type`
+    const iconImgText = '{\n  "icon": {\n    "type": "image",\n    "path": ""\n  }\n}';
+    const iconImgItems = getManifestCompletions(
+      "display.json",
+      iconImgText,
+      iconImgText.indexOf('"path": ""') + 9,
+      tmpDir
+    );
+    assert.deepEqual(
+      iconImgItems.map((c) => c.label),
+      ["img/icon.png"]
+    );
+
+    // 5. display.json i18n key completion reads assets/language/*/package/display.json
+    const dispI18n = '{\n  "title": {\n    "type": "i18n",\n    "key": ""\n  }\n}';
+    const i18nKeyItems = getManifestCompletions(
+      "display.json",
+      dispI18n,
+      dispI18n.indexOf('"key": ""') + 8,
+      tmpDir
+    );
+    assert.ok(i18nKeyItems.some((c) => c.label === "game_title" && c.detail === "俄罗斯方块"));
+
+    // 6. actions.json physical key code completion + hover + action summary extraction
+    const actionsText = JSON.stringify(
+      {
+        move_left: {
+          description: "向左移动",
+          keys: [["a"], ["left"]],
+        },
+      },
+      null,
+      2
+    );
+    const keyCursor = actionsText.indexOf('"left"') + 3;
+    const ctx = analyzeJsonCursorContext(actionsText, keyCursor);
+    assert.equal(ctx.mode, "arrayItem");
+    assert.deepEqual(ctx.path, ["move_left", "keys", 1, 0]);
+    const keyItems = getManifestCompletions("actions.json", actionsText, keyCursor, tmpDir);
+    assert.ok(keyItems.some((c) => c.label === "space"));
+    assert.ok(keyItems.some((c) => c.label === "left_ctrl"));
+
+    const keyHover = resolveManifestHover("actions.json", actionsText, keyCursor);
+    assert.ok(keyHover?.markdown.includes("方向键 ←"));
+    assert.ok(getPhysicalKeyCodeInfo("KENTER")?.description.includes("小键盘回车"));
+
+    const summaries = extractActionSummaries(actionsText);
+    assert.deepEqual(summaries, [
+      { id: "move_left", description: "向左移动", keysPreview: "a / left" },
+    ]);
+
+    // 7. Hover on manifest property key and enum value
+    const pkgText = '{\n  "package": "tui game",\n  "type": "screensaver"\n}';
+    const typeKeyHover = resolveManifestHover("package.json", pkgText, pkgText.indexOf('"type"') + 2);
+    assert.ok(typeKeyHover?.markdown.includes("模组包类型"));
+    const typeValHover = resolveManifestHover(
+      "package.json",
+      pkgText,
+      pkgText.indexOf('"screensaver"') + 3
+    );
+    assert.ok(typeValHover?.markdown.includes("屏保包"));
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("luaI18nIndex supports i18n.get_value completion, validation, hover preview, and exact-line links", async () => {
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tg-lua-i18n-"));
+  try {
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "language", "zh_cn", "package"), {
+      recursive: true,
+    });
+    await fs.promises.mkdir(path.join(tmpDir, "assets", "language", "en_us"), {
+      recursive: true,
+    });
+    await fs.promises.writeFile(
+      path.join(tmpDir, "assets", "language", "zh_cn", "ui.json"),
+      '{\n  "title": "主菜单",\n  "start": "开始游戏"\n}\n',
+      "utf8"
+    );
+    await fs.promises.writeFile(
+      path.join(tmpDir, "assets", "language", "en_us", "ui.json"),
+      '{\n  "title": "Main Menu"\n}\n',
+      "utf8"
+    );
+    // Manifest package file should NOT be indexed as a Lua script namespace
+    await fs.promises.writeFile(
+      path.join(tmpDir, "assets", "language", "zh_cn", "package", "game.json"),
+      '{"name":"X"}',
+      "utf8"
+    );
+
+    const index = loadLuaI18nIndex(tmpDir, "game");
+    assert.deepEqual([...index.namespaces.keys()], ["ui"]);
+    assert.equal(index.namespaces.get("ui")?.get("zh_cn")?.keys.get("start")?.line, 2);
+
+    const luaSrc = [
+      'local t1 = i18n.get_value("ui", "title")',
+      'local t2 = i18n.get_value("ui", "start")',
+      'local t3 = i18n.get_value("missing_ns", "foo")',
+    ].join("\n");
+
+    assert.equal(scanLuaI18nCalls(luaSrc).length, 3);
+
+    // Validation catches missing key in en_us and unknown namespace
+    const issues = validateLuaI18nCalls(luaSrc, index, "zh_cn");
+    assert.equal(issues.length, 2);
+    assert.equal(issues[0].code, "lua-i18n-missing-key");
+    assert.ok(issues[0].message.includes("en_us"));
+    assert.equal(issues[1].code, "lua-i18n-unknown-namespace");
+
+    // Hover on key shows multi-language preview
+    const hoverPos = luaSrc.indexOf('"title"') + 2;
+    const hover = resolveLuaI18nHover(luaSrc, hoverPos, index);
+    assert.ok(hover?.markdown.includes("主菜单"));
+    assert.ok(hover?.markdown.includes("Main Menu"));
+
+    // DocumentLink jumps to exact line 2 for "start"
+    const links = resolveLuaI18nLinks(luaSrc, index, "zh_cn");
+    const startLink = links.find((l) => l.line === 2);
+    assert.ok(startLink);
+    assert.ok(startLink.filePath.endsWith(path.join("zh_cn", "ui.json")));
+
+    // Completion context for arg 0 and arg 1
+    const typingNs = 'i18n.get_value("u")';
+    const nsCtx = findLuaI18nCompletionContext(typingNs, typingNs.indexOf('"u"') + 2);
+    assert.equal(nsCtx?.argIndex, 0);
+
+    const typingKey = 'i18n.get_value("ui", "st")';
+    const keyCtx = findLuaI18nCompletionContext(typingKey, typingKey.indexOf("st") + 2);
+    assert.equal(keyCtx?.argIndex, 1);
+    assert.equal(keyCtx?.namespaceValue, "ui");
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("colorLiteralScanner detects #RRGGBB and rgb(r,g,b) in Lua and JSON rich-text and formats presentations", () => {
+  const luaSrc = [
+    '-- "#112233" comment should be ignored',
+    'local c1 = "#ff8000"',
+    "local c2 = '#AABBCC'",
+    'draw.text(0, 0, "hi", { fg = "rgb(10, 20, 30)", bg = "rgb(300, 0, 0)" })',
+    'local rt = "f%<fg:#00ff88>Hello <bg:rgb(1,2,3)>World</bg></fg>"',
+    'local plain = "<fg:#00ff88> not rich text"',
+  ].join("\n");
+
+  const luaColors = scanLuaColorLiterals(luaSrc);
+  assert.equal(luaColors.length, 5);
+  assert.deepEqual(
+    luaColors.map((c) => [luaSrc.slice(c.start, c.end), c.red, c.green, c.blue, c.format]),
+    [
+      ["#ff8000", 255, 128, 0, "hex-lower"],
+      ["#AABBCC", 170, 187, 204, "hex-upper"],
+      ["rgb(10, 20, 30)", 10, 20, 30, "rgb"],
+      ["#00ff88", 0, 255, 136, "hex-lower"],
+      ["rgb(1,2,3)", 1, 2, 3, "rgb"],
+    ]
+  );
+
+  const jsonSrc = JSON.stringify({
+    msg: "f%<fg:#123456>Hi</fg>",
+    raw: "#123456",
+  });
+  const jsonColors = scanJsonColorLiterals(jsonSrc);
+  assert.equal(jsonColors.length, 1);
+  assert.equal(jsonSrc.slice(jsonColors[0].start, jsonColors[0].end), "#123456");
+
+  assert.equal(formatColorLiteral(255, 128, 0, "hex-lower"), "#ff8000");
+  assert.equal(formatColorLiteral(255, 128, 0, "hex-upper"), "#FF8000");
+  assert.equal(formatColorLiteral(255, 128, 0, "rgb"), "rgb(255, 128, 0)");
+});
+
+test("luaEventContext narrows event.data fields & values across if/elseif/and/or/early-return/alias", () => {
+  // 1. Standard if / elseif branches
+  const src1 = [
+    "function HandleEvent(ev)",
+    '  if ev.type == "mouse" then',
+    "    local k = ev.data.",
+    '  elseif ev.type == "action" then',
+    '    if ev.data.action == "" then end',
+    "  end",
+    "end",
+  ].join("\n");
+
+  const mousePos = src1.indexOf("ev.data.") + "ev.data.".length;
+  const mouseCtx = findEventDataCompletionContext(src1, mousePos);
+  assert.equal(mouseCtx?.kind, "field");
+  assert.deepEqual(mouseCtx?.eventTypes, ["mouse"]);
+  const mouseFieldNames = collectFieldsForEventTypes(mouseCtx!.eventTypes).map((e) => e.field.name);
+  assert.ok(mouseFieldNames.includes("relative_x"));
+  assert.ok(mouseFieldNames.includes("slice_id"));
+  assert.ok(mouseFieldNames.includes("button"));
+
+  const actionValPos = src1.indexOf('ev.data.action == ""') + 'ev.data.action == "'.length;
+  const actionCtx = findEventDataCompletionContext(src1, actionValPos);
+  assert.equal(actionCtx?.kind, "fieldValue");
+  assert.equal(actionCtx?.fieldName, "action");
+  assert.deepEqual(actionCtx?.eventTypes, ["action"]);
+
+  // 2. Inline `and` condition + early-return guard + local `data` alias
+  const src2 = [
+    "function HandleEvent(event)",
+    '  if event.type == "key" and event.data.key == "space" then',
+    "    return",
+    "  end",
+    '  if event.type ~= "timer" then return end',
+    "  local d = event.data",
+    '  if d.kind == "finished" then',
+    "    local c = d.executed_count",
+    "  end",
+    "end",
+  ].join("\n");
+
+  const keyHoverPos = src2.indexOf('"space"') + 2;
+  const keyHover = resolveEventDataHover(src2, keyHoverPos);
+  assert.ok(keyHover?.markdown.includes("空格键"));
+
+  const guardNarrow = computeActiveEventNarrowing(src2, src2.indexOf("d.executed_count"));
+  assert.deepEqual(guardNarrow.eventVars.get("event"), ["timer"]);
+  assert.equal(guardNarrow.dataAliases.get("d"), "event");
+
+  const fieldHoverPos = src2.indexOf("executed_count") + 2;
+  const fieldHover = resolveEventDataHover(src2, fieldHoverPos);
+  assert.ok(fieldHover?.markdown.includes("累计已触发次数"));
+  assert.ok(fieldHover?.markdown.includes('"timer"'));
+
+  // 3. Hover on action ID string resolves actions.json metadata
+  const src3 = 'if event.type == "action" then\n  if event.data.action == "drop" then end\nend';
+  const actHover = resolveEventDataHover(src3, src3.indexOf('"drop"') + 2, [
+    { id: "drop", description: "硬降到底", keysPreview: "space" },
+  ]);
+  assert.ok(actHover?.markdown.includes("硬降到底"));
+  assert.ok(actHover?.markdown.includes("space"));
+});
+
+test("generated LuaLS meta files include structured return-table classes", () => {
+  const metaDir = path.resolve(__dirname, "..", "..", "lua-meta", "zh_cn", "library");
+  const sliceMeta = fs.readFileSync(path.join(metaDir, "slice.lua"), "utf8");
+  assert.ok(sliceMeta.includes("---@class tg.SliceInfo"));
+  assert.ok(sliceMeta.includes("---@field width integer"));
+  assert.ok(sliceMeta.includes("---@class tg.SliceList"));
+  assert.ok(sliceMeta.includes("---@return tg.SliceInfo"));
+  assert.ok(sliceMeta.includes("---@return tg.SliceList"));
+
+  const dateMeta = fs.readFileSync(path.join(metaDir, "date.lua"), "utf8");
+  assert.ok(dateMeta.includes("---@class tg.DateTime"));
+  assert.ok(dateMeta.includes("---@return integer|tg.DateTime"));
+  assert.ok(dateMeta.includes("---@return tg.DateTime"));
+
+  const effectMeta = fs.readFileSync(path.join(metaDir, "effect.lua"), "utf8");
+  assert.ok(effectMeta.includes("---@class tg.EffectCellsItem"));
+  assert.ok(effectMeta.includes("---@class tg.EffectCellsList"));
+
+  const lifecycleMeta = fs.readFileSync(path.join(metaDir, "lifecycle.lua"), "utf8");
+  assert.ok(lifecycleMeta.includes("---@alias tg.ScreensaverEventType"));
+  assert.ok(lifecycleMeta.includes("---@class tg.ScreensaverEvent"));
+  assert.ok(lifecycleMeta.includes("---@class tg.ScreensaverInitContext"));
+});
+
+test("screensaver event filtering restricts available events, suppresses unreachable event.data completion, and emits warnings", () => {
+  const ssEvents = getEventSchemasForPackage("screensaver")
+    .map((s) => s.type)
+    .sort();
+  assert.deepEqual(ssEvents, ["error", "file", "focus", "i18n", "image", "resize", "timer"]);
+  assert.equal(getEventSchemasForPackage("game").length, 17);
+
+  const src = [
+    "function HandleEvent(event)",
+    '  if event.type == "resize" then',
+    "    local w = event.data.",
+    '  elseif event.type == "mouse" then',
+    "    local b = event.data.",
+    '  elseif "action" == event.type then',
+    "    return",
+    '  elseif event.type == "timer" then',
+    "    return",
+    "  end",
+    "end",
+  ].join("\n");
+
+  // Screensaver warns on game-only events ("mouse", "action") but NOT on "resize" or "timer"
+  const ssIssues = findEventTypeComparisonIssues(src, "screensaver", "zh_cn");
+  assert.deepEqual(
+    ssIssues.map((i) => i.eventType),
+    ["mouse", "action"]
+  );
+  assert.equal(findEventTypeComparisonIssues(src, "game", "zh_cn").length, 0);
+
+  // Screensaver allows `event.data.` completion inside `resize`, suppresses it inside `mouse`
+  const resizePos = src.indexOf("local w = event.data.") + "local w = event.data.".length;
+  const mousePos = src.indexOf("local b = event.data.") + "local b = event.data.".length;
+  assert.deepEqual(findEventDataCompletionContext(src, resizePos, "screensaver")?.eventTypes, [
+    "resize",
+  ]);
+  assert.equal(findEventDataCompletionContext(src, mousePos, "screensaver"), undefined);
+  assert.deepEqual(findEventDataCompletionContext(src, mousePos, "game")?.eventTypes, ["mouse"]);
+
+  // Hover on `"mouse"` in screensaver clearly notes game-only session restriction
+  const mouseHover = resolveEventDataHover(src, src.indexOf('"mouse"') + 2, undefined, "screensaver");
+  assert.ok(mouseHover?.markdown.includes("仅游戏会话"));
+  assert.ok(mouseHover?.markdown.includes("当前为屏保包"));
 });

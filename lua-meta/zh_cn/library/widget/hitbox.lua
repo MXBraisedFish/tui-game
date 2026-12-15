@@ -2,6 +2,17 @@
 -- Auto-generated from dev_docs/zh_cn/api/widget/hitbox.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.WidgetHitboxInfo
+---@field id string 鼠标响应区域 ID
+---@field width integer 鼠标响应区域宽度
+---@field height integer 鼠标响应区域高度
+---@field hover_move_event boolean 鼠标响应区域移动事件
+---@field drag_event boolean 鼠标响应区域拖动事件
+---@field event_passthrough boolean 事件是否穿透到下方
+---@class tg.WidgetHitboxList
+---@field [integer] tg.WidgetHitboxInfo
+---@field n integer 鼠标响应区域数量
+
 ---@class (exact) tg.WidgetHitboxCreateOptions
 ---@field hover_move_event? boolean 鼠标在区域内移动时，是否产生 `hover_moved` 事件（默认: `false`）
 ---@field drag_event? boolean 按住鼠标拖动时，是否产生 `dragged` 事件（默认: `false`）
@@ -217,7 +228,7 @@ function widget.hitbox.clear() end
 ---   n = 1,                       -- integer（鼠标响应区域数量）
 --- }
 --- ```
----@return table
+---@return tg.WidgetHitboxList
 function widget.hitbox.list() end
 
 --- 返回当前鼠标响应区域的总数。
@@ -413,7 +424,7 @@ function widget.hitbox.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.WidgetHitboxInfo
 function widget.hitbox.get_info(id) end
 
 --- 检查鼠标响应区域是否存在。

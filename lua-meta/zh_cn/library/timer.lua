@@ -2,6 +2,21 @@
 -- Auto-generated from dev_docs/zh_cn/api/timer.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.TimerInfo
+---@field id string 计时器 ID
+---@field duration integer|number 计时时长
+---@field delay integer|number 首次启动延迟时长
+---@field loop boolean 是否循环
+---@field interval integer|number 循环之间间隔时长
+---@field state string 当前计时器状态
+---@field elapsed integer 当轮计时已过时长
+---@field executed_count integer 当前计时器已循环次数
+---@field remaining integer|number 距离下次触发还剩多久
+---@field ["repeat"] integer|tg.const.math 循环次数
+---@class tg.TimerList
+---@field [integer] tg.TimerInfo
+---@field n integer 计时器数量
+
 ---@class (exact) tg.TimerCreateOptions
 ---@field delay? integer|number 首次启动延迟时长（秒）（默认: `0`）
 ---@field loop? boolean 是否循环（默认: `false`）
@@ -180,7 +195,7 @@ function timer.clear() end
 ---   n = 1                              -- integer（计时器数量）
 --- }
 --- ```
----@return table
+---@return tg.TimerList
 function timer.list() end
 
 --- 查看计时器总数。
@@ -489,7 +504,7 @@ function timer.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.TimerInfo
 function timer.get_info(id) end
 
 --- 检查一个计时器是否还在。

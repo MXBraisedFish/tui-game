@@ -2,6 +2,20 @@
 -- Auto-generated from dev_docs/zh_cn/api/widget/table.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.WidgetTableInfo
+---@field id string 表格 ID
+---@field content table 表格内容
+---@field auto_wrap boolean 自动换行
+---@field overflow_scroll boolean 越界内容是否左右滚动显示
+---@field align table 单元格对齐方式
+---@field max_width integer|table|tg.const.math 列最大宽度
+---@field max_height integer|table|tg.const.math 行最大高度
+---@field fixed_width boolean 固定列宽
+---@field fixed_height boolean 固定行高
+---@class tg.WidgetTableList
+---@field [integer] tg.WidgetTableInfo
+---@field n integer 表格数量
+
 ---@class (exact) tg.WidgetTableCreateOptions
 ---@field auto_wrap? boolean 是否自动换行（默认: `true`）
 ---@field overflow_scroll? boolean 越界内容是否左右滚动展示（默认: `true`）
@@ -221,7 +235,7 @@ function widget.table.clear() end
 ---   n = 1                     -- integer（表格数量）
 --- }
 --- ```
----@return table
+---@return tg.WidgetTableList
 function widget.table.list() end
 
 --- 返回当前表格的总数。
@@ -447,7 +461,7 @@ function widget.table.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.WidgetTableInfo
 function widget.table.get_info(id) end
 
 --- 检查表格是否存在。

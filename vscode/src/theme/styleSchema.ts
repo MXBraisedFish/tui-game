@@ -19,11 +19,30 @@ export interface RichTextStyleTokens {
   enableInlineStylePreview: boolean;
 }
 
+export interface PatternHighlightStyleTokens {
+  /** Format / binary type specifiers (`%d`, `f`, `I`, `c`, `s`). */
+  specifierColor: string;
+  /** Character classes & escape sequences (`\d`, `\s`, `%a`, `%d`, `%%`, `x`, `X`). */
+  escapeColor: string;
+  /** Bracketed character classes (`[a-z]`, `[^%s]`). */
+  charClassColor: string;
+  /** Capture groups & regex group headers (`(`, `)`, `(?:`, `(?P<name>`). */
+  groupColor: string;
+  /** Quantifiers, widths, precisions & binary sizes (`+`, `*`, `?`, `{1,3}`, `.2`, `4`). */
+  quantifierColor: string;
+  /** Anchors, alternation, wildcards & endianness prefixes (`^`, `$`, `|`, `.`, `<`, `>`, `=`, `!`). */
+  anchorColor: string;
+  /** Invalid or unrecognized format / binary specifiers. */
+  invalidColor: string;
+}
+
 export interface TuiGameStyleConfig {
   /** Color of the `▌` callout bar in extension-rendered Markdown popups (light green by default). */
   quoteBarColor: string;
   /** Rich-text editor decoration palette and preview toggles. */
   richText: RichTextStyleTokens;
+  /** Binary, regex, Lua pattern, and format string syntax highlighting palette. */
+  pattern: PatternHighlightStyleTokens;
 }
 
 export const DEFAULT_STYLE_CONFIG: Readonly<TuiGameStyleConfig> = Object.freeze({
@@ -34,6 +53,15 @@ export const DEFAULT_STYLE_CONFIG: Readonly<TuiGameStyleConfig> = Object.freeze(
     placeholderColor: "#dcdcaa",
     escapeColor: "#d7ba7d",
     enableInlineStylePreview: true,
+  }),
+  pattern: Object.freeze({
+    specifierColor: "#4fc1ff",
+    escapeColor: "#dcdcaa",
+    charClassColor: "#d16969",
+    groupColor: "#c586c0",
+    quantifierColor: "#b5cea8",
+    anchorColor: "#569cd6",
+    invalidColor: "#f44747",
   }),
 });
 
@@ -58,11 +86,21 @@ export interface StyleConfigOverrides {
     escapeColor?: unknown;
     enableInlineStylePreview?: unknown;
   };
+  pattern?: {
+    specifierColor?: unknown;
+    escapeColor?: unknown;
+    charClassColor?: unknown;
+    groupColor?: unknown;
+    quantifierColor?: unknown;
+    anchorColor?: unknown;
+    invalidColor?: unknown;
+  };
 }
 
 /** Merge user overrides with `DEFAULT_STYLE_CONFIG`, sanitizing color tokens. */
 export function resolveStyleConfig(overrides?: StyleConfigOverrides): TuiGameStyleConfig {
   const rt = overrides?.richText;
+  const pt = overrides?.pattern;
   return {
     quoteBarColor: sanitizeCssColor(overrides?.quoteBarColor, DEFAULT_STYLE_CONFIG.quoteBarColor),
     richText: {
@@ -77,6 +115,24 @@ export function resolveStyleConfig(overrides?: StyleConfigOverrides): TuiGameSty
         typeof rt?.enableInlineStylePreview === "boolean"
           ? rt.enableInlineStylePreview
           : DEFAULT_STYLE_CONFIG.richText.enableInlineStylePreview,
+    },
+    pattern: {
+      specifierColor: sanitizeCssColor(
+        pt?.specifierColor,
+        DEFAULT_STYLE_CONFIG.pattern.specifierColor
+      ),
+      escapeColor: sanitizeCssColor(pt?.escapeColor, DEFAULT_STYLE_CONFIG.pattern.escapeColor),
+      charClassColor: sanitizeCssColor(
+        pt?.charClassColor,
+        DEFAULT_STYLE_CONFIG.pattern.charClassColor
+      ),
+      groupColor: sanitizeCssColor(pt?.groupColor, DEFAULT_STYLE_CONFIG.pattern.groupColor),
+      quantifierColor: sanitizeCssColor(
+        pt?.quantifierColor,
+        DEFAULT_STYLE_CONFIG.pattern.quantifierColor
+      ),
+      anchorColor: sanitizeCssColor(pt?.anchorColor, DEFAULT_STYLE_CONFIG.pattern.anchorColor),
+      invalidColor: sanitizeCssColor(pt?.invalidColor, DEFAULT_STYLE_CONFIG.pattern.invalidColor),
     },
   };
 }

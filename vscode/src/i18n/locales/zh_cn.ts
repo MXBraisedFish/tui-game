@@ -72,6 +72,12 @@ export const zhCnMessages = {
   i18nFileMissingInLanguages: "i18n 翻译文件 {file} 在以下语言目录中不存在：{languages}。",
   i18nFileInvalidInLanguages: "i18n 翻译文件 {file} 在以下语言中格式无效（需为单层字符串键值 JSON 对象）：{languages}。",
 
+  // Lua i18n.get_value 校验
+  luaI18nEmptyNamespace: "i18n.get_value 的命名空间参数不能为空。",
+  luaI18nEmptyKey: "i18n.get_value 的翻译键参数不能为空。",
+  luaI18nUnknownNamespace: "i18n 命名空间 \"{namespace}\" 在当前语言目录中不存在（未找到 assets/language/<lang>/{namespace}.json）。",
+  luaI18nMissingKey: "i18n 键 \"{namespace}.{key}\" 在以下语言中未定义：{languages}。",
+
   // 富文本语法校验（format/RICH_TEXT.md）
   richTextUnclosedTag: "富文本样式标签 \"<\" 未闭合。",
   richTextUnclosedPlaceholder: "富文本替换标签 \"{\" 未闭合。",
@@ -128,12 +134,15 @@ export const zhCnMessages = {
   lifecycleForbiddenCallInPhase: "禁止在 \"{phase}\" 回调中调用 \"{api}()\"，运行时会直接触发阶段错误。",
   lifecycleRequiresActiveCallback: "\"{api}()\" 仅允许在活动回调期间调用，不可在脚本顶层加载阶段调用（运行时会触发 E_PHASE 错误）。",
   lifecycleForbiddenCallInEffect: "禁止在 effect 着色器回调中调用 \"{api}()\"，运行时会直接触发 E_PHASE 错误。",
-  lifecycleGameApiInScreensaver: "屏保脚本中禁止调用仅游戏可用的接口 \"{api}()\"。",
+  lifecycleGameApiInScreensaver: "屏保脚本中禁止调用仅游戏可用的接口 \"{api}()\"（运行时会触发 E_PERMISSION 错误）。",
   lifecycleQuickFixParams: "将 {name} 参数修正为 {signature}",
 
   // 必需配置文件与目录缺失通知
   missingRequiredPackageItemsGame: "TUI GAME 游戏包 \"{folder}\" 缺少必需文件/目录：{items}。",
   missingRequiredPackageItemsScreensaver: "TUI GAME 屏保包 \"{folder}\" 缺少必需文件/目录：{items}。",
+
+  // 屏保事件筛选提示
+  eventGameOnlyInScreensaver: "屏保会话不会收到 \"{eventType}\" 事件（仅游戏会话可用），该事件判断分支不会触发。",
 } as const;
 
 export type MessageKey = keyof typeof zhCnMessages;

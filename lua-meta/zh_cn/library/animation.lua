@@ -2,6 +2,28 @@
 -- Auto-generated from dev_docs/zh_cn/api/animation.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.AnimationInfo
+---@field id string 插值轨道引擎 ID
+---@field duration integer 总时长
+---@field keyframes table 参数关键帧轨道
+---@field easing string|table|function 插值函数
+---@field reverse_easing table|string|function 反向插值函数
+---@field callback_easing string|table|function 默认回退插值函数
+---@field callback_reverse_easing table|string|function 反向回退插值函数
+---@field delay integer 首次启动延迟时长
+---@field loop boolean 是否循环
+---@field interval integer 循环之间间隔时长
+---@field ["repeat"] integer|tg.const.math 循环次数
+---@field direction string 播放方向
+---@field fill_mode string 播放结束后的取值位置
+---@field state string 当前插值轨道引擎状态
+---@field elapsed integer 当轮计时已过时长
+---@field executed_count integer 当前插值轨道引擎已循环次数
+---@field remaining integer|number 距离下次触发还剩多久
+---@class tg.AnimationList
+---@field [integer] tg.AnimationInfo
+---@field n integer 插值轨道引擎数量
+
 ---@class (exact) tg.AnimationCreateOptions
 ---@field easing? table|function|tg.const.animation 插值函数（默认: `animation.STEP`）
 ---@field reverse_easing? table|function|tg.const.animation 反向插值函数（默认: `{}`）
@@ -917,7 +939,7 @@ function animation.clear() end
 ---   n = 1,                             -- integer（插值轨道引擎数量）
 --- }
 --- ```
----@return table
+---@return tg.AnimationList
 function animation.list() end
 
 --- 返回当前插值轨道引擎的总数。
@@ -1293,7 +1315,7 @@ function animation.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.AnimationInfo
 function animation.get_info(id) end
 
 --- 检查插值轨道引擎是否存在。

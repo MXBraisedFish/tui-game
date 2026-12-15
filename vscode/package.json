@@ -2,7 +2,7 @@
   "name": "tui-game-vscode",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.5.2",
+  "version": "0.7.1",
   "publisher": "tui-game",
   "license": "MIT",
   "engines": {
@@ -114,6 +114,30 @@
           "scope": "resource",
           "description": "%config.enableLifecycleValidation.description%"
         },
+        "tuiGame.enablePatternHighlighting": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%config.enablePatternHighlighting.description%"
+        },
+        "tuiGame.enableLuaI18nSupport": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%config.enableLuaI18nSupport.description%"
+        },
+        "tuiGame.enableEventDataCompletion": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%config.enableEventDataCompletion.description%"
+        },
+        "tuiGame.enableColorPicker": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "%config.enableColorPicker.description%"
+        },
         "tuiGame.styles.quoteBarColor": {
           "type": "string",
           "default": "#8fd694",
@@ -149,6 +173,48 @@
           "default": true,
           "scope": "resource",
           "description": "%config.styles.richText.enableInlineStylePreview.description%"
+        },
+        "tuiGame.styles.pattern.specifierColor": {
+          "type": "string",
+          "default": "#4fc1ff",
+          "scope": "resource",
+          "description": "%config.styles.pattern.specifierColor.description%"
+        },
+        "tuiGame.styles.pattern.escapeColor": {
+          "type": "string",
+          "default": "#dcdcaa",
+          "scope": "resource",
+          "description": "%config.styles.pattern.escapeColor.description%"
+        },
+        "tuiGame.styles.pattern.charClassColor": {
+          "type": "string",
+          "default": "#d16969",
+          "scope": "resource",
+          "description": "%config.styles.pattern.charClassColor.description%"
+        },
+        "tuiGame.styles.pattern.groupColor": {
+          "type": "string",
+          "default": "#c586c0",
+          "scope": "resource",
+          "description": "%config.styles.pattern.groupColor.description%"
+        },
+        "tuiGame.styles.pattern.quantifierColor": {
+          "type": "string",
+          "default": "#b5cea8",
+          "scope": "resource",
+          "description": "%config.styles.pattern.quantifierColor.description%"
+        },
+        "tuiGame.styles.pattern.anchorColor": {
+          "type": "string",
+          "default": "#569cd6",
+          "scope": "resource",
+          "description": "%config.styles.pattern.anchorColor.description%"
+        },
+        "tuiGame.styles.pattern.invalidColor": {
+          "type": "string",
+          "default": "#f44747",
+          "scope": "resource",
+          "description": "%config.styles.pattern.invalidColor.description%"
         }
       }
     }

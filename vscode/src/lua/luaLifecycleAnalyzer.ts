@@ -5,7 +5,7 @@ import {
   ACTIVE_CALLBACK_REQUIRED_APIS,
   DRAW_SUBMISSION_APIS,
   EFFECT_SHADER_FORBIDDEN_APIS,
-  GAME_ONLY_LIFECYCLE_APIS,
+  GAME_ONLY_APIS,
   LIFECYCLE_CALLBACK_SPECS,
   LifecycleCallbackName,
   PHASE_FORBIDDEN_APIS,
@@ -963,7 +963,7 @@ export function analyzeLuaLifecycle(
         }
 
         if (PHASE_TRACKED_APIS.has(apiName)) {
-          if (GAME_ONLY_LIFECYCLE_APIS.has(apiName) && options.packageType === "screensaver") {
+          if (GAME_ONLY_APIS.has(apiName) && options.packageType === "screensaver") {
             screensaverGameCalls.push(callRecord);
           }
           if (!fn) {

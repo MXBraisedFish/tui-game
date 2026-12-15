@@ -15,5 +15,14 @@ export function readStyleConfig(scope?: vscode.ConfigurationScope): TuiGameStyle
       escapeColor: cfg.get("styles.richText.escapeColor"),
       enableInlineStylePreview: cfg.get("styles.richText.enableInlineStylePreview"),
     },
+    pattern: {
+      specifierColor: cfg.get("styles.pattern.specifierColor"),
+      escapeColor: cfg.get("styles.pattern.escapeColor"),
+      charClassColor: cfg.get("styles.pattern.charClassColor"),
+      groupColor: cfg.get("styles.pattern.groupColor"),
+      quantifierColor: cfg.get("styles.pattern.quantifierColor"),
+      anchorColor: cfg.get("styles.pattern.anchorColor"),
+      invalidColor: cfg.get("styles.pattern.invalidColor"),
+    },
   });
 }

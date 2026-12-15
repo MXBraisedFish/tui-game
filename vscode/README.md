@@ -10,14 +10,16 @@
    - 自动扫描工作区根目录 `package.json`，检测到顶层 JSON 对象包含 `"package": "tui game"` 即激活 TUI GAME 模式（非 TUI GAME 项目完全不受影响）。
    - 自动关闭工作区内的 `npm.autoDetect`、`npm.exclude`、`npm.scriptExplorerExclude`、`npm.fetchOnlinePackageInfo`、`npm.scriptHover` 与 `typescript.disableAutomaticTypeAcquisition`。
    - 将根目录 `package.json` 动态关联至 `tui-game-package` 语言模式（继承完整 JSON 语法高亮与格式化），阻断内置 npm Schema 误报。
-2. **配置文件字段、资源路径与 i18n Key 校验（游戏包 / 屏保包）**
+2. **配置文件字段、补全悬停、资源路径与 i18n Key 校验（游戏包 / 屏保包）**
    - 根据 `package.json` 的 `"type"` 字段区分 `"game"` 与 `"screensaver"`：
-     - 游戏包校验：`package.json`、`display.json`、`game.json`、`actions.json`。
-     - 屏保包校验：`package.json`、`display.json`、`screensaver.json`。
+     - 游戏包支持：`package.json`、`display.json`、`game.json`、`actions.json`。
+     - 屏保包支持：`package.json`、`display.json`、`screensaver.json`。
+   - **配置智能补全与悬停文档**：支持全部 5 类配置文件的字段名补全、默认值片段、枚举值（`package`、`type`、`target_fps`、`icon.type`/`block` 等）、语言配置表（`i18n`/`text`）模板、动态扫描 `scripts/*.lua` / `assets/` 图片与文本路径 / `assets/language/` 语言目录与翻译键，以及 `actions.json` 的 `KEY.md` 物理键码补全与悬停说明。
    - 严格分级诊断：**缺少必填字段**、**字段值/类型/格式不合法**、**资源文件或入口脚本路径缺失/越界**、**入口脚本缺少必需生命周期方法（`Init`、`HandleEvent`、`Update`、`UpdateFrame`、`Render`）或启用 `save_game`/`best_score.enable` 后缺少对应 `SaveGame`/`SaveBest`**报**错误（Error）**；**未知字段**、**语言目录或 i18n 翻译键缺失**、**未启用存档/最佳记录却定义了 `SaveGame`/`SaveBest`** 或 **屏保脚本定义了 `SaveGame`/`SaveBest`** 报**警告（Warning）**；支持语言配置表（`text` / `i18n`）、`api_version` 完整版本区间语法与 `KEY.md` 物理按键代码校验。
    - **必需文件缺失弹窗**：当游戏包缺少 `display.json` / `game.json` / `scripts/`，或屏保包缺少 `display.json` / `screensaver.json` / `scripts/` 时，自动在右下角弹出红色错误通知提醒（带去重，避免重复打扰）。
-3. **Lua 5.4 沙箱补全、跨文件模块推导、文档弹窗与语义高亮**
+3. **Lua 5.4 沙箱补全、结构化返回表推导、跨文件模块推导与语义高亮**
    - 自动配置 `sumneko.lua`：禁用不兼容的原生 Lua 标准库（保留 `builtin` 基础类型）、挂载打包的 `lua-meta/<locale>/library/` 与 `lua-meta/plugin/tui_game_loader.lua` 插件，支持 `loader.require` / `loader.dofile` 的跨文件返回值类型推导与跳转（原生兼容带/不带 `.lua` 后缀、`./`、子目录与 `\` 路径写法）。
+   - **结构化返回表字段补全**：`generate_lua_meta.py` 自动从 API 文档解析全部 `get_info()`、`list()`、`date.now()`、`date.timestamp_to_date()`、`effect.cells()`、正则/模式捕获表等返回对象/混合表的字段定义，生成精确的 `---@class` 返回类型（如 `tg.SliceInfo`、`tg.DateTime`、`tg.TimerInfo`、`tg.EffectCellsList` 等），原生支持返回表字段点号补全与类型推导。
    - 强制契合「位置必填参数 + 末尾严格选填选项表（可省略或传 `{}`）」调用约定。
    - 每个方法与常量的补全/悬停弹窗保留左上角类型标识（如 `function` / 常量类型），正文采用适配窄弹窗的紧凑 Markdown 排版与 `▌` 提示块。
    - 输入末尾选填参数表 `{ ... }` 时，Signature Help 与补全会自动展开所有可写字段、默认值与合法可写值（布尔值、文档 `可用于` 映射的常量集合如 `color.*`、`align.*`、`animation.*` 等），并在键入 `=` 后立即提示对应可写值。
@@ -30,11 +32,18 @@
    - 入口脚本检查 `Init(ctx)`、`HandleEvent(event)`、`Update(dt)`、`UpdateFrame(dt, alpha)`、`Render()`、`SaveGame()`、`SaveBest()` 的参数数量（少写/多写/可变参数均报 Warning 并提供一键 QuickFix 与回调签名补全）及返回值规范（忽略返回值的回调带值 `return` 报 Warning，`SaveGame` / `SaveBest` 缺失或非法返回值报 Error）。
    - 手动直接调用官方生命周期回调（如 `Init()`、`Render()`）报 Warning（自动排除成员方法调用与局部变量遮蔽）。
    - 在非 `Render` 回调或顶层作用域中调用绘制提交接口（`draw.*`、`slice.draw`、`effect.effect`、`effect.apply`、`widget.*.draw`）报 Warning，建议统一在 `Render()` 中管理绘制（不误报 `view.lua` 等独立渲染模块与 `Render` 辅助函数）。
-   - 阶段禁用检查：`Init` 中调用 `game.exit_game()`、`SaveGame` / `SaveBest` 中调用 `game.exit_game()` / `game.save_*()` / `frame.set_target_fps()` / `frame.reset_target_fps()`、`effect` 着色器 `process` 回调中调用 `frame.set_target_fps()` / `frame.reset_target_fps()`、脚本顶层加载阶段调用 `debug.get_callback_*()` 或 `frame.*()`，以及屏保脚本中调用 `game.*` 均报 Error。
-6. **Lua & JSON 富文本字符串支持（`f%` 语法）**
+   - 阶段与会话禁用检查：`Init` 中调用 `game.exit_game()`、`SaveGame` / `SaveBest` 中调用 `game.exit_game()` / `game.save_*()` / `frame.set_target_fps()` / `frame.reset_target_fps()`、`effect` 着色器 `process` 回调中调用 `frame.set_target_fps()` / `frame.reset_target_fps()`、脚本顶层加载阶段调用 `debug.get_callback_*()` 或 `frame.*()`，以及屏保包中调用全部 22 个仅游戏可用接口（`game.*`、`events.*`、`keyboard.*`、`mouse.*`、`ime.*`、`file.write/create_dir/remove/list_dir`）均报 Error。
+   - **回调参数自动类型提示与 `event.data` 分支推断（按游戏/屏保会话筛选）**：内置 LuaLS 插件（`tui_game_loader.lua` 的 `OnSetText`）按 `package.json` 的 `type` 自动为 `Init(ctx)`、`HandleEvent(event)`、`Update(dt)`、`UpdateFrame(dt, alpha)` 注入游戏或屏保专属参数类型（屏保包自动收窄为 `tg.ScreensaverInitContext` 与仅含 7 类事件的 `tg.ScreensaverEvent`）；在 `if event.type == "..."`、`elseif`、同条件 `and`、`if event.type ~= "..." then return end` 提前返回守卫及 `local d = event.data` 别名作用域内，自动按会话补全与悬停 `event.data.*` 字段、枚举值、`actions.json` 动作 ID 与 `KEY.md` 物理按键码，并在屏保包中过滤写文件枚举值、对 10 类仅游戏事件发出 Warning 提示。
+6. **Lua `i18n.get_value(namespace, key)` 补全、校验、预览与跳转**
+   - 自动索引 `assets/language/<lang>/<namespace>.json`，为 `i18n.get_value` 提供命名空间与翻译键自动补全、缺失命名空间/缺失键警告、悬浮多语言译文预览，以及 `Ctrl+Click` 直接跳转到目标翻译 JSON 对应行。
+7. **原生色块预览与交互式取色器**
+   - 为 Lua 样式选项/色板字符串与 Lua/JSON `f%` 富文本中的 `#RRGGBB`、`rgb(r, g, b)` 提供 VS Code 原生行内色块与交互式取色器（支持保持原格式或在十六进制与 `rgb(...)` 间一键切换）。
+8. **二进制、正则、Lua 模式与格式字符串语法上色**
+   - 自动识别 `serialization.binary_pack/unpack/packsize`、`string.regex_*`、`string.find/match/gmatch/gsub`（自动跳过 `{ plain = true }`）与 `string.format` 中的静态模式串（兼容 `""`、`''`、`[[]]`），按说明符、转义/字符类、字符集、分组、量词、锚点与非法序列分色高亮，颜色可在 `tuiGame.styles.pattern.*` 中独立配置。
+9. **Lua & JSON 富文本字符串支持（`f%` 语法）**
    - 完整适配 Lua 的 `"..."`、`'...'`、`[[...]]` / `[=[...]=]` 以及模组配置文件/翻译文件中的 `"f%..."` 富文本字符串。
    - 提供声明头、样式标签、颜色色块、替换占位符、转义符与正文实时样式预览高亮；检查未知标签/大小写错误、非法颜色、非法替换标签、未闭合标签以及 `actions.json` 未定义动作引用；在 `<`、`</`、`<fg:`/`<bg:`、`{`、`{key:` 等位置提供上下文补全。
-7. **独立可配置样式系统与多语言架构**
+10. **独立可配置样式系统与多语言架构**
    - 所有插件可视化颜色与预览开关集中在 `src/theme/` 与 `tuiGame.styles.*` 设置项，便于用户定制与后续主题扩展。
    - 通过 `tuiGame.language`（`auto` / `zh_cn` / `en_us`）统一驱动界面文案、校验提示与 LuaLS 元数据目录；目标语言文档尚未翻译时自动回退至 `zh_cn`。
 
@@ -61,25 +70,31 @@ vscode/
     ├── core/                          # 基础设施层
     │   ├── projectDetector.ts         # [纯逻辑] 扫描根目录 package.json（"package" 与 "type"）
     │   └── configUtils.ts             # [VS Code 适配] 作用域安全的配置读写与降级封装
-    ├── i18n/                          # 多语言文案层
+    ├── i18n/                          # 多语言文案与 Lua i18n 支持层
     │   ├── index.ts                   # [纯逻辑] 语言解析与 {param} 模板格式化
+    │   ├── luaI18nIndex.ts            # [纯逻辑] assets/language/<lang>/<ns>.json 索引、调用扫描、校验与行号定位
+    │   ├── luaI18nProvider.ts         # [VS Code 适配] i18n.get_value 补全、诊断、译文预览与 Ctrl+Click 跳转
     │   └── locales/
     │       ├── zh_cn.ts               # 简体中文完整文案表（含 MessageKey 类型真源）
     │       └── en_us.ts               # 英文占位文案表（强类型约束，确保不漏键）
-    ├── theme/                         # 独立样式配置层
+    ├── theme/                         # 独立样式配置与颜色工具层
     │   ├── styleSchema.ts             # [纯逻辑] 全部可视化样式默认值、校验与格式化规则
-    │   └── styleLoader.ts             # [VS Code 适配] 读取 `tuiGame.styles.*` 用户配置
+    │   ├── styleLoader.ts             # [VS Code 适配] 读取 `tuiGame.styles.*` 用户配置
+    │   ├── colorLiteralScanner.ts     # [纯逻辑] Lua 与 JSON 富文本 `#RRGGBB`/`rgb()` 字面量扫描与格式化
+    │   └── colorProvider.ts           # [VS Code 适配] 原生色块预览与交互式取色器（DocumentColorProvider）
     ├── npm/                           # npm 冲突屏蔽模块
     │   ├── npmConfig.ts               # [纯逻辑] 配置项无损合并与回退算法
     │   └── npmSuppressor.ts           # [VS Code 适配] 应用/还原 npm 屏蔽与语言模式切换
-    ├── manifest/                      # 模组配置文件校验模块
+    ├── manifest/                      # 模组配置文件校验与补全模块
     │   ├── jsonAst.ts                 # [纯逻辑] 零依赖带精确行列偏移的 JSON AST 解析器
     │   ├── apiVersionParser.ts        # [纯逻辑] package.json 的 api_version 区间语法校验器
-    │   ├── keyCodes.ts                # [纯逻辑] KEY.md 物理按键代码白名单校验
+    │   ├── keyCodes.ts                # [纯逻辑] KEY.md 物理按键代码白名单与说明表
     │   ├── validator.ts               # [纯逻辑] 各配置文件字段/类型/范围/未知键校验引擎
     │   ├── entryScriptValidator.ts    # [纯逻辑] 入口 Lua 脚本生命周期与 SaveGame/SaveBest 回调校验
     │   ├── requiredFilesChecker.ts    # [纯逻辑] 必需配置文件与 scripts/ 目录缺失检查及入口路径解析
     │   ├── resourceValidator.ts       # [纯逻辑] 路径文件存在性、i18n 翻译键与 actions.json 校验
+    │   ├── manifestIntellisense.ts    # [纯逻辑] 5 类配置文件 Schema 补全、动态路径/键码建议与悬停文档
+    │   ├── manifestIntellisenseProvider.ts # [VS Code 适配] 配置文件 Completion/Hover 提供器
     │   └── diagnosticsProvider.ts     # [VS Code 适配] DiagnosticCollection 实时与落盘校验管理
     ├── richText/                      # 富文本字符串支持模块（format/RICH_TEXT.md）
     │   ├── richTextSpec.ts            # [纯逻辑] 终端色、#RRGGBB/rgb 颜色解析、样式标签与占位符规范
@@ -100,9 +115,14 @@ vscode/
     │   ├── luaCallContext.ts          # [纯逻辑] 函数调用与选填选项表上下文分析器
     │   ├── luaApiIndex.ts             # [纯逻辑] api-index.json 加载与可写值解析器
     │   ├── luaOptionsProvider.ts      # [VS Code 适配] 选填选项表参数提示与可写值补全提供器
-    │   ├── luaLifecycleSpec.ts        # [纯逻辑] 生命周期回调签名、绘制接口与阶段禁用规则表
+    │   ├── luaLifecycleSpec.ts        # [纯逻辑] 生命周期回调签名、绘制接口与阶段/屏保禁用规则表
     │   ├── luaLifecycleAnalyzer.ts    # [纯逻辑] Lua 生命周期参数/返回值/手动调用/绘制与阶段分析器
-    │   └── luaLifecycleProvider.ts    # [VS Code 适配] 生命周期诊断、参数 QuickFix 与回调签名补全
+    │   ├── luaLifecycleProvider.ts    # [VS Code 适配] 生命周期诊断、参数 QuickFix 与回调签名补全
+    │   ├── luaPatternHighlighter.ts   # [纯逻辑] 二进制/正则/Lua 模式/格式字符串语法扫描与分色器
+    │   ├── luaPatternProvider.ts      # [VS Code 适配] 模式字符串编辑器装饰上色提供器
+    │   ├── luaEventDataSpec.ts        # [纯逻辑] 全部 17 种事件类型的 event.data 字段与枚举规范表
+    │   ├── luaEventContext.ts         # [纯逻辑] event.type 条件分支窄化、字段/值补全上下文与悬停解析
+    │   └── luaEventDataProvider.ts    # [VS Code 适配] event.data 上下文补全与悬停提供器
     └── test/
         └── unit.test.ts               # Node 原生单测（覆盖全部纯逻辑模块，无需启动 VS Code）
 ```

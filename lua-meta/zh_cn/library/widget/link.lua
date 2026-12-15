@@ -2,6 +2,29 @@
 -- Auto-generated from dev_docs/zh_cn/api/widget/link.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.WidgetLinkInfo
+---@field id string 链接内容 ID
+---@field text string 链接展示文本
+---@field link string 链接目标
+---@field fg string 前景色
+---@field bg string 背景色
+---@field hover_fg string 指针悬浮前景色
+---@field hover_bg string 指针悬浮背景色
+---@field mouse boolean 是否允许鼠标操作
+---@field copy_to_clipboard boolean 执行后是否复制到剪贴板
+---@field bold boolean 粗体
+---@field italic boolean 斜体
+---@field underline boolean 下划线
+---@field strike boolean 删除线
+---@field blink boolean 闪烁
+---@field reverse boolean 反显
+---@field hidden boolean 隐藏
+---@field dim boolean 暗淡
+---@field event_passthrough boolean 事件是否穿透到下方
+---@class tg.WidgetLinkList
+---@field [integer] tg.WidgetLinkInfo
+---@field n integer 链接内容数量
+
 ---@class (exact) tg.WidgetLinkCreateOptions
 ---@field fg? string|tg.const.color 前景色（默认: `color.BRIGHT_BLUE`）
 ---@field bg? string|tg.const.color 背景色（默认: `color.NONE`）
@@ -241,7 +264,7 @@ function widget.link.clear() end
 ---   n = 1,                       -- integer（链接内容数量）
 --- }
 --- ```
----@return table
+---@return tg.WidgetLinkList
 function widget.link.list() end
 
 --- 返回当前链接内容的总数。
@@ -482,7 +505,7 @@ function widget.link.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.WidgetLinkInfo
 function widget.link.get_info(id) end
 
 --- 检查链接内容是否存在。

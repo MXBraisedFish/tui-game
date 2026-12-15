@@ -2,6 +2,22 @@
 -- Auto-generated from dev_docs/zh_cn/api/widget/progressbar.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.WidgetProgressbarInfo
+---@field id string 进度条 ID
+---@field width integer 进度条宽度
+---@field completed_ratio integer|number 已完成部分占比
+---@field completed_shape string 已完成部分进度条形状
+---@field completed_fg string 已完成部分进度条颜色
+---@field preview_ratio integer|number 预完成部分占比
+---@field preview_shape string 预完成部分进度条形状
+---@field preview_fg string 预完成部分进度条颜色
+---@field remaining_shape string 未完成部分进度条形状
+---@field remaining_fg string 未完成部分进度条颜色
+---@field fill_direction string 填充方向
+---@class tg.WidgetProgressbarList
+---@field [integer] tg.WidgetProgressbarInfo
+---@field n integer 进度条数量
+
 ---@class (exact) tg.WidgetProgressbarCreateOptions
 ---@field completed_ratio? integer|number 已完成部分占比（默认: `0`）
 ---@field completed_shape? string 已完成部分进度条形状（默认: `"█"`）
@@ -206,7 +222,7 @@ function widget.progressbar.clear() end
 ---   n = 1,                        -- integer（进度条数量）
 --- }
 --- ```
----@return table
+---@return tg.WidgetProgressbarList
 function widget.progressbar.list() end
 
 --- 返回当前进度条的总数。
@@ -395,7 +411,7 @@ function widget.progressbar.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.WidgetProgressbarInfo
 function widget.progressbar.get_info(id) end
 
 --- 检查进度条是否存在。

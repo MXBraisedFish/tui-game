@@ -2,6 +2,15 @@
 -- Auto-generated from dev_docs/zh_cn/api/date.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.DateTime
+---@field year integer 年
+---@field month integer 月
+---@field day integer 日
+---@field hour integer 时
+---@field minute integer 分
+---@field second integer 秒
+---@field millisecond integer 毫秒
+
 ---@class (exact) tg.DateNowOptions
 ---@field timezone? tg.const.date 时区（默认: `date.LOCAL`）
 ---@field return_type? tg.const.date 返回格式（默认: `date.TIMESTAMP`）
@@ -1155,7 +1164,7 @@ date.DATETIME = ""
 --- - 返回的时间对象表字段 `second` 取值范围为 `[0, 59]`。
 --- - 返回的时间对象表字段 `millisecond` 取值范围为 `[0, 999]`。
 ---@param options? tg.DateNowOptions
----@return integer|table
+---@return integer|tg.DateTime
 function date.now(options) end
 
 --- 把年月日、时分秒和毫秒转为时间戳。
@@ -1285,7 +1294,7 @@ function date.date_to_timestamp(year, month, day, hour, minute, second, millisec
 --- - 返回的时间对象表字段 `millisecond` 取值范围为 `[0, 999]`。
 ---@param timestamp integer
 ---@param options? tg.DateTimestampToDateOptions
----@return table
+---@return tg.DateTime
 function date.timestamp_to_date(timestamp, options) end
 
 --- 计算两个时间点之间相差多少毫秒。

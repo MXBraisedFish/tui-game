@@ -2,6 +2,35 @@
 -- Auto-generated from dev_docs/zh_cn/api/widget/scrollbox.md
 -- Do not edit manually; regenerate with tools/generate_lua_meta.py.
 
+---@class tg.WidgetScrollboxInfo
+---@field id string 滚动框图层切片 ID
+---@field width integer 滚动框设置宽度
+---@field height integer 滚动框设置高度
+---@field content_width integer 可视内容区域宽度
+---@field content_height integer 可视内容区域高度
+---@field scrollbox_width integer 滚动框总宽度
+---@field scrollbox_height integer 滚动框总高度
+---@field bg string 滚动框背景颜色
+---@field mouse boolean 是否允许鼠标操作
+---@field wheel_vertical boolean 是否可垂直滚动
+---@field wheel_horizontal boolean 是否可水平滚动
+---@field scrollbar_swap_vertical boolean 对调垂直滚动条位置
+---@field scrollbar_swap_horizontal boolean 对调水平滚动条位置
+---@field track_shape_vertical string 垂直滚动条轨道样式
+---@field thumb_shape_vertical string 垂直滚动条滑块样式
+---@field track_shape_horizontal string 水平滚动条轨道样式
+---@field thumb_shape_horizontal string 水平滚动条滑块样式
+---@field include_scrollbar boolean 滚动条宽高是否包含在可视区域内
+---@field always_show_scrollbar boolean 滚动条是否常驻显示
+---@field scroll_step_vertical integer 垂直滚动步长
+---@field scroll_step_horizontal integer 水平滚动步长
+---@field scroll_offset_vertical integer 垂直已滚动距离
+---@field scroll_offset_horizontal integer 水平已滚动距离
+---@field event_passthrough boolean 事件是否穿透到下方
+---@class tg.WidgetScrollboxList
+---@field [integer] tg.WidgetScrollboxInfo
+---@field n integer 滚动框数量
+
 ---@class (exact) tg.WidgetScrollboxCreateOptions
 ---@field bg? string|tg.const.color 滚动框背景颜色（默认: `color.NONE`）
 ---@field mouse? boolean 是否允许鼠标操作（默认: `true`）
@@ -409,7 +438,7 @@ function widget.scrollbox.clear() end
 ---   n = 1,                               -- integer（滚动框数量）
 --- }
 --- ```
----@return table
+---@return tg.WidgetScrollboxList
 function widget.scrollbox.list() end
 
 --- 返回当前滚动框的总数。
@@ -695,7 +724,7 @@ function widget.scrollbox.set(id, options) end
 --- }
 --- ```
 ---@param id string
----@return table
+---@return tg.WidgetScrollboxInfo
 function widget.scrollbox.get_info(id) end
 
 --- 检查滚动框是否存在。
