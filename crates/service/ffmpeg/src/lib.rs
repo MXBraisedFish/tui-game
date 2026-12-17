@@ -90,6 +90,15 @@ impl Default for Config {
     }
   }
 }
+/// Determine whether an FFmpeg executable candidate exists without probing or running it.
+///
+/// # Errors
+///
+/// Return the discovery status for disabled, unavailable, or invalid configuration.
+pub fn inspect_candidate(system: &Path) -> Result<(), DependencyStatus> {
+  candidate(system, std::env::var_os("PATH").as_deref()).map(|_| ())
+}
+
 /// Deployment-specific probe state.
 pub struct FfmpegService {
   reported: bool,

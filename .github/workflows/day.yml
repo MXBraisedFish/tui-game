@@ -1,0 +1,224 @@
+name: TUI Game day
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: day-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  pin:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+      date: ${{ steps.pin.outputs.date }}
+    steps:
+      - name: Restore this run's original pin
+        if: github.run_attempt != '1'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: day-pin-${{ github.run_id }}
+          path: pin
+      - name: Resolve and validate the complete dev commit
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p pin
+          python - <<'PY'
+          from datetime import datetime, timezone, timedelta
+          import json, os, pathlib, re, subprocess
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          run = os.environ['GITHUB_RUN_ID']
+          saved = pathlib.Path('pin/pinned.json')
+          if os.environ['GITHUB_RUN_ATTEMPT'] == '1':
+              def field(endpoint, query):
+                  return subprocess.check_output(['gh', 'api', 'repos/' + repo + '/' + endpoint, '--jq', query], text=True).strip()
+              sha = field('git/ref/heads/dev', '.object.sha')
+              created = datetime.fromisoformat(field('actions/runs/' + run, '.created_at').replace('Z', '+00:00'))
+              china = timezone(timedelta(hours=8))
+              meta = {'sha': sha, 'date': created.astimezone(china).date().isoformat(),
+                      'run': run, 'started_at': datetime.now(timezone.utc).isoformat()}
+              saved.write_text(json.dumps(meta), encoding='utf-8')
+          else:
+              meta = json.loads(saved.read_text(encoding='utf-8'))
+          assert meta['run'] == run and re.fullmatch('[0-9a-f]{40}', meta['sha'])
+          datetime.fromisoformat(meta['date'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f"sha={meta['sha']}\ndate={meta['date']}\n")
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write(f"`{meta['sha']}` · {meta['date']} (UTC+08:00) · {meta['started_at']} · run {run}\n")
+          PY
+      - name: Store immutable run pin
+        if: github.run_attempt == '1'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: day-pin-${{ github.run_id }}
+          path: pin/pinned.json
+          retention-days: 14
+          if-no-files-found: error
+
+  native:
+    needs: pin
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-2025
+            target: x86_64-pc-windows-gnu
+            binary: tg.exe
+          - platform: linux
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            binary: tg
+          - platform: macos
+            runner: macos-15
+            target: aarch64-apple-darwin
+            binary: tg
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      TG_BUILD_CHANNEL: day
+      TG_BUILD_SHA: ${{ needs.pin.outputs.sha }}
+      CARGO_BUILD_JOBS: '2'
+      RUSTUP_TOOLCHAIN: 1.93.0-${{ matrix.target }}
+      PYTHONUTF8: '1'
+    steps:
+      - name: Read verification tooling from the trusted workflow commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: automation
+          persist-credentials: false
+      - name: Read the pinned dev source without persisting credentials
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.pin.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libasound2-dev libudev-dev libx11-dev libxi-dev libxtst-dev libxkbcommon-dev pkg-config ffmpeg
+          command -v ffmpeg
+      - if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          (Get-Command gcc -ErrorAction Stop).Source
+      - name: Install the fixed native Rust toolchain
+        shell: bash
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+      - name: Verify native source, services, and release build
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          ffmpeg_args=()
+          if [ "$PLATFORM" = linux ]; then ffmpeg_args=(--ffmpeg "$(command -v ffmpeg)"); fi
+          python automation/tools/day_build.py validate --repo source --output diagnostics "${ffmpeg_args[@]}"
+      - name: Package and verify the unpacked deployment from a separate working directory
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          BINARY: ${{ matrix.binary }}
+        run: |
+          set -euo pipefail
+          assets_args=()
+          if [ "$PLATFORM" = linux ]; then assets_args=(--resources); fi
+          version=$(cargo metadata --manifest-path source/Cargo.toml --locked --no-deps --format-version 1 |
+            python -c 'import sys,json; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="tui-game"))')
+          python automation/tools/day_build.py bundle --repo source --sha "$TG_BUILD_SHA" --version "$version" \
+            --platform "$PLATFORM" --binary "source/target/release/$BINARY" --validation diagnostics/validation.json \
+            --output delivery "${assets_args[@]}"
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: day-diagnostics-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: |
+            diagnostics
+            delivery/checks
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload checked deployment and executable
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: day-${{ matrix.platform }}
+          path: |
+            delivery/*.zip
+            delivery/tg-*
+            delivery/verification.json
+          if-no-files-found: error
+          overwrite: true
+
+  verify:
+    needs: [pin, native]
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: day-{windows,linux,macos}
+          path: verified-input
+      - name: Verify all eight primary assets and generate checksums
+        env:
+          PINNED_SHA: ${{ needs.pin.outputs.sha }}
+          BEIJING_DATE: ${{ needs.pin.outputs.date }}
+        run: |
+          python tools/test_day.py
+          python tools/day_publish.py --artifacts verified-input --output delivery --sha "$PINNED_SHA" \
+            --date "$BEIJING_DATE" --run "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: day-verified-${{ github.run_attempt }}
+          path: delivery
+          if-no-files-found: error
+
+  publish:
+    needs: [pin, verify]
+    timeout-minutes: 20
+    if: github.event_name == 'schedule' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: day-{windows,linux,macos}
+          path: verified-input
+      - name: Verify assets and finalize the day draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED_SHA: ${{ needs.pin.outputs.sha }}
+          BEIJING_DATE: ${{ needs.pin.outputs.date }}
+        run: |
+          python tools/day_publish.py --artifacts verified-input --output delivery --sha "$PINNED_SHA" \
+            --date "$BEIJING_DATE" --run "$GITHUB_RUN_ID" --publish-repo "$GITHUB_REPOSITORY"
+

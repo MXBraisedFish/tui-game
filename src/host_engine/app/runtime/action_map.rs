@@ -219,22 +219,44 @@ pub(super) fn load_current_action_map(services: &mut EngineServices, world: &Run
   }
 }
 
-/// Install the active game package shortcuts, clearing page bindings if no matching package
-/// exists.
-pub(super) fn load_game_action_map(services: &mut EngineServices) {
+pub(super) fn game_keyboard_provenance(
+  services: &mut EngineServices,
+  package: &crate::host_engine::services::PackageInfo,
+  effective: &std::collections::HashMap<String, Vec<Vec<String>>>,
+) -> tg_service_lua::LuaKeyboardProvenance {
+  let Some(game) = &package.game else {
+    return Default::default();
+  };
+  let overrides = services
+    .storage
+    .read_key_binding_overrides(&mut services.log);
+  let stored = overrides.actions(&package.id.storage_key());
+  let mut provenance = tg_service_lua::LuaKeyboardProvenance::default();
+  for (id, action) in &game.actions {
+    if action.lock {
+      provenance.locked.insert(id.clone());
+    } else if let Some(keys) = stored.and_then(|actions| actions.get(id))
+      && effective.get(id) == Some(keys)
+    {
+      provenance.player.insert(id.clone(), keys.clone());
+    }
+  }
+  provenance
+}
+
+/// Install a validated game action snapshot and publish its bindings to the Lua session.
+pub(super) fn load_game_action_map(services: &mut EngineServices) -> bool {
   let Some(package_id) = services.game.package().cloned() else {
-    services.input.load_key_bindings(Vec::new());
-    return;
+    return false;
   };
   let Some(entry) = services.package.entry_by_id(&package_id) else {
-    services.input.load_key_bindings(Vec::new());
-    return;
+    return false;
   };
   let Some(package) = services.package.find_by_id(&package_id) else {
-    return;
+    return false;
   };
-  let Some(game) = package.game else {
-    return;
+  let Some(game) = &package.game else {
+    return false;
   };
   let entries = game
     .action_order
@@ -249,14 +271,23 @@ pub(super) fn load_game_action_map(services: &mut EngineServices) {
     })
     .collect::<Vec<_>>();
   match translate_action_map(&entries) {
-    Ok(bindings) => services.input.load_key_bindings(bindings),
+    Ok(bindings) => {
+      let provenance = game_keyboard_provenance(services, &package, &entry.key_actions);
+      services.input.load_key_bindings(bindings);
+      services.game.replace_keyboard_bindings(
+        entry.key_actions,
+        entry.key_default_actions,
+        provenance,
+      );
+      true
+    }
     Err(error) => {
       services.log.error_package(
         &package_id,
         LogSource::Input,
         format!("Failed to translate active game action map: {error:?}"),
       );
-      services.input.load_key_bindings(Vec::new());
+      false
     }
   }
 }

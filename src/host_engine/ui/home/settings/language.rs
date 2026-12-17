@@ -23,10 +23,12 @@ const MAX_NAME_LEN: u16 = 20;
 
 /// Resolved geometry and positions used to display language select.
 pub(crate) struct LanguageSelectLayout {
+  viewport: Rect,
   title_x: u16,
   title_y: u16,
   cell_rects: Vec<Rect>,
   cell_text_xs: Vec<u16>,
+  page: usize,
   page_start: usize,
   pages: usize,
   page_center: u16,
@@ -135,7 +137,7 @@ impl LanguageSelectUi {
       .map(|_| hit_area.create(&mut objects, HitAreaOptions::default()))
       .collect();
 
-    Self {
+    let mut ui = Self {
       selected_index,
       page: 1,
       registry,
@@ -150,7 +152,9 @@ impl LanguageSelectUi {
       flip_forward_area,
       flip_backward_area,
       cell_areas,
-    }
+    };
+    ui.normalize_page();
+    ui
   }
 
   /// Report whether this language select ui is first selection.
@@ -359,24 +363,41 @@ impl LanguageSelectUi {
   }
 
   fn flip_forward_rect(&self, layout: &LayoutService, pos: &LanguageSelectLayout) -> Option<Rect> {
-    (self.page > 1).then(|| Rect {
-      x: pos.flip_forward_x,
-      y: pos.page_y,
-      width: layout.get_text_width(
+    if pos.page <= 1 {
+      return None;
+    }
+    let cur_str = pos.page.to_string();
+    let cur_x = pos.page_center.saturating_sub(cur_str.len() as u16);
+    let avail = cur_x.saturating_sub(pos.flip_forward_x);
+    let width = layout
+      .get_text_width(
         &self.get_text("language.flip.forward"),
         Some(&self.build_key_params()),
-      ),
+      )
+      .min(avail);
+    (width > 0).then_some(Rect {
+      x: pos.flip_forward_x,
+      y: pos.page_y,
+      width,
       height: 1,
     })
   }
 
   fn flip_backward_rect(&self, layout: &LayoutService, pos: &LanguageSelectLayout) -> Option<Rect> {
-    if self.page >= pos.pages {
+    if pos.page >= pos.pages {
       return None;
     }
+    let tot_str = pos.pages.to_string();
+    let tot_end_x = pos
+      .page_center
+      .saturating_add(1)
+      .saturating_add(tot_str.len() as u16);
+    let avail = pos.flip_backward_max_x.saturating_sub(tot_end_x);
     let key_params = self.build_key_params();
-    let width = layout.get_text_width(&self.get_text("language.flip.backward"), Some(&key_params));
-    Some(Rect {
+    let width = layout
+      .get_text_width(&self.get_text("language.flip.backward"), Some(&key_params))
+      .min(avail);
+    (width > 0).then_some(Rect {
       x: pos.flip_backward_max_x.saturating_sub(width),
       y: pos.page_y,
       width,
@@ -408,6 +429,7 @@ impl LanguageSelectUi {
     hit_area: &HitAreaService,
   ) {
     let positions = self.compute_positions(layout);
+    self.page = positions.page;
     self.draw_content(render, canvas, layout, &positions);
     let viewport = layout.developer_viewport_rect();
     hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
@@ -417,7 +439,7 @@ impl LanguageSelectUi {
     if let Some(rect) = self.flip_backward_rect(layout, &positions) {
       hit_area.render_host(&mut self.objects, self.flip_backward_area, rect, canvas);
     }
-    let (start, _, _, _) = self.page_bounds();
+    let start = positions.page_start;
     for (id, rect) in self.cell_areas[start..]
       .iter()
       .copied()
@@ -454,7 +476,7 @@ impl LanguageSelectUi {
       .unwrap_or(MIN_CELL_WIDTH - 2)
       .max(MIN_CELL_WIDTH - 2);
 
-    let cell_width = max_name_w + 2;
+    let cell_width = (max_name_w + 2).min(term_w.max(1));
     let grid_available_h = term_h.saturating_sub(GRID_START_Y).saturating_sub(4);
     let rows = (grid_available_h / CELL_HEIGHT).max(1) as usize;
     let columns = (term_w / cell_width).max(1) as usize;
@@ -485,13 +507,13 @@ impl LanguageSelectUi {
         height: CELL_HEIGHT,
       });
 
-      let nw = name_widths[page_start + vi];
       let inner_w = cell_width.saturating_sub(2);
+      let nw = name_widths[page_start + vi].min(inner_w);
       let tx = cx + 1 + (inner_w.saturating_sub(nw)) / 2;
       cell_text_xs.push(tx);
     }
     let title = self.get_text("language.title");
-    let title_w = layout.get_text_width(&title, None);
+    let title_w = layout.get_text_width(&title, None).min(term_w);
     let title_x =
       viewport
         .x
@@ -508,7 +530,7 @@ impl LanguageSelectUi {
       self.get_text(self.confirm_hint_key()),
       self.get_text(self.back_hint_key()),
     );
-    let hint_w = layout.get_text_width(&hint, Some(&key_params));
+    let hint_w = layout.get_text_width(&hint, Some(&key_params)).min(term_w);
     let hint_x =
       viewport
         .x
@@ -516,10 +538,12 @@ impl LanguageSelectUi {
     let hint_y = viewport.y + term_h.saturating_sub(1);
 
     LanguageSelectLayout {
+      viewport,
       title_x,
       title_y: viewport.y.saturating_add(1),
       cell_rects,
       cell_text_xs,
+      page,
       page_start,
       pages,
       page_center,
@@ -668,6 +692,8 @@ impl LanguageSelectUi {
         x: pos.title_x,
         y: pos.title_y,
         text: format!("f%<fg:bright_magenta><b>{}</b></fg>", title),
+        max_width: Some(pos.viewport.width),
+        max_height: Some(1),
         ..Default::default()
       },
     );
@@ -682,8 +708,8 @@ impl LanguageSelectUi {
       } else {
         TextColor::Terminal(TerminalColor::White)
       };
-      if is_focused {
-        let r = &pos.cell_rects[vi];
+      let r = &pos.cell_rects[vi];
+      if is_focused && r.width >= 2 {
         render.draw_host_border_rect(
           canvas,
           r.x,
@@ -698,21 +724,24 @@ impl LanguageSelectUi {
         );
       }
 
-      render.draw_host_text(
-        canvas,
-        &DrawTextParams {
-          x: pos.cell_text_xs[vi],
-          y: pos.cell_rects[vi].y + 1,
-          text: entry.name.clone(),
-          fg: Some(fg),
-          max_width: Some(MAX_NAME_LEN),
-          overflow_marker: Some("...".to_string()),
-          wrap_mode: TextWrapMode::None,
-          ..Default::default()
-        },
-      );
+      let inner_w = r.width.saturating_sub(2).min(MAX_NAME_LEN);
+      if inner_w > 0 {
+        render.draw_host_text(
+          canvas,
+          &DrawTextParams {
+            x: pos.cell_text_xs[vi],
+            y: r.y + 1,
+            text: entry.name.clone(),
+            fg: Some(fg),
+            max_width: Some(inner_w),
+            overflow_marker: Some("...".to_string()),
+            wrap_mode: TextWrapMode::None,
+            ..Default::default()
+          },
+        );
+      }
     }
-    let cur_str = self.page.to_string();
+    let cur_str = pos.page.to_string();
     let tot_str = pos.pages.to_string();
     let cur_x = pos.page_center.saturating_sub(cur_str.len() as u16);
     let sep_x = pos.page_center;
@@ -745,30 +774,32 @@ impl LanguageSelectUi {
         ..Default::default()
       },
     );
-    if self.page > 1 {
+    if let Some(rect) = self.flip_forward_rect(layout, pos) {
       let fwd = self.get_text("language.flip.forward");
       render.draw_host_text(
         canvas,
         &DrawTextParams {
-          x: pos.flip_forward_x,
-          y: pos.page_y,
+          x: rect.x,
+          y: rect.y,
           text: fwd,
           params: Some(key_params.clone()),
+          max_width: Some(rect.width),
+          max_height: Some(1),
           ..Default::default()
         },
       );
     }
-    if self.page < pos.pages {
+    if let Some(rect) = self.flip_backward_rect(layout, pos) {
       let bwd = self.get_text("language.flip.backward");
-      let bwd_w = layout.get_text_width(&bwd, Some(&key_params));
-      let bwd_x = pos.flip_backward_max_x.saturating_sub(bwd_w);
       render.draw_host_text(
         canvas,
         &DrawTextParams {
-          x: bwd_x,
-          y: pos.page_y,
+          x: rect.x,
+          y: rect.y,
           text: bwd,
           params: Some(key_params.clone()),
+          max_width: Some(rect.width),
+          max_height: Some(1),
           ..Default::default()
         },
       );
@@ -787,6 +818,8 @@ impl LanguageSelectUi {
         y: pos.hint_y,
         text: format!("f%<fg:rgb(85,87,83)>{}</fg>", hint),
         params: Some(key_params),
+        max_width: Some(pos.viewport.width),
+        max_height: Some(1),
         ..Default::default()
       },
     );
@@ -867,5 +900,81 @@ mod tests {
   fn unknown_saved_language_is_treated_as_first_selection() {
     let ui = test_ui(Some("unknown"));
     assert!(ui.is_first_selection());
+  }
+
+  #[test]
+  fn resize_clamps_stale_page_and_narrow_layout_and_actions_stay_safe() {
+    use crate::host_engine::services::{InputActionEvent, InputEventType};
+
+    let press = |name: &str| {
+      UiEvent::Action(InputActionEvent {
+        event_type: InputEventType::Keyboard,
+        action: name.to_string(),
+        state: KeyState::Pressed,
+      })
+    };
+
+    let mut ui = test_ui(Some("en_us"));
+    let hit_area = HitAreaService::new();
+    let i18n = I18nService::new();
+    let mut render = RenderService::new();
+    let mut canvas = CanvasService::new();
+    let mut layout = LayoutService::new();
+
+    // Narrow viewport forces 1 item per page (2 pages); flip to page 2.
+    layout.resize_physical(12, 10);
+    canvas.begin_frame(&layout);
+    ui.objects_mut().begin_render();
+    ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    let narrow_pos = ui.compute_positions(&layout);
+    assert_eq!(narrow_pos.pages, 2);
+    assert!(narrow_pos.cell_rects[0].width <= 12);
+    ui.handle_event(&press("language_select.flip_backward"));
+    assert_eq!(ui.page, 2);
+    assert_eq!(ui.selected_index, 1);
+
+    // Widening window collapses to 1 page: render must clamp self.page back to 1
+    // and hide the forward flip rect.
+    layout.resize_physical(80, 24);
+    canvas.begin_frame(&layout);
+    ui.objects_mut().begin_render();
+    ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    assert_eq!(ui.page, 1);
+    let wide_pos = ui.compute_positions(&layout);
+    assert_eq!(wide_pos.pages, 1);
+    assert!(ui.flip_forward_rect(&layout, &wide_pos).is_none());
+    assert!(ui.flip_backward_rect(&layout, &wide_pos).is_none());
+
+    // Action matrix: navigation, released ignored, right-press back, left-click confirm.
+    assert_eq!(
+      ui.handle_event(&UiEvent::Action(InputActionEvent {
+        event_type: InputEventType::Keyboard,
+        action: "language_select.back".to_string(),
+        state: KeyState::Released,
+      })),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&press("language_select.back")),
+      Some(LanguageSelectCommand::Back)
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Press {
+        id: ui.back_area,
+        button: MouseButton::Right,
+        x: 0,
+        y: 0,
+      })),
+      Some(LanguageSelectCommand::Back)
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.cell_areas[0],
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      Some(LanguageSelectCommand::Confirm("en_us".to_string()))
+    );
   }
 }

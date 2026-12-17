@@ -189,19 +189,21 @@ impl SecuritySettingsUi {
   ) {
     let viewport = layout.developer_viewport_rect();
     let title = i18n.get_runtime_text(NS, "security_settings.title");
-    let title_x = viewport.x.saturating_add(layout.resolve_x(
-      LayoutService::ALIGN_CENTER,
-      layout.get_text_width(&title, None),
-      0,
-    ));
+    let title_w = layout.get_text_width(&title, None).min(viewport.width);
+    let title_x =
+      viewport
+        .x
+        .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, title_w, 0));
     let title_y = viewport.y.saturating_add(1);
     let hint = self.hint(i18n);
     let params = RichTextParams::from_action_map(&Self::action_map(), "security_settings.");
-    let hint_x = viewport.x.saturating_add(layout.resolve_x(
-      LayoutService::ALIGN_CENTER,
-      layout.get_text_width(&hint, Some(&params)),
-      0,
-    ));
+    let hint_w = layout
+      .get_text_width(&hint, Some(&params))
+      .min(viewport.width);
+    let hint_x =
+      viewport
+        .x
+        .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, hint_w, 0));
     let hint_y = viewport.y.saturating_add(viewport.height.saturating_sub(1));
     let rows = self.rows(i18n, layout);
     let widths: [u16; ROW_LEN] = std::array::from_fn(|i| layout.get_text_width(&rows[i], None));
@@ -214,33 +216,43 @@ impl SecuritySettingsUi {
         / 2,
     );
 
-    render.draw_host_text(
-      canvas,
-      &DrawTextParams {
-        x: title_x,
-        y: title_y,
-        text: format!("f%<fg:bright_magenta>{title}</fg>"),
-        bold: true,
-        ..Default::default()
-      },
-    );
+    if viewport.width > 0 && viewport.height > 0 {
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: title_x,
+          y: title_y,
+          text: format!("f%<fg:bright_magenta>{title}</fg>"),
+          bold: true,
+          max_width: Some(viewport.width),
+          max_height: Some(1),
+          ..Default::default()
+        },
+      );
+    }
     hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
     for (index, row) in rows.iter().enumerate() {
       let width = if index >= DEFAULT_START {
         default_row_width
       } else {
         widths[index]
-      };
+      }
+      .min(viewport.width);
       let x = viewport
         .x
         .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, width, 0));
       let y = start_y.saturating_add(index as u16);
+      if y >= hint_y || width == 0 {
+        continue;
+      }
       render.draw_host_text(
         canvas,
         &DrawTextParams {
           x,
           y,
           text: row.clone(),
+          max_width: Some(width),
+          max_height: Some(1),
           ..Default::default()
         },
       );
@@ -258,16 +270,20 @@ impl SecuritySettingsUi {
         );
       }
     }
-    render.draw_host_text(
-      canvas,
-      &DrawTextParams {
-        x: hint_x,
-        y: hint_y,
-        text: hint,
-        params: Some(params),
-        ..Default::default()
-      },
-    );
+    if viewport.width > 0 && viewport.height > 0 {
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: hint_x,
+          y: hint_y,
+          text: hint,
+          params: Some(params),
+          max_width: Some(viewport.width),
+          max_height: Some(1),
+          ..Default::default()
+        },
+      );
+    }
   }
 
   fn confirm_selected(&self) -> Option<SecuritySettingsCommand> {
@@ -421,5 +437,97 @@ mod tests {
       ui.confirm_selected(),
       Some(SecuritySettingsCommand::SetDefaultDebug(true))
     );
+  }
+
+  #[test]
+  fn action_matrix_pointer_and_narrow_render_stay_within_bounds() {
+    use crate::host_engine::services::{InputActionEvent, InputEventType};
+
+    let press = |name: &str| {
+      UiEvent::Action(InputActionEvent {
+        event_type: InputEventType::Keyboard,
+        action: name.to_string(),
+        state: KeyState::Pressed,
+      })
+    };
+
+    let hit_area = HitAreaService::new();
+    let mut ui = SecuritySettingsUi::init(&hit_area);
+    ui.set_defaults(false, true);
+
+    assert_eq!(ui.handle_event(&press("security_settings.focus_up")), None);
+    assert_eq!(ui.selected_index, 4);
+    assert_eq!(
+      ui.handle_event(&press("security_settings.confirm")),
+      Some(SecuritySettingsCommand::SetDefaultDebug(false))
+    );
+    assert_eq!(
+      ui.handle_event(&press("security_settings.focus_down")),
+      None
+    );
+    assert_eq!(ui.selected_index, 0);
+    for (idx, name) in [
+      "security_settings.focus_reset_terminal",
+      "security_settings.focus_reset_status",
+      "security_settings.focus_reset_debug",
+      "security_settings.focus_default_status",
+      "security_settings.focus_default_debug",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+      assert_eq!(ui.handle_event(&press(name)), None);
+      assert_eq!(ui.selected_index, idx);
+    }
+    assert_eq!(
+      ui.handle_event(&press("security_settings.back")),
+      Some(SecuritySettingsCommand::Back)
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::Action(InputActionEvent {
+        event_type: InputEventType::Keyboard,
+        action: "security_settings.back".to_string(),
+        state: KeyState::Released,
+      })),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::HoverEnter {
+        id: ui.menu_areas[3],
+        x: 0,
+        y: 0,
+      })),
+      None
+    );
+    assert_eq!(ui.selected_index, 3);
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.menu_areas[3],
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      Some(SecuritySettingsCommand::SetDefaultStatus(true))
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Press {
+        id: ui.back_area,
+        button: MouseButton::Right,
+        x: 0,
+        y: 0,
+      })),
+      Some(SecuritySettingsCommand::Back)
+    );
+
+    let mut render = RenderService::new();
+    let mut canvas = CanvasService::new();
+    let mut layout = LayoutService::new();
+    let i18n = I18nService::new();
+    for (w, h) in [(80u16, 24u16), (24, 10), (10, 6), (4, 3)] {
+      layout.resize_physical(w, h);
+      canvas.begin_frame(&layout);
+      ui.objects_mut().begin_render();
+      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    }
   }
 }

@@ -2,12 +2,15 @@
 
 use std::time::Duration;
 
-use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
   ActionMapEntry, CanvasCell, CanvasService, ComposedCell, ComposedFrame, DrawTextParams,
-  I18nService, InputActionEvent, InputService, KeyEventKind, KeyState, LayoutService, LogService,
-  MouseButton, MouseEventKind, RenderService, RichTextParams, ScreenshotRect, ScreenshotService,
-  StorageService, SystemEvent, TerminalColor, TextColor,
+  I18nService, InputActionEvent, InputService, Key, KeyEventKind, KeyState, LayoutService,
+  LogService, MouseButton, MouseEventKind, RenderService, RichTextParams, ScreenshotRect,
+  ScreenshotService, StorageService, SystemEvent, TerminalColor, TextColor,
+};
+use tg_service_input::ScrollDirection;
+use tg_service_popup::{
+  PopupAnchor, PopupMargin, PopupPadding, PopupPriority, PopupService, PopupSpec,
 };
 
 const DOUBLE_SCREENSHOT_ACTION_WINDOW: Duration = Duration::from_millis(300);
@@ -184,9 +187,11 @@ impl ScreenshotCaptureUi {
   /// * `storage` - The deployment-relative storage service.
   /// * `log` - The service receiving diagnostic records.
   /// * `actions` - The actions.
+  #[allow(clippy::too_many_arguments)]
   pub fn handle_input(
     &mut self,
     input: &mut InputService,
+    popup: &mut PopupService,
     layout: &LayoutService,
     i18n: &I18nService,
     storage: &StorageService,
@@ -208,6 +213,27 @@ impl ScreenshotCaptureUi {
       return None;
     }
     if self.guide_visible {
+      let page = raw_keys
+        .iter()
+        .filter(|key| key.kind == KeyEventKind::Press)
+        .find_map(|key| match key.key {
+          Key::PageDown => Some(ScrollDirection::Down),
+          Key::PageUp => Some(ScrollDirection::Up),
+          _ => None,
+        })
+        .or_else(|| {
+          system_events.iter().find_map(|event| match event {
+            SystemEvent::Mouse(mouse) if mouse.kind == MouseEventKind::Scroll => mouse.scroll,
+            _ => None,
+          })
+        });
+      match page {
+        Some(ScrollDirection::Down) => {
+          popup.next_page(PopupAnchor::TopLeft, layout.physical_size())
+        }
+        Some(ScrollDirection::Up) => popup.prev_page(PopupAnchor::TopLeft, layout.physical_size()),
+        _ => false,
+      };
       return None;
     }
 
@@ -333,9 +359,6 @@ impl ScreenshotCaptureUi {
       layout.physical_size().width,
       layout.physical_size().height,
     );
-    if self.guide_visible {
-      self.draw_guide(render, canvas, layout, i18n);
-    }
     if let Some(menu) = self.menu {
       self.draw_menu(render, canvas, i18n, menu);
     }
@@ -471,43 +494,40 @@ impl ScreenshotCaptureUi {
     }
   }
 
-  fn draw_guide(
-    &self,
-    render: &mut RenderService,
-    canvas: &mut CanvasService,
-    layout: &LayoutService,
-    i18n: &I18nService,
-  ) {
-    let bg = TextColor::Rgb {
-      r: 40,
-      g: 40,
-      b: 40,
-    };
-    let params = self.guide_rich_text_params();
-    let text = i18n.get_runtime_text("screenshot", "screenshot.guide");
-    let max_width = 72.min(layout.physical_width().saturating_sub(2));
-    let text_params = DrawTextParams {
-      x: 1,
-      y: 1,
-      text,
-      params: Some(params),
-      bg: Some(bg.clone()),
-      max_width: Some(max_width),
-      wrap_mode: TextWrapMode::Auto,
-      ..Default::default()
-    };
-    let size = layout.get_draw_text_size(&text_params);
-    render.draw_host_filled_rect(
-      canvas,
-      0,
-      0,
-      size.width.saturating_add(2).min(layout.physical_width()),
-      size.height.saturating_add(2).min(layout.physical_height()),
-      Some(" ".to_string()),
+  pub(crate) const GUIDE_SOURCE: &str = "screenshot-guide";
+
+  pub(crate) fn guide_popup(&self, i18n: &I18nService) -> PopupSpec {
+    PopupSpec::rich(
+      i18n.get_runtime_text("screenshot", "screenshot.guide"),
+      Some(self.guide_rich_text_params()),
+      TextColor::Terminal(TerminalColor::White),
+    )
+    .with_anchor(PopupAnchor::TopLeft)
+    .with_limits(Some(72), None)
+    .with_box(
+      false,
+      PopupPadding {
+        horizontal: 1,
+        vertical: 1,
+      },
+      PopupMargin {
+        horizontal: 0,
+        vertical: 0,
+      },
+    )
+    .with_colors(
+      Some(TextColor::Rgb {
+        r: 40,
+        g: 40,
+        b: 40,
+      }),
       None,
-      Some(bg),
-    );
-    render.draw_host_text(canvas, &text_params);
+    )
+    .with_lifetime(Duration::ZERO, true)
+    .with_policy(PopupPriority::Normal, false)
+    .with_paginated(true)
+    .with_source(Self::GUIDE_SOURCE)
+    .with_dedup_key(Self::GUIDE_SOURCE)
   }
 
   fn guide_rich_text_params(&self) -> RichTextParams {

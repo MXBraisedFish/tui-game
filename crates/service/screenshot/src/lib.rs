@@ -806,6 +806,8 @@ fn style_json(style: &TextStyle) -> serde_json::Value {
     "italic": style.italic,
     "underline": style.underline,
     "strike": style.strike,
+    "blink": style.blink,
+    "hidden": style.hidden,
     "reverse": style.reverse,
     "dim": style.dim,
   })
@@ -3445,5 +3447,413 @@ mod tests {
     fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
     assert!(ScreenshotService::read_json(&path).is_none());
     let _ = std::fs::remove_dir_all(root);
+  }
+
+  #[test]
+  fn real_screenshot_round_trip_covers_crop_text_transparency_styles_and_bad_formats() {
+    let root = std::env::temp_dir().join(format!(
+      "tg-screenshot-round-trip-{}-{}",
+      std::process::id(),
+      timestamp()
+    ));
+    let mut log = LogService::new();
+    let storage = StorageService::new(root.clone(), &mut log).expect("isolated deployment root");
+    let font_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+      .join("../../../assets/fonts/mmo.ttf")
+      .canonicalize()
+      .expect("bundled reference font");
+    let font_argument = font_path.to_string_lossy().into_owned();
+
+    let a_style = TextStyle {
+      foreground: Some(TextColor::Terminal(TerminalColor::Red)),
+      bold: true,
+      underline: true,
+      ..TextStyle::default()
+    };
+    let wide_style = TextStyle {
+      foreground: Some(TextColor::ForceRgb {
+        r: 12,
+        g: 200,
+        b: 90,
+      }),
+      background: Some(TextColor::Transparent),
+      bold: true,
+      ..TextStyle::default()
+    };
+    let b_style = TextStyle {
+      foreground: Some(TextColor::Rgb {
+        r: 10,
+        g: 20,
+        b: 30,
+      }),
+      background: Some(TextColor::Rgb {
+        r: 40,
+        g: 50,
+        b: 60,
+      }),
+      italic: true,
+      strike: true,
+      dim: true,
+      ..TextStyle::default()
+    };
+    let edge_style = TextStyle {
+      foreground: Some(TextColor::Terminal(TerminalColor::Cyan)),
+      background: Some(TextColor::Rgb { r: 5, g: 6, b: 7 }),
+      ..TextStyle::default()
+    };
+
+    let mut frame = ComposedFrame::new(8, 3);
+    frame.set(0, 1, ComposedCell::Text(CanvasCell::new("Z")));
+    frame.set(1, 1, ComposedCell::Text(CanvasCell::new("Q")));
+    frame.set(2, 1, ComposedCell::Text(CanvasCell::styled("A", a_style)));
+    frame.set(3, 1, ComposedCell::Text(CanvasCell::new(" ")));
+    frame.set(
+      4,
+      1,
+      ComposedCell::Text(CanvasCell::styled("中", wide_style)),
+    );
+    frame.set(5, 1, ComposedCell::Text(CanvasCell::continuation()));
+    frame.set(6, 1, ComposedCell::Text(CanvasCell::styled("B", b_style)));
+    frame.set(
+      7,
+      1,
+      ComposedCell::Text(CanvasCell::styled("文", edge_style)),
+    );
+    for x in 0..2 {
+      frame.set(x, 2, ComposedCell::Text(CanvasCell::new("Y")));
+    }
+    frame.set(
+      2,
+      2,
+      ComposedCell::Text(CanvasCell::styled(
+        "█",
+        TextStyle {
+          foreground: Some(TextColor::Transparent),
+          background: Some(TextColor::Rgb { r: 1, g: 2, b: 3 }),
+          ..TextStyle::default()
+        },
+      )),
+    );
+    frame.set(
+      3,
+      2,
+      ComposedCell::Text(CanvasCell::styled(
+        "█",
+        TextStyle {
+          foreground: Some(TextColor::Rgb {
+            r: 200,
+            g: 100,
+            b: 50,
+          }),
+          background: Some(TextColor::Rgb { r: 9, g: 8, b: 7 }),
+          hidden: true,
+          underline: true,
+          strike: true,
+          ..TextStyle::default()
+        },
+      )),
+    );
+    frame.set(
+      4,
+      2,
+      ComposedCell::Text(CanvasCell::styled(
+        "█",
+        TextStyle {
+          foreground: Some(TextColor::Terminal(TerminalColor::Red)),
+          background: Some(TextColor::Terminal(TerminalColor::Blue)),
+          reverse: true,
+          ..TextStyle::default()
+        },
+      )),
+    );
+    frame.set(
+      5,
+      2,
+      ComposedCell::Text(CanvasCell::styled(
+        " ",
+        TextStyle {
+          foreground: Some(TextColor::Transparent),
+          background: Some(TextColor::Rgb {
+            r: 12,
+            g: 34,
+            b: 56,
+          }),
+          ..TextStyle::default()
+        },
+      )),
+    );
+    frame.set(6, 2, ComposedCell::Empty);
+    frame.set(
+      7,
+      2,
+      ComposedCell::Text(CanvasCell::styled(
+        "█",
+        TextStyle {
+          foreground: Some(TextColor::Terminal(TerminalColor::Blue)),
+          bold: true,
+          blink: true,
+          ..TextStyle::default()
+        },
+      )),
+    );
+
+    let selection = ScreenshotRect {
+      x: 2,
+      y: 1,
+      width: 6,
+      height: 2,
+    };
+    assert_eq!(
+      ScreenshotService::normalize_selection(&frame, selection),
+      Some(selection)
+    );
+    assert_eq!(
+      ScreenshotService::plain_text(&frame, selection),
+      "A 中B文\n███  █"
+    );
+
+    let png_path = storage.screenshot_dir_path().join("round-trip.png");
+    let json_path = ScreenshotService::new()
+      .write_json(&storage, &frame, selection, Some(&png_path), &mut log)
+      .expect("write screenshot record");
+    assert!(json_path.starts_with(storage.screenshot_cache_dir_path()));
+
+    let document = ScreenshotService::read_json(&json_path).expect("read screenshot record");
+    assert_eq!(document["selection"], json!(selection));
+    assert_eq!(document["frame"], json!({"width": 8, "height": 3}));
+    assert_eq!(document["plain_text"], "A 中B文\n███  █");
+    assert_eq!(document["png_path"], png_path.to_string_lossy().as_ref());
+    let timestamp = document["timestamp"]
+      .as_str()
+      .expect("screenshot timestamp");
+    assert!(!timestamp.is_empty());
+    assert_eq!(
+      json_path.file_name().unwrap().to_string_lossy(),
+      format!("{timestamp}.json")
+    );
+
+    let rows = document["rich_text"].as_array().expect("rich text rows");
+    assert_eq!(rows.len(), 2);
+    let row0 = rows[0].as_array().expect("first rich text row");
+    assert_eq!(
+      row0
+        .iter()
+        .map(|cell| cell["x"].as_u64().unwrap())
+        .collect::<Vec<_>>(),
+      vec![0, 1, 2, 4, 5]
+    );
+    assert_eq!(
+      row0
+        .iter()
+        .map(|cell| cell["text"].as_str().unwrap())
+        .collect::<Vec<_>>(),
+      vec!["A", " ", "中", "B", "文"]
+    );
+    assert_eq!(row0[0]["style"]["fg"], "red");
+    assert!(row0[0]["style"]["bg"].is_null());
+    assert_eq!(row0[0]["style"]["bold"], true);
+    assert_eq!(row0[0]["style"]["underline"], true);
+    assert_eq!(row0[2]["style"]["fg"], "#0CC85A");
+    assert_eq!(row0[2]["style"]["bg"], "transparent");
+    assert_eq!(row0[3]["style"]["fg"], "#0A141E");
+    assert_eq!(row0[3]["style"]["bg"], "#28323C");
+    assert_eq!(row0[3]["style"]["italic"], true);
+    assert_eq!(row0[3]["style"]["strike"], true);
+    assert_eq!(row0[3]["style"]["dim"], true);
+    assert_eq!(row0[4]["style"]["fg"], "cyan");
+    assert_eq!(row0[4]["style"]["bg"], "#050607");
+
+    let row1 = rows[1].as_array().expect("second rich text row");
+    assert_eq!(
+      row1
+        .iter()
+        .map(|cell| cell["x"].as_u64().unwrap())
+        .collect::<Vec<_>>(),
+      vec![0, 1, 2, 3, 5]
+    );
+    assert_eq!(
+      row1
+        .iter()
+        .map(|cell| cell["text"].as_str().unwrap())
+        .collect::<Vec<_>>(),
+      vec!["█", "█", "█", " ", "█"]
+    );
+    assert_eq!(row1[0]["style"]["fg"], "transparent");
+    assert_eq!(row1[0]["style"]["bg"], "#010203");
+    assert_eq!(row1[1]["style"]["fg"], "#C86432");
+    assert_eq!(row1[1]["style"]["bg"], "#090807");
+    assert_eq!(row1[1]["style"]["hidden"], true);
+    assert_eq!(row1[1]["style"]["underline"], true);
+    assert_eq!(row1[1]["style"]["strike"], true);
+    assert_eq!(row1[2]["style"]["fg"], "red");
+    assert_eq!(row1[2]["style"]["bg"], "blue");
+    assert_eq!(row1[2]["style"]["reverse"], true);
+    assert_eq!(row1[3]["style"]["fg"], "transparent");
+    assert_eq!(row1[3]["style"]["bg"], "#0C2238");
+    assert_eq!(row1[4]["style"]["fg"], "blue");
+    assert!(row1[4]["style"]["bg"].is_null());
+    assert_eq!(row1[4]["style"]["bold"], true);
+    assert_eq!(row1[4]["style"]["blink"], true);
+
+    let renderer = TerminalFrameRasterizer::load(std::slice::from_ref(&font_argument), &root)
+      .expect("isolated rasterizer");
+    let expected = renderer
+      .render(&frame, selection, RecordingPixelScale::Original, |_, _| {
+        true
+      })
+      .expect("render cropped selection");
+    assert_eq!(expected.dimensions(), (90, 72));
+    let full = renderer
+      .render(
+        &frame,
+        ScreenshotService::whole_frame_rect(&frame).unwrap(),
+        RecordingPixelScale::Original,
+        |_, _| true,
+      )
+      .expect("render whole frame");
+    assert_eq!(full.dimensions(), (120, 108));
+    let origin_x = renderer.metrics.cell_x(u32::from(selection.x));
+    let origin_y = u32::from(selection.y) * renderer.metrics.cell_height;
+    let cropped = image::imageops::crop_imm(&full, origin_x, origin_y, 90, 72).to_image();
+    assert_eq!(expected, cropped);
+
+    let pixel = |x: u32, y: u32| expected.get_pixel(x, y).0;
+    assert!(
+      expected.pixels().all(|pixel| pixel.0[3] == 255),
+      "transparent and default styles keep the PNG opaque"
+    );
+    for x in 0..15 {
+      assert_eq!(pixel(x, 32), [239, 41, 41, 255], "bold red underline");
+    }
+    for y in 36..72 {
+      for x in 0..15 {
+        assert_eq!(pixel(x, y), [211, 215, 207, 255], "transparent fg block");
+      }
+      for x in 15..30 {
+        assert_eq!(pixel(x, y), [9, 8, 7, 255], "hidden block keeps background");
+      }
+      for x in 30..45 {
+        assert_eq!(pixel(x, y), [52, 101, 164, 255], "reverse block");
+      }
+      for x in 45..60 {
+        assert_eq!(pixel(x, y), [12, 34, 56, 255], "styled space background");
+      }
+      for x in 60..75 {
+        assert_eq!(pixel(x, y), [0, 0, 0, 255], "empty cell stays black");
+      }
+      for x in 75..90 {
+        assert_eq!(pixel(x, y), [114, 159, 207, 255], "bold blink block");
+      }
+    }
+    assert!(
+      (75..90).any(|x| (0..36).any(|y| pixel(x, y)[1] > 100)),
+      "right-edge wide glyph ink stays inside the final cropped column"
+    );
+
+    let (event_tx, event_rx) = crossbeam_channel::unbounded::<ScreenshotAsyncEvent>();
+    run_screenshot_task(
+      TaskId(42),
+      ScreenshotTask {
+        frame: frame.clone(),
+        selection,
+        png_path: png_path.clone(),
+        fonts: vec![font_argument],
+        deployment_root: root.clone(),
+      },
+      &event_tx,
+      &TaskCancellation::new(TaskId(42)),
+    )
+    .expect("write real screenshot PNG");
+    let events = event_rx.try_iter().collect::<Vec<_>>();
+    assert!(events.iter().any(|event| matches!(
+      event,
+      ScreenshotAsyncEvent::Saved { task_id, png_path: saved }
+        if *task_id == TaskId(42) && saved == &png_path
+    )));
+    assert!(
+      !events
+        .iter()
+        .any(|event| matches!(event, ScreenshotAsyncEvent::Failed { .. }))
+    );
+    let decoded = image::open(&png_path)
+      .expect("decode written PNG")
+      .to_rgba8();
+    assert_eq!(decoded, expected);
+
+    let valid = serde_json::to_vec(&document).unwrap();
+    let bad_dir = root.join("bad");
+    fs::create_dir_all(&bad_dir).unwrap();
+    assert!(ScreenshotService::read_json(&bad_dir.join("missing.json")).is_none());
+    let must_reject = |name: &str, bytes: &[u8]| {
+      let path = bad_dir.join(name);
+      fs::write(&path, bytes).unwrap();
+      assert!(
+        ScreenshotService::read_json(&path).is_none(),
+        "bad format must be rejected: {name}"
+      );
+    };
+    must_reject("garbage.json", b"not a screenshot record");
+    must_reject("truncated.json", &valid[..valid.len() - 5]);
+    assert_rejected_after_mutation(&bad_dir, "wrong-version.json", &document, |value| {
+      value["schema_version"] = json!(MEDIA_MANIFEST_VERSION + 1);
+    });
+    assert_rejected_after_mutation(&bad_dir, "missing-version.json", &document, |value| {
+      value.as_object_mut().unwrap().remove("schema_version");
+    });
+    assert_rejected_after_mutation(&bad_dir, "string-version.json", &document, |value| {
+      value["schema_version"] = json!("2");
+    });
+    assert_rejected_after_mutation(
+      &bad_dir,
+      "missing-selection-width.json",
+      &document,
+      |value| {
+        value["selection"].as_object_mut().unwrap().remove("width");
+      },
+    );
+    assert_rejected_after_mutation(
+      &bad_dir,
+      "missing-selection-height.json",
+      &document,
+      |value| {
+        value["selection"].as_object_mut().unwrap().remove("height");
+      },
+    );
+    assert_rejected_after_mutation(&bad_dir, "zero-selection.json", &document, |value| {
+      value["selection"]["width"] = json!(0);
+    });
+    assert_rejected_after_mutation(&bad_dir, "oversized-selection.json", &document, |value| {
+      value["selection"]["width"] = json!(1025);
+      value["selection"]["height"] = json!(1024);
+    });
+    assert_rejected_after_mutation(&bad_dir, "overflow-selection.json", &document, |value| {
+      value["selection"]["width"] = json!(u64::MAX);
+      value["selection"]["height"] = json!(2);
+    });
+    assert_rejected_after_mutation(&bad_dir, "non-object-selection.json", &document, |value| {
+      value["selection"] = json!("bad");
+    });
+    let oversized = bad_dir.join("oversized.json");
+    let oversized_file = fs::File::create(&oversized).unwrap();
+    oversized_file.set_len((32 << 20) + 1).unwrap();
+    assert!(ScreenshotService::read_json(&oversized).is_none());
+    assert!(ScreenshotService::read_json(&json_path).is_some());
+    fs::remove_dir_all(root).unwrap();
+  }
+
+  fn assert_rejected_after_mutation(
+    directory: &Path,
+    name: &str,
+    document: &serde_json::Value,
+    mutate: impl FnOnce(&mut serde_json::Value),
+  ) {
+    let mut value = document.clone();
+    mutate(&mut value);
+    let path = directory.join(name);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    assert!(
+      ScreenshotService::read_json(&path).is_none(),
+      "bad format must be rejected: {name}"
+    );
   }
 }

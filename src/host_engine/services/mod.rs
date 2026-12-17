@@ -60,7 +60,7 @@ pub use package::{
 pub use random::{RandomGeneratorId, RandomSeed, RandomService};
 pub use recording::{
   RecordingAsyncEvent, RecordingPlayback, RecordingService, RecordingState,
-  load_recording_playback, load_recording_playback_metadata,
+  load_recording_playback_metadata,
 };
 pub use render::{BorderStyle, RenderService};
 pub use render_pipeline::{ComposedCell, ComposedFrame, FrameCompositor, FramePresenter};

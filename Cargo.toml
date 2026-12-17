@@ -61,6 +61,9 @@ tg-service-clipboard = { path = "crates/service/clipboard" }
 tg-service-file = { path = "crates/service/file" }
 tg-service-image = { path = "crates/service/image" }
 crossterm = { workspace = true }
+fontdue = "0.9"
+ring = "0.17.14"
+serde = { workspace = true }
 unicode-width = { workspace = true }
 unicode-segmentation = { workspace = true }
 serde_json = { version = "1.0.150", features = ["preserve_order"] }

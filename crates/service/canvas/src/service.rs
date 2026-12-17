@@ -786,6 +786,17 @@ impl CanvasService {
     Self::draw_layout_lines(self.top.buffer_mut(), x, y, params.line_align, &lines);
   }
 
+  /// Paint a measured line on the top surface at its resolved position.
+  pub fn top_layout_line(&mut self, x: u16, y: u16, line: &LayoutLine) {
+    Self::draw_layout_lines(
+      self.top.buffer_mut(),
+      i32::from(x),
+      i32::from(y),
+      TextAlign::Left,
+      std::slice::from_ref(line),
+    );
+  }
+
   /// Write styled text to the host buffer with grapheme-width and surface clipping rules.
   pub fn host_rich_text_segments(&mut self, segments: &[RichTextSegment], params: &DrawTextParams) {
     self.host_rich_text_segments_at(i32::from(params.x), i32::from(params.y), segments, params);

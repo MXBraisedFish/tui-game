@@ -3,6 +3,7 @@
 mod async_runtime;
 mod boot_output;
 mod event_queue;
+mod navigation_repeat;
 mod runtime;
 mod services;
 mod state_machine;
@@ -18,4 +19,5 @@ pub use state_machine::{
   GameState, HostMachineState, HostState, MainHostState, OverlayKind, OverlayStackTransition,
   RuntimeClosingState, UiNodeKind, UiNodeState,
 };
+pub(crate) use world::CliLaunch;
 pub use world::RuntimeWorld;

@@ -111,6 +111,31 @@ pub struct PackageInfo {
   watched_files: Vec<PathBuf>,
 }
 
+impl PackageInfo {
+  /// Return the declared command without changing the package's launch eligibility.
+  pub fn command(&self) -> Option<&str> {
+    self
+      .game
+      .as_ref()
+      .map(|game| game.command.as_str())
+      .or_else(|| {
+        self
+          .screensaver
+          .as_ref()
+          .map(|saver| saver.command.as_str())
+      })
+  }
+}
+
+/// Report whether a package command can be registered as a CLI shortcut.
+pub fn valid_package_command(command: &str) -> bool {
+  let mut bytes = command.bytes();
+  bytes
+    .next()
+    .is_some_and(|first| first.is_ascii_alphabetic())
+    && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
 /// A lightweight package snapshot for UI lists.
 ///
 /// # Fields
@@ -661,6 +686,7 @@ pub struct PackageService {
   retry_after: Option<Instant>,
   scan_failed: bool,
   index: HashMap<PackageId, usize>,
+  command_index: HashMap<(PackageType, String), Vec<PackageId>>,
   bindings_revision: u64,
   user_game_key_actions: BTreeMap<String, BTreeMap<String, Vec<Vec<String>>>>,
   last_scan: Option<ScanRequest>,
@@ -782,6 +808,72 @@ impl PackageService {
     {
       log_package_event(log, event);
     }
+  }
+
+  /// Discover packages through the normal parser without watchers, repairs, or log writes.
+  ///
+  /// # Arguments
+  ///
+  /// * `root` - The existing deployment to inspect.
+  /// * `language` - The registered language selected for package text.
+  /// * `missing_template` - The fallback for unavailable translations.
+  pub fn inspect(
+    &mut self,
+    root: &Path,
+    language: &str,
+    missing_template: &str,
+  ) -> Vec<PackageEvent> {
+    self.configure_scan(root, language, missing_template);
+    let request = self.last_scan.as_ref().expect("scan has been configured");
+    let report = scan_all_packages(request, &mut |_| {}, count_package_candidates(request));
+    let mut events = report.events;
+    if report.snapshot.incomplete {
+      self.defer_retry();
+    } else {
+      self.publish_snapshot(report.snapshot);
+    }
+    events.sort_by_cached_key(|event| format!("{event:?}"));
+    events
+  }
+
+  /// Return all current game or screensaver IDs matching a shortcut, in stable order.
+  pub fn command_candidates(&self, kind: PackageType, command: &str) -> &[PackageId] {
+    self
+      .command_index
+      .get(&(kind, command.to_ascii_lowercase()))
+      .map_or(&[], Vec::as_slice)
+  }
+
+  /// Inspect a package before finalizing a generated development directory.
+  ///
+  /// # Arguments
+  ///
+  /// * `directory` - The staging directory holding a complete package.
+  /// * `kind` - The expected package type.
+  /// * `language` - The registered language for package text.
+  ///
+  /// # Errors
+  ///
+  /// Return the manifest, metadata, or entry error found by the normal package parser.
+  pub fn inspect_development_package(
+    directory: &Path,
+    kind: PackageType,
+    language: &str,
+  ) -> Result<PackageInfo, String> {
+    let name = directory
+      .file_name()
+      .and_then(|name| name.to_str())
+      .ok_or("invalid package directory name")?;
+    let request = ScanRequest {
+      sequence: 0,
+      root: directory.to_path_buf(),
+      language_code: language.to_string(),
+      missing_template: "[Missing i18n Key: {value:missing_key}]".to_string(),
+    };
+    let info = read_package(directory, name, &kind, &PackageSource::Mod, &request)
+      .map_err(|error| format!("{}: {}", error.field_path, error.reason))?;
+    resolve_package_entry_path(&info)?;
+    Ok(info)
   }
 
   /// Queue a background package rescan without blocking the host frame.
@@ -1184,12 +1276,27 @@ impl PackageService {
 
   fn publish_snapshot(&mut self, snapshot: PackageSnapshot) {
     self.scan_failed = false;
-    self.index.clear();
+    let mut index = HashMap::new();
+    let mut commands = HashMap::<_, Vec<_>>::new();
     for list in [&snapshot.games, &snapshot.screensavers] {
-      self
-        .index
-        .extend(list.iter().enumerate().map(|(i, p)| (p.id.clone(), i)));
+      for (position, package) in list.iter().enumerate() {
+        index.insert(package.id.clone(), position);
+        if let Some(command) = package
+          .command()
+          .filter(|command| valid_package_command(command))
+        {
+          commands
+            .entry((package.package_type, command.to_ascii_lowercase()))
+            .or_default()
+            .push(package.id.clone());
+        }
+      }
     }
+    for ids in commands.values_mut() {
+      ids.sort_unstable_by_key(PackageId::storage_key);
+    }
+    self.index = index;
+    self.command_index = commands;
     self.snapshot = snapshot;
     self.snapshot_revision = self.snapshot_revision.wrapping_add(1);
   }

@@ -210,6 +210,7 @@ pub struct GameListUi {
   sort_area: HitAreaId,
   list_item_areas: Vec<HitAreaId>,
   selected_index: usize,
+  preferred_package: Option<PackageId>,
   page: usize,
   per_page: usize,
   ascending: bool,
@@ -325,6 +326,7 @@ impl GameListUi {
       sort_area,
       list_item_areas: Vec::new(),
       selected_index: 0,
+      preferred_package: None,
       page: 1,
       per_page: 1,
       ascending: true,
@@ -439,7 +441,9 @@ impl GameListUi {
       UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.search_input => {
         Some(GameListCommand::BlurSearch)
       }
-      UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {
+      UiEvent::TextInput(TextInputEvent::Cancel { id, .. } | TextInputEvent::Submit { id, .. })
+        if *id == self.search_input =>
+      {
         Some(GameListCommand::BlurSearch)
       }
       UiEvent::TextInput(TextInputEvent::Changed { id, value }) if *id == self.search_input => {
@@ -449,7 +453,9 @@ impl GameListUi {
         self.needs_rebuild_areas = true;
         None
       }
-      UiEvent::TextInput(TextInputEvent::Pressed { id, .. }) if *id == self.jump_input => {
+      UiEvent::TextInput(TextInputEvent::Pressed { id, .. })
+        if *id == self.jump_input && self.selected_entry().is_some() =>
+      {
         Some(GameListCommand::FocusJump)
       }
       UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.jump_input => {
@@ -472,12 +478,10 @@ impl GameListUi {
       }) => {
         if *id == self.flip_forward_area {
           self.flip_page(-1);
-          self.needs_rebuild_areas = true;
           return None;
         }
         if *id == self.flip_backward_area {
           self.flip_page(1);
-          self.needs_rebuild_areas = true;
           return None;
         }
         if *id == self.order_area {
@@ -511,16 +515,14 @@ impl GameListUi {
         }
         "game_list.flip_forward" => {
           self.flip_page(-1);
-          self.needs_rebuild_areas = true;
           None
         }
         "game_list.flip_backward" => {
           self.flip_page(1);
-          self.needs_rebuild_areas = true;
           None
         }
         "game_list.search" => Some(GameListCommand::FocusSearch),
-        "game_list.jump" => Some(GameListCommand::FocusJump),
+        "game_list.jump" if self.selected_entry().is_some() => Some(GameListCommand::FocusJump),
         "game_list.order" => {
           self.toggle_order();
           None
@@ -529,8 +531,12 @@ impl GameListUi {
           self.next_sort_field();
           None
         }
-        "game_list.scroll_up" => Some(GameListCommand::ScrollInfoUp),
-        "game_list.scroll_down" => Some(GameListCommand::ScrollInfoDown),
+        "game_list.scroll_up" if self.selected_entry().is_some() => {
+          Some(GameListCommand::ScrollInfoUp)
+        }
+        "game_list.scroll_down" if self.selected_entry().is_some() => {
+          Some(GameListCommand::ScrollInfoDown)
+        }
         "game_list.list" => {
           self.toggle_list_style();
           None
@@ -598,6 +604,10 @@ impl GameListUi {
     None
   }
 
+  pub(crate) fn select_package_on_render(&mut self, id: PackageId) {
+    self.preferred_package = Some(id);
+  }
+
   /// Draw the game list view and register interaction regions in its assigned surfaces.
   pub fn render(&mut self, context: &mut GameListRenderContext<'_>) -> Option<(u16, u16)> {
     self.sync_display_settings(context.storage);
@@ -619,6 +629,9 @@ impl GameListUi {
     let positions = self.compute_positions(context.layout, context.i18n, context.text_input);
 
     self.sync_selection_for_per_page(positions.visible_items);
+    if let Some(package) = self.preferred_package.take() {
+      self.restore_selection(Some(package));
+    }
 
     let viewport = context.layout.developer_viewport_rect();
     // Keep the page background below the detail surface so it cannot block its wheel input.
@@ -1701,13 +1714,15 @@ impl GameListUi {
   }
 
   fn flip_page(&mut self, delta: i32) {
-    let total = self.total_pages();
-    if delta > 0 && self.page < total {
-      self.page += 1;
-    } else if delta < 0 && self.page > 1 {
-      self.page -= 1;
+    let previous = self.page;
+    self.page = self
+      .page
+      .saturating_add_signed(delta as isize)
+      .clamp(1, self.total_pages());
+    if self.page != previous {
+      self.selected_index = 0;
+      self.needs_rebuild_areas = true;
     }
-    self.selected_index = 0;
   }
 
   fn total_pages(&self) -> usize {

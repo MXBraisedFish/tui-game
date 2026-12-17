@@ -23,6 +23,9 @@ pub struct LuaFrameStats {
   /// Calls above their warning threshold.
   pub slow_callbacks: u64,
 }
+/// The Lua engine series selected by the crate's Lua 5.4 build feature.
+pub const LUA_RELEASE: &str = "5.4";
+
 mod api;
 mod effects;
 mod events;
@@ -36,7 +39,9 @@ mod session;
 
 mod frame;
 
-pub use api::{LuaApiConfig, LuaApiContext, LuaDrawCommand, LuaDrawTarget, LuaHostCommand};
+pub use api::{
+  LuaApiConfig, LuaApiContext, LuaDrawCommand, LuaDrawTarget, LuaHostCommand, LuaKeyboardProvenance,
+};
 pub use effects::{LuaCellEffect, LuaEffectRequest, LuaEffectScope};
 pub use events::{
   LuaActionState, LuaAnimationEvent, LuaAnimationEventKind, LuaAsyncErrorCode, LuaAsyncErrorEvent,

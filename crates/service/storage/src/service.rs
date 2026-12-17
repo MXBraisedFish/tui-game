@@ -212,6 +212,11 @@ impl StorageService {
     self.path(layout::PROFILE_KEY_BINDINGS_FILE)
   }
 
+  /// Return the current key-binding override provenance sidecar path.
+  pub fn key_binding_overrides_path(&self) -> PathBuf {
+    self.path(layout::PROFILE_KEY_BINDING_OVERRIDES_FILE)
+  }
+
   /// Return the current profile game save path.
   pub fn profile_game_save_path(&self) -> PathBuf {
     self.path(layout::PROFILE_GAME_SAVE_FILE)

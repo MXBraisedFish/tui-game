@@ -207,7 +207,9 @@ struct PlaybackCell {
   text: String,
   foreground: Option<PlaybackColor>,
   background: Option<PlaybackColor>,
+  #[serde(default)]
   flags: u16,
+  #[serde(default)]
   continuation: bool,
 }
 
@@ -784,18 +786,76 @@ pub fn load_recording_playback_metadata(path: &Path) -> Option<RecordingPlayback
     header.duration_us,
     header.audio,
   )
+  .ok()
 }
 
 /// Load a recording's initial frame and validated timeline for playback.
 pub fn load_recording_playback(path: &Path) -> Option<RecordingPlayback> {
-  let file = fs::File::open(path).ok()?;
-  if file.metadata().ok()?.len() > MAX_BYTES {
-    return None;
+  read_recording_playback(path).ok()
+}
+
+/// A playback read failure that can be reported without exposing the recording contents.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PlaybackReadError {
+  /// A file operation failed.
+  Io(std::io::ErrorKind),
+  /// The document did not conform to the JSON schema at this line and column.
+  Json { line: usize, column: usize },
+  /// The media version is unsupported.
+  Version(u32),
+  /// A recording field contains an invalid value.
+  Field(String),
+  /// A palette index is out of bounds.
+  Index(String),
+  /// A timeline event is out of time order or beyond the recording duration.
+  Timing(usize),
+  /// The named recording field exceeds a resource limit.
+  Limit(&'static str),
+}
+
+impl std::fmt::Display for PlaybackReadError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Io(kind) => write!(f, "recording I/O: {kind}"),
+      Self::Json { line, column } => write!(f, "recording JSON: line {line}, column {column}"),
+      Self::Version(version) => write!(f, "recording schema_version {version} is unsupported"),
+      Self::Field(field) => write!(f, "invalid recording field {field}"),
+      Self::Index(field) => write!(f, "recording palette index out of bounds at {field}"),
+      Self::Timing(event) => write!(f, "invalid recording time at events[{event}].time_us"),
+      Self::Limit(field) => write!(f, "recording limit exceeded at {field}"),
+    }
+  }
+}
+
+impl std::error::Error for PlaybackReadError {}
+
+/// Read a recording and distinguish I/O, format, and timeline failures.
+///
+/// # Errors
+///
+/// Return a classified error if the file cannot be read or its metadata, palette,
+/// or timeline fails validation.
+pub fn read_recording_playback(path: &Path) -> Result<RecordingPlayback, PlaybackReadError> {
+  let io_error = |error: std::io::Error| PlaybackReadError::Io(error.kind());
+  let file = fs::File::open(path).map_err(io_error)?;
+  if file.metadata().map_err(io_error)?.len() > MAX_BYTES {
+    return Err(PlaybackReadError::Limit("file size"));
   }
   let document: PlaybackDocument =
-    serde_json::from_reader(std::io::BufReader::new(file.take(MAX_BYTES))).ok()?;
-  if document.events.len() > MAX_EVENTS || document.palette.len() > MAX_PALETTE {
-    return None;
+    serde_json::from_reader(std::io::BufReader::new(file.take(MAX_BYTES))).map_err(|error| {
+      match error.io_error_kind() {
+        Some(kind) => PlaybackReadError::Io(kind),
+        None => PlaybackReadError::Json {
+          line: error.line(),
+          column: error.column(),
+        },
+      }
+    })?;
+  if document.events.len() > MAX_EVENTS {
+    return Err(PlaybackReadError::Limit("events"));
+  }
+  if document.palette.len() > MAX_PALETTE {
+    return Err(PlaybackReadError::Limit("palette"));
   }
   let metadata = playback_metadata(
     path,
@@ -810,9 +870,12 @@ pub fn load_recording_playback(path: &Path) -> Option<RecordingPlayback> {
   let palette = document
     .palette
     .into_iter()
-    .map(playback_cell)
-    .collect::<Option<Vec<_>>>()?;
-  Some(RecordingPlayback {
+    .enumerate()
+    .map(|(index, cell)| {
+      playback_cell(cell).ok_or_else(|| PlaybackReadError::Field(format!("palette[{index}].color")))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  Ok(RecordingPlayback {
     metadata,
     palette,
     initial: document.initial,
@@ -876,21 +939,29 @@ fn playback_metadata(
   canvas: PlaybackCanvas,
   duration_us: PlaybackDurations,
   audio: Option<PlaybackAudio>,
-) -> Option<RecordingPlaybackMetadata> {
-  if schema_version != MEDIA_MANIFEST_VERSION
-    || started_at.is_empty()
-    || usize::from(canvas.max_width) * usize::from(canvas.max_height) > MAX_CELLS
-    || canvas.max_width == 0
-    || canvas.max_height == 0
-    || frame_rate == 0
-  {
-    return None;
+) -> Result<RecordingPlaybackMetadata, PlaybackReadError> {
+  if schema_version != MEDIA_MANIFEST_VERSION {
+    return Err(PlaybackReadError::Version(schema_version));
   }
-  let audio = match audio {
-    Some(audio) => Some(playback_audio_metadata(document_path, audio)?),
-    None => None,
-  };
-  Some(RecordingPlaybackMetadata {
+  if usize::from(canvas.max_width) * usize::from(canvas.max_height) > MAX_CELLS {
+    return Err(PlaybackReadError::Limit("canvas"));
+  }
+  for (valid, field) in [
+    (!started_at.is_empty(), "started_at"),
+    (frame_rate > 0, "frame_rate"),
+    (canvas.max_width > 0 && canvas.max_height > 0, "canvas"),
+  ] {
+    if !valid {
+      return Err(PlaybackReadError::Field(field.into()));
+    }
+  }
+  let audio = audio
+    .map(|audio| {
+      playback_audio_metadata(document_path, audio)
+        .ok_or_else(|| PlaybackReadError::Field("audio".into()))
+    })
+    .transpose()?;
+  Ok(RecordingPlaybackMetadata {
     started_at,
     frame_rate,
     max_width: canvas.max_width,
@@ -926,7 +997,7 @@ fn playback_audio_metadata(
 fn validate_playback_document(
   document: &PlaybackDocument,
   metadata: &RecordingPlaybackMetadata,
-) -> Option<()> {
+) -> Result<(), PlaybackReadError> {
   let initial = &document.initial;
   if initial.width == 0
     || initial.height == 0
@@ -934,45 +1005,60 @@ fn validate_playback_document(
     || initial.height > metadata.max_height
     || initial.rows.len() != initial.height as usize
   {
-    return None;
+    return Err(PlaybackReadError::Field("initial".into()));
   }
-  for row in &initial.rows {
+  for (y, row) in initial.rows.iter().enumerate() {
     let mut width = 0u32;
-    for &(count, palette_id) in row {
-      if count == 0 || palette_id as usize >= document.palette.len() {
-        return None;
+    for (run, &(count, palette_id)) in row.iter().enumerate() {
+      if palette_id as usize >= document.palette.len() {
+        return Err(PlaybackReadError::Index(format!(
+          "initial.rows[{y}][{run}]"
+        )));
       }
-      width = width.checked_add(count)?;
+      if count == 0 || count > u32::from(initial.width) - width {
+        return Err(PlaybackReadError::Field(format!(
+          "initial.rows[{y}][{run}]"
+        )));
+      }
+      width += count;
     }
     if width != initial.width as u32 {
-      return None;
+      return Err(PlaybackReadError::Field(format!("initial.rows[{y}]")));
     }
   }
 
   let mut previous_time = 0;
-  for event in &document.events {
-    if event.time_us < previous_time
-      || event.time_us > metadata.duration_us
-      || event.size[0] == 0
+  for (index, event) in document.events.iter().enumerate() {
+    if event.time_us < previous_time || event.time_us > metadata.duration_us {
+      return Err(PlaybackReadError::Timing(index));
+    }
+    if event.size[0] == 0
       || event.size[1] == 0
       || event.size[0] > metadata.max_width
       || event.size[1] > metadata.max_height
     {
-      return None;
+      return Err(PlaybackReadError::Field(format!("events[{index}].size")));
     }
     previous_time = event.time_us;
-    for (y, x, palette_ids) in &event.changes {
+    for (change, (y, x, palette_ids)) in event.changes.iter().enumerate() {
       if *y >= metadata.max_height
         || usize::from(*x).saturating_add(palette_ids.len()) > metadata.max_width as usize
-        || palette_ids
-          .iter()
-          .any(|palette_id| *palette_id as usize >= document.palette.len())
       {
-        return None;
+        return Err(PlaybackReadError::Field(format!(
+          "events[{index}].changes[{change}]"
+        )));
+      }
+      if palette_ids
+        .iter()
+        .any(|palette_id| *palette_id as usize >= document.palette.len())
+      {
+        return Err(PlaybackReadError::Index(format!(
+          "events[{index}].changes[{change}]"
+        )));
       }
     }
   }
-  Some(())
+  Ok(())
 }
 
 fn playback_cell(cell: PlaybackCell) -> Option<ComposedCell> {
@@ -1533,6 +1619,47 @@ mod tests {
   }
 
   #[test]
+  fn playback_accepts_all_zero_field_encodings_and_preserves_nonzero_values() {
+    for omit_flags in [false, true] {
+      for omit_continuation in [false, true] {
+        let mut document = playback_document(Some(60));
+        let cell = document["palette"][1].as_object_mut().unwrap();
+        if omit_flags {
+          cell.remove("flags");
+        }
+        if omit_continuation {
+          cell.remove("continuation");
+        }
+        document["palette"][2]["flags"] = serde_json::json!(129);
+        document["palette"]
+          .as_array_mut()
+          .unwrap()
+          .push(serde_json::json!({
+            "text": "", "continuation": true
+          }));
+        document["events"][0]["changes"] = serde_json::json!([[0, 0, [2, 3]]]);
+        let path = playback_file(document);
+        let playback = read_recording_playback(&path).unwrap();
+        let mut frame = playback.initial_frame();
+        let Some(ComposedCell::Text(initial)) = frame.get(0, 0) else {
+          panic!("missing initial text cell");
+        };
+        assert!(!initial.style.bold && !initial.is_continuation());
+        playback.apply_until(&mut frame, &mut 0, 1_000_000);
+        let Some(ComposedCell::Text(styled)) = frame.get(0, 0) else {
+          panic!("missing updated text cell");
+        };
+        assert!(styled.style.bold && styled.style.dim);
+        assert_eq!(
+          frame.get(1, 0),
+          Some(&ComposedCell::Text(CanvasCell::continuation()))
+        );
+        fs::remove_file(path).unwrap();
+      }
+    }
+  }
+
+  #[test]
   fn playback_rejects_missing_and_unsupported_schema_versions() {
     let mut document = playback_document(Some(60));
     document["schema_version"] = serde_json::json!(MEDIA_MANIFEST_VERSION + 1);
@@ -1592,5 +1719,32 @@ mod tests {
     assert!(load_recording_playback_metadata(&path).is_some());
     assert!(load_recording_playback(&path).is_none());
     fs::remove_file(path).unwrap();
+  }
+
+  #[test]
+  fn playback_errors_include_stage_and_location_without_recording_content() {
+    let missing = playback_file(playback_document(Some(60)));
+    fs::remove_file(&missing).unwrap();
+    assert_eq!(
+      read_recording_playback(&missing).err(),
+      Some(PlaybackReadError::Io(std::io::ErrorKind::NotFound))
+    );
+    let mut document = playback_document(Some(60));
+    document["events"][0]["changes"][0][2][0] = serde_json::json!(100);
+    let invalid_index = playback_file(document);
+    assert_eq!(
+      read_recording_playback(&invalid_index).err(),
+      Some(PlaybackReadError::Index("events[0].changes[0]".into()))
+    );
+    let mut document = playback_document(Some(60));
+    document["events"][0]["time_us"] = serde_json::json!(3_000_000);
+    let invalid_time = playback_file(document);
+    assert_eq!(
+      read_recording_playback(&invalid_time).err(),
+      Some(PlaybackReadError::Timing(0))
+    );
+    for path in [invalid_index, invalid_time] {
+      fs::remove_file(path).unwrap();
+    }
   }
 }

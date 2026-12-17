@@ -1,11 +1,29 @@
 //! Executable entry point reporting startup failures and selecting the process exit status.
 
+mod cli;
 mod host_engine;
+
 fn main() -> std::process::ExitCode {
-  match std::panic::catch_unwind(host_engine::run) {
+  match std::panic::catch_unwind(|| {
+    let mut arguments = std::env::args_os().skip(1).peekable();
+    if arguments.peek().is_none() {
+      host_engine::run()
+    } else {
+      let arguments = arguments
+        .map(|arg| {
+          arg
+            .into_string()
+            .map_err(|_| (2, "Arguments must be valid Unicode.".into()))
+        })
+        .collect::<Result<Vec<_>, (u8, String)>>()?;
+      cli::run(&arguments)
+    }
+  }) {
     Ok(Ok(())) => std::process::ExitCode::SUCCESS,
     Ok(Err((code, error))) => {
-      eprintln!("[TUI GAME] {error}");
+      if !error.is_empty() {
+        eprintln!("[TUI GAME] {error}");
+      }
       code.into()
     }
     Err(_) => {

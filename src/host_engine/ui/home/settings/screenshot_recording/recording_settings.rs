@@ -9,7 +9,10 @@ use crate::host_engine::services::{
   TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
-use super::fonts_settings::{FontsSettingsCommand, FontsSettingsRenderContext, FontsSettingsUi};
+use super::fonts_settings::{
+  FontsSettingsCommand, FontsSettingsRenderContext, FontsSettingsUi,
+  append_font_actions_without_key_conflicts,
+};
 
 const NS: &str = "recording_settings";
 const MENU_LEN: usize = 9;
@@ -84,6 +87,10 @@ impl RuntimeObjectPoolOwner for RecordingSettingsUi {
 }
 
 impl RecordingSettingsUi {
+  pub(crate) fn is_reordering_fonts(&self) -> bool {
+    self.fonts_open && self.fonts.is_reordering()
+  }
+
   /// Create the recording settings view and allocate its owned UI objects.
   ///
   /// # Arguments
@@ -164,7 +171,7 @@ impl RecordingSettingsUi {
         "Focus GPU acceleration",
       ),
     ];
-    actions.extend(FontsSettingsUi::action_map());
+    append_font_actions_without_key_conflicts(&mut actions);
     actions
   }
 
@@ -381,6 +388,9 @@ impl RecordingSettingsUi {
   }
 
   fn activate_selected(&mut self) -> Option<RecordingSettingsCommand> {
+    if self.is_disabled(self.selected_index) {
+      return None;
+    }
     match self.selected_index {
       0 => return Some(RecordingSettingsCommand::OpenFonts),
       1 => self.profile.auto_recording = self.profile.auto_recording.next(),
@@ -566,6 +576,15 @@ fn action(name: &str, key: &str, description: &str) -> ActionMapEntry {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::host_engine::services::{InputActionEvent, InputEventType};
+
+  fn key_event(action: &str) -> UiEvent {
+    UiEvent::Action(InputActionEvent {
+      event_type: InputEventType::Keyboard,
+      action: action.to_string(),
+      state: KeyState::Pressed,
+    })
+  }
 
   #[test]
   fn defaults_match_requested_recording_behavior() {
@@ -600,5 +619,122 @@ mod tests {
       serde_json::from_str::<AutoSplitDuration>("\"minutes3\"").unwrap(),
       AutoSplitDuration::Minutes3
     );
+  }
+
+  #[test]
+  fn action_map_binds_each_editor_and_page_key_once() {
+    let entries = RecordingSettingsUi::action_map();
+    let mut seen = std::collections::HashSet::new();
+    for entry in &entries {
+      for keys in &entry.keys {
+        assert!(
+          seen.insert(keys.clone()),
+          "duplicate key binding {keys:?} from {}",
+          entry.action
+        );
+      }
+    }
+    let actions = entries
+      .iter()
+      .map(|entry| entry.action.as_str())
+      .collect::<Vec<_>>();
+    for action in [
+      "recording_settings.focus_up",
+      "recording_settings.focus_down",
+      "recording_settings.confirm",
+      "recording_settings.back",
+      "fonts_settings.scroll_up",
+      "fonts_settings.scroll_down",
+      "fonts_settings.add",
+      "fonts_settings.modify",
+      "fonts_settings.del",
+      "fonts_settings.lock_unlock",
+      "fonts_settings.export_preview",
+    ] {
+      assert!(actions.contains(&action), "missing {action}");
+    }
+    for action in [
+      "fonts_settings.focus_up.move_up",
+      "fonts_settings.focus_down.move_down",
+      "fonts_settings.confirm",
+      "fonts_settings.back",
+    ] {
+      assert!(!actions.contains(&action), "duplicate-key action {action}");
+    }
+  }
+
+  #[test]
+  fn disabled_rows_have_no_side_effects_and_fonts_keys_execute_once() {
+    let hit_area = HitAreaService::new();
+    let mut text_input = TextInputService::new();
+    let profile = RecordingProfile::default();
+    let mut ui = RecordingSettingsUi::init(
+      &hit_area,
+      &text_input,
+      &ScrollBoxService::new(),
+      profile.clone(),
+      vec!["shared".to_string()],
+    );
+    for index in [1, 2, 3, 8] {
+      if !ui.is_disabled(index) {
+        continue;
+      }
+      ui.selected_index = index;
+      assert_eq!(
+        ui.handle_event(&key_event("recording_settings.confirm")),
+        None,
+        "disabled row {index} must ignore confirm"
+      );
+      assert_eq!(ui.profile.popup, profile.popup);
+      assert_eq!(ui.profile.auto_recording, profile.auto_recording);
+      assert_eq!(ui.profile.auto_split, profile.auto_split);
+      assert_eq!(ui.profile.gpu_acceleration, profile.gpu_acceleration);
+      let click = ui.menu_areas[index];
+      assert_eq!(
+        ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+          id: click,
+          button: MouseButton::Left,
+          x: 0,
+          y: 0,
+        })),
+        None,
+        "disabled row {index} must ignore mouse activation"
+      );
+      assert_eq!(ui.profile, profile);
+    }
+    ui.selected_index = 0;
+    assert_eq!(
+      ui.handle_event(&key_event("recording_settings.confirm")),
+      Some(RecordingSettingsCommand::OpenFonts)
+    );
+    ui.open_fonts();
+    assert_eq!(
+      ui.handle_event(&key_event("recording_settings.focus_down")),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.scroll_up")),
+      Some(RecordingSettingsCommand::ScrollFonts(-3))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.add")),
+      Some(RecordingSettingsCommand::StartAddFont)
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("recording_settings.confirm")),
+      Some(RecordingSettingsCommand::StartModifyFont)
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("recording_settings.back")),
+      Some(RecordingSettingsCommand::ChangedFonts(vec![
+        "shared".to_string()
+      ]))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("recording_settings.back")),
+      Some(RecordingSettingsCommand::Back)
+    );
+    ui.start_add_font(&mut text_input);
+    assert!(text_input.is_active());
   }
 }

@@ -15,7 +15,7 @@ use std::{
   collections::HashMap,
   fmt, fs,
   fs::File,
-  io::{BufWriter, Write},
+  io::{BufReader, BufWriter, Write},
   path::{Path, PathBuf},
   process::{Command, Stdio},
 };
@@ -34,8 +34,9 @@ use openh264::{
 
 use tg_service_async::TaskCancellation;
 use tg_service_async::TaskId;
+pub use tg_service_ffmpeg::DependencyStatus;
 use tg_service_ffmpeg::{FfmpegInstallation, FfmpegService};
-use tg_service_recording::{RecordingPlayback, load_recording_playback};
+use tg_service_recording::{RecordingPlayback, read_recording_playback};
 use tg_service_screenshot::{ScreenshotRect, TerminalFrameRasterizer};
 use tg_service_storage::{
   RecordingExportQuality, RecordingGpuAcceleration, RecordingProfile, StorageService,
@@ -47,7 +48,8 @@ use tg_service_storage::{
 ///
 /// * `source_path` - The filesystem path for source.
 /// * `output_path` - The filesystem path for output.
-/// * `ffmpeg` - The FFmpeg.
+/// * `ffmpeg` - The discovered FFmpeg installation, when available.
+/// * `ffmpeg_status` - The FFmpeg discovery status reported before submission, when known.
 /// * `fonts` - The ordered fonts retained by this owner.
 /// * `deployment_root` - The deployment root.
 /// * `profile` - The recording profile carried by this video export task.
@@ -57,14 +59,124 @@ pub struct VideoExportTask {
   pub source_path: PathBuf,
   /// The filesystem path for output.
   pub output_path: PathBuf,
-  /// The FFmpeg.
+  /// The discovered FFmpeg installation, when available.
   pub ffmpeg: Option<FfmpegInstallation>,
+  /// The FFmpeg discovery status reported before submission, when known.
+  pub ffmpeg_status: Option<DependencyStatus>,
   /// The ordered fonts retained by this owner.
   pub fonts: Vec<String>,
   /// The deployment root.
   pub deployment_root: PathBuf,
   /// The recording profile carried by this video export task.
   pub profile: RecordingProfile,
+}
+
+/// The encoder backend that produced an exported MP4 file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoExportBackend {
+  /// External FFmpeg using the selected H.264 encoder.
+  Ffmpeg {
+    /// The selected FFmpeg video encoder name.
+    encoder: String,
+  },
+  /// Built-in OpenH264 video-only fallback encoder.
+  OpenH264,
+}
+
+impl VideoExportBackend {
+  /// Return the backend identifier string, such as `libx264` or `openh264`.
+  pub fn as_str(&self) -> &str {
+    match self {
+      Self::Ffmpeg { encoder } => encoder.as_str(),
+      Self::OpenH264 => "openh264",
+    }
+  }
+}
+
+impl fmt::Display for VideoExportBackend {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str(self.as_str())
+  }
+}
+
+/// The structured reason an export fell back to the built-in OpenH264 encoder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoFallbackReason {
+  /// External FFmpeg was unavailable when export started.
+  FfmpegUnavailable {
+    /// The discovery status reported by [`FfmpegService`], when known.
+    status: Option<DependencyStatus>,
+  },
+  /// External FFmpeg lacked the `aac` encoder required for a recording with audio.
+  AacEncoderUnavailable,
+  /// External FFmpeg had no H.264 encoder that matched the profile and passed probing.
+  NoUsableVideoEncoder {
+    /// Advertised candidate H.264 encoders that failed probing, or empty when none matched.
+    candidates: Vec<String>,
+  },
+  /// All usable external FFmpeg encoders failed during export before OpenH264 succeeded.
+  ExternalEncodeFailed {
+    /// The last FFmpeg video encoder attempted before fallback.
+    encoder: String,
+    /// The stage at which external encoding failed.
+    stage: VideoExportStage,
+    /// Diagnostic detail captured from the failed external encode.
+    detail: String,
+  },
+}
+
+/// A recorded failure from an external FFmpeg encode attempt before fallback or abort.
+///
+/// # Fields
+///
+/// * `encoder` - The FFmpeg video encoder name that failed.
+/// * `stage` - The export stage where the failure occurred.
+/// * `detail` - The diagnostic detail returned by the failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalEncodeFailure {
+  /// The FFmpeg video encoder name that failed.
+  pub encoder: String,
+  /// The export stage where the failure occurred.
+  pub stage: VideoExportStage,
+  /// The diagnostic detail returned by the failure.
+  pub detail: String,
+}
+
+/// Structured per-task diagnostics tracking source audio, FFmpeg discovery, candidates, failures,
+/// actual backend, and output audio.
+///
+/// # Fields
+///
+/// * `source_has_audio` - Whether the source recording metadata declared an audio track.
+/// * `audio_sidecar_present` - Whether the declared audio sidecar existed on disk, or `None` when
+///   the source has no audio.
+/// * `ffmpeg_status` - The FFmpeg discovery status supplied for the task, when known.
+/// * `candidate_encoders` - Candidate FFmpeg H.264 encoders selected from advertised capabilities.
+/// * `usable_encoders` - Candidate FFmpeg H.264 encoders that passed the probe check.
+/// * `external_failures` - Recorded external FFmpeg encode failures prior to fallback or abort.
+/// * `backend` - The backend that produced the final MP4, when encoding succeeded.
+/// * `output_has_audio` - Whether the verified output MP4 contains an AAC audio track.
+/// * `fallback_reason` - The structured reason OpenH264 fallback was used, if applicable.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VideoExportDiagnostics {
+  /// Whether the source recording metadata declared an audio track.
+  pub source_has_audio: bool,
+  /// Whether the declared audio sidecar existed on disk, or `None` when the source has no audio.
+  pub audio_sidecar_present: Option<bool>,
+  /// The FFmpeg discovery status supplied for the task, when known.
+  pub ffmpeg_status: Option<DependencyStatus>,
+  /// Candidate FFmpeg H.264 encoders selected from advertised capabilities.
+  pub candidate_encoders: Vec<String>,
+  /// Candidate FFmpeg H.264 encoders that passed the probe check.
+  pub usable_encoders: Vec<String>,
+  /// Recorded external FFmpeg encode failures prior to fallback or abort.
+  pub external_failures: Vec<ExternalEncodeFailure>,
+  /// The backend that produced the final MP4, when encoding succeeded.
+  pub backend: Option<VideoExportBackend>,
+  /// Whether the verified output MP4 contains an AAC audio track.
+  pub output_has_audio: bool,
+  /// The structured reason OpenH264 fallback was used, if applicable.
+  pub fallback_reason: Option<VideoFallbackReason>,
 }
 
 /// The video export progress representation used by this module.
@@ -132,6 +244,16 @@ pub enum VideoAsyncEvent {
   Saved {
     /// Audio was omitted by the fallback encoder.
     audio_omitted: bool,
+    /// The source recording declared an audio track.
+    source_has_audio: bool,
+    /// The verified output MP4 contains an AAC audio track.
+    output_has_audio: bool,
+    /// The encoder backend that produced the exported MP4.
+    backend: VideoExportBackend,
+    /// The structured reason fallback to OpenH264 occurred, if any.
+    fallback_reason: Option<VideoFallbackReason>,
+    /// Structured per-task diagnostics captured during export.
+    diagnostics: Box<VideoExportDiagnostics>,
     /// The identifier of the asynchronous task.
     task_id: TaskId,
     /// The filesystem path for source.
@@ -151,6 +273,8 @@ pub enum VideoAsyncEvent {
     stage: VideoExportStage,
     /// The error.
     error: String,
+    /// Structured per-task diagnostics captured prior to failure.
+    diagnostics: Box<VideoExportDiagnostics>,
   },
 }
 
@@ -267,6 +391,75 @@ impl VideoService {
     fonts: Vec<String>,
     profile: RecordingProfile,
   ) -> Result<TaskId, VideoExportError> {
+    let ffmpeg_status = ffmpeg.installation().map(|_| DependencyStatus::Available);
+    self.submit_recording_export_with_status(
+      async_runtime,
+      storage,
+      ffmpeg,
+      ffmpeg_status,
+      source_path,
+      fonts,
+      profile,
+    )
+  }
+
+  /// Validate and queue a recording-to-video export with explicit FFmpeg discovery status.
+  ///
+  /// # Arguments
+  ///
+  /// * `async_runtime` - The shared background-task executor.
+  /// * `storage` - The deployment-relative storage service.
+  /// * `ffmpeg` - The FFmpeg discovery service.
+  /// * `ffmpeg_status` - The discovery status returned by [`FfmpegService::poll`], if known.
+  /// * `source_path` - The filesystem path for source.
+  /// * `fonts` - The fonts.
+  /// * `profile` - The user profile being read or updated.
+  ///
+  /// # Errors
+  ///
+  /// Return a parse-stage error when the source is not a file, a disk-stage error when the
+  /// recording output directory cannot be created, or an encode-stage error when the scheduler
+  /// rejects the export.
+  #[allow(clippy::too_many_arguments)]
+  pub fn submit_recording_export_with_status<
+    E: From<VideoAsyncEvent> + From<tg_service_async::TaskStatusEvent> + Send + 'static,
+  >(
+    &mut self,
+    async_runtime: &AsyncRuntime<E>,
+    storage: &StorageService,
+    ffmpeg: &FfmpegService,
+    ffmpeg_status: Option<DependencyStatus>,
+    source_path: PathBuf,
+    fonts: Vec<String>,
+    profile: RecordingProfile,
+  ) -> Result<TaskId, VideoExportError> {
+    let recording_dir = storage.recording_dir_path();
+    self.submit_recording_export_in_root(
+      async_runtime,
+      storage.root_dir(),
+      &recording_dir,
+      ffmpeg,
+      ffmpeg_status,
+      source_path,
+      fonts,
+      profile,
+    )
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn submit_recording_export_in_root<
+    E: From<VideoAsyncEvent> + From<tg_service_async::TaskStatusEvent> + Send + 'static,
+  >(
+    &mut self,
+    async_runtime: &AsyncRuntime<E>,
+    deployment_root: &Path,
+    recording_dir: &Path,
+    ffmpeg: &FfmpegService,
+    ffmpeg_status: Option<DependencyStatus>,
+    source_path: PathBuf,
+    fonts: Vec<String>,
+    profile: RecordingProfile,
+  ) -> Result<TaskId, VideoExportError> {
     let result = (|| {
       if !source_path.is_file() {
         return Err(VideoExportError::new(
@@ -274,20 +467,24 @@ impl VideoService {
           format!("recording does not exist: {}", source_path.display()),
         ));
       }
-      fs::create_dir_all(storage.recording_dir_path())
+      fs::create_dir_all(recording_dir)
         .map_err(|error| VideoExportError::new(VideoExportStage::Disk, error.to_string()))?;
-      let output_path = next_available_output_path(
-        &storage.recording_dir_path(),
-        &source_path,
-        self.output_paths.values(),
-      );
+      let output_path =
+        next_available_output_path(recording_dir, &source_path, self.output_paths.values());
+      let installation = ffmpeg.installation().cloned();
+      let resolved_status = if installation.is_some() {
+        Some(DependencyStatus::Available)
+      } else {
+        ffmpeg_status.filter(|status| *status != DependencyStatus::Available)
+      };
       let task_id = async_runtime
         .try_submit(VideoExportTask {
           source_path: source_path.clone(),
           output_path: output_path.clone(),
-          ffmpeg: ffmpeg.installation().cloned(),
+          ffmpeg: installation,
+          ffmpeg_status: resolved_status,
           fonts,
-          deployment_root: storage.root_dir().to_path_buf(),
+          deployment_root: deployment_root.to_path_buf(),
           profile,
         })
         .map_err(|e| {
@@ -359,6 +556,15 @@ impl VideoService {
     }
   }
 
+  /// Release active tracking for a cancelled export without recording a failure.
+  pub fn handle_cancelled(&mut self, task_id: TaskId) -> bool {
+    let removed = self.active_exports.remove(&task_id).is_some();
+    self.output_paths.remove(&task_id);
+    self.source_paths.remove(&task_id);
+    self.export_order.retain(|id| *id != task_id);
+    removed
+  }
+
   /// Settle an export that could not emit a service-specific terminal event.
   pub fn scheduler_failed(&mut self, id: TaskId, reason: &str) -> Option<VideoAsyncEvent> {
     let event = VideoAsyncEvent::Failed {
@@ -367,6 +573,7 @@ impl VideoService {
       output_path: self.output_paths.get(&id)?.clone(),
       stage: VideoExportStage::Encode,
       error: reason.to_owned(),
+      diagnostics: Box::default(),
     };
     self.handle_engine_event(&event);
     Some(event)
@@ -425,6 +632,25 @@ impl Default for VideoService {
   }
 }
 
+#[derive(Debug)]
+struct ExportOutcome {
+  backend: VideoExportBackend,
+  source_has_audio: bool,
+  output_has_audio: bool,
+  fallback_reason: Option<VideoFallbackReason>,
+  diagnostics: VideoExportDiagnostics,
+}
+
+#[derive(Debug)]
+struct ExportFailure {
+  error: VideoExportError,
+  diagnostics: VideoExportDiagnostics,
+}
+
+fn cancelled_error() -> VideoExportError {
+  VideoExportError::new(VideoExportStage::Encode, "video export cancelled")
+}
+
 /// Replay a recording through the shared rasterizer and encode it with cancellation-aware backend
 /// fallback.
 ///
@@ -445,6 +671,9 @@ pub(crate) fn run_video_task<E: From<VideoAsyncEvent>>(
   event_tx: &Sender<E>,
   cancellation: &TaskCancellation,
 ) -> Result<(), String> {
+  if cancellation.is_cancelled() {
+    return Err("video export cancelled".to_string());
+  }
   let _ = event_tx.send(E::from(VideoAsyncEvent::Preparing { task_id }));
   let temporary_path = temporary_path(&task.output_path, task_id);
   struct Temporary(PathBuf);
@@ -456,7 +685,7 @@ pub(crate) fn run_video_task<E: From<VideoAsyncEvent>>(
   let _cleanup = Temporary(temporary_path.clone());
   let result = export_recording(task_id, &task, &temporary_path, event_tx, cancellation);
   match result {
-    Ok(audio_omitted) => {
+    Ok(outcome) => {
       if cancellation.is_cancelled() {
         cleanup_temporary_file(&temporary_path);
         return Err("video export cancelled".to_string());
@@ -469,27 +698,58 @@ pub(crate) fn run_video_task<E: From<VideoAsyncEvent>>(
       {
         let export_error = VideoExportError::new(VideoExportStage::Disk, error.to_string());
         cleanup_temporary_file(&temporary_path);
-        send_failed(task_id, &task, export_error.clone(), event_tx);
+        send_failed(
+          task_id,
+          &task,
+          export_error.clone(),
+          outcome.diagnostics,
+          event_tx,
+        );
         return Err(export_error.to_string());
+      }
+      if cancellation.is_cancelled() {
+        cleanup_temporary_file(&temporary_path);
+        return Err("video export cancelled".to_string());
       }
       if let Err(error) = fs::rename(&temporary_path, &task.output_path) {
         let export_error = VideoExportError::new(VideoExportStage::Disk, error.to_string());
         cleanup_temporary_file(&temporary_path);
-        send_failed(task_id, &task, export_error.clone(), event_tx);
+        send_failed(
+          task_id,
+          &task,
+          export_error.clone(),
+          outcome.diagnostics,
+          event_tx,
+        );
         return Err(export_error.to_string());
       }
+      let audio_omitted = outcome.source_has_audio && !outcome.output_has_audio;
       let _ = event_tx.send(E::from(VideoAsyncEvent::Saved {
         audio_omitted,
+        source_has_audio: outcome.source_has_audio,
+        output_has_audio: outcome.output_has_audio,
+        backend: outcome.backend,
+        fallback_reason: outcome.fallback_reason,
+        diagnostics: Box::new(outcome.diagnostics),
         task_id,
         source_path: task.source_path,
         mp4_path: task.output_path,
       }));
       Ok(())
     }
-    Err(error) => {
+    Err(failure) => {
       cleanup_temporary_file(&temporary_path);
-      send_failed(task_id, &task, error.clone(), event_tx);
-      Err(error.to_string())
+      if cancellation.is_cancelled() {
+        return Err("video export cancelled".to_string());
+      }
+      send_failed(
+        task_id,
+        &task,
+        failure.error.clone(),
+        failure.diagnostics,
+        event_tx,
+      );
+      Err(failure.error.to_string())
     }
   }
 }
@@ -500,67 +760,181 @@ fn export_recording<E: From<VideoAsyncEvent>>(
   temporary_path: &Path,
   event_tx: &Sender<E>,
   cancellation: &TaskCancellation,
-) -> Result<bool, VideoExportError> {
-  let playback = load_recording_playback(&task.source_path)
-    .ok_or_else(|| VideoExportError::new(VideoExportStage::Parse, "recording JSON is invalid"))?;
+) -> Result<ExportOutcome, Box<ExportFailure>> {
+  let mut diagnostics = VideoExportDiagnostics {
+    ffmpeg_status: if task.ffmpeg.is_some() {
+      Some(DependencyStatus::Available)
+    } else {
+      task
+        .ffmpeg_status
+        .filter(|status| *status != DependencyStatus::Available)
+    },
+    ..Default::default()
+  };
+  let fail = |error: VideoExportError, diagnostics: VideoExportDiagnostics| {
+    Box::new(ExportFailure { error, diagnostics })
+  };
+  if cancellation.is_cancelled() {
+    return Err(fail(cancelled_error(), diagnostics));
+  }
+  let playback = read_recording_playback(&task.source_path).map_err(|error| {
+    fail(
+      VideoExportError::new(VideoExportStage::Parse, error.to_string()),
+      diagnostics.clone(),
+    )
+  })?;
   let metadata = playback.metadata();
   let audio = metadata.audio.as_ref();
-  if let Some(audio) = audio
-    && !audio.path.is_file()
-  {
-    return Err(VideoExportError::new(
-      VideoExportStage::Audio,
-      "recording audio sidecar is missing",
-    ));
+  diagnostics.source_has_audio = audio.is_some();
+  if let Some(audio) = audio {
+    let exists = audio.path.is_file();
+    diagnostics.audio_sidecar_present = Some(exists);
+    if !exists {
+      let sidecar_name = audio
+        .path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("audio sidecar");
+      return Err(fail(
+        VideoExportError::new(
+          VideoExportStage::Audio,
+          format!("recording audio sidecar is missing: {sidecar_name}"),
+        ),
+        diagnostics,
+      ));
+    }
   }
-  let rasterizer = TerminalFrameRasterizer::load(&task.fonts, &task.deployment_root)
-    .map_err(|error| VideoExportError::new(VideoExportStage::Font, error))?;
+  if cancellation.is_cancelled() {
+    return Err(fail(cancelled_error(), diagnostics));
+  }
+  let rasterizer =
+    TerminalFrameRasterizer::load(&task.fonts, &task.deployment_root).map_err(|error| {
+      fail(
+        VideoExportError::new(VideoExportStage::Font, error),
+        diagnostics.clone(),
+      )
+    })?;
   let (width, height) = rasterizer.dimensions(
     metadata.max_width,
     metadata.max_height,
     task.profile.pixel_scale,
   );
 
-  if let Some(ffmpeg) = task.ffmpeg.as_ref() {
-    for encoder in usable_encoders(
-      ffmpeg,
-      ffmpeg_encoders(task.profile.gpu_acceleration, audio.is_some(), ffmpeg),
-      width,
-      height,
-      cancellation,
-    ) {
-      if cancellation.is_cancelled() {
-        return Err(VideoExportError::new(
-          VideoExportStage::Encode,
-          "video export cancelled",
-        ));
-      }
-      let _ = event_tx.send(E::from(VideoAsyncEvent::Encoder {
-        task_id,
-        encoder: encoder.to_string(),
-      }));
-      match export_recording_ffmpeg(
-        task_id,
-        task,
-        temporary_path,
-        event_tx,
-        ffmpeg.executable(),
-        encoder,
-        &playback,
-        &rasterizer,
-        cancellation,
-      ) {
-        Ok(()) => return Ok(false),
-        Err(_) => cleanup_temporary_file(temporary_path),
+  let fallback_reason = match task.ffmpeg.as_ref() {
+    None => Some(VideoFallbackReason::FfmpegUnavailable {
+      status: diagnostics
+        .ffmpeg_status
+        .filter(|status| *status != DependencyStatus::Available),
+    }),
+    Some(ffmpeg) => {
+      if audio.is_some() && !ffmpeg.supports_encoder("aac") {
+        Some(VideoFallbackReason::AacEncoderUnavailable)
+      } else {
+        let candidates = ffmpeg_encoders(task.profile.gpu_acceleration, false, ffmpeg);
+        diagnostics.candidate_encoders = candidates.iter().map(|e| (*e).to_string()).collect();
+        if candidates.is_empty() {
+          Some(VideoFallbackReason::NoUsableVideoEncoder {
+            candidates: Vec::new(),
+          })
+        } else {
+          let usable = usable_encoders(ffmpeg, candidates, width, height, cancellation);
+          if cancellation.is_cancelled() {
+            return Err(fail(cancelled_error(), diagnostics));
+          }
+          diagnostics.usable_encoders = usable.iter().map(|e| (*e).to_string()).collect();
+          if usable.is_empty() {
+            Some(VideoFallbackReason::NoUsableVideoEncoder {
+              candidates: diagnostics.candidate_encoders.clone(),
+            })
+          } else {
+            let mut last_failure: Option<ExternalEncodeFailure> = None;
+            for encoder in usable {
+              if cancellation.is_cancelled() {
+                return Err(fail(cancelled_error(), diagnostics));
+              }
+              let _ = event_tx.send(E::from(VideoAsyncEvent::Encoder {
+                task_id,
+                encoder: encoder.to_string(),
+              }));
+              match export_recording_ffmpeg(
+                task_id,
+                task,
+                temporary_path,
+                event_tx,
+                ffmpeg.executable(),
+                encoder,
+                &playback,
+                &rasterizer,
+                cancellation,
+              ) {
+                Ok(()) => {
+                  if cancellation.is_cancelled() {
+                    cleanup_temporary_file(temporary_path);
+                    return Err(fail(cancelled_error(), diagnostics));
+                  }
+                  match verify_mp4_output(temporary_path, audio.is_some()) {
+                    Ok(output_has_audio) => {
+                      let backend = VideoExportBackend::Ffmpeg {
+                        encoder: encoder.to_string(),
+                      };
+                      diagnostics.backend = Some(backend.clone());
+                      diagnostics.output_has_audio = output_has_audio;
+                      diagnostics.fallback_reason = None;
+                      return Ok(ExportOutcome {
+                        backend,
+                        source_has_audio: audio.is_some(),
+                        output_has_audio,
+                        fallback_reason: None,
+                        diagnostics,
+                      });
+                    }
+                    Err(error) => {
+                      cleanup_temporary_file(temporary_path);
+                      let failure = ExternalEncodeFailure {
+                        encoder: encoder.to_string(),
+                        stage: error.stage,
+                        detail: error.message,
+                      };
+                      diagnostics.external_failures.push(failure.clone());
+                      last_failure = Some(failure);
+                    }
+                  }
+                }
+                Err(error) => {
+                  cleanup_temporary_file(temporary_path);
+                  if cancellation.is_cancelled() {
+                    return Err(fail(cancelled_error(), diagnostics));
+                  }
+                  if error.stage == VideoExportStage::Rasterize {
+                    return Err(fail(error, diagnostics));
+                  }
+                  let failure = ExternalEncodeFailure {
+                    encoder: encoder.to_string(),
+                    stage: error.stage,
+                    detail: error.message,
+                  };
+                  diagnostics.external_failures.push(failure.clone());
+                  last_failure = Some(failure);
+                }
+              }
+            }
+            let failure = last_failure
+              .expect("non-empty usable encoder list records at least one external failure");
+            Some(VideoFallbackReason::ExternalEncodeFailed {
+              encoder: failure.encoder,
+              stage: failure.stage,
+              detail: failure.detail,
+            })
+          }
+        }
       }
     }
-  }
+  };
+
   if cancellation.is_cancelled() {
-    return Err(VideoExportError::new(
-      VideoExportStage::Encode,
-      "video export cancelled",
-    ));
+    return Err(fail(cancelled_error(), diagnostics));
   }
+  diagnostics.fallback_reason = fallback_reason.clone();
   let _ = event_tx.send(E::from(VideoAsyncEvent::Encoder {
     task_id,
     encoder: "openh264".to_string(),
@@ -574,7 +948,58 @@ fn export_recording<E: From<VideoAsyncEvent>>(
     &rasterizer,
     cancellation,
   )
-  .map(|_| audio.is_some())
+  .map_err(|error| fail(error, diagnostics.clone()))?;
+  if cancellation.is_cancelled() {
+    cleanup_temporary_file(temporary_path);
+    return Err(fail(cancelled_error(), diagnostics));
+  }
+  verify_mp4_output(temporary_path, false).map_err(|error| fail(error, diagnostics.clone()))?;
+  diagnostics.backend = Some(VideoExportBackend::OpenH264);
+  diagnostics.output_has_audio = false;
+  Ok(ExportOutcome {
+    backend: VideoExportBackend::OpenH264,
+    source_has_audio: audio.is_some(),
+    output_has_audio: false,
+    fallback_reason,
+    diagnostics,
+  })
+}
+
+fn verify_mp4_output(path: &Path, expect_audio: bool) -> Result<bool, VideoExportError> {
+  let size = fs::metadata(path)
+    .map_err(|error| VideoExportError::new(VideoExportStage::Disk, error.to_string()))?
+    .len();
+  if size == 0 {
+    return Err(VideoExportError::new(
+      VideoExportStage::Mux,
+      "exported MP4 file is empty",
+    ));
+  }
+  let file = File::open(path)
+    .map_err(|error| VideoExportError::new(VideoExportStage::Disk, error.to_string()))?;
+  let reader = mp4::Mp4Reader::read_header(BufReader::new(file), size)
+    .map_err(|error| VideoExportError::new(VideoExportStage::Mux, error.to_string()))?;
+  let has_video = reader
+    .tracks()
+    .values()
+    .any(|track| track.media_type().ok() == Some(mp4::MediaType::H264) && track.sample_count() > 0);
+  if !has_video {
+    return Err(VideoExportError::new(
+      VideoExportStage::Mux,
+      "exported MP4 has no H.264 video track",
+    ));
+  }
+  let has_audio = reader
+    .tracks()
+    .values()
+    .any(|track| track.media_type().ok() == Some(mp4::MediaType::AAC) && track.sample_count() > 0);
+  if expect_audio && !has_audio {
+    return Err(VideoExportError::new(
+      VideoExportStage::Mux,
+      "exported MP4 is missing the expected AAC audio track",
+    ));
+  }
+  Ok(has_audio)
 }
 
 fn export_recording_openh264<E: From<VideoAsyncEvent>>(
@@ -700,6 +1125,9 @@ fn export_recording_openh264<E: From<VideoAsyncEvent>>(
     }
   }
 
+  if cancellation.is_cancelled() {
+    return Err(cancelled_error());
+  }
   let _ = event_tx.send(E::from(VideoAsyncEvent::Finalizing { task_id }));
   writer
     .as_mut()
@@ -736,7 +1164,10 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
   let keyframe_interval =
     (u32::from(frame_rate) * u32::from(task.profile.keyframe_interval_seconds)).to_string();
   let audio = metadata.audio.as_ref();
-  let duration_seconds = format!("{:.6}", metadata.duration_us as f64 / 1_000_000.0);
+  let duration_seconds = format!(
+    "{:.6}",
+    (metadata.duration_us as f64 / 1_000_000.0).max(1.0 / f64::from(frame_rate))
+  );
 
   let mut command = Command::new(ffmpeg);
   command.args([
@@ -851,7 +1282,15 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
         .expect("the first timeline frame is always rasterized"),
     ) {
       drop(stdin);
-      drop(process);
+      if cancellation.is_cancelled() {
+        drop(process);
+        return Err(cancelled_error());
+      }
+      if let Ok((status, stderr)) = process.finish()
+        && !status.success()
+      {
+        return Err(ffmpeg_exit_error(encoder, status, &stderr));
+      }
       return Err(VideoExportError::new(
         VideoExportStage::Encode,
         error.to_string(),
@@ -866,24 +1305,44 @@ fn export_recording_ffmpeg<E: From<VideoAsyncEvent>>(
     );
   }
   drop(stdin);
-  let (status, stderr) = process
-    .finish()
-    .map_err(|error| VideoExportError::new(VideoExportStage::Encode, error.to_string()))?;
+  let (status, stderr) = match process.finish() {
+    Ok(output) => output,
+    Err(error) => {
+      if cancellation.is_cancelled() {
+        return Err(cancelled_error());
+      }
+      return Err(VideoExportError::new(
+        VideoExportStage::Encode,
+        error.to_string(),
+      ));
+    }
+  };
+  if cancellation.is_cancelled() {
+    return Err(cancelled_error());
+  }
   if !status.success() {
-    let detail = String::from_utf8_lossy(&stderr);
-    let detail = detail.trim();
-    let detail = if detail.is_empty() {
-      "no FFmpeg error detail was reported"
-    } else {
-      detail
-    };
-    return Err(VideoExportError::new(
-      VideoExportStage::Encode,
-      format!("FFmpeg {encoder} encoder failed with {}: {detail}", status),
-    ));
+    return Err(ffmpeg_exit_error(encoder, status, &stderr));
   }
   let _ = event_tx.send(E::from(VideoAsyncEvent::Finalizing { task_id }));
   Ok(())
+}
+
+fn ffmpeg_exit_error(
+  encoder: &str,
+  status: std::process::ExitStatus,
+  stderr: &[u8],
+) -> VideoExportError {
+  let detail = String::from_utf8_lossy(stderr);
+  let detail = detail.trim();
+  let detail = if detail.is_empty() {
+    "no FFmpeg error detail was reported"
+  } else {
+    detail
+  };
+  VideoExportError::new(
+    VideoExportStage::Encode,
+    format!("FFmpeg {encoder} encoder failed with {status}: {detail}"),
+  )
 }
 
 // A separate owner can kill a stalled encoder even while stdin.write_all is blocked.
@@ -1329,6 +1788,7 @@ fn send_failed<E: From<VideoAsyncEvent>>(
   task_id: TaskId,
   task: &VideoExportTask,
   error: VideoExportError,
+  diagnostics: VideoExportDiagnostics,
   event_tx: &Sender<E>,
 ) {
   let _ = event_tx.send(E::from(VideoAsyncEvent::Failed {
@@ -1337,6 +1797,7 @@ fn send_failed<E: From<VideoAsyncEvent>>(
     output_path: task.output_path.clone(),
     stage: error.stage,
     error: error.message,
+    diagnostics: Box::new(diagnostics),
   }));
 }
 
@@ -1429,6 +1890,11 @@ mod tests {
     assert_eq!(service.progress(first).unwrap().ratio, 0.99);
     service.handle_engine_event(&VideoAsyncEvent::Saved {
       audio_omitted: false,
+      source_has_audio: false,
+      output_has_audio: false,
+      backend: VideoExportBackend::OpenH264,
+      fallback_reason: None,
+      diagnostics: Box::default(),
       task_id: first,
       source_path: PathBuf::from("source.json"),
       mp4_path: PathBuf::from("output.mp4"),
@@ -1501,6 +1967,7 @@ mod tests {
       source_path,
       output_path: directory.join("recording.mp4"),
       ffmpeg: None,
+      ffmpeg_status: Some(DependencyStatus::NotFound),
       fonts: vec!["assets/fonts/mmo.ttf".to_string()],
       deployment_root,
       profile: RecordingProfile {
@@ -1510,7 +1977,7 @@ mod tests {
     };
     let (event_tx, _event_rx) = crossbeam_channel::unbounded::<VideoAsyncEvent>();
 
-    export_recording(
+    let outcome = export_recording(
       TaskId(1),
       &task,
       &output_path,
@@ -1518,6 +1985,15 @@ mod tests {
       &TaskCancellation::new(TaskId(1)),
     )
     .unwrap();
+    assert_eq!(outcome.backend, VideoExportBackend::OpenH264);
+    assert!(!outcome.source_has_audio);
+    assert!(!outcome.output_has_audio);
+    assert_eq!(
+      outcome.fallback_reason,
+      Some(VideoFallbackReason::FfmpegUnavailable {
+        status: Some(DependencyStatus::NotFound),
+      })
+    );
 
     let size = fs::metadata(&output_path).unwrap().len();
     let mut reader =
@@ -1626,7 +2102,7 @@ mod tests {
     let expected = rasterizer
       .render(&frame, rect, RecordingPixelScale::Original, |_, _| true)
       .unwrap();
-    let playback = load_recording_playback(&source_path).unwrap();
+    let playback = read_recording_playback(&source_path).unwrap();
     let restored = rasterizer
       .render(
         &playback.initial_frame(),
@@ -1643,6 +2119,7 @@ mod tests {
       source_path,
       output_path: directory.join("preview.mp4"),
       ffmpeg: None,
+      ffmpeg_status: Some(DependencyStatus::NotFound),
       fonts: Vec::new(),
       deployment_root: root,
       profile: RecordingProfile {
@@ -1747,6 +2224,258 @@ mod tests {
     source_path
   }
 
+  #[derive(Debug)]
+  enum TestRuntimeEvent {
+    Video(VideoAsyncEvent),
+    Status(tg_service_async::TaskStatusEvent),
+  }
+
+  impl From<VideoAsyncEvent> for TestRuntimeEvent {
+    fn from(event: VideoAsyncEvent) -> Self {
+      Self::Video(event)
+    }
+  }
+
+  impl From<tg_service_async::TaskStatusEvent> for TestRuntimeEvent {
+    fn from(event: tg_service_async::TaskStatusEvent) -> Self {
+      Self::Status(event)
+    }
+  }
+
+  fn ffmpeg_binary_name() -> &'static str {
+    if cfg!(windows) {
+      "ffmpeg.exe"
+    } else {
+      "ffmpeg"
+    }
+  }
+
+  fn write_recording_without_audio(directory: &Path) -> PathBuf {
+    let source_path = directory.join("silent.json");
+    let document = serde_json::json!({
+      "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION,
+      "started_at": "2026-07-21T20:20:32.895Z",
+      "finished_at": "2026-07-21T20:20:32.995Z",
+      "frame_rate": 30,
+      "canvas": { "max_width": 2, "max_height": 1 },
+      "duration_us": { "active": 100_000, "paused": 0, "wall": 100_000 },
+      "palette": [
+        { "text": "x", "foreground": { "type": "rgb", "value": [95, 215, 105] }, "background": null, "flags": 0, "continuation": false }
+      ],
+      "initial": { "width": 2, "height": 1, "rows": [[[2, 0]]] },
+      "events": []
+    });
+    fs::write(&source_path, serde_json::to_vec(&document).unwrap()).unwrap();
+    source_path
+  }
+
+  fn write_recording_with_audio_duration(directory: &Path, duration_ms: u64) -> PathBuf {
+    let source_path = directory.join("recording.json");
+    let audio_path = directory.join("recording.audio.wav");
+    let sample_rate = 48_000u32;
+    let total_samples = (u64::from(sample_rate) * duration_ms) / 1_000;
+    let mut wav = hound::WavWriter::create(
+      &audio_path,
+      hound::WavSpec {
+        channels: 2,
+        sample_rate,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+      },
+    )
+    .unwrap();
+    for sample_index in 0..total_samples {
+      let value = if (sample_index / 48) % 2 == 0 {
+        1_200i16
+      } else {
+        -1_200i16
+      };
+      wav.write_sample(value).unwrap();
+      wav.write_sample(value).unwrap();
+    }
+    wav.finalize().unwrap();
+    let duration_us = duration_ms * 1_000;
+    let document = serde_json::json!({
+      "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION,
+      "started_at": "2026-07-21T20:20:32.895Z",
+      "finished_at": "2026-07-21T20:20:32.995Z",
+      "frame_rate": 30,
+      "canvas": { "max_width": 2, "max_height": 1 },
+      "duration_us": { "active": duration_us, "paused": 0, "wall": duration_us },
+      "audio": {
+        "file": "recording.audio.wav",
+        "codec": "pcm_s16le",
+        "sample_rate": sample_rate,
+        "channels": 2,
+        "duration_us": duration_us
+      },
+      "palette": [
+        { "text": "x", "foreground": { "type": "rgb", "value": [95, 215, 105] }, "background": null, "flags": 0, "continuation": false }
+      ],
+      "initial": { "width": 2, "height": 1, "rows": [[[2, 0]]] },
+      "events": []
+    });
+    fs::write(&source_path, serde_json::to_vec(&document).unwrap()).unwrap();
+    source_path
+  }
+
+  fn ffmpeg_service_for_isolated_test(directory: &Path) -> FfmpegService {
+    let system = directory.join("system");
+    fs::create_dir_all(&system).unwrap();
+    if let Some(path) = std::env::var_os("TG_TEST_FFMPEG_PATH") {
+      let configured = PathBuf::from(path);
+      assert!(
+        configured.is_file(),
+        "TG_TEST_FFMPEG_PATH must point to an existing FFmpeg executable: {}",
+        configured.display()
+      );
+      let config = serde_json::json!({
+        "ffmpeg": {
+          "enabled": true,
+          "path": configured,
+          "allow_system_path": false
+        }
+      });
+      fs::write(system.join("dependencies.json"), config.to_string()).unwrap();
+    }
+    FfmpegService::new(directory, system)
+  }
+
+  fn stub_ffmpeg_executable() -> &'static Path {
+    use std::sync::OnceLock;
+    static STUB: OnceLock<PathBuf> = OnceLock::new();
+    STUB
+      .get_or_init(|| {
+        let dir = test_directory("stub-ffmpeg-bin");
+        let source = dir.join("fake_ffmpeg.rs");
+        let binary = dir.join(ffmpeg_binary_name());
+        let program = r#"
+use std::{env, fs, io::{self, Read}, path::PathBuf, thread, time::Duration};
+
+fn main() {
+  let exe = env::current_exe().unwrap();
+  let mode_path = exe.parent().unwrap().join("fake_ffmpeg_mode.txt");
+  let mode = fs::read_to_string(&mode_path).unwrap_or_default();
+  let mode = mode.trim();
+  let args: Vec<String> = env::args().skip(1).collect();
+  if args.iter().any(|a| a == "-encoders") {
+    match mode {
+      "no_aac" => {
+        println!("Encoders:");
+        println!(" V....D libx264 H.264");
+      }
+      _ => {
+        println!("Encoders:");
+        println!(" V....D libx264 H.264");
+        println!(" A....D aac AAC");
+      }
+    }
+    return;
+  }
+  let is_probe = args.windows(2).any(|w| w[0] == "-f" && w[1] == "null");
+  if is_probe {
+    let mut sink = Vec::new();
+    let _ = io::stdin().read_to_end(&mut sink);
+    if mode == "probe_fail" {
+      eprintln!("simulated probe failure");
+      std::process::exit(1);
+    }
+    return;
+  }
+  match mode {
+    "encode_fail" => {
+      eprintln!("simulated encoder failure");
+      std::process::exit(1);
+    }
+    "drop_audio" => {
+      let mut sink = Vec::new();
+      let _ = io::stdin().read_to_end(&mut sink);
+      let out = PathBuf::from(args.last().unwrap());
+      let video_only = exe.parent().unwrap().join("video_only_sample.mp4");
+      fs::copy(video_only, out).unwrap();
+    }
+    "hang_encode" => {
+      let marker = exe.parent().unwrap().join("encode_started.txt");
+      let _ = fs::write(&marker, format!("{}", std::process::id()));
+      thread::sleep(Duration::from_secs(30));
+    }
+    _ => {
+      eprintln!("unknown fake_ffmpeg mode: {mode}");
+      std::process::exit(2);
+    }
+  }
+}
+"#;
+        fs::write(&source, program).unwrap();
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let output = Command::new(rustc)
+          .arg(&source)
+          .arg("-o")
+          .arg(&binary)
+          .output()
+          .expect("compile stub ffmpeg executable");
+        assert!(
+          output.status.success(),
+          "failed to compile stub ffmpeg: {}",
+          String::from_utf8_lossy(&output.stderr)
+        );
+        binary
+      })
+      .as_path()
+  }
+
+  fn stage_test_font(directory: &Path) -> Vec<String> {
+    let fonts_dir = directory.join("assets").join("fonts");
+    fs::create_dir_all(&fonts_dir).unwrap();
+    let repo_font = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../assets/fonts/mmo.ttf");
+    fs::copy(repo_font, fonts_dir.join("mmo.ttf")).unwrap();
+    vec!["assets/fonts/mmo.ttf".to_string()]
+  }
+
+  fn install_stub_ffmpeg(directory: &Path, mode: &str) -> FfmpegService {
+    let system = directory.join("system");
+    fs::create_dir_all(&system).unwrap();
+    let target = system.join(ffmpeg_binary_name());
+    fs::copy(stub_ffmpeg_executable(), &target).unwrap();
+    fs::write(system.join("fake_ffmpeg_mode.txt"), mode).unwrap();
+    fs::write(
+      system.join("dependencies.json"),
+      r#"{"ffmpeg":{"enabled":true,"allow_system_path":false}}"#,
+    )
+    .unwrap();
+    FfmpegService::new(directory, system)
+  }
+
+  fn wait_for_task_events(
+    runtime: &AsyncRuntime<TestRuntimeEvent>,
+    task_id: TaskId,
+    timeout: Duration,
+  ) -> (Vec<VideoAsyncEvent>, tg_service_async::TaskStatusEvent) {
+    let deadline = std::time::Instant::now() + timeout;
+    let mut video_events = Vec::new();
+    while std::time::Instant::now() < deadline {
+      for event in runtime.poll_events() {
+        match event {
+          TestRuntimeEvent::Video(video) => video_events.push(video),
+          TestRuntimeEvent::Status(status) => {
+            let status_id = match &status {
+              tg_service_async::TaskStatusEvent::Expired { id }
+              | tg_service_async::TaskStatusEvent::Cancelled { id }
+              | tg_service_async::TaskStatusEvent::Panicked { id }
+              | tg_service_async::TaskStatusEvent::Finished { id }
+              | tg_service_async::TaskStatusEvent::Failed { id, .. } => *id,
+            };
+            if status_id == task_id {
+              return (video_events, status);
+            }
+          }
+        }
+      }
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for video export task {task_id:?}");
+  }
+
   #[test]
   fn recording_audio_is_omitted_when_ffmpeg_is_unavailable() {
     let directory = test_directory("audio-fallback");
@@ -1756,6 +2485,7 @@ mod tests {
       source_path,
       output_path: directory.join("recording.mp4"),
       ffmpeg: None,
+      ffmpeg_status: Some(DependencyStatus::NotFound),
       fonts: Vec::new(),
       deployment_root: directory.clone(),
       profile: RecordingProfile {
@@ -1765,7 +2495,7 @@ mod tests {
     };
     let (event_tx, _event_rx) = crossbeam_channel::unbounded::<VideoAsyncEvent>();
 
-    export_recording(
+    let outcome = export_recording(
       TaskId(2),
       &task,
       &output_path,
@@ -1773,6 +2503,16 @@ mod tests {
       &TaskCancellation::new(TaskId(2)),
     )
     .unwrap();
+    assert_eq!(outcome.backend, VideoExportBackend::OpenH264);
+    assert!(outcome.source_has_audio);
+    assert!(!outcome.output_has_audio);
+    assert_eq!(
+      outcome.fallback_reason,
+      Some(VideoFallbackReason::FfmpegUnavailable {
+        status: Some(DependencyStatus::NotFound),
+      })
+    );
+    assert_eq!(outcome.diagnostics.audio_sidecar_present, Some(true));
 
     let size = fs::metadata(&output_path).unwrap().len();
     let reader =
@@ -1787,10 +2527,699 @@ mod tests {
   }
 
   #[test]
+  fn silent_recording_without_ffmpeg_reports_normal_silent_export() {
+    let directory = test_directory("silent-no-ffmpeg");
+    let recording_dir = directory.join("data").join("recordings");
+    let system = directory.join("system");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(
+      system.join("dependencies.json"),
+      r#"{"ffmpeg":{"enabled":true,"allow_system_path":false}}"#,
+    )
+    .unwrap();
+    let mut ffmpeg = FfmpegService::new(&directory, &system);
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::NotFound));
+    let source_path = write_recording_without_audio(&directory);
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path.clone(),
+        Vec::new(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+    assert!(video.is_source_exporting(&source_path));
+
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(15));
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Finished { id: task_id }
+    );
+    for event in &events {
+      video.handle_engine_event(event);
+    }
+    assert_eq!(video.active_export_count(), 0);
+    assert!(!video.is_source_exporting(&source_path));
+    let saved = events
+      .iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Saved {
+          audio_omitted,
+          source_has_audio,
+          output_has_audio,
+          backend,
+          fallback_reason,
+          diagnostics,
+          mp4_path,
+          ..
+        } => Some((
+          *audio_omitted,
+          *source_has_audio,
+          *output_has_audio,
+          backend.clone(),
+          fallback_reason.clone(),
+          diagnostics.clone(),
+          mp4_path.clone(),
+        )),
+        _ => None,
+      })
+      .expect("expected Saved event");
+    assert!(!saved.0, "silent source must not mark audio_omitted");
+    assert!(!saved.1);
+    assert!(!saved.2);
+    assert_eq!(saved.3, VideoExportBackend::OpenH264);
+    assert_eq!(
+      saved.4,
+      Some(VideoFallbackReason::FfmpegUnavailable {
+        status: Some(DependencyStatus::NotFound),
+      })
+    );
+    assert_eq!(saved.5.audio_sidecar_present, None);
+    assert!(!temporary_path(&saved.6, task_id).exists());
+    let size = fs::metadata(&saved.6).unwrap().len();
+    let reader =
+      mp4::Mp4Reader::read_header(BufReader::new(File::open(&saved.6).unwrap()), size).unwrap();
+    assert_eq!(reader.tracks().len(), 1);
+    assert_eq!(
+      reader.tracks().get(&1).unwrap().media_type().unwrap(),
+      mp4::MediaType::H264
+    );
+    assert_eq!(
+      reader.tracks().get(&1).unwrap().duration(),
+      Duration::from_millis(100)
+    );
+    drop(reader);
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn audio_recording_with_disabled_ffmpeg_reports_disabled_fallback() {
+    let directory = test_directory("disabled-ffmpeg");
+    let recording_dir = directory.join("data").join("recordings");
+    let system = directory.join("system");
+    fs::create_dir_all(&system).unwrap();
+    fs::write(
+      system.join("dependencies.json"),
+      r#"{"ffmpeg":{"enabled":false}}"#,
+    )
+    .unwrap();
+    let mut ffmpeg = FfmpegService::new(&directory, &system);
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Disabled));
+    let source_path = write_recording_with_audio(&directory);
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path.clone(),
+        Vec::new(),
+        RecordingProfile::default(),
+      )
+      .unwrap();
+
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(15));
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Finished { id: task_id }
+    );
+    for event in &events {
+      video.handle_engine_event(event);
+    }
+    assert_eq!(video.active_export_count(), 0);
+    assert!(!video.is_source_exporting(&source_path));
+    let saved = events
+      .iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Saved {
+          audio_omitted,
+          source_has_audio,
+          output_has_audio,
+          backend,
+          fallback_reason,
+          diagnostics,
+          mp4_path,
+          ..
+        } => Some((
+          *audio_omitted,
+          *source_has_audio,
+          *output_has_audio,
+          backend.clone(),
+          fallback_reason.clone(),
+          diagnostics.clone(),
+          mp4_path.clone(),
+        )),
+        _ => None,
+      })
+      .expect("expected Saved event");
+    assert!(saved.0);
+    assert!(saved.1);
+    assert!(!saved.2);
+    assert_eq!(saved.3, VideoExportBackend::OpenH264);
+    assert_eq!(
+      saved.4,
+      Some(VideoFallbackReason::FfmpegUnavailable {
+        status: Some(DependencyStatus::Disabled),
+      })
+    );
+    assert_eq!(saved.5.ffmpeg_status, Some(DependencyStatus::Disabled));
+    assert!(!temporary_path(&saved.6, task_id).exists());
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn audio_recording_with_missing_aac_encoder_reports_aac_unavailable() {
+    let directory = test_directory("no-aac");
+    let recording_dir = directory.join("data").join("recordings");
+    let mut ffmpeg = install_stub_ffmpeg(&directory, "no_aac");
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Available));
+    assert!(ffmpeg.installation().unwrap().supports_encoder("libx264"));
+    assert!(!ffmpeg.installation().unwrap().supports_encoder("aac"));
+    let source_path = write_recording_with_audio(&directory);
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path,
+        Vec::new(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(15));
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Finished { id: task_id }
+    );
+    let (audio_omitted, backend, fallback_reason, mp4_path) = events
+      .iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Saved {
+          audio_omitted,
+          backend,
+          fallback_reason,
+          mp4_path,
+          ..
+        } => Some((
+          *audio_omitted,
+          backend.clone(),
+          fallback_reason.clone(),
+          mp4_path.clone(),
+        )),
+        _ => None,
+      })
+      .expect("expected Saved event");
+    assert!(audio_omitted);
+    assert_eq!(backend, VideoExportBackend::OpenH264);
+    assert_eq!(
+      fallback_reason,
+      Some(VideoFallbackReason::AacEncoderUnavailable)
+    );
+    let size = fs::metadata(&mp4_path).unwrap().len();
+    let reader =
+      mp4::Mp4Reader::read_header(BufReader::new(File::open(&mp4_path).unwrap()), size).unwrap();
+    assert_eq!(reader.tracks().len(), 1);
+    assert_eq!(
+      reader.tracks().get(&1).unwrap().media_type().unwrap(),
+      mp4::MediaType::H264
+    );
+    drop(reader);
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn audio_recording_when_probe_fails_reports_no_usable_video_encoder() {
+    let directory = test_directory("probe-fail");
+    let recording_dir = directory.join("data").join("recordings");
+    let mut ffmpeg = install_stub_ffmpeg(&directory, "probe_fail");
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Available));
+    let source_path = write_recording_with_audio(&directory);
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path,
+        Vec::new(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(15));
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Finished { id: task_id }
+    );
+    let (audio_omitted, backend, fallback_reason, diagnostics) = events
+      .iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Saved {
+          audio_omitted,
+          backend,
+          fallback_reason,
+          diagnostics,
+          ..
+        } => Some((
+          *audio_omitted,
+          backend.clone(),
+          fallback_reason.clone(),
+          diagnostics.clone(),
+        )),
+        _ => None,
+      })
+      .expect("expected Saved event");
+    assert!(audio_omitted);
+    assert_eq!(backend, VideoExportBackend::OpenH264);
+    assert_eq!(
+      fallback_reason,
+      Some(VideoFallbackReason::NoUsableVideoEncoder {
+        candidates: vec!["libx264".to_string()],
+      })
+    );
+    assert_eq!(diagnostics.candidate_encoders, vec!["libx264".to_string()]);
+    assert!(diagnostics.usable_encoders.is_empty());
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn audio_recording_when_external_encode_fails_preserves_reason_and_falls_back() {
+    let directory = test_directory("external-encode-fail");
+    let recording_dir = directory.join("data").join("recordings");
+    let mut ffmpeg = install_stub_ffmpeg(&directory, "encode_fail");
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Available));
+    let source_path = write_recording_with_audio(&directory);
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path,
+        Vec::new(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(15));
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Finished { id: task_id }
+    );
+    let (audio_omitted, backend, fallback_reason, diagnostics, mp4_path) = events
+      .iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Saved {
+          audio_omitted,
+          backend,
+          fallback_reason,
+          diagnostics,
+          mp4_path,
+          ..
+        } => Some((
+          *audio_omitted,
+          backend.clone(),
+          fallback_reason.clone(),
+          diagnostics.clone(),
+          mp4_path.clone(),
+        )),
+        _ => None,
+      })
+      .expect("expected Saved event");
+    assert!(audio_omitted);
+    assert_eq!(backend, VideoExportBackend::OpenH264);
+    match fallback_reason {
+      Some(VideoFallbackReason::ExternalEncodeFailed {
+        encoder,
+        stage,
+        detail,
+      }) => {
+        assert_eq!(encoder, "libx264");
+        assert_eq!(stage, VideoExportStage::Encode);
+        assert!(
+          detail.contains("simulated encoder failure"),
+          "unexpected detail: {detail}"
+        );
+      }
+      other => panic!("expected ExternalEncodeFailed, got {other:?}"),
+    }
+    assert_eq!(diagnostics.external_failures.len(), 1);
+    assert_eq!(diagnostics.usable_encoders, vec!["libx264".to_string()]);
+    assert!(!temporary_path(&mp4_path, task_id).exists());
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn external_ffmpeg_dropping_audio_track_does_not_falsely_claim_audio_success() {
+    let directory = test_directory("drop-audio-verify");
+    let recording_dir = directory.join("data").join("recordings");
+    let mut ffmpeg = install_stub_ffmpeg(&directory, "drop_audio");
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Available));
+    let source_path = write_recording_with_audio(&directory);
+    // Produce a genuine video-only H.264 MP4 that the stub returns with exit 0.
+    let sample_mp4 = directory.join("system").join("video_only_sample.mp4");
+    let sample_task = VideoExportTask {
+      source_path: source_path.clone(),
+      output_path: directory.join("seed.mp4"),
+      ffmpeg: None,
+      ffmpeg_status: Some(DependencyStatus::NotFound),
+      fonts: Vec::new(),
+      deployment_root: directory.clone(),
+      profile: RecordingProfile {
+        gpu_acceleration: RecordingGpuAcceleration::Off,
+        ..Default::default()
+      },
+    };
+    let (tx, _) = crossbeam_channel::unbounded::<VideoAsyncEvent>();
+    export_recording(
+      TaskId(99),
+      &sample_task,
+      &sample_mp4,
+      &tx,
+      &TaskCancellation::new(TaskId(99)),
+    )
+    .unwrap();
+
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path,
+        Vec::new(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(15));
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Finished { id: task_id }
+    );
+    let (audio_omitted, output_has_audio, backend, fallback_reason) = events
+      .iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Saved {
+          audio_omitted,
+          output_has_audio,
+          backend,
+          fallback_reason,
+          ..
+        } => Some((
+          *audio_omitted,
+          *output_has_audio,
+          backend.clone(),
+          fallback_reason.clone(),
+        )),
+        _ => None,
+      })
+      .expect("expected Saved event after fallback");
+    assert!(audio_omitted);
+    assert!(!output_has_audio);
+    assert_eq!(backend, VideoExportBackend::OpenH264);
+    match fallback_reason {
+      Some(VideoFallbackReason::ExternalEncodeFailed {
+        encoder,
+        stage,
+        detail,
+      }) => {
+        assert_eq!(encoder, "libx264");
+        assert_eq!(stage, VideoExportStage::Mux);
+        assert!(detail.contains("missing the expected AAC audio track"));
+      }
+      other => panic!("expected ExternalEncodeFailed(Mux), got {other:?}"),
+    }
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn missing_audio_sidecar_fails_at_audio_stage_without_fallback() {
+    let directory = test_directory("missing-sidecar");
+    let source_path = write_recording_with_audio(&directory);
+    fs::remove_file(directory.join("recording.audio.wav")).unwrap();
+    let output_path = directory.join("recording.mp4");
+    let task_id = TaskId(55);
+    let task = VideoExportTask {
+      source_path: source_path.clone(),
+      output_path: output_path.clone(),
+      ffmpeg: None,
+      ffmpeg_status: Some(DependencyStatus::NotFound),
+      fonts: Vec::new(),
+      deployment_root: directory.clone(),
+      profile: RecordingProfile::default(),
+    };
+    let temporary = temporary_path(&output_path, task_id);
+    let (event_tx, event_rx) = crossbeam_channel::unbounded::<VideoAsyncEvent>();
+
+    let result = run_video_task(task_id, task, &event_tx, &TaskCancellation::new(task_id));
+    assert!(result.is_err());
+    assert!(!temporary.exists());
+    assert!(!output_path.exists());
+    let events: Vec<_> = event_rx.try_iter().collect();
+    assert!(
+      !events
+        .iter()
+        .any(|event| matches!(event, VideoAsyncEvent::Saved { .. }))
+    );
+    assert!(
+      !events
+        .iter()
+        .any(|event| matches!(event, VideoAsyncEvent::Encoder { .. }))
+    );
+    let failed = events
+      .iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Failed {
+          stage,
+          error,
+          diagnostics,
+          ..
+        } => Some((*stage, error.clone(), diagnostics.clone())),
+        _ => None,
+      })
+      .expect("expected Failed event");
+    assert_eq!(failed.0, VideoExportStage::Audio);
+    assert!(failed.1.contains("recording audio sidecar is missing"));
+    assert!(failed.2.source_has_audio);
+    assert_eq!(failed.2.audio_sidecar_present, Some(false));
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn parse_failure_preserves_classified_recording_error() {
+    let directory = test_directory("classified-parse-error");
+    let source_path = directory.join("bad_version.json");
+    let output_path = directory.join("bad_version.mp4");
+    let secret_text = "PRIVATE_SCREEN_TEXT_DO_NOT_LEAK";
+    let document = serde_json::json!({
+      "schema_version": tg_core_version::MEDIA_MANIFEST_VERSION + 99,
+      "started_at": "2026-07-21T20:20:32.895Z",
+      "finished_at": "2026-07-21T20:20:32.929Z",
+      "frame_rate": 30,
+      "canvas": { "max_width": 2, "max_height": 1 },
+      "duration_us": { "active": 33_334, "paused": 0, "wall": 33_334 },
+      "palette": [
+        { "text": secret_text, "foreground": null, "background": null, "flags": 0, "continuation": false }
+      ],
+      "initial": { "width": 2, "height": 1, "rows": [[[2, 0]]] },
+      "events": []
+    });
+    fs::write(&source_path, serde_json::to_vec(&document).unwrap()).unwrap();
+    let task_id = TaskId(61);
+    let task = VideoExportTask {
+      source_path,
+      output_path: output_path.clone(),
+      ffmpeg: None,
+      ffmpeg_status: Some(DependencyStatus::NotFound),
+      fonts: Vec::new(),
+      deployment_root: directory.clone(),
+      profile: RecordingProfile::default(),
+    };
+    let (event_tx, event_rx) = crossbeam_channel::unbounded::<VideoAsyncEvent>();
+    assert!(run_video_task(task_id, task, &event_tx, &TaskCancellation::new(task_id)).is_err());
+    assert!(!output_path.exists());
+    let error_text = event_rx
+      .try_iter()
+      .find_map(|event| match event {
+        VideoAsyncEvent::Failed {
+          stage: VideoExportStage::Parse,
+          error,
+          ..
+        } => Some(error),
+        _ => None,
+      })
+      .expect("expected Parse failure");
+    assert!(error_text.contains("schema_version"));
+    assert!(error_text.contains("unsupported"));
+    assert!(!error_text.contains(secret_text));
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  fn cancelled_ffmpeg_export_does_not_fallback_reaps_child_and_releases_locks() {
+    let directory = test_directory("cancel-no-fallback");
+    let fonts = stage_test_font(&directory);
+    let recording_dir = directory.join("data").join("recordings");
+    let mut ffmpeg = install_stub_ffmpeg(&directory, "hang_encode");
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Available));
+    let source_path = write_recording_with_audio(&directory);
+    let marker = directory.join("system").join("encode_started.txt");
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path.clone(),
+        fonts.clone(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+    assert!(video.is_source_exporting(&source_path));
+
+    let started_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !marker.exists() && std::time::Instant::now() < started_deadline {
+      std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(marker.exists(), "stub ffmpeg must enter encode phase");
+
+    let cancel_started = std::time::Instant::now();
+    runtime.cancel_task(task_id);
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(5));
+    assert!(
+      cancel_started.elapsed() < Duration::from_secs(3),
+      "cancelled FFmpeg child must be reaped promptly"
+    );
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Cancelled { id: task_id }
+    );
+    assert_eq!(
+      runtime.task_state(task_id),
+      Some(tg_service_async::TaskState::Cancelled)
+    );
+    assert!(
+      !events
+        .iter()
+        .any(|event| matches!(event, VideoAsyncEvent::Saved { .. }))
+    );
+    assert!(
+      !events
+        .iter()
+        .any(|event| matches!(event, VideoAsyncEvent::Failed { .. }))
+    );
+    assert!(!events.iter().any(|event| matches!(
+      event,
+      VideoAsyncEvent::Encoder { encoder, .. } if encoder == "openh264"
+    )));
+    let expected_mp4 = recording_dir.join("recording.mp4");
+    assert!(!expected_mp4.exists());
+    assert!(!temporary_path(&expected_mp4, task_id).exists());
+
+    assert!(video.handle_cancelled(task_id));
+    assert_eq!(video.active_export_count(), 0);
+    assert!(!video.is_source_exporting(&source_path));
+
+    // Confirm write-target lock and service tracking are released by running a clean export.
+    let no_ffmpeg_dir = directory.join("no_ffmpeg_sys");
+    fs::create_dir_all(&no_ffmpeg_dir).unwrap();
+    fs::write(
+      no_ffmpeg_dir.join("dependencies.json"),
+      r#"{"ffmpeg":{"enabled":false}}"#,
+    )
+    .unwrap();
+    let mut disabled = FfmpegService::new(&directory, &no_ffmpeg_dir);
+    let disabled_status = disabled.poll();
+    let next_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &disabled,
+        disabled_status,
+        source_path,
+        fonts,
+        RecordingProfile::default(),
+      )
+      .unwrap();
+    let (next_events, next_status) =
+      wait_for_task_events(&runtime, next_id, Duration::from_secs(15));
+    assert_eq!(
+      next_status,
+      tg_service_async::TaskStatusEvent::Finished { id: next_id }
+    );
+    assert!(
+      next_events
+        .iter()
+        .any(|event| matches!(event, VideoAsyncEvent::Saved { .. }))
+    );
+    drop(runtime);
+    fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
   #[ignore = "requires an external FFmpeg sidecar with H.264/AAC support"]
   fn cancel_running_ffmpeg_reaps_the_encoder() {
     let directory = test_directory("cancel-encoder");
-    let ffmpeg = FfmpegService::new(&directory, directory.join("system"));
+    let ffmpeg = ffmpeg_service_for_isolated_test(&directory);
     let mut cmd =
       std::process::Command::new(ffmpeg.installation().expect("FFmpeg required").executable());
     let child = cmd
@@ -1826,49 +3255,178 @@ mod tests {
   #[ignore = "requires an external FFmpeg sidecar with H.264/AAC support"]
   fn recording_with_audio_exports_as_h264_aac_mp4() {
     let directory = test_directory("audio-encode");
+    let recording_dir = directory.join("data").join("recordings");
     let source_path = write_recording_with_audio(&directory);
-    let output_path = directory.join("recording.mp4.tmp");
-    let ffmpeg = FfmpegService::new(&directory, directory.join("system"));
-    let task = VideoExportTask {
-      source_path,
-      output_path: directory.join("recording.mp4"),
-      ffmpeg: ffmpeg.installation().cloned(),
-      fonts: Vec::new(),
-      deployment_root: directory.clone(),
-      profile: RecordingProfile {
-        gpu_acceleration: RecordingGpuAcceleration::Off,
-        ..Default::default()
-      },
-    };
-    let (event_tx, _event_rx) = crossbeam_channel::unbounded::<VideoAsyncEvent>();
+    let mut ffmpeg = ffmpeg_service_for_isolated_test(&directory);
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Available));
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path.clone(),
+        Vec::new(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
 
-    export_recording(
-      TaskId(2),
-      &task,
-      &output_path,
-      &event_tx,
-      &TaskCancellation::new(TaskId(2)),
-    )
-    .unwrap();
+    let (events, status) = wait_for_task_events(&runtime, task_id, Duration::from_secs(30));
+    assert_eq!(
+      status,
+      tg_service_async::TaskStatusEvent::Finished { id: task_id }
+    );
+    for event in &events {
+      video.handle_engine_event(event);
+    }
+    assert_eq!(video.active_export_count(), 0);
+    assert!(!video.is_source_exporting(&source_path));
+    let (audio_omitted, source_has_audio, output_has_audio, backend, fallback_reason, mp4_path) =
+      events
+        .iter()
+        .find_map(|event| match event {
+          VideoAsyncEvent::Saved {
+            audio_omitted,
+            source_has_audio,
+            output_has_audio,
+            backend,
+            fallback_reason,
+            mp4_path,
+            ..
+          } => Some((
+            *audio_omitted,
+            *source_has_audio,
+            *output_has_audio,
+            backend.clone(),
+            fallback_reason.clone(),
+            mp4_path.clone(),
+          )),
+          _ => None,
+        })
+        .expect("expected Saved event");
+    assert!(!audio_omitted);
+    assert!(source_has_audio);
+    assert!(output_has_audio);
+    assert!(matches!(backend, VideoExportBackend::Ffmpeg { .. }));
+    assert_eq!(fallback_reason, None);
+    assert!(!temporary_path(&mp4_path, task_id).exists());
 
-    let size = fs::metadata(&output_path).unwrap().len();
+    let size = fs::metadata(&mp4_path).unwrap().len();
     let reader =
-      mp4::Mp4Reader::read_header(BufReader::new(File::open(&output_path).unwrap()), size).unwrap();
+      mp4::Mp4Reader::read_header(BufReader::new(File::open(&mp4_path).unwrap()), size).unwrap();
     assert_eq!(reader.tracks().len(), 2);
+    let video_track = reader
+      .tracks()
+      .values()
+      .find(|track| track.media_type().unwrap() == mp4::MediaType::H264)
+      .expect("H.264 video track required");
+    let audio_track = reader
+      .tracks()
+      .values()
+      .find(|track| track.media_type().unwrap() == mp4::MediaType::AAC)
+      .expect("AAC audio track required");
+    assert!(video_track.sample_count() > 0);
+    assert!(audio_track.sample_count() > 0);
     assert!(
-      reader
-        .tracks()
-        .values()
-        .any(|track| track.media_type().unwrap() == mp4::MediaType::H264)
+      video_track.duration() >= Duration::from_millis(90)
+        && video_track.duration() <= Duration::from_millis(200),
+      "unexpected video duration: {:?}",
+      video_track.duration()
     );
     assert!(
-      reader
-        .tracks()
-        .values()
-        .any(|track| track.media_type().unwrap() == mp4::MediaType::AAC)
+      audio_track.duration() >= Duration::from_millis(90)
+        && audio_track.duration() <= Duration::from_millis(200),
+      "unexpected audio duration: {:?}",
+      audio_track.duration()
     );
     drop(reader);
+    drop(runtime);
     fs::remove_dir_all(directory).unwrap();
+  }
+
+  #[test]
+  #[ignore = "requires an external FFmpeg sidecar with H.264/AAC support"]
+  fn cancel_real_ffmpeg_export_does_not_fallback_or_save() {
+    let directory = test_directory("cancel-real-ffmpeg");
+    let recording_dir = directory.join("data").join("recordings");
+    let source_path = write_recording_with_audio_duration(&directory, 10_000);
+    let mut ffmpeg = ffmpeg_service_for_isolated_test(&directory);
+    let ffmpeg_status = ffmpeg.poll();
+    assert_eq!(ffmpeg_status, Some(DependencyStatus::Available));
+    let runtime = AsyncRuntime::<TestRuntimeEvent>::with_worker_count(1);
+    let mut video = VideoService::new();
+    let task_id = video
+      .submit_recording_export_in_root(
+        &runtime,
+        &directory,
+        &recording_dir,
+        &ffmpeg,
+        ffmpeg_status,
+        source_path.clone(),
+        Vec::new(),
+        RecordingProfile {
+          gpu_acceleration: RecordingGpuAcceleration::Off,
+          ..Default::default()
+        },
+      )
+      .unwrap();
+
+    // Cancel as soon as FFmpeg starts encoding so we exercise mid-run cancellation.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut seen_events = Vec::new();
+    let mut cancelled = false;
+    while std::time::Instant::now() < deadline {
+      for event in runtime.poll_events() {
+        match event {
+          TestRuntimeEvent::Video(ev) => {
+            if matches!(
+              ev,
+              VideoAsyncEvent::Encoder { .. } | VideoAsyncEvent::Progress { .. }
+            ) && !cancelled
+            {
+              runtime.cancel_task(task_id);
+              cancelled = true;
+            }
+            seen_events.push(ev);
+          }
+          TestRuntimeEvent::Status(status) => {
+            if cancelled {
+              assert_eq!(
+                status,
+                tg_service_async::TaskStatusEvent::Cancelled { id: task_id }
+              );
+              assert!(
+                !seen_events
+                  .iter()
+                  .any(|event| matches!(event, VideoAsyncEvent::Saved { .. }))
+              );
+              assert!(!seen_events.iter().any(|event| matches!(
+                event,
+                VideoAsyncEvent::Encoder { encoder, .. } if encoder == "openh264"
+              )));
+              let expected_mp4 = recording_dir.join("recording.mp4");
+              assert!(!expected_mp4.exists());
+              assert!(!temporary_path(&expected_mp4, task_id).exists());
+              assert!(video.handle_cancelled(task_id));
+              assert!(!video.is_source_exporting(&source_path));
+              drop(runtime);
+              fs::remove_dir_all(directory).unwrap();
+              return;
+            }
+            panic!("export completed before cancellation could run: {status:?}");
+          }
+        }
+      }
+      std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("timed out cancelling real FFmpeg export");
   }
 
   #[test]
@@ -1882,6 +3440,7 @@ mod tests {
       source_path,
       output_path: output_path.clone(),
       ffmpeg: None,
+      ffmpeg_status: Some(DependencyStatus::NotFound),
       fonts: Vec::new(),
       deployment_root: directory.clone(),
       profile: RecordingProfile {
@@ -1895,13 +3454,15 @@ mod tests {
 
     assert!(run_video_task(task_id, task, &event_tx, &TaskCancellation::new(task_id)).is_err());
     assert!(!temporary.exists());
+    assert!(!output_path.exists());
     assert!(event_rx.try_iter().any(|event| matches!(
       event,
       VideoAsyncEvent::Failed {
         task_id: TaskId(42),
         stage: VideoExportStage::Parse,
+        ref error,
         ..
-      }
+      } if error.contains("recording JSON: line")
     )));
     fs::remove_dir_all(directory).unwrap();
   }

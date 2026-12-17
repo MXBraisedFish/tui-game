@@ -273,48 +273,18 @@ fn enqueue_debug_print(
   level: Option<String>,
   show_session_type: bool,
 ) {
-  if state.debug_log_window_started.elapsed() >= Duration::from_secs(1) {
-    if state.debug_log_dropped > 0 {
-      push_host_command(
-        state,
-        LuaHostCommand::Log {
-          level: "warn".to_string(),
-          message: format!(
-            "suppressed {} Lua debug log messages due to rate limiting",
-            state.debug_log_dropped
-          ),
-        },
-      );
-    }
-    state.debug_log_window_started = std::time::Instant::now();
-    state.debug_log_count = 0;
-    state.debug_log_dropped = 0;
-  }
-  if state.debug_log_count < 100 {
-    state.debug_log_count += 1;
-    push_host_command(
-      state,
-      LuaHostCommand::Print {
-        message: truncate(message, 4096),
-        title: title.map(|title| truncate(title, 4096)),
-        time: show_time,
-        level,
-        type_head: show_session_type,
-      },
-    );
-  } else {
-    state.debug_log_dropped = state.debug_log_dropped.saturating_add(1);
-  }
-}
-
-fn truncate(mut value: String, max: usize) -> String {
-  if value.len() > max {
-    while !value.is_char_boundary(max.min(value.len())) {
-      value.pop();
-    }
-    value.truncate(max);
-  }
-  value
+  let bytes =
+    message.len() + title.as_ref().map_or(0, String::len) + level.as_ref().map_or(0, String::len);
+  state.debug_logs.push(
+    LuaHostCommand::Print {
+      message,
+      title,
+      time: show_time,
+      level,
+      type_head: show_session_type,
+    },
+    bytes,
+  );
 }
 
 fn with_pool<R>(

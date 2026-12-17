@@ -682,6 +682,7 @@ fn refresh_continue(services: &mut EngineServices, home: &mut HomeUi, visible: b
     home.continue_retry = None;
     home.continue_version = Some(version);
     home.pending_notice = None;
+    services.popup.clear_source(CONTINUE_POPUP_SOURCE);
     let Some(id) = services.storage.continue_package_id() else {
       home.set_continue_game_name(None);
       home.continue_notice = None;
@@ -725,25 +726,28 @@ fn refresh_continue(services: &mut EngineServices, home: &mut HomeUi, visible: b
   }
   if visible
     && let Some(reason) = home.pending_notice
-    && services.popup.view().is_none()
     && let Some(id) = services.storage.continue_package_id()
   {
     let text = services
       .i18n
       .get_runtime_text("home", &format!("home.continue_{reason}"))
       .replace("{value:mod_id}", &id.mod_id);
-    if services.popup.show(PopupRequest {
+    let popup = PopupSpec::plain(
       text,
-      color: TextColor::Rgb {
+      TextColor::Rgb {
         r: 255,
         g: 130,
         b: 85,
       },
-      duration: Duration::from_secs(5),
-      dismiss_on: vec![PopupDismissEvent::UiInput],
-      replaceable: true,
-      persistent: false,
-    }) {
+    )
+    .with_lifetime(Duration::from_secs(5), false)
+    .with_dismiss(
+      vec![PopupDismissEvent::UiInput],
+      tg_service_popup::CONDITIONAL_DISMISS_DELAY,
+    )
+    .with_policy(PopupPriority::Normal, false)
+    .with_source(CONTINUE_POPUP_SOURCE);
+    if services.popup.enqueue(popup).id().is_some() {
       home.continue_notice = Some((save, reason));
       home.pending_notice = None;
     }

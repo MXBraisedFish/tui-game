@@ -9,6 +9,7 @@ mod terminal_check;
 pub use boot_loading::{BootLoadingUi, BootProgress, BootStage};
 pub use exit::{ExitWarningCommand, ExitWarningMode, ExitWarningUi};
 pub(crate) use home::GameListRenderContext;
+pub(crate) use home::MediaListUpdateContext;
 pub(crate) use home::PackageListRenderContext;
 pub use home::{
   AboutUi, DisplaySettingsCommand, DisplaySettingsUi, GameKeyBindingsCommand, GameKeyBindingsUi,

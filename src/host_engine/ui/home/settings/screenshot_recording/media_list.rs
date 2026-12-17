@@ -13,21 +13,23 @@ use std::{
 
 use crate::host_engine::app::AsyncRuntime;
 use serde_json::Value;
-use tg_core_unicode::grapheme_columns;
+use tg_core_unicode::{display_width, grapheme_columns};
+use tg_service_recording::{PlaybackReadError, read_recording_playback};
 use tg_service_rich_text::TextMode;
 use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
   ActionMapEntry, AudioId, AudioService, AudioSource, AudioState, BorderStyle, CanvasCell,
   CanvasService, ComposedCell, ComposedFrame, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Overflow,
-  ProgressBarFillOrigin, ProgressBarId, ProgressBarOptions, ProgressBarSegmentStyle,
-  ProgressBarService, RecordingPlayback, Rect, RenderService, RichTextParams, RichTextService,
-  RuntimeObjectPool, RuntimeObjectPoolOwner, ScreenshotRect, ScreenshotService, ScrollBoxId,
-  ScrollBoxOptions, ScrollBoxService, ScrollbarLayout, ScrollbarPolicy, ScrollbarVisibility, Size,
-  StorageService, TerminalColor, TextColor, TextInputEvent, TextInputId, TextInputMode,
-  TextInputOptions, TextInputRenderParams, TextInputService, TextStyle, UiEvent, UiObjectPool,
-  UiObjectPoolOwner, load_recording_playback, load_recording_playback_metadata,
+  HitAreaOptions, HitAreaService, I18nService, KeyState, LayoutService, LogService, LogSource,
+  MouseButton, Overflow, ProgressBarFillOrigin, ProgressBarId, ProgressBarOptions,
+  ProgressBarSegmentStyle, ProgressBarService, RecordingPlayback, Rect, RenderService,
+  RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, ScreenshotRect,
+  ScreenshotService, ScrollBoxId, ScrollBoxOptions, ScrollBoxService, ScrollbarLayout,
+  ScrollbarPolicy, ScrollbarVisibility, Size, StorageService, TerminalColor, TextColor,
+  TextInputEvent, TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams,
+  TextInputService, TextStyle, UiEvent, UiObjectPool, UiObjectPoolOwner,
+  load_recording_playback_metadata,
 };
 
 const HINT_COLOR: TextColor = TextColor::Rgb {
@@ -242,6 +244,16 @@ struct MediaEntry {
 
 type MediaSignature = (u64, Option<SystemTime>, SystemTime);
 
+/// Services required to advance media scans and playback.
+pub(crate) struct MediaListUpdateContext<'a> {
+  pub(crate) scroll_box: &'a ScrollBoxService,
+  pub(crate) layout: &'a LayoutService,
+  pub(crate) audio: &'a mut AudioService,
+  pub(crate) storage: &'a StorageService,
+  pub(crate) runtime: &'a AsyncRuntime,
+  pub(crate) log: &'a mut LogService,
+}
+
 enum MediaLoadResult {
   Header {
     path: PathBuf,
@@ -256,6 +268,7 @@ enum MediaLoadResult {
     info: Option<MediaInfo>,
     preview: Option<ScreenshotPreview>,
     recording: Option<Arc<RecordingPlayback>>,
+    recording_error: Option<PlaybackReadError>,
     valid: bool,
   },
 }
@@ -391,6 +404,18 @@ impl ScreenshotPreview {
         ComposedCell::Text(CanvasCell::styled(cell.text.clone(), cell.style.clone())),
       );
     }
+    // The screenshot format stores leading cells with local x coordinates.
+    for cell in &self.cells {
+      let end = usize::from(cell.x)
+        .saturating_add(display_width(&cell.text))
+        .min(usize::from(self.width));
+      for column in (usize::from(cell.x) + 1)..end {
+        let x = column as u16;
+        if matches!(frame.get(x, cell.y), Some(ComposedCell::Empty)) {
+          frame.set(x, cell.y, ComposedCell::Text(CanvasCell::continuation()));
+        }
+      }
+    }
     (
       frame,
       ScreenshotRect {
@@ -410,17 +435,29 @@ pub(super) fn load_screenshot_preview(path: &Path) -> Option<ScreenshotPreview> 
   let width = json_u16(selection.get("width")?)?;
   let height = json_u16(selection.get("height")?)?;
   let timestamp = document.get("timestamp")?.as_str()?.to_string();
+  let rows = document.get("rich_text")?.as_array()?;
+  if rows.len() != usize::from(height) {
+    return None;
+  }
   let mut cells = Vec::new();
-  for (row_index, row) in document.get("rich_text")?.as_array()?.iter().enumerate() {
+  for (row_index, row) in rows.iter().enumerate() {
     let y = u16::try_from(row_index).ok()?;
-    if y >= height || row.as_array()?.len() > usize::from(width) {
+    let row = row.as_array()?;
+    if row.len() > usize::from(width) {
       return None;
     }
-    for value in row.as_array()? {
+    let mut next_x = 0usize;
+    for value in row {
+      let x = json_u16(value.get("x")?).filter(|x| *x < width)?;
+      if usize::from(x) < next_x {
+        return None;
+      }
+      let text = value.get("text")?.as_str()?;
+      next_x = usize::from(x).saturating_add(display_width(text).max(1));
       cells.push(PreviewCell {
-        x: json_u16(value.get("x")?).filter(|x| *x < width)?,
+        x,
         y,
-        text: value.get("text")?.as_str()?.to_string(),
+        text: text.to_string(),
         style: parse_style(value.get("style")?),
       });
     }
@@ -470,12 +507,16 @@ fn parse_style(value: &Value) -> TextStyle {
       .get("strike")
       .and_then(Value::as_bool)
       .unwrap_or(false),
+    blink: value.get("blink").and_then(Value::as_bool).unwrap_or(false),
+    hidden: value
+      .get("hidden")
+      .and_then(Value::as_bool)
+      .unwrap_or(false),
     reverse: value
       .get("reverse")
       .and_then(Value::as_bool)
       .unwrap_or(false),
     dim: value.get("dim").and_then(Value::as_bool).unwrap_or(false),
-    ..Default::default()
   }
 }
 
@@ -947,7 +988,10 @@ impl<S: MediaListSpec> MediaListUi<S> {
               },
             });
           }
-          let recording = load_recording_playback(&worker_path).map(Arc::new);
+          let (recording, recording_error) = match read_recording_playback(&worker_path) {
+            Ok(recording) => (Some(Arc::new(recording)), None),
+            Err(error) => (None, Some(error)),
+          };
           let duration_us = recording
             .as_ref()
             .map(|recording| recording.metadata().duration_us)
@@ -966,6 +1010,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
             info,
             preview: None,
             recording,
+            recording_error,
             valid,
           });
           return;
@@ -989,6 +1034,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
           info,
           preview,
           recording: None,
+          recording_error: None,
           valid,
         });
       })
@@ -1234,19 +1280,16 @@ impl<S: MediaListSpec> MediaListUi<S> {
   /// # Arguments
   ///
   /// * `dt` - The elapsed duration applied to this update.
-  /// * `service` - The service.
-  /// * `layout` - The service resolving terminal sizes and positions.
-  /// * `audio` - The audio.
-  /// * `storage` - The deployment-relative storage service.
-  pub fn update(
-    &mut self,
-    dt: Duration,
-    service: &ScrollBoxService,
-    layout: &LayoutService,
-    audio: &mut AudioService,
-    storage: &StorageService,
-    runtime: &AsyncRuntime,
-  ) {
+  /// * `context` - The services used by the current media view.
+  pub(crate) fn update(&mut self, dt: Duration, context: MediaListUpdateContext<'_>) {
+    let MediaListUpdateContext {
+      scroll_box: service,
+      layout,
+      audio,
+      storage,
+      runtime,
+      log,
+    } = context;
     for audio_id in self.stale_audio_ids.drain(..) {
       let _ = audio.remove(self.objects.audio_mut(), audio_id);
     }
@@ -1314,6 +1357,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
           info,
           preview,
           recording,
+          recording_error,
           valid,
         } => {
           if let Some(entry) = self
@@ -1321,6 +1365,15 @@ impl<S: MediaListSpec> MediaListUi<S> {
             .iter_mut()
             .find(|entry| media_entry_matches_signature(entry, &path, signature))
           {
+            if let Some(error) = recording_error {
+              let name = path.file_name().unwrap_or_default().to_string_lossy();
+              log.warn_operation_failed(
+                LogSource::Runtime,
+                "read_recording",
+                name,
+                error.to_string(),
+              );
+            }
             if info.is_some() {
               entry.duration_us = duration_us;
               entry.info = info;
@@ -1511,6 +1564,9 @@ impl<S: MediaListSpec> MediaListUi<S> {
       UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. }) if *id == self.search_input => {
         return Some(MediaListCommand::BlurSearch);
       }
+      UiEvent::TextInput(TextInputEvent::Submit { id, .. }) if *id == self.search_input => {
+        return Some(MediaListCommand::BlurSearch);
+      }
       UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {
         return Some(MediaListCommand::BlurSearch);
       }
@@ -1608,9 +1664,6 @@ impl<S: MediaListSpec> MediaListUi<S> {
             path: entry.path.clone(),
           })
       }
-      ".del" if self.active == ActivePanel::Info => {
-        Some(MediaListCommand::ScrollInfo { dx: 3, dy: 0 })
-      }
       ".copy" if self.active == ActivePanel::Info => self.screenshot_command(false, false),
       ".copy_rich_text" if self.active == ActivePanel::Info => self.screenshot_command(true, false),
       ".save_image" if self.active == ActivePanel::Info => self.screenshot_command(false, true),
@@ -1660,7 +1713,7 @@ impl<S: MediaListSpec> MediaListUi<S> {
         }
         None
       }
-      ".order" | ".zoom"
+      ".zoom"
         if self.active == ActivePanel::Info
           && (self.selected_preview().is_some()
             || S::SUPPORTS_DURATION && self.player.is_some()) =>
@@ -3186,7 +3239,7 @@ mod tests {
       "events": [{ "time_us": 1_000_000, "size": [1, 1], "changes": [[0, 0, [1]]] }]
     });
     fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
-    let playback = Arc::new(load_recording_playback(&path).unwrap());
+    let playback = Arc::new(read_recording_playback(&path).unwrap());
     (path, playback)
   }
 
@@ -3539,10 +3592,20 @@ mod tests {
   fn shared_z_binding_toggles_zoom_from_the_info_panel() {
     let mut ui = ui_with_preview();
 
+    // The runtime delivers both same-key actions; only the active panel's owner acts.
     assert!(ui.handle_event(&action_event("test.order")).is_none());
+    assert!(ui.handle_event(&action_event("test.zoom")).is_none());
     assert!(ui.zoomed);
 
     assert!(ui.handle_event(&action_event("test.order")).is_none());
+    assert!(ui.handle_event(&action_event("test.zoom")).is_none());
+    assert!(!ui.zoomed);
+
+    ui.active = ActivePanel::List;
+    let ascending = ui.ascending;
+    assert!(ui.handle_event(&action_event("test.order")).is_none());
+    assert!(ui.handle_event(&action_event("test.zoom")).is_none());
+    assert_ne!(ui.ascending, ascending);
     assert!(!ui.zoomed);
   }
 
@@ -3556,12 +3619,69 @@ mod tests {
         path: PathBuf::from("capture.json"),
       })
     );
+    assert_eq!(ui.handle_event(&action_event("test.scroll_right")), None);
 
     ui.active = ActivePanel::Info;
+    assert_eq!(ui.handle_event(&action_event("test.del")), None);
     assert_eq!(
-      ui.handle_event(&action_event("test.del")),
+      ui.handle_event(&action_event("test.scroll_right")),
       Some(MediaListCommand::ScrollInfo { dx: 3, dy: 0 })
     );
+  }
+
+  #[test]
+  fn search_submit_cancel_and_narrow_layout_keep_focus_and_bounds() {
+    let hit_area = HitAreaService::new();
+    let mut text_input = TextInputService::new();
+    let scroll_box = ScrollBoxService::new();
+    let mut ui = MediaListUi::<TestSpec>::init(&hit_area, &text_input, &scroll_box);
+    ui.focus_search(&mut text_input);
+    assert!(text_input.is_active());
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Submit {
+        id: ui.search_input,
+        value: "capture".to_string(),
+      })),
+      Some(MediaListCommand::BlurSearch)
+    );
+    ui.blur_search(&mut text_input);
+    assert!(!text_input.is_active());
+    ui.focus_search(&mut text_input);
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Cancel {
+        id: ui.search_input,
+        value: "capture".to_string(),
+      })),
+      Some(MediaListCommand::BlurSearch)
+    );
+
+    let i18n = I18nService::new();
+    let mut layout = LayoutService::new();
+    layout.resize_physical(20, 8);
+    layout.set_developer_viewport(Rect {
+      x: 0,
+      y: 0,
+      width: 5,
+      height: 8,
+    });
+    ui.entries.push(MediaEntry {
+      name: "capture".to_string(),
+      path: PathBuf::from("capture.json"),
+      modified: SystemTime::UNIX_EPOCH,
+      version: (0, None),
+      duration_us: 0,
+      info: None,
+      preview: None,
+      recording: None,
+      valid: Some(true),
+    });
+    let pos = ui.compute_layout(&layout, &i18n, &text_input);
+    assert!(pos.search.width <= pos.left.width);
+    assert!(pos.list.width <= pos.left.width);
+    assert!(pos.left.x + pos.left.width <= layout.developer_width());
+    assert!(pos.right.x + pos.right.width <= layout.developer_width());
+    assert!(pos.left.y + pos.left.height <= layout.developer_height());
+    assert!(pos.right.y + pos.right.height <= layout.developer_height());
   }
 
   #[test]
@@ -3581,6 +3701,11 @@ mod tests {
     let mut text_input = TextInputService::new();
     let scroll_box = ScrollBoxService::new();
     let layout = LayoutService::new();
+    ui.focus_search(&mut text_input);
+    ui.search = "query".to_string();
+    ui.renaming = Some("capture".to_string());
+    ui.pending_delete = Some(PathBuf::from("capture.json"));
+    ui.pending_notice = Some(MediaListNotice::ClearRenameError);
     ui.zoomed = true;
     ui.ascending = false;
     ui.sort_field = SortField::Time;
@@ -3592,6 +3717,11 @@ mod tests {
     assert!(ui.ascending);
     assert_eq!(ui.sort_field, SortField::Name);
     assert_eq!(ui.selected, 0);
+    assert!(ui.search.is_empty());
+    assert!(ui.renaming.is_none());
+    assert!(ui.pending_delete.is_none());
+    assert!(ui.pending_notice.is_none());
+    assert!(!text_input.is_active());
     assert_eq!(
       scroll_box.scroll_position(&ui.objects, ui.list_scroll),
       Some((0, 0))
@@ -3600,6 +3730,129 @@ mod tests {
       scroll_box.scroll_position(&ui.objects, ui.info_scroll),
       Some((0, 0))
     );
+  }
+
+  fn test_entry(name: &str) -> MediaEntry {
+    MediaEntry {
+      name: name.to_string(),
+      path: PathBuf::from(format!("{name}.json")),
+      modified: SystemTime::UNIX_EPOCH,
+      version: (0, None),
+      duration_us: 0,
+      info: None,
+      preview: None,
+      recording: None,
+      valid: Some(true),
+    }
+  }
+
+  #[test]
+  fn hot_update_keeps_selection_by_path_and_clamps_removed_selection() {
+    let hit_area = HitAreaService::new();
+    let text_input = TextInputService::new();
+    let scroll_box = ScrollBoxService::new();
+    let mut ui = MediaListUi::<TestSpec>::init(&hit_area, &text_input, &scroll_box);
+    ui.entries = vec![test_entry("alpha"), test_entry("beta"), test_entry("gamma")];
+    ui.selected = 1;
+
+    ui.merge_entries(vec![test_entry("gamma"), test_entry("alpha")]);
+    assert_eq!(ui.filtered_entries().len(), 2);
+    assert_eq!(ui.selected, 1);
+    assert_eq!(ui.filtered_entries()[ui.selected].name, "gamma");
+
+    ui.selected = 0;
+    ui.merge_entries(vec![test_entry("alpha"), test_entry("delta")]);
+    assert_eq!(ui.selected, 0);
+    assert_eq!(ui.filtered_entries()[ui.selected].name, "alpha");
+  }
+
+  #[test]
+  fn focus_loss_releases_media_pointer_capture_without_stale_click() {
+    let hit_area = HitAreaService::new();
+    let mut text_input = TextInputService::new();
+    let scroll_box = ScrollBoxService::new();
+    let mut ui = MediaListUi::<TestSpec>::init(&hit_area, &text_input, &scroll_box);
+    ui.entries = vec![test_entry("capture-a"), test_entry("capture-b")];
+    let mut layout = LayoutService::new();
+    layout.resize_physical(40, 10);
+    let pos = MediaListLayout {
+      left: Rect {
+        x: 1,
+        y: 1,
+        width: 16,
+        height: 5,
+      },
+      right: Rect::default(),
+      search: Rect::default(),
+      sort_y: 2,
+      list: Rect {
+        x: 2,
+        y: 4,
+        width: 14,
+        height: 2,
+      },
+      hint_y: 9,
+      hint_lines: Vec::new(),
+    };
+    let mut canvas = CanvasService::new();
+    let mut render = RenderService::new();
+    let i18n = I18nService::new();
+    ui.prepare_scroll_box(&scroll_box, &layout, &pos);
+    canvas.begin_frame(&layout);
+    ui.objects.prepare_canvas(&mut canvas, &layout);
+    ui.draw_entries(&mut render, &mut canvas, &layout, &i18n, &hit_area, &pos);
+    ui.register_entry_areas(&mut canvas, &layout, &hit_area, &scroll_box, &pos);
+    let mouse = |kind| MouseEvent {
+      kind,
+      button: Some(MouseButton::Left),
+      scroll: None,
+      x: pos.list.x + 1,
+      y: pos.list.y + 1,
+    };
+
+    assert!(hit_area.route_mouse_event(
+      &mut ui.objects,
+      &mut text_input,
+      &canvas,
+      mouse(MouseEventKind::Press),
+    ));
+    while ui.objects.pop_event().is_some() {}
+    hit_area.focus_lost(&mut ui.objects);
+    assert!(hit_area.route_mouse_event(
+      &mut ui.objects,
+      &mut text_input,
+      &canvas,
+      mouse(MouseEventKind::Release),
+    ));
+    let mut stale_click = false;
+    while let Some(event) = ui.objects.pop_event() {
+      stale_click |= matches!(event, UiEvent::HitArea(HitAreaEvent::Click { .. }));
+      ui.handle_event(&event);
+    }
+    assert!(
+      !stale_click,
+      "focus loss must clear captured press before release"
+    );
+
+    assert!(hit_area.route_mouse_event(
+      &mut ui.objects,
+      &mut text_input,
+      &canvas,
+      mouse(MouseEventKind::Press),
+    ));
+    assert!(hit_area.route_mouse_event(
+      &mut ui.objects,
+      &mut text_input,
+      &canvas,
+      mouse(MouseEventKind::Release),
+    ));
+    let mut fresh_click = false;
+    while let Some(event) = ui.objects.pop_event() {
+      fresh_click |= matches!(event, UiEvent::HitArea(HitAreaEvent::Click { .. }));
+      ui.handle_event(&event);
+    }
+    assert!(fresh_click, "a fresh press after focus regain still clicks");
+    assert_eq!(ui.selected, 1);
   }
 
   #[test]
@@ -3676,5 +3929,83 @@ mod tests {
     assert!(!rich);
     assert_eq!((frame.width(), frame.height()), (8, 1));
     assert_eq!((rect.width, rect.height), (8, 1));
+  }
+
+  #[test]
+  fn persisted_crop_round_trips_through_list_preview_and_copy() {
+    let root = std::env::temp_dir().join(format!(
+      "tg-screenshot-preview-{}-{}",
+      std::process::id(),
+      SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos(),
+    ));
+    let mut log = LogService::new();
+    let storage = StorageService::new(root.clone(), &mut log).unwrap();
+    let mut original = ComposedFrame::new(6, 4);
+    let style = TextStyle {
+      foreground: Some(TextColor::Rgb {
+        r: 40,
+        g: 100,
+        b: 230,
+      }),
+      background: Some(TextColor::Transparent),
+      bold: true,
+      ..TextStyle::default()
+    };
+    original.set(
+      1,
+      2,
+      ComposedCell::Text(CanvasCell::styled("界", style.clone())),
+    );
+    original.set(2, 2, ComposedCell::Text(CanvasCell::continuation()));
+    original.set(
+      3,
+      2,
+      ComposedCell::Text(CanvasCell::styled("X", TextStyle::default())),
+    );
+    original.set(4, 2, ComposedCell::Text(CanvasCell::styled("界", style)));
+    original.set(5, 2, ComposedCell::Text(CanvasCell::continuation()));
+    let selection = ScreenshotRect {
+      x: 1,
+      y: 2,
+      width: 4,
+      height: 1,
+    };
+    let path = ScreenshotService::new()
+      .write_json(&storage, &original, selection, None, &mut log)
+      .expect("persist screenshot");
+    let preview = load_screenshot_preview(&path).expect("read media list preview");
+    let (frame, rect) = preview.frame_and_rect();
+    assert_eq!(
+      ScreenshotService::plain_text(&frame, rect),
+      ScreenshotService::plain_text(&original, selection)
+    );
+    assert_eq!(
+      ScreenshotService::rich_text(&frame, rect),
+      ScreenshotService::rich_text(&original, selection)
+    );
+    assert_eq!((rect.width, rect.height), (4, 1));
+    let fonts = root.join("assets/fonts");
+    fs::create_dir_all(&fonts).unwrap();
+    fs::copy(
+      PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/mmo.ttf"),
+      fonts.join("mmo.ttf"),
+    )
+    .unwrap();
+    let rasterizer = tg_service_screenshot::TerminalFrameRasterizer::load(&[], &root).unwrap();
+    let scale = tg_service_storage::RecordingPixelScale::default();
+    let original_pixels = rasterizer
+      .render(&original, selection, scale, |_, _| true)
+      .unwrap();
+    let preview_pixels = rasterizer.render(&frame, rect, scale, |_, _| true).unwrap();
+    assert_eq!(preview_pixels, original_pixels);
+    let mut invalid = ScreenshotService::read_json(&path).unwrap();
+    invalid["rich_text"][0][1]["x"] = serde_json::json!(1);
+    let invalid_path = path.with_file_name("overlapping_cells.json");
+    fs::write(&invalid_path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(load_screenshot_preview(&invalid_path).is_none());
+    fs::remove_dir_all(root).unwrap();
   }
 }

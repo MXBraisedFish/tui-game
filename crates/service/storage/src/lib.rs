@@ -48,17 +48,25 @@ mod usage;
 pub use usage::{StorageScan, USAGE_PATHS};
 mod bootstrap;
 mod game_save;
+mod key_binding_overrides;
 mod layout;
 mod profile;
 mod service;
 
 pub use game_save::{BestGameSave, ContinueGameSave, GameSaveCapabilities, GameSaveProfile};
+pub use key_binding_overrides::KeyBindingOverrides;
+pub use layout::{
+  ASSETS_DIR, ASSETS_LANGUAGE_DIR, DATA_DIR, DATA_LOG_DIR, DATA_MOD_DIR, DATA_PROFILES_DIR,
+  DATA_RECORDING_DIR, DATA_SCREENSHOT_DIR, LANGUAGE_REGISTRY_FILE, PROFILE_GAME_SAVE_FILE,
+  PROFILE_LANGUAGE_FILE, PROFILE_PACKAGE_STATE_FILE, RECORDING_CACHE_DIR, SCREENSHOT_CACHE_DIR,
+  SCRIPTS_DIR, SYSTEM_DIR,
+};
 pub use profile::{
   ActionKeyMap, AutoRecordingMode, AutoSplitDuration, DisplayFpsLimit, DisplayLogoMode,
   DisplayOrderMode, DisplaySettingsProfile, DisplaySourceMode, GamePackageState,
-  KeyBindingsProfile, PackageDefaultState, PackageStateProfile, RecordingExportFrameRate,
-  RecordingExportQuality, RecordingFrameRate, RecordingGpuAcceleration, RecordingPixelScale,
-  RecordingPopupMode, RecordingProfile, ScreensaverPackageState, ScreenshotDoubleAction,
-  ScreenshotProfile,
+  KeyBindingMapGroup, KeyBindingsProfile, PackageDefaultState, PackageStateProfile,
+  RecordingExportFrameRate, RecordingExportQuality, RecordingFrameRate, RecordingGpuAcceleration,
+  RecordingPixelScale, RecordingPopupMode, RecordingProfile, ScreensaverPackageState,
+  ScreenshotDoubleAction, ScreenshotProfile,
 };
 pub use service::StorageService;

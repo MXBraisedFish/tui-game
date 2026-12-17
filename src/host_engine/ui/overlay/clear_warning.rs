@@ -118,11 +118,13 @@ impl ClearWarningUi {
       if event.kind != KeyEventKind::Press {
         continue;
       }
-      return match event.key {
-        Key::Num(1) | Key::Numpad(1) if self.confirm_ready() => Some(ClearWarningCommand::Confirm),
-        Key::Num(1) | Key::Numpad(1) => None,
-        _ => Some(ClearWarningCommand::Cancel),
-      };
+      match event.key {
+        Key::Num(1) | Key::Numpad(1) if self.confirm_ready() => {
+          return Some(ClearWarningCommand::Confirm);
+        }
+        Key::Num(1) | Key::Numpad(1) => continue,
+        _ => return Some(ClearWarningCommand::Cancel),
+      }
     }
     None
   }
@@ -165,18 +167,27 @@ impl ClearWarningUi {
     let size = layout.physical_size();
     let params = Self::key_params();
     let title = i18n.get_runtime_text(NS, "clear_warning.title");
-    let title_w = layout.get_text_width(&title, None);
-    render.draw_host_text(
-      canvas,
-      &DrawTextParams {
-        x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_w, 0),
-        y: 1,
-        text: format!("f%<fg:bright_yellow><b>{}</b></fg>", title),
-        ..Default::default()
-      },
-    );
+    let title_w = layout.get_text_width(&title, None).min(size.width);
+    if size.width > 0 && size.height > 1 {
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_w, 0),
+          y: 1,
+          text: format!("f%<fg:bright_yellow><b>{}</b></fg>", title),
+          max_width: Some(size.width),
+          max_height: Some(1),
+          ..Default::default()
+        },
+      );
+    }
 
-    let max_w = size.width.saturating_sub(32).max(1);
+    let margin = if size.width >= 64 {
+      32
+    } else {
+      (size.width / 8) * 2
+    };
+    let max_w = size.width.saturating_sub(margin).max(1);
     let desc = i18n.get_runtime_text(NS, target.description_key());
     let desc_size = layout.get_draw_text_size(&DrawTextParams {
       text: desc.clone(),
@@ -211,7 +222,10 @@ impl ClearWarningUi {
     let content_x = size.width.saturating_sub(block_w) / 2;
     let desc_h = desc_size.height.max(1);
     let block_h = desc_h + 4;
-    let start_y = size.height.saturating_sub(block_h) / 2;
+    let min_y = if size.height >= 4 { 3 } else { 0 };
+    let start_y = (size.height.saturating_sub(block_h) / 2)
+      .max(min_y)
+      .min(size.height.saturating_sub(1));
 
     render.draw_host_text(
       canvas,
@@ -237,8 +251,22 @@ impl ClearWarningUi {
       render, canvas, content_x, yes_y, &yes_text, block_w, &params,
     );
 
-    self.register_area(hit_area, canvas, self.no_area, content_x, no_y, no_width);
-    self.register_area(hit_area, canvas, self.yes_area, content_x, yes_y, yes_width);
+    self.register_area(
+      hit_area,
+      canvas,
+      self.no_area,
+      content_x,
+      no_y,
+      no_width.min(block_w),
+    );
+    self.register_area(
+      hit_area,
+      canvas,
+      self.yes_area,
+      content_x,
+      yes_y,
+      yes_width.min(block_w),
+    );
   }
 
   fn yes_text(&self, i18n: &I18nService) -> String {
@@ -341,4 +369,123 @@ pub enum ClearWarningCommand {
 
 fn display_path(path: &std::path::Path) -> String {
   path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::host_engine::services::{KeyEvent, LogService};
+
+  #[test]
+  fn countdown_blocks_confirm_until_ready_and_allows_same_frame_cancel() {
+    let hit_area = HitAreaService::new();
+    let mut ui = ClearWarningUi::init(&hit_area);
+    ui.start(ClearWarningTarget::Cache, PathBuf::from("data/cache"));
+
+    // Mouse click on yes_area before countdown completes is a grey no-op.
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.yes_area,
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.no_area,
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      Some(ClearWarningCommand::Cancel)
+    );
+
+    // Pressing 1 during countdown does not confirm, and a following Esc in the same frame still cancels.
+    let mut input = InputService::new();
+    let mut log = LogService::new();
+    input.enable_raw_key_capture();
+    input.queue_key_event(
+      KeyEvent {
+        key: Key::Num(1),
+        kind: KeyEventKind::Press,
+      },
+      &mut log,
+    );
+    input.poll();
+    assert_eq!(ui.handle_raw_key_events(&mut input), None);
+
+    input.queue_key_event(
+      KeyEvent {
+        key: Key::Num(1),
+        kind: KeyEventKind::Press,
+      },
+      &mut log,
+    );
+    input.queue_key_event(
+      KeyEvent {
+        key: Key::Esc,
+        kind: KeyEventKind::Press,
+      },
+      &mut log,
+    );
+    input.poll();
+    assert_eq!(
+      ui.handle_raw_key_events(&mut input),
+      Some(ClearWarningCommand::Cancel)
+    );
+
+    // Release events are ignored.
+    input.queue_key_event(
+      KeyEvent {
+        key: Key::Esc,
+        kind: KeyEventKind::Release,
+      },
+      &mut log,
+    );
+    input.poll();
+    assert_eq!(ui.handle_raw_key_events(&mut input), None);
+
+    // After 3 seconds, both 1 / Numpad(1) and clicking yes_area confirm.
+    ui.update(Duration::from_secs(3));
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.yes_area,
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      Some(ClearWarningCommand::Confirm)
+    );
+    input.queue_key_event(
+      KeyEvent {
+        key: Key::Numpad(1),
+        kind: KeyEventKind::Press,
+      },
+      &mut log,
+    );
+    input.poll();
+    assert_eq!(
+      ui.handle_raw_key_events(&mut input),
+      Some(ClearWarningCommand::Confirm)
+    );
+  }
+
+  #[test]
+  fn narrow_render_keeps_clear_warning_safe() {
+    let hit_area = HitAreaService::new();
+    let mut ui = ClearWarningUi::init(&hit_area);
+    ui.start(ClearWarningTarget::Log, PathBuf::from("data/logs"));
+    let mut render = RenderService::new();
+    let mut canvas = CanvasService::new();
+    let mut layout = LayoutService::new();
+    let i18n = I18nService::new();
+    for (w, h) in [(80u16, 24u16), (36, 12), (16, 8), (6, 4)] {
+      layout.resize_physical(w, h);
+      canvas.begin_frame(&layout);
+      ui.objects_mut().begin_render();
+      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    }
+  }
 }

@@ -9,7 +9,10 @@ use crate::host_engine::services::{
   ScreenshotProfile, ScrollBoxService, TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
-use super::fonts_settings::{FontsSettingsCommand, FontsSettingsRenderContext, FontsSettingsUi};
+use super::fonts_settings::{
+  FontsSettingsCommand, FontsSettingsRenderContext, FontsSettingsUi,
+  append_font_actions_without_key_conflicts,
+};
 
 const NS: &str = "screenshot_settings";
 const MENU_LEN: usize = 4;
@@ -76,6 +79,10 @@ impl RuntimeObjectPoolOwner for ScreenshotSettingsUi {
 }
 
 impl ScreenshotSettingsUi {
+  pub(crate) fn is_reordering_fonts(&self) -> bool {
+    self.fonts_open && self.fonts.is_reordering()
+  }
+
   /// Create the screenshot settings view and allocate its owned UI objects.
   ///
   /// # Arguments
@@ -140,7 +147,7 @@ impl ScreenshotSettingsUi {
         "Focus auto exit",
       ),
     ];
-    actions.extend(FontsSettingsUi::action_map());
+    append_font_actions_without_key_conflicts(&mut actions);
     actions
   }
 
@@ -471,6 +478,15 @@ fn action(name: &str, key: &str, description: &str) -> ActionMapEntry {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::host_engine::services::{InputActionEvent, InputEventType};
+
+  fn key_event(action: &str) -> UiEvent {
+    UiEvent::Action(InputActionEvent {
+      event_type: InputEventType::Keyboard,
+      action: action.to_string(),
+      state: KeyState::Pressed,
+    })
+  }
 
   #[test]
   fn defaults_match_requested_screenshot_behavior() {
@@ -505,5 +521,102 @@ mod tests {
         ..Default::default()
       }))
     );
+  }
+
+  #[test]
+  fn action_map_binds_each_editor_and_page_key_once() {
+    let entries = ScreenshotSettingsUi::action_map();
+    let mut seen = std::collections::HashSet::new();
+    for entry in &entries {
+      for keys in &entry.keys {
+        assert!(
+          seen.insert(keys.clone()),
+          "duplicate key binding {keys:?} from {}",
+          entry.action
+        );
+      }
+    }
+    let actions = entries
+      .iter()
+      .map(|entry| entry.action.as_str())
+      .collect::<Vec<_>>();
+    for action in [
+      "screenshot_settings.focus_up",
+      "screenshot_settings.focus_down",
+      "screenshot_settings.confirm",
+      "screenshot_settings.back",
+      "fonts_settings.scroll_up",
+      "fonts_settings.scroll_down",
+      "fonts_settings.add",
+      "fonts_settings.modify",
+      "fonts_settings.del",
+      "fonts_settings.lock_unlock",
+      "fonts_settings.export_preview",
+    ] {
+      assert!(actions.contains(&action), "missing {action}");
+    }
+    for action in [
+      "fonts_settings.focus_up.move_up",
+      "fonts_settings.focus_down.move_down",
+      "fonts_settings.confirm",
+      "fonts_settings.back",
+    ] {
+      assert!(!actions.contains(&action), "duplicate-key action {action}");
+    }
+  }
+
+  #[test]
+  fn fonts_editor_keys_execute_once_through_screenshot_settings() {
+    let hit_area = HitAreaService::new();
+    let mut text_input = TextInputService::new();
+    let profile = ScreenshotProfile {
+      fonts: vec!["a".to_string(), "b".to_string()],
+      ..ScreenshotProfile::default()
+    };
+    let mut ui = ScreenshotSettingsUi::init(
+      &hit_area,
+      &text_input,
+      &ScrollBoxService::new(),
+      profile.clone(),
+    );
+    ui.selected_index = 1;
+    assert_eq!(
+      ui.handle_event(&key_event("screenshot_settings.confirm")),
+      Some(ScreenshotSettingsCommand::OpenFonts)
+    );
+    ui.open_fonts();
+    assert_eq!(
+      ui.handle_event(&key_event("screenshot_settings.focus_down")),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.scroll_down")),
+      Some(ScreenshotSettingsCommand::ScrollFonts(3))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.add")),
+      Some(ScreenshotSettingsCommand::StartAddFont)
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("screenshot_settings.confirm")),
+      Some(ScreenshotSettingsCommand::StartModifyFont)
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.export_preview")),
+      Some(ScreenshotSettingsCommand::ExportFontPreview(vec![
+        "a".to_string(),
+        "b".to_string()
+      ]))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("screenshot_settings.back")),
+      Some(ScreenshotSettingsCommand::Changed(profile))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("screenshot_settings.back")),
+      Some(ScreenshotSettingsCommand::Back)
+    );
+    ui.start_add_font(&mut text_input);
+    assert!(text_input.is_active());
   }
 }

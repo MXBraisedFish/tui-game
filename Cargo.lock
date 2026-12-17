@@ -3727,7 +3727,10 @@ dependencies = [
 name = "tg-service-popup"
 version = "2.0.0"
 dependencies = [
+ "tg-core-geometry",
  "tg-core-style",
+ "tg-service-rich-text",
+ "tg-service-text-layout",
 ]
 
 [[package]]
@@ -4263,7 +4266,10 @@ version = "2.0.0"
 dependencies = [
  "chrono",
  "crossterm",
+ "fontdue",
  "image",
+ "ring",
+ "serde",
  "serde_json",
  "sysinfo",
  "tg-core-fault",

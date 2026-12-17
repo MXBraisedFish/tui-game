@@ -19,6 +19,7 @@ pub use settings::mods::game::{GamePackageCommand, GamePackageUi};
 pub use settings::mods::screensaver::{ScreensaverPackageCommand, ScreensaverPackageUi};
 pub use settings::mods::{ModsCommand, ModsUi};
 pub use settings::screensaver_list::{ScreensaverListCommand, ScreensaverListUi};
+pub(crate) use settings::screenshot_recording::MediaListUpdateContext;
 pub use settings::screenshot_recording::{
   MediaListNotice, MediaRenameError, RecordingListCommand, RecordingListUi,
   RecordingSettingsCommand, RecordingSettingsUi, ScreenshotListCommand, ScreenshotListUi,

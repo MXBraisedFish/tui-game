@@ -196,7 +196,9 @@ impl GlobalKeyBindingsUi {
     match event {
       UiEvent::HitArea(HitAreaEvent::HoverEnter { id, .. }) => {
         let (row, _) = self.area_position(*id)?;
-        self.selected = row;
+        if row < self.rows.len() {
+          self.selected = row;
+        }
         None
       }
       UiEvent::HitArea(HitAreaEvent::Click {
@@ -205,6 +207,9 @@ impl GlobalKeyBindingsUi {
         ..
       }) => {
         let (row, column) = self.area_position(*id)?;
+        if row >= self.rows.len() {
+          return None;
+        }
         self.selected = row;
         (column > 0)
           .then(|| self.activate_slot(column - 1))
@@ -217,11 +222,15 @@ impl GlobalKeyBindingsUi {
       UiEvent::Action(action) if action.state == KeyState::Pressed => {
         match action.action.as_str() {
           "key_bindings_global.focus_up" => {
-            self.selected = (self.selected + self.rows.len().saturating_sub(1)) % self.rows.len();
+            if !self.rows.is_empty() {
+              self.selected = (self.selected + self.rows.len() - 1) % self.rows.len();
+            }
             None
           }
           "key_bindings_global.focus_down" => {
-            self.selected = (self.selected + 1) % self.rows.len();
+            if !self.rows.is_empty() {
+              self.selected = (self.selected + 1) % self.rows.len();
+            }
             None
           }
           "key_bindings_global.key_edit_del_1" => self.activate_slot(0),
@@ -594,7 +603,9 @@ impl GlobalKeyBindingsUi {
       } else {
         None
       };
-      if let Some(color) = conflict_color {
+      if let Some(color) = conflict_color
+        && table.width >= 8
+      {
         for x in [
           table.x.saturating_add(2),
           table.x.saturating_add(3),
@@ -613,7 +624,7 @@ impl GlobalKeyBindingsUi {
           );
         }
       }
-      if index == self.selected {
+      if index == self.selected && table.width >= 4 {
         let color = match self.mode {
           EditMode::Edit => CYAN.clone(),
           EditMode::Delete => MAGENTA.clone(),
@@ -797,7 +808,7 @@ impl GlobalKeyBindingsUi {
     for (index, text) in texts.iter().enumerate() {
       let line_y = y.saturating_add(1 + index as u16 + u16::from(index == 5));
       match index {
-        0 | 1 => {
+        0 | 1 if width >= 6 => {
           let color = if index == 0 {
             YELLOW.clone()
           } else {
@@ -821,7 +832,7 @@ impl GlobalKeyBindingsUi {
             );
           }
         }
-        2 => {
+        2 if width > 2 => {
           render.draw_host_filled_rect(
             canvas,
             x.saturating_add(1),
@@ -1136,5 +1147,167 @@ mod tests {
     let display = format_key_display(&[pattern]);
 
     assert!(available_text_width >= layout.get_text_width(&display, None));
+  }
+
+  #[test]
+  fn action_matrix_guards_empty_rows_color_doc_capture_and_focus_loss() {
+    use crate::host_engine::services::{
+      InputActionEvent, InputEventType, MouseEvent, MouseEventKind, TextInputService,
+    };
+
+    let press = |name: &str| {
+      UiEvent::Action(InputActionEvent {
+        event_type: InputEventType::Keyboard,
+        action: name.to_string(),
+        state: KeyState::Pressed,
+      })
+    };
+
+    let hit_area = HitAreaService::new();
+    let mut text_input = TextInputService::new();
+    let mut ui = GlobalKeyBindingsUi::init(&hit_area);
+    // Empty rows must not panic on focus navigation or out-of-bounds area hover/click.
+    assert!(
+      ui.handle_event(&press("key_bindings_global.focus_up"))
+        .is_none()
+    );
+    assert!(
+      ui.handle_event(&press("key_bindings_global.focus_down"))
+        .is_none()
+    );
+    assert!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.cell_areas[0][1],
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      }))
+      .is_none()
+    );
+
+    let mut profile = KeyBindingsProfile::default();
+    profile
+      .default
+      .global
+      .insert("host.a".into(), vec![vec!["f1".into()]]);
+    profile
+      .default
+      .global
+      .insert("host.b".into(), vec![vec!["f2".into()]]);
+    ui.load(
+      vec![
+        ActionMapEntry {
+          action: "host.a".into(),
+          description: "Action A".into(),
+          keys: vec![vec!["a".into()]],
+          priority: 0,
+        },
+        ActionMapEntry {
+          action: "host.b".into(),
+          description: "Action B".into(),
+          keys: Vec::new(),
+          priority: 0,
+        },
+      ],
+      profile,
+    );
+
+    // Released key must be ignored.
+    assert!(
+      ui.handle_event(&UiEvent::Action(InputActionEvent {
+        event_type: InputEventType::Keyboard,
+        action: "key_bindings_global.back".to_string(),
+        state: KeyState::Released,
+      }))
+      .is_none()
+    );
+    // Navigation wraps cleanly.
+    ui.handle_event(&press("key_bindings_global.focus_up"));
+    assert_eq!(ui.selected, 1);
+    ui.handle_event(&press("key_bindings_global.focus_down"));
+    assert_eq!(ui.selected, 0);
+
+    // Delete mode on empty second slot is a safe no-op.
+    ui.handle_event(&press("key_bindings_global.key_switch"));
+    assert_eq!(ui.mode, EditMode::Delete);
+    assert!(
+      ui.handle_event(&press("key_bindings_global.key_edit_del_2"))
+        .is_none()
+    );
+    assert_eq!(ui.rows[0].keys, vec![vec!["a".to_string()]]);
+
+    // Color doc modal blocks other actions until closed by color_doc.
+    ui.handle_event(&press("key_bindings_global.color_doc"));
+    assert!(ui.show_color_doc);
+    assert!(
+      ui.handle_event(&press("key_bindings_global.back"))
+        .is_none()
+    );
+    assert!(
+      ui.handle_event(&press("key_bindings_global.reset.all"))
+        .is_none()
+    );
+    ui.handle_event(&press("key_bindings_global.color_doc"));
+    assert!(!ui.show_color_doc);
+
+    // Switch back to Edit mode and verify capture blocks other actions.
+    ui.handle_event(&press("key_bindings_global.key_switch"));
+    assert!(matches!(
+      ui.handle_event(&press("key_bindings_global.key_edit_del_1")),
+      Some(GlobalKeyBindingsCommand::CaptureStarted)
+    ));
+    assert!(
+      ui.handle_event(&press("key_bindings_global.back"))
+        .is_none()
+    );
+    assert!(ui.cancel_capture());
+
+    // Narrow render & color doc render do not panic; focus_lost cancels stale click.
+    let mut render = RenderService::new();
+    let mut canvas = CanvasService::new();
+    let mut layout = LayoutService::new();
+    let i18n = I18nService::new();
+    for (w, h) in [(80u16, 24u16), (24, 14), (10, 10), (4, 6)] {
+      layout.resize_physical(w, h);
+      ui.show_color_doc = true;
+      canvas.begin_frame(&layout);
+      ui.objects_mut().begin_render();
+      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+      ui.show_color_doc = false;
+      canvas.begin_frame(&layout);
+      ui.objects_mut().begin_render();
+      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    }
+
+    layout.resize_physical(80, 24);
+    canvas.begin_frame(&layout);
+    ui.objects_mut().begin_render();
+    ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    let target_x = 40;
+    let target_y = 11;
+    let mouse = |kind| MouseEvent {
+      kind,
+      button: Some(MouseButton::Left),
+      scroll: None,
+      x: target_x,
+      y: target_y,
+    };
+    let _ = hit_area.route_mouse_event(
+      ui.objects_mut(),
+      &mut text_input,
+      &canvas,
+      mouse(MouseEventKind::Press),
+    );
+    while ui.objects_mut().pop_event().is_some() {}
+    hit_area.focus_lost(ui.objects_mut());
+    let _ = hit_area.route_mouse_event(
+      ui.objects_mut(),
+      &mut text_input,
+      &canvas,
+      mouse(MouseEventKind::Release),
+    );
+    while let Some(ev) = ui.objects_mut().pop_event() {
+      assert!(!matches!(ev, UiEvent::HitArea(HitAreaEvent::Click { .. })));
+    }
   }
 }

@@ -1,5 +1,9 @@
 //! Application runtime updates, input ownership, service events, script callbacks, and frame presentation.
 
+use tg_service_popup::{PopupPriority, PopupSpec};
+
+const CONTINUE_POPUP_SOURCE: &str = "continue";
+
 mod action_map;
 mod commands;
 mod engine_events;
@@ -110,11 +114,12 @@ enum ScreenshotSaveState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VideoExportToastState {
-  AudioOmitted,
+  AudioOmitted(&'static str),
   Loading,
   Succeeded,
   Failed,
   AudioFailed,
+  AudioMissing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +410,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
   let mut previous_view = None;
   let mut previous_owner = None;
   let mut game_bindings_owner = None;
+  let mut installed_game_bindings = None;
   let mut scan_failure_notified = false;
   let mut previous_cursor = None;
 
@@ -590,6 +596,86 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
   let mut logged_overlay = world.state.current_overlay_kind();
 
   while !world.state.is_shutdown() && !world.is_stopped() {
+    if let Some(session) = &world.cli_session
+      && services.game.session_token() != Some(session.token)
+      && services.screensaver.session_token() != Some(session.token)
+    {
+      let quick = session.quick;
+      world.cli_session = None;
+      if quick {
+        world.state.request_shutdown();
+      }
+    }
+    if world.state.current_ui_kind() == Some(UiNodeKind::Home)
+      && world.state.current_overlay_kind().is_none()
+      && let Some(launch) = world.cli_launch.take()
+    {
+      let is_game = launch.id.package_type == tg_core_package_id::PackageType::Game;
+      let token = if is_game {
+        if services.storage.continue_game_save() != launch.confirmed_save {
+          world.cli_error =
+            Some("The continuation save changed before startup. It was preserved.".into());
+          None
+        } else {
+          world.state.enter_ui_node(UiNodeState::game_list());
+          game_list_ui.select_package_on_render(launch.id.clone());
+          start_game(
+            launch.id.clone(),
+            None,
+            launch.confirmed_save.is_some(),
+            launch.debug,
+            services,
+            world,
+          )
+          .then(|| services.game.session_token())
+          .flatten()
+        }
+      } else {
+        world.state.enter_ui_node(UiNodeState::settings());
+        world.state.enter_ui_node(UiNodeState::display_settings());
+        world.state.enter_ui_node(UiNodeState::screensaver_list());
+        screensaver_list_ui.select_package_on_render(launch.id.clone());
+        let entry = services
+          .storage
+          .launch_profile()
+          .ok()
+          .filter(|profile| profile.screensaver_enabled(&launch.id))
+          .and_then(|profile| {
+            services.package.entry_by_id(&launch.id).map(|mut entry| {
+              entry.debug = profile
+                .screensaver(&launch.id)
+                .map_or(profile.defaults.debug, |state| state.debug);
+              entry
+            })
+          });
+        entry
+          .filter(|entry| {
+            start_screensaver_session(
+              services,
+              world,
+              &mut screensaver_overlay_ui,
+              &mut lua_event_router,
+              entry.clone(),
+              Some(launch.debug),
+            )
+          })
+          .and_then(|_| services.screensaver.session_token())
+      };
+      if let Some(token) = token {
+        world.cli_session = Some(super::world::CliSession {
+          token,
+          quick: launch.quick,
+        });
+      } else {
+        world.cli_error.get_or_insert_with(|| {
+          format!(
+            "Could not start {}. See its package log.",
+            launch.id.storage_key()
+          )
+        });
+        world.state.request_shutdown();
+      }
+    }
     end_finished_game_recording(services, &mut auto_recording);
     let frame = scheduler.frame_number();
     let player_limit = player_fps_limit(services);
@@ -612,7 +698,9 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     let host_tick = Instant::now();
     world.clock.tick();
     let frame_delta = world.clock.delta_time();
-    services.popup.update(frame_delta);
+    services
+      .popup
+      .update_with_viewport(frame_delta, services.layout.physical_size());
     services
       .time
       .update(&mut services.runtime_objects.time, frame_delta);
@@ -651,14 +739,14 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       )
     });
 
-    if world.state.current_ui_kind() != Some(UiNodeKind::Home) {
-      home_ui.continue_version = None;
-    }
     let batch_owner = (
       world.state.current_ui_kind(),
       world.state.current_overlay_kind(),
     );
     with_fault_domain(HostFaultDomain::Input, || {
+      services.input.restrict_terminal_shortcut_repeats(
+        !world.state.is_game_mode() || world.state.current_overlay_kind().is_some(),
+      );
       services.input.begin_frame();
       let owner = if world.state.is_game_mode() && world.state.current_overlay_kind().is_none() {
         services.game.session_token().map(|token| {
@@ -683,7 +771,21 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         Some(OverlayKind::ScreenshotCapture) => load_screenshot_capture_action_map(services),
         Some(_) => services.input.load_key_bindings(Vec::new()),
         None if reuse => {}
-        None if world.state.is_game_mode() => load_game_action_map(services),
+        None if world.state.is_game_mode() => {
+          if load_game_action_map(services) {
+            installed_game_bindings = services
+              .game
+              .session_token()
+              .map(|token| (token, services.input.key_bindings().to_vec()));
+          } else {
+            let previous = installed_game_bindings
+              .as_ref()
+              .filter(|(token, _)| Some(*token) == services.game.session_token())
+              .map(|(_, bindings)| bindings.clone())
+              .unwrap_or_default();
+            services.input.load_key_bindings(previous);
+          }
+        }
         None => load_current_action_map(services, world),
       }
       if previous_bindings.is_some_and(|previous| previous != services.input.key_bindings()) {
@@ -692,6 +794,19 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         lua_event_router.clear_pending_actions(LuaSessionKind::Game);
       }
       services.input.poll();
+      if world.state.current_overlay_kind().is_some()
+        || world.state.is_game_mode()
+        || services.text_input.is_active()
+        || services.input.is_raw_key_capture_enabled()
+        || !services.input.is_focused()
+        || services
+          .input
+          .notifications()
+          .iter()
+          .any(|event| matches!(event, InputNotification::Focus { gained: false }))
+      {
+        world.navigation_repeat.clear();
+      }
     });
     if !services.package.scan_failed() {
       scan_failure_notified = false;
@@ -1001,7 +1116,37 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       };
     previous_cursor = input_cursor;
     let input_cursor = cursor_when_terminal_focused(input_cursor, services.input.is_focused());
-    draw_popup(services);
+    let overlay = world.state.current_overlay_kind();
+    if !screenshot_capture_ui.is_guide_visible()
+      || !world.state.runtime().is_some_and(|runtime| {
+        runtime
+          .overlays()
+          .get(OverlayKind::ScreenshotCapture)
+          .is_some()
+      })
+    {
+      services
+        .popup
+        .clear_source(ScreenshotCaptureUi::GUIDE_SOURCE);
+    } else if overlay == Some(OverlayKind::ScreenshotCapture) {
+      services
+        .popup
+        .resume_source(ScreenshotCaptureUi::GUIDE_SOURCE);
+    } else {
+      services
+        .popup
+        .suspend_source(ScreenshotCaptureUi::GUIDE_SOURCE);
+    }
+    if world.state.current_ui_kind() == Some(UiNodeKind::Home) && overlay.is_none() {
+      services.popup.resume_source(CONTINUE_POPUP_SOURCE);
+    } else {
+      services.popup.suspend_source(CONTINUE_POPUP_SOURCE);
+    }
+    let popup_layout = services.popup.layout(services.layout.physical_size());
+    let capture_allowed = overlay != Some(OverlayKind::ScreenshotCapture);
+    let capture_without_popups = (capture_allowed && !popup_layout.items.is_empty())
+      .then(|| services.compositor.compose(&services.canvas));
+    draw_popup(services, popup_layout);
     let text_force_redraw = services.canvas.take_render_requested();
     let composed = services.compositor.compose(&services.canvas);
     let presented = with_fault_domain(HostFaultDomain::Render, || {
@@ -1017,10 +1162,10 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       true
     });
     if presented {
-      if world.state.current_overlay_kind() != Some(OverlayKind::ScreenshotCapture) {
+      if capture_allowed {
         services
           .screenshot
-          .remember_presented_frame(composed.clone());
+          .remember_presented_frame(capture_without_popups.unwrap_or_else(|| composed.clone()));
       }
       end_finished_game_recording(services, &mut auto_recording);
       services.recording.capture_presented_frame(&composed);
@@ -1485,13 +1630,44 @@ fn apply_video_events(events: &[VideoAsyncEvent], services: &mut EngineServices)
   for event in events {
     let state = match event {
       VideoAsyncEvent::Preparing { .. } => Some(VideoExportToastState::Loading),
-      VideoAsyncEvent::Saved { audio_omitted, .. } => Some(if *audio_omitted {
-        VideoExportToastState::AudioOmitted
+      VideoAsyncEvent::Saved {
+        audio_omitted,
+        fallback_reason,
+        ..
+      } => Some(if *audio_omitted {
+        use tg_service_ffmpeg::DependencyStatus;
+        use tg_service_video::VideoFallbackReason;
+
+        let key = match fallback_reason {
+          Some(VideoFallbackReason::FfmpegUnavailable {
+            status: Some(DependencyStatus::Disabled),
+          }) => "recording.mode.export.audio_omitted_disabled",
+          Some(VideoFallbackReason::FfmpegUnavailable { .. }) => {
+            "recording.mode.export.audio_omitted_unavailable"
+          }
+          Some(VideoFallbackReason::AacEncoderUnavailable) => {
+            "recording.mode.export.audio_omitted_aac"
+          }
+          Some(VideoFallbackReason::NoUsableVideoEncoder { .. }) => {
+            "recording.mode.export.audio_omitted_h264"
+          }
+          Some(VideoFallbackReason::ExternalEncodeFailed { .. }) => {
+            "recording.mode.export.audio_omitted_encode"
+          }
+          None => "recording.mode.export.audio_omitted",
+        };
+        VideoExportToastState::AudioOmitted(key)
       } else {
         VideoExportToastState::Succeeded
       }),
-      VideoAsyncEvent::Failed { stage, .. } => Some(if *stage == VideoExportStage::Audio {
-        VideoExportToastState::AudioFailed
+      VideoAsyncEvent::Failed {
+        stage, diagnostics, ..
+      } => Some(if *stage == VideoExportStage::Audio {
+        if diagnostics.audio_sidecar_present == Some(false) {
+          VideoExportToastState::AudioMissing
+        } else {
+          VideoExportToastState::AudioFailed
+        }
       } else {
         VideoExportToastState::Failed
       }),
@@ -1538,56 +1714,38 @@ fn apply_screenshot_operation_feedback(
   );
 }
 
-fn draw_popup(services: &mut EngineServices) {
-  let Some(popup) = services.popup.view() else {
-    return;
-  };
-  let size = services.layout.physical_size();
-  if size.width < 8 || size.height < 3 {
-    return;
+fn draw_popup(services: &mut EngineServices, layout: tg_service_popup::PopupFrameLayout) {
+  for popup in layout.items {
+    let rect = popup.frame_rect;
+    if popup.bordered {
+      services.render.draw_top_border_rect(
+        &mut services.canvas,
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        &BorderStyle::Circle,
+        popup.border_color,
+        popup.background.clone(),
+        popup.background,
+        None,
+      );
+    } else if let Some(background) = popup.background {
+      let mut fill = DrawTextParams {
+        x: rect.x,
+        text: " ".repeat(usize::from(rect.width)),
+        bg: Some(background),
+        ..Default::default()
+      };
+      for y in rect.y..rect.y + rect.height {
+        fill.y = y;
+        services.canvas.top_text(&fill);
+      }
+    }
+    for line in popup.lines {
+      services.canvas.top_layout_line(line.x, line.y, &line.line);
+    }
   }
-  let text = popup.text;
-  let width = services
-    .layout
-    .get_text_width(&text, None)
-    .saturating_add(4)
-    .min(size.width);
-  let x = size.width.saturating_sub(width) / 2;
-  let height = if text.contains('\n') {
-    4.min(size.height)
-  } else {
-    3
-  };
-  let y = if height > 3 {
-    size.height.saturating_sub(height + 1)
-  } else {
-    1.min(size.height.saturating_sub(3))
-  };
-  let color = popup.color;
-  services.render.draw_top_border_rect(
-    &mut services.canvas,
-    x,
-    y,
-    width,
-    height,
-    &BorderStyle::Circle,
-    Some(color.clone()),
-    Some(TextColor::Rgb { r: 0, g: 0, b: 0 }),
-    Some(TextColor::Rgb { r: 0, g: 0, b: 0 }),
-    None,
-  );
-  services.render.draw_top_text(
-    &mut services.canvas,
-    &DrawTextParams {
-      x: x.saturating_add(2),
-      y: y.saturating_add(1),
-      text,
-      fg: Some(color),
-      bg: Some(TextColor::Rgb { r: 0, g: 0, b: 0 }),
-      max_width: Some(width.saturating_sub(4)),
-      ..Default::default()
-    },
-  );
 }
 
 fn popup_color(kind: ScreenshotModeToastKind) -> TextColor {
@@ -1651,9 +1809,10 @@ fn popup_color(kind: ScreenshotModeToastKind) -> TextColor {
         g: 215,
         b: 105,
       },
-      VideoExportToastState::AudioOmitted
+      VideoExportToastState::AudioOmitted(_)
       | VideoExportToastState::Failed
-      | VideoExportToastState::AudioFailed => TextColor::Rgb {
+      | VideoExportToastState::AudioFailed
+      | VideoExportToastState::AudioMissing => TextColor::Rgb {
         r: 255,
         g: 76,
         b: 76,
@@ -1681,15 +1840,18 @@ fn show_popup(services: &mut EngineServices, kind: ScreenshotModeToastKind) {
     }
     ScreenshotModeToastKind::VideoExport(_) => Vec::new(),
   };
-  let request = PopupRequest {
-    text: screenshot_toast_text(services, kind),
-    color: popup_color(kind),
-    duration,
-    dismiss_on,
-    replaceable: true,
-    persistent: false,
+  let popup = PopupSpec::plain(screenshot_toast_text(services, kind), popup_color(kind))
+    .with_lifetime(duration, false)
+    .with_dismiss(dismiss_on, tg_service_popup::CONDITIONAL_DISMISS_DELAY);
+  let popup = match kind {
+    ScreenshotModeToastKind::Enter | ScreenshotModeToastKind::Exit => popup
+      .with_policy(PopupPriority::High, true)
+      .with_dedup_key("screenshot-mode"),
+    ScreenshotModeToastKind::Operation { .. } => popup.with_dedup_key("screenshot-operation"),
+    ScreenshotModeToastKind::VideoExport(_) => popup.with_dedup_key("video-export"),
+    ScreenshotModeToastKind::MediaRename { .. } => popup.with_dedup_key("media-rename"),
   };
-  services.popup.show(request);
+  services.popup.enqueue(popup);
 }
 
 fn screenshot_toast_text(services: &EngineServices, kind: ScreenshotModeToastKind) -> String {
@@ -1737,8 +1899,9 @@ fn screenshot_toast_text(services: &EngineServices, kind: ScreenshotModeToastKin
         VideoExportToastState::Loading => "recording.mode.export.loading",
         VideoExportToastState::Succeeded => "recording.mode.export.success",
         VideoExportToastState::Failed => "recording.mode.export.failed",
-        VideoExportToastState::AudioOmitted => "recording.mode.export.audio_omitted",
+        VideoExportToastState::AudioOmitted(key) => key,
         VideoExportToastState::AudioFailed => "recording.mode.export.audio_failed",
+        VideoExportToastState::AudioMissing => "recording.mode.export.audio_missing",
       },
     ),
   }
@@ -2098,6 +2261,7 @@ fn route_frame_input(
   } else if world.state.current_overlay_kind() == Some(OverlayKind::ScreenshotCapture) {
     if let Some(command) = screenshot_capture_ui.handle_input(
       &mut services.input,
+      &mut services.popup,
       &services.layout,
       &services.i18n,
       &services.storage,
@@ -3112,6 +3276,18 @@ fn handle_lua_fault(
       .param("package", package.to_string()),
     );
   }
+  if world.cli_session.as_ref().is_some_and(|session| {
+    let current = match error.session_kind {
+      LuaSessionKind::Game => services.game.session_token(),
+      LuaSessionKind::Screensaver => services.screensaver.session_token(),
+    };
+    current == Some(session.token)
+  }) {
+    world.cli_error = Some(format!(
+      "Package {} stopped after a Lua error. See its package log.",
+      error.package_id
+    ));
+  }
   match error.session_kind {
     LuaSessionKind::Game => {
       if let Some(id) = services.game.stop() {
@@ -3420,6 +3596,17 @@ fn toggle_screensaver(
     services.input.clear();
     return;
   };
+  start_screensaver_session(services, world, screensaver_ui, lua_events, entry, None);
+}
+
+fn start_screensaver_session(
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+  screensaver_ui: &mut ScreensaverOverlayUi,
+  lua_events: &mut LuaEventBroker,
+  entry: PackageListEntry,
+  manual_debug: Option<bool>,
+) -> bool {
   let Some(package) = services.package.find_by_id(&entry.id) else {
     commands::log_package_start_error(
       services,
@@ -3427,7 +3614,7 @@ fn toggle_screensaver(
       "screensaver package was not found".to_string(),
     );
     services.input.clear();
-    return;
+    return false;
   };
   let entry_path = match services.package.validate_for_launch(&package) {
     Ok(path) => path,
@@ -3438,7 +3625,7 @@ fn toggle_screensaver(
         format!("screensaver launch validation failed: {error}"),
       );
       services.input.clear();
-      return;
+      return false;
     }
   };
   let log_entry_path = entry_path.clone();
@@ -3467,9 +3654,10 @@ fn toggle_screensaver(
     admission: Some(services.async_runtime.admission()),
     input_method: None,
     clipboard: None,
-    debug_enabled: entry.debug,
+    debug_enabled: entry.debug || manual_debug.unwrap_or(false),
     key_actions: entry.key_actions.clone(),
     key_default_actions: entry.key_default_actions.clone(),
+    keyboard: Default::default(),
     language_code: services.i18n.current_language_code().to_string(),
     missing_i18n_template: services
       .i18n
@@ -3499,7 +3687,7 @@ fn toggle_screensaver(
         commands::log_package_start_error(services, &package.id, message);
       }
       services.input.clear();
-      return;
+      return false;
     }
   };
   if let Some(previous) = services
@@ -3513,7 +3701,7 @@ fn toggle_screensaver(
     .state
     .remove_overlay_kind(OverlayKind::WindowSizeWarning);
   let mut display = services.storage.display_settings_profile().clone();
-  if display.screensaver_order == DisplayOrderMode::Order {
+  if manual_debug.is_none() && display.screensaver_order == DisplayOrderMode::Order {
     display.screensaver_sequence_cursor = display.screensaver_sequence_cursor.wrapping_add(1);
     if services
       .storage
@@ -3528,6 +3716,7 @@ fn toggle_screensaver(
     .state
     .push_screensaver_overlay(entry.min_width, entry.min_height);
   services.input.clear();
+  true
 }
 
 fn handle_host_chord_input(
@@ -4012,6 +4201,15 @@ fn start_screenshot_capture(
   screenshot_ui.set_host_key_params(host_key_rich_text_params(&profile));
   screenshot_ui.start(frame, show_guide, screenshot_profile.auto_exit);
   world.state.push_screenshot_capture_overlay();
+  services.popup.suspend_source(CONTINUE_POPUP_SOURCE);
+  if show_guide {
+    services
+      .popup
+      .resume_source(ScreenshotCaptureUi::GUIDE_SOURCE);
+    services
+      .popup
+      .enqueue(screenshot_ui.guide_popup(&services.i18n));
+  }
   show_popup(services, ScreenshotModeToastKind::Enter);
   services.input.clear();
 }

@@ -64,7 +64,6 @@ pub enum ExportType {
 }
 
 impl ExportType {
-  #[allow(dead_code)]
   fn dynamic_type_str(self) -> &'static str {
     match self {
       Self::Cache => "cache",
@@ -75,19 +74,6 @@ impl ExportType {
       Self::Recording => "recording",
       Self::Data => "data",
     }
-  }
-
-  fn dynamic_type_text(self, i18n: &I18nService) -> String {
-    let key = match self {
-      Self::Cache => "export_settings.scope.cache",
-      Self::Log => "export_settings.scope.log",
-      Self::Mod => "export_settings.scope.mod",
-      Self::Profile => "export_settings.scope.profile",
-      Self::Screenshot => "export_settings.scope.screenshot",
-      Self::Recording => "export_settings.scope.recording",
-      Self::Data => "export_settings.scope.data",
-    };
-    i18n.get_runtime_text(NS, key)
   }
 }
 
@@ -135,6 +121,8 @@ pub struct ExportSettingsUi {
 
   name_text: String,
   path_text: String,
+  saved_name_text: String,
+  saved_path_text: String,
 
   root_dir: std::path::PathBuf,
 
@@ -184,6 +172,8 @@ impl ExportSettingsUi {
       input_active: false,
       name_text: String::new(),
       path_text: String::new(),
+      saved_name_text: String::new(),
+      saved_path_text: String::new(),
       root_dir: std::path::PathBuf::new(),
       name_valid: false,
       path_valid: false,
@@ -244,12 +234,31 @@ impl ExportSettingsUi {
     ]
   }
 
-  /// Start the export settings ui state addressed by this operation.
-  pub fn start(&mut self, export_type: ExportType, root_dir: std::path::PathBuf) {
+  /// Open a fresh export settings form with an empty name and destination override.
+  ///
+  /// # Arguments
+  ///
+  /// * `export_type` - The data selected for export.
+  /// * `root_dir` - The deployment root used to resolve the default destination.
+  /// * `text_input` - The service owning the form's editable fields.
+  pub fn start(
+    &mut self,
+    export_type: ExportType,
+    root_dir: std::path::PathBuf,
+    text_input: &crate::host_engine::services::TextInputService,
+  ) {
     self.export_type = Some(export_type);
     self.focus = ExportSettingsFocus::Name;
     self.format = ExportFormat::Zip;
+    self.input_active = false;
     self.root_dir = root_dir;
+    let _ = text_input.set_text(&mut self.objects, self.name_input_id, "");
+    let _ = text_input.set_text(&mut self.objects, self.path_input_id, "");
+    self.name_text.clear();
+    self.path_text.clear();
+    self.saved_name_text.clear();
+    self.saved_path_text.clear();
+    self.refresh_validation();
   }
 
   /// Interpret a export settings UI event and return the requested application command.
@@ -266,17 +275,25 @@ impl ExportSettingsUi {
         self.focus = ExportSettingsFocus::Path;
         Some(ExportSettingsCommand::FocusInput)
       }
-      UiEvent::TextInput(TextInputEvent::PressedOutside { .. }) => {
+      UiEvent::TextInput(TextInputEvent::PressedOutside { id, .. })
+        if *id == name_id || *id == path_id =>
+      {
         Some(ExportSettingsCommand::BlurInput)
       }
-      UiEvent::TextInput(TextInputEvent::Cancel { .. }) => Some(ExportSettingsCommand::CancelInput),
-      UiEvent::TextInput(TextInputEvent::Submit { .. }) => Some(ExportSettingsCommand::BlurInput),
+      UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == name_id || *id == path_id => {
+        Some(ExportSettingsCommand::CancelInput)
+      }
+      UiEvent::TextInput(TextInputEvent::Submit { id, .. }) if *id == name_id || *id == path_id => {
+        Some(ExportSettingsCommand::BlurInput)
+      }
       UiEvent::TextInput(TextInputEvent::Changed { id, value }) if *id == name_id => {
         self.name_text = value.clone();
+        self.refresh_validation();
         None
       }
       UiEvent::TextInput(TextInputEvent::Changed { id, value }) if *id == path_id => {
         self.path_text = value.clone();
+        self.refresh_validation();
         None
       }
 
@@ -371,17 +388,24 @@ impl ExportSettingsUi {
 
   /// Cache existing export fields and focus the field selected for editing.
   pub fn focus_input(&mut self, text_input: &mut crate::host_engine::services::TextInputService) {
-    // Cache the current editor values so cancel can restore them without losing the selected
-    // defaults.
-
-    self.name_text = text_input
+    if self.focus == ExportSettingsFocus::Type {
+      return;
+    }
+    // Snapshot the pre-edit editor values so cancel_input can restore them even after Changed
+    // events update live preview state.
+    let current_name = text_input
       .get_text(&self.objects, self.name_input_id)
       .unwrap_or("")
       .to_string();
-    self.path_text = text_input
+    let current_path = text_input
       .get_text(&self.objects, self.path_input_id)
       .unwrap_or("")
       .to_string();
+    self.name_text = current_name.clone();
+    self.path_text = current_path.clone();
+    self.saved_name_text = current_name;
+    self.saved_path_text = current_path;
+    self.refresh_validation();
     self.input_active = true;
     match self.focus {
       ExportSettingsFocus::Name => {
@@ -398,18 +422,35 @@ impl ExportSettingsUi {
   pub fn blur_input(&mut self, text_input: &mut crate::host_engine::services::TextInputService) {
     self.input_active = false;
     let _ = text_input.blur(&mut self.objects);
+    self.refresh_validation();
   }
 
   /// Restore cached export fields and release text-input focus.
   pub fn cancel_input(&mut self, text_input: &mut crate::host_engine::services::TextInputService) {
-    let restore_name = self.name_text.clone();
-    let restore_path = self.path_text.clone();
+    let restore_name = self.saved_name_text.clone();
+    let restore_path = self.saved_path_text.clone();
     self.input_active = false;
     let _ = text_input.blur(&mut self.objects);
     let _ = text_input.set_text(&mut self.objects, self.name_input_id, &restore_name);
     let _ = text_input.set_text(&mut self.objects, self.path_input_id, &restore_path);
     self.name_text = restore_name;
     self.path_text = restore_path;
+    self.refresh_validation();
+  }
+
+  fn refresh_validation(&mut self) {
+    let name_candidate = if self.name_text().trim().is_empty() {
+      self.resolved_name()
+    } else {
+      self.name_text().to_string()
+    };
+    let path_candidate = if self.path_text().trim().is_empty() {
+      self.resolved_path()
+    } else {
+      self.path_text().to_string()
+    };
+    self.name_valid = Self::validate_name(&name_candidate);
+    self.path_valid = Self::validate_path(&path_candidate);
   }
 
   /// Return the current name text.
@@ -496,57 +537,32 @@ impl ExportSettingsUi {
     let params = Self::key_params();
 
     let title = i18n.get_runtime_text(NS, "export_settings.title");
-    let title_w = layout.get_text_width(&title, None);
-    render.draw_host_text(
-      canvas,
-      &DrawTextParams {
-        x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_w, 0),
-        y: 1,
-        text: format!("f%<fg:bright_magenta><b>{}</b></fg>", title),
-        ..Default::default()
-      },
-    );
+    let title_w = layout.get_text_width(&title, None).min(size.width);
+    if size.width > 0 && size.height > 1 {
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_w, 0),
+          y: 1,
+          text: format!("f%<fg:bright_magenta><b>{}</b></fg>", title),
+          max_width: Some(size.width),
+          max_height: Some(1),
+          ..Default::default()
+        },
+      );
+    }
 
     let name_label = i18n.get_runtime_text(NS, "export_settings.set.name");
     let path_label = i18n.get_runtime_text(NS, "export_settings.set.path");
     let type_label = i18n.get_runtime_text(NS, "export_settings.set.type");
     let format_label = i18n.get_runtime_text(NS, self.format.i18n_key());
 
-    let _export_type = self.export_type.unwrap_or(ExportType::Data);
-    let type_str = _export_type.dynamic_type_text(i18n);
-    let now = chrono::Local::now();
-    let time_str = now.format("%Y-%m-%d %H-%M-%S").to_string();
-    let root_str = self.root_dir.to_string_lossy().replace('\\', "/");
-
-    let default_name_resolved = i18n
-      .get_runtime_text(NS, "export_settings.set.name.default")
-      .replace("{type}", &type_str)
-      .replace("{time}", &time_str);
-    let default_path_resolved = i18n
-      .get_runtime_text(NS, "export_settings.set.path.default")
-      .replace("{root}", &root_str);
-
     let name_hint_raw = i18n.get_runtime_text(NS, "export_settings.set.name.tip");
     let path_hint_raw = i18n.get_runtime_text(NS, "export_settings.set.path.tip");
 
-    let name_to_validate = {
-      let raw = self.name_text();
-      if raw.trim().is_empty() {
-        default_name_resolved.clone()
-      } else {
-        raw.to_string()
-      }
-    };
-    let path_to_validate = {
-      let raw = self.path_text();
-      if raw.trim().is_empty() {
-        default_path_resolved.clone()
-      } else {
-        raw.to_string()
-      }
-    };
-    let valid_name = Self::validate_name(&name_to_validate);
-    let valid_path = Self::validate_path(&path_to_validate);
+    self.refresh_validation();
+    let valid_name = self.name_valid;
+    let valid_path = self.path_valid;
     let name_valid_label = if valid_name {
       i18n.get_runtime_text(NS, "export_settings.set.name.right")
     } else {
@@ -557,8 +573,6 @@ impl ExportSettingsUi {
     } else {
       i18n.get_runtime_text(NS, "export_settings.set.path.error")
     };
-    self.name_valid = valid_name;
-    self.path_valid = valid_path;
     let name_valid_color = if valid_name {
       "bright_green"
     } else {
@@ -622,11 +636,18 @@ impl ExportSettingsUi {
     let type_line_plain = format!("❯ {} [{}]", type_label, format_label);
     let type_line_w = layout.get_text_width(&type_line_plain, Some(&params));
 
-    let max_avail = size.width.saturating_sub(32).max(14);
-    let border_w = (52u16).min(max_avail.saturating_sub(2)).max(6);
+    let margin = if size.width >= 64 {
+      32
+    } else {
+      (size.width / 8) * 2
+    };
+    let max_avail = size.width.saturating_sub(margin).max(1);
+    let border_w = 52u16
+      .min(max_avail.saturating_sub(2))
+      .min(size.width.saturating_sub(2));
     let inner_w = border_w.saturating_sub(2);
     const BORDER_H: u16 = 3;
-    let indented_border_w = 2 + border_w;
+    let indented_border_w = 2u16.saturating_add(border_w);
 
     let name_section_w = [name_line_w, indented_border_w, 2 + name_hint_w]
       .into_iter()
@@ -644,7 +665,9 @@ impl ExportSettingsUi {
       .min(max_avail)
       .max(1);
     let content_x = size.width.saturating_sub(block_w) / 2;
-    let border_x = content_x + 2;
+    let border_x = content_x
+      .saturating_add(2)
+      .min(size.width.saturating_sub(border_w));
 
     const SECTION_H: u16 = 5;
     let total_rows = SECTION_H + 1 + SECTION_H + 1 + 1u16;
@@ -841,7 +864,7 @@ impl ExportSettingsUi {
         Rect {
           x: content_x,
           y: name_y,
-          width: name_section_w,
+          width: name_section_w.min(block_w),
           height: SECTION_H,
         },
         canvas,
@@ -852,7 +875,7 @@ impl ExportSettingsUi {
         Rect {
           x: content_x,
           y: path_y,
-          width: path_section_w,
+          width: path_section_w.min(block_w),
           height: SECTION_H,
         },
         canvas,
@@ -863,7 +886,7 @@ impl ExportSettingsUi {
         Rect {
           x: content_x,
           y: type_y,
-          width: type_section_w,
+          width: type_section_w.min(block_w),
           height: 1,
         },
         canvas,
@@ -871,19 +894,23 @@ impl ExportSettingsUi {
     }
 
     let hint = self.bottom_hint(i18n);
-    let hint_w = layout.get_text_width(&hint, Some(&params));
+    let hint_w = layout.get_text_width(&hint, Some(&params)).min(size.width);
     let hint_x = size.width.saturating_sub(hint_w) / 2;
     let hint_y = size.height.saturating_sub(1);
-    render.draw_host_text(
-      canvas,
-      &DrawTextParams {
-        x: hint_x,
-        y: hint_y,
-        text: hint,
-        params: Some(params),
-        ..Default::default()
-      },
-    );
+    if size.width > 0 && size.height > 0 {
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: hint_x,
+          y: hint_y,
+          text: hint,
+          params: Some(params),
+          max_width: Some(size.width),
+          max_height: Some(1),
+          ..Default::default()
+        },
+      );
+    }
     name_cursor.or(path_cursor)
   }
 
@@ -956,4 +983,162 @@ pub enum ExportSettingsCommand {
   CancelInput,
   /// A request to confirm export.
   ConfirmExport,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::host_engine::services::{InputActionEvent, InputEventType, TextInputService};
+
+  fn press(action: &str) -> UiEvent {
+    UiEvent::Action(InputActionEvent {
+      event_type: InputEventType::Keyboard,
+      action: action.to_string(),
+      state: KeyState::Pressed,
+    })
+  }
+
+  #[test]
+  fn cancel_input_restores_pre_edit_text_and_validation_stays_live() {
+    let dir = std::env::temp_dir().join(format!("tg-export-settings-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let hit_area = HitAreaService::new();
+    let mut text_input = TextInputService::new();
+    let mut ui = ExportSettingsUi::init(&hit_area, &text_input);
+    ui.start(ExportType::Cache, dir.clone(), &text_input);
+
+    // Immediately after start() with an existing root_dir, confirm_export is valid even before render().
+    assert_eq!(
+      ui.handle_event(&press("export_settings.confirm_export")),
+      Some(ExportSettingsCommand::ConfirmExport)
+    );
+
+    // Focus Name, type an invalid stem, then cancel_input: must restore "" and valid state.
+    assert_eq!(
+      ui.handle_event(&press("export_settings.confirm")),
+      Some(ExportSettingsCommand::FocusInput)
+    );
+    ui.focus_input(&mut text_input);
+    assert!(ui.input_active);
+    let name_id = ui.name_input_id;
+    let _ = text_input.set_text(ui.objects_mut(), name_id, "bad/name");
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Changed {
+        id: ui.name_input_id,
+        value: "bad/name".to_string(),
+      })),
+      None
+    );
+    assert!(!ui.name_valid);
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Cancel {
+        id: ui.name_input_id,
+        value: "bad/name".to_string(),
+      })),
+      Some(ExportSettingsCommand::CancelInput)
+    );
+    ui.cancel_input(&mut text_input);
+    assert!(!ui.input_active);
+    assert_eq!(ui.name_text(), "");
+    assert_eq!(
+      text_input.get_text(ui.objects(), ui.name_input_id),
+      Some("")
+    );
+    assert!(ui.name_valid);
+
+    // Submitting an invalid path turns confirm_export into a grey no-op.
+    assert_eq!(ui.handle_event(&press("export_settings.focus_path")), None);
+    ui.focus_input(&mut text_input);
+    let bad_path = dir
+      .join("definitely-missing-subdir")
+      .to_string_lossy()
+      .into_owned();
+    let path_id = ui.path_input_id;
+    let _ = text_input.set_text(ui.objects_mut(), path_id, &bad_path);
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Changed {
+        id: ui.path_input_id,
+        value: bad_path,
+      })),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Submit {
+        id: ui.path_input_id,
+        value: ui.path_text().to_string(),
+      })),
+      Some(ExportSettingsCommand::BlurInput)
+    );
+    ui.blur_input(&mut text_input);
+    assert!(!ui.path_valid);
+    assert_eq!(
+      ui.handle_event(&press("export_settings.confirm_export")),
+      None
+    );
+
+    // Focusing Type and calling focus_input must NOT trap input_active = true.
+    assert_eq!(ui.handle_event(&press("export_settings.focus_type")), None);
+    ui.focus_input(&mut text_input);
+    assert!(!ui.input_active);
+    assert_eq!(ui.handle_event(&press("export_settings.confirm")), None);
+    assert_eq!(ui.format(), ExportFormat::Tar);
+    assert_eq!(
+      ui.handle_event(&press("export_settings.back")),
+      Some(ExportSettingsCommand::Cancel)
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
+  }
+
+  #[test]
+  fn narrow_render_and_pointer_events_stay_safe() {
+    let dir = std::env::temp_dir().join(format!("tg-export-narrow-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let hit_area = HitAreaService::new();
+    let text_input = TextInputService::new();
+    let mut ui = ExportSettingsUi::init(&hit_area, &text_input);
+    ui.start(ExportType::Data, dir.clone(), &text_input);
+
+    let mut render = RenderService::new();
+    let mut canvas = CanvasService::new();
+    let mut layout = LayoutService::new();
+    let i18n = I18nService::new();
+    for (w, h) in [(80u16, 24u16), (36, 16), (14, 12), (6, 6)] {
+      layout.resize_physical(w, h);
+      canvas.begin_frame(&layout);
+      ui.objects_mut().begin_render();
+      let _ = ui.render(
+        &mut render,
+        &mut canvas,
+        &layout,
+        &i18n,
+        &hit_area,
+        &text_input,
+      );
+    }
+
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.type_area,
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      None
+    );
+    assert_eq!(ui.format(), ExportFormat::Tar);
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Press {
+        id: ui.back_area,
+        button: MouseButton::Right,
+        x: 0,
+        y: 0,
+      })),
+      Some(ExportSettingsCommand::Cancel)
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
+  }
 }

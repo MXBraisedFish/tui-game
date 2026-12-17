@@ -8,7 +8,9 @@ use std::{
 };
 use tg_service_async::{AsyncRuntime, TaskState, TaskStatusEvent};
 use tg_service_storage::{RecordingGpuAcceleration, RecordingProfile};
-use tg_service_video::{VideoAsyncEvent, VideoExportTask};
+use tg_service_video::{
+  DependencyStatus, VideoAsyncEvent, VideoExportBackend, VideoExportTask, VideoFallbackReason,
+};
 
 #[derive(Debug)]
 enum Event {
@@ -67,6 +69,7 @@ fn main() {
     source_path,
     output_path: output_path.clone(),
     ffmpeg: None,
+    ffmpeg_status: Some(DependencyStatus::NotFound),
     fonts: vec!["assets/fonts/mmo.ttf".to_string()],
     deployment_root,
     profile: RecordingProfile {
@@ -80,8 +83,26 @@ fn main() {
   while !finished && Instant::now() < deadline {
     for event in runtime.poll_events() {
       match event {
-        Event::Video(VideoAsyncEvent::Saved { mp4_path, .. }) => {
+        Event::Video(VideoAsyncEvent::Saved {
+          audio_omitted,
+          source_has_audio,
+          output_has_audio,
+          backend,
+          fallback_reason,
+          mp4_path,
+          ..
+        }) => {
           assert_eq!(mp4_path, output_path);
+          assert!(!audio_omitted);
+          assert!(!source_has_audio);
+          assert!(!output_has_audio);
+          assert_eq!(backend, VideoExportBackend::OpenH264);
+          assert_eq!(
+            fallback_reason,
+            Some(VideoFallbackReason::FfmpegUnavailable {
+              status: Some(DependencyStatus::NotFound),
+            })
+          );
           saved = true;
         }
         Event::Video(VideoAsyncEvent::Failed { error, .. }) => panic!("export failed: {error}"),

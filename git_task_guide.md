@@ -9,7 +9,7 @@
 | 分支      | 作用                             | 从哪来              | 流向        |
 | --------- | -------------------------------- | ------------------- | ----------- |
 | `dev`     | 开发主线                         | —                   | → `release` |
-| `release` | 实验版，main 与 dev 之间的过渡版 | `dev`               | → `main`    |
+| `release` | 预发布分支，承接 dev 验收 | `dev`               | → `main`    |
 | `main`    | 正式版                           | `release`（白名单） | —           |
 | `test`    | 实验分支，独立                   | —                   | —           |
 | `web-dev` | 网页开发                         | `web`               | → `web`     |
@@ -20,6 +20,8 @@
 开发分支与正式分支之间没有自动同步：`web`、`ide` 由对应的开发分支手动搬过去，`main` 由 `release` 按白名单搬过去。
 
 **口令一览**
+
+明确点名的分支优先。各工作区独立检查、提交并推送到同名远端分支。没有改动时不创建空提交，仍需核对远端是否已同步。
 
 记一句话：**说「开发」就是开发分支，说正式名字就是正式分支，什么都不说就是 `dev`。**
 
@@ -32,13 +34,14 @@
 | **网页 git 任务**     | 提交所有改动 → 推 `web`                                   |
 | **插件开发 git 任务** | 提交所有改动 → 推 `ide-dev`                               |
 | **插件 git 任务**     | 提交所有改动 → 推 `ide`                                   |
+| **开发 git 任务**     | 依次处理 `dev`、`ide-dev`、`web-dev`，不含 `test` |
 | **所有开发 git 任务** | 提交所有改动 → 依次推 `dev`、`test`、`web-dev`、`ide-dev` |
-| **同步 git 任务**     | 提交所有改动 → 推 `dev` → 白名单同步到 `main`             |
+| **同步 git 任务**     | 预留 `dev` → `release` → `main`，暂不执行             |
 | **全部 git 任务**     | 提交所有改动 → 除 `main` 外的所有分支一起推               |
 
 `所有开发 git 任务` 只覆盖四个开发/实验分支（`dev`、`test`、`web-dev`、`ide-dev`），不动 `release` 与 `main`、`web`、`ide` 三个正式分支。
 
-`main` 只能通过「同步 git 任务」按白名单推进，不随「全部 git 任务」改动。
+「发布 git 任务」只提交 `release` 自身改动。「全部 git 任务」不包含 `main`，也不执行跨分支同步。
 
 ---
 
@@ -53,9 +56,11 @@ git diff --stat
 
 **提交并推 dev（最常用）**
 
+以下 Bash 示例中，`COMMIT_MESSAGE_FILE` 指向工作区外的双语提交信息文件。暂存后按文末格式填入实际统计再提交。
+
 ```bash
 git add -A
-git commit -m "这次改了什么"
+git commit -F "$COMMIT_MESSAGE_FILE"
 git push origin dev
 ```
 
@@ -63,7 +68,7 @@ git push origin dev
 
 ```bash
 git add -A
-git commit -m "这次改了什么"
+git commit -F "$COMMIT_MESSAGE_FILE"
 git push origin test
 ```
 
@@ -109,36 +114,13 @@ git stash pop
 
 ---
 
-## 四、把 dev 同步到 main（白名单）
+## 四、分阶段同步（尚未启用）
 
-main 只留这些：`assets/`、`crates/`、`dev_docs/`、`README-i18n/`、`scripts/`、`src/`、`Cargo.lock`、`Cargo.toml`、`LICENSE`、`README.md`、`rustfmt.toml`
+计划按 `dev` → `release` → `main` 分两次推进。先将指定开发提交送入预发布分支验收，通过后再以已验收的 `release` 提交为来源，按白名单更新 `main`。禁止跳过 `release`。
 
-**用临时工作区操作，不影响当前目录（不用切分支）**
+当前未实现该流程。收到「同步 git 任务」时只报告状态，等待具体阶段、来源提交、白名单和授权明确后再执行。开发分支的提交和推送不会启动同步。
 
-```bash
-# 1. 拉一个临时工作区出来检出 main
-git worktree add temp\main-worktree main
-
-# 2. 把 dev 的白名单内容搬过去
-git -C temp\main-worktree checkout dev -- assets crates dev_docs README-i18n scripts src Cargo.lock Cargo.toml LICENSE README.md rustfmt.toml
-
-# 3. 删掉 main 里不该有的东西（报错说找不到就说明本来没有，不用管）
-git -C temp\main-worktree rm -r -q .github .gitignore .gitattributes test_package build.rs
-
-# 4. 提交并推送（提交信息按上面的统一格式书写，不用 chore: 之类的类型前缀）
-git -C temp\main-worktree commit -F <消息文件>
-git -C temp\main-worktree -c http.proxy= -c https.proxy= push origin main
-
-# 5. 收工，把临时工作区删掉
-git worktree remove temp\main-worktree --force
-git worktree prune
-```
-
-**查一下临时工作区还在不在**
-
-```bash
-git worktree list
-```
+原白名单仅供后续核对，暂不作为执行依据。候选内容包括 `assets/`、`crates/`、`dev_docs/`、`README-i18n/`、`scripts/`、`src/`、`Cargo.lock`、`Cargo.toml`、`LICENSE`、`README.md`、`rustfmt.toml`。
 
 ---
 
@@ -184,7 +166,7 @@ git show --stat <提交号>
 
 标题用祈使句英文概括本次提交，与中文部分的「提交总结」对应；不加 `feat:` 这类类型前缀，类型由正文的分节体现。
 
-本格式适用于**所有分支**的提交：`dev`、`main`、`test`、`web`、`ide`、`ide-dev` 一律按此书写，没有例外。
+本格式适用于**所有分支**的提交：`dev`、`main`、`release`、`test`、`web`、`web-dev`、`ide`、`ide-dev` 一律按此书写，没有例外。
 
 **英文部分**
 

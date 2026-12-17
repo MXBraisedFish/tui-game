@@ -281,7 +281,8 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
       UiNodeState::game_key_bindings()
     });
     let editor = world.state.current_ui_kind();
-    if path.is_file() {
+    let previous = fs::read(&path).ok();
+    if previous.is_some() {
       fs::remove_file(&path).unwrap();
     }
     fs::create_dir_all(&path).unwrap();
@@ -296,7 +297,7 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
           );
         } else {
           apply_game_key_bindings_command(
-            GameKeyBindingsCommand::Back(profile.clone()),
+            GameKeyBindingsCommand::Back(profile.clone(), Default::default()),
             settings,
             services,
             world,
@@ -308,6 +309,9 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
     assert!(services.popup.view().is_some());
     services.popup.clear();
     fs::remove_dir(&path).unwrap();
+    if let Some(previous) = previous {
+      fs::write(&path, previous).unwrap();
+    }
     submit(&mut services, &mut world, &mut settings);
     assert_ne!(world.state.current_ui_kind(), editor);
     assert_eq!(

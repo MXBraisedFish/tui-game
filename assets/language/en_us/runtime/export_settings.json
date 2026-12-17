@@ -21,7 +21,7 @@
   "export_settings.set.path.error": "Invalid Path",
   "export_settings.set.name.tip": "{type}-export scope  {time}-timestamp",
   "export_settings.set.path.tip": "{root}-application root",
-  "export_settings.action.select": "{key:export_settings.focus_up}/{key:export_settings.focus_up} Select",
+  "export_settings.action.select": "{key:export_settings.focus_up}/{key:export_settings.focus_down} Select",
   "export_settings.action.focus": "{key:export_settings.focus_name}/{key:export_settings.focus_path}/{key:export_settings.focus_type} Focus",
   "export_settings.action.back": "{key:export_settings.back} Back",
   "export_settings.action.type.select": "{key:export_settings.confirm} Switch",

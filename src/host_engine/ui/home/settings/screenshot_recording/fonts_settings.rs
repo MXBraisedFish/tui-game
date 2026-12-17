@@ -264,10 +264,12 @@ impl FontsSettingsUi {
       return None;
     }
     match event.action.as_str() {
-      "fonts_settings.focus_up.move_up" | "screenshot_settings.focus_up" => self.move_selection(-1),
-      "fonts_settings.focus_down.move_down" | "screenshot_settings.focus_down" => {
-        self.move_selection(1)
-      }
+      "fonts_settings.focus_up.move_up"
+      | "screenshot_settings.focus_up"
+      | "recording_settings.focus_up" => self.move_selection(-1),
+      "fonts_settings.focus_down.move_down"
+      | "screenshot_settings.focus_down"
+      | "recording_settings.focus_down" => self.move_selection(1),
       "fonts_settings.scroll_up" => return Some(FontsSettingsCommand::Scroll(-3)),
       "fonts_settings.scroll_down" => return Some(FontsSettingsCommand::Scroll(3)),
       "fonts_settings.lock_unlock" if !self.fonts.is_empty() => self.locked = !self.locked,
@@ -275,6 +277,11 @@ impl FontsSettingsUi {
         return Some(FontsSettingsCommand::ExportPreview(self.fonts.clone()));
       }
       "fonts_settings.add" => return Some(FontsSettingsCommand::StartAdd),
+      "fonts_settings.confirm" | "screenshot_settings.confirm" | "recording_settings.confirm"
+        if !self.fonts.is_empty() =>
+      {
+        return Some(FontsSettingsCommand::StartModify);
+      }
       "fonts_settings.modify" if !self.fonts.is_empty() => {
         return Some(FontsSettingsCommand::StartModify);
       }
@@ -288,6 +295,10 @@ impl FontsSettingsUi {
       _ => {}
     }
     None
+  }
+
+  pub(super) fn is_reordering(&self) -> bool {
+    self.locked
   }
 
   fn move_selection(&mut self, delta: isize) {
@@ -745,6 +756,22 @@ impl FontsSettingsUi {
   }
 }
 
+/// Extend a parent page's action map with font-editor actions whose keys are not already bound.
+///
+/// Parent pages keep ownership of conflicting navigation keys (up, down, enter, exit) while the
+/// font-only keys stay available whenever the shared editor is open.
+pub(crate) fn append_font_actions_without_key_conflicts(actions: &mut Vec<ActionMapEntry>) {
+  let bound_keys = actions
+    .iter()
+    .flat_map(|entry| entry.keys.iter().cloned())
+    .collect::<std::collections::HashSet<_>>();
+  actions.extend(
+    FontsSettingsUi::action_map()
+      .into_iter()
+      .filter(|entry| !entry.keys.iter().any(|keys| bound_keys.contains(keys))),
+  );
+}
+
 fn layout_width(text: &str) -> usize {
   unicode_width::UnicodeWidthStr::width(text)
 }
@@ -753,6 +780,14 @@ fn layout_width(text: &str) -> usize {
 mod tests {
   use super::*;
   use crate::host_engine::services::{InputActionEvent, InputEventType};
+
+  fn key_event(action: &str) -> UiEvent {
+    UiEvent::Action(InputActionEvent {
+      event_type: InputEventType::Keyboard,
+      action: action.to_string(),
+      state: KeyState::Pressed,
+    })
+  }
 
   #[test]
   fn recording_settings_escape_exits_the_shared_fonts_page() {
@@ -775,5 +810,168 @@ mod tests {
       command,
       Some(FontsSettingsCommand::Back(vec!["shared-font".to_string()]))
     );
+  }
+
+  #[test]
+  fn fonts_normal_key_matrix_executes_once_for_each_owner_and_empty_guards_hold() {
+    let mut objects = UiObjectPool::new();
+    let text_input = TextInputService::new();
+    let mut ui = FontsSettingsUi::create(
+      &mut objects,
+      &HitAreaService::new(),
+      &text_input,
+      &ScrollBoxService::new(),
+    );
+    ui.enter(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+
+    for action in [
+      "fonts_settings.focus_down.move_down",
+      "screenshot_settings.focus_down",
+      "recording_settings.focus_down",
+    ] {
+      ui.selected = 0;
+      assert_eq!(ui.handle_event(&key_event(action)), None);
+      assert_eq!(ui.selected, 1, "one {action} press moves one row");
+    }
+    for action in [
+      "fonts_settings.focus_up.move_up",
+      "screenshot_settings.focus_up",
+      "recording_settings.focus_up",
+    ] {
+      ui.selected = 2;
+      assert_eq!(ui.handle_event(&key_event(action)), None);
+      assert_eq!(ui.selected, 1, "one {action} press moves one row");
+    }
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.scroll_up")),
+      Some(FontsSettingsCommand::Scroll(-3))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.scroll_down")),
+      Some(FontsSettingsCommand::Scroll(3))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.export_preview")),
+      Some(FontsSettingsCommand::ExportPreview(vec![
+        "a".to_string(),
+        "b".to_string(),
+        "c".to_string()
+      ]))
+    );
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.add")),
+      Some(FontsSettingsCommand::StartAdd)
+    );
+    for action in [
+      "fonts_settings.modify",
+      "fonts_settings.confirm",
+      "screenshot_settings.confirm",
+      "recording_settings.confirm",
+    ] {
+      assert_eq!(
+        ui.handle_event(&key_event(action)),
+        Some(FontsSettingsCommand::StartModify),
+        "normal confirm/modify must request one modify for {action}"
+      );
+    }
+    assert_eq!(
+      ui.handle_event(&key_event("fonts_settings.lock_unlock")),
+      None
+    );
+    assert!(ui.locked);
+    assert_eq!(ui.handle_event(&key_event("fonts_settings.del")), None);
+    assert_eq!(
+      ui.fonts,
+      vec!["a".to_string(), "c".to_string()],
+      "delete removes only the selected row once"
+    );
+    assert_eq!(ui.selected, 1);
+    for action in [
+      "fonts_settings.back",
+      "screenshot_settings.back",
+      "recording_settings.back",
+    ] {
+      assert_eq!(
+        ui.handle_event(&key_event(action)),
+        Some(FontsSettingsCommand::Back(vec![
+          "a".to_string(),
+          "c".to_string()
+        ]))
+      );
+    }
+
+    ui.fonts.clear();
+    ui.selected = 0;
+    ui.locked = false;
+    for action in [
+      "fonts_settings.confirm",
+      "screenshot_settings.confirm",
+      "fonts_settings.modify",
+      "fonts_settings.del",
+      "fonts_settings.lock_unlock",
+    ] {
+      assert_eq!(ui.handle_event(&key_event(action)), None);
+    }
+    assert!(ui.fonts.is_empty());
+    assert!(!ui.locked);
+  }
+
+  #[test]
+  fn fonts_edit_mode_ignores_page_actions_and_uses_input_submit_cancel() {
+    let mut objects = UiObjectPool::new();
+    let mut text_input = TextInputService::new();
+    let mut ui = FontsSettingsUi::create(
+      &mut objects,
+      &HitAreaService::new(),
+      &text_input,
+      &ScrollBoxService::new(),
+    );
+    ui.enter(vec!["a".to_string()]);
+    ui.start_modify(&mut objects, &mut text_input);
+
+    for action in [
+      "fonts_settings.focus_up.move_up",
+      "screenshot_settings.focus_down",
+      "fonts_settings.scroll_down",
+      "fonts_settings.add",
+      "fonts_settings.modify",
+      "fonts_settings.del",
+      "fonts_settings.lock_unlock",
+      "fonts_settings.export_preview",
+      "fonts_settings.confirm",
+      "screenshot_settings.confirm",
+      "recording_settings.confirm",
+      "fonts_settings.back",
+      "recording_settings.back",
+    ] {
+      assert_eq!(
+        ui.handle_event(&key_event(action)),
+        None,
+        "edit mode must not execute page action {action}"
+      );
+      assert!(ui.edit_mode.is_some());
+    }
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Submit {
+        id: ui.input,
+        value: "new".to_string(),
+      })),
+      Some(FontsSettingsCommand::FinishEdit("new".to_string()))
+    );
+    ui.finish_edit(&mut objects, &mut text_input, "new".to_string());
+    assert_eq!(ui.fonts, vec!["new".to_string()]);
+    assert!(ui.edit_mode.is_none());
+
+    ui.start_add(&mut objects, &mut text_input);
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Cancel {
+        id: ui.input,
+        value: "discard".to_string(),
+      })),
+      Some(FontsSettingsCommand::CancelEdit)
+    );
+    ui.cancel_edit(&mut objects, &mut text_input);
+    assert!(ui.edit_mode.is_none());
+    assert_eq!(ui.fonts, vec!["new".to_string()]);
   }
 }

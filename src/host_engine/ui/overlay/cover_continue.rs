@@ -110,22 +110,31 @@ impl CoverContinueUi {
   ) {
     let size = layout.physical_size();
     let title = i18n.get_runtime_text(NS, "cover_continue.title");
-    let title_width = layout.get_text_width(&title, None);
-    render.draw_host_text(
-      canvas,
-      &DrawTextParams {
-        x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_width, 0),
-        y: 1,
-        text: format!("f%<fg:bright_yellow><b>{title}</b></fg>"),
-        ..Default::default()
-      },
-    );
+    let title_width = layout.get_text_width(&title, None).min(size.width);
+    if size.width > 0 && size.height > 1 {
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_width, 0),
+          y: 1,
+          text: format!("f%<fg:bright_yellow><b>{title}</b></fg>"),
+          max_width: Some(size.width),
+          max_height: Some(1),
+          ..Default::default()
+        },
+      );
+    }
 
     let mut params = RichTextParams::from_action_map(&Self::action_map(), "cover_continue.");
     params
       .values
       .insert("continue_game".to_string(), self.continue_game.clone());
-    let max_width = size.width.saturating_sub(32).max(1);
+    let margin = if size.width >= 64 {
+      32
+    } else {
+      (size.width / 8) * 2
+    };
+    let max_width = size.width.saturating_sub(margin).max(1);
     let tip = i18n.get_runtime_text(NS, "cover_continue.tip");
     let tip_size = layout.get_draw_text_size(&DrawTextParams {
       text: tip.clone(),
@@ -151,7 +160,10 @@ impl CoverContinueUi {
       .max(1);
     let block_height = tip_size.height.max(1).saturating_add(3);
     let x = size.width.saturating_sub(block_width) / 2;
-    let y = size.height.saturating_sub(block_height) / 2;
+    let min_y = if size.height >= 4 { 3 } else { 0 };
+    let y = (size.height.saturating_sub(block_height) / 2)
+      .max(min_y)
+      .min(size.height.saturating_sub(1));
 
     render.draw_host_text(
       canvas,
@@ -169,8 +181,12 @@ impl CoverContinueUi {
     );
     let start_y = y.saturating_add(tip_size.height.max(1)).saturating_add(1);
     let back_y = start_y.saturating_add(1);
-    let start_width = layout.get_text_width(&start, Some(&params));
-    let back_width = layout.get_text_width(&back, Some(&params));
+    let start_width = layout
+      .get_text_width(&start, Some(&params))
+      .min(size.width.max(1));
+    let back_width = layout
+      .get_text_width(&back, Some(&params))
+      .min(size.width.max(1));
     let start_x = size.width.saturating_sub(start_width) / 2;
     let back_x = size.width.saturating_sub(back_width) / 2;
     render.draw_host_text(
@@ -180,6 +196,8 @@ impl CoverContinueUi {
         y: start_y,
         text: start,
         params: Some(params.clone()),
+        max_width: Some(start_width),
+        max_height: Some(1),
         ..Default::default()
       },
     );
@@ -190,6 +208,8 @@ impl CoverContinueUi {
         y: back_y,
         text: back,
         params: Some(params),
+        max_width: Some(back_width),
+        max_height: Some(1),
         ..Default::default()
       },
     );
@@ -272,5 +292,53 @@ mod tests {
       ui.handle_event(&action("cover_continue.back")),
       Some(CoverContinueCommand::Back)
     );
+  }
+
+  #[test]
+  fn pointer_released_ignored_and_narrow_render_stay_safe() {
+    let hit_area = HitAreaService::new();
+    let mut ui = CoverContinueUi::init(&hit_area);
+    ui.start("Saved Game".to_string());
+
+    assert_eq!(
+      ui.handle_event(&UiEvent::Action(InputActionEvent {
+        event_type: InputEventType::Keyboard,
+        action: "cover_continue.start".to_string(),
+        state: KeyState::Released,
+      })),
+      None
+    );
+    assert_eq!(ui.handle_event(&action("home.confirm")), None);
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.start_area,
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      Some(CoverContinueCommand::Start)
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::HitArea(HitAreaEvent::Click {
+        id: ui.back_area,
+        button: MouseButton::Left,
+        x: 0,
+        y: 0,
+      })),
+      Some(CoverContinueCommand::Back)
+    );
+
+    let mut render = RenderService::new();
+    let mut canvas = CanvasService::new();
+    let mut layout = LayoutService::new();
+    let i18n = I18nService::new();
+    for (w, h) in [(80u16, 24u16), (36, 12), (16, 8), (6, 4)] {
+      layout.resize_physical(w, h);
+      canvas.begin_frame(&layout);
+      ui.objects_mut().begin_render();
+      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    }
+    ui.reset();
+    assert!(ui.continue_game.is_empty());
   }
 }

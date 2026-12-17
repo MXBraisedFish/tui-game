@@ -886,7 +886,7 @@ impl TerminalProfile {
   }
 }
 
-fn read_profile(path: impl AsRef<Path>) -> io::Result<String> {
+pub(super) fn read_profile(path: impl AsRef<Path>) -> io::Result<String> {
   let path = path.as_ref();
   if !path.try_exists()? {
     tg_core_atomic_fs::recover_backup(path)?;
@@ -1447,7 +1447,7 @@ impl StorageService {
   }
 }
 
-fn changed_profile_fields(path: &Path, next_json: &str) -> Option<String> {
+pub(super) fn changed_profile_fields(path: &Path, next_json: &str) -> Option<String> {
   let next: serde_json::Value = serde_json::from_str(next_json).ok()?;
   let previous = read_profile(path)
     .ok()
@@ -1483,7 +1483,7 @@ fn changed_profile_fields(path: &Path, next_json: &str) -> Option<String> {
   })
 }
 
-fn log_profile_change(log: &mut LogService, group: &str, fields: Option<String>) {
+pub(super) fn log_profile_change(log: &mut LogService, group: &str, fields: Option<String>) {
   let Some(fields) = fields else {
     return;
   };
@@ -1498,7 +1498,12 @@ fn log_profile_change(log: &mut LogService, group: &str, fields: Option<String>)
   );
 }
 
-fn log_profile_read_error(log: &mut LogService, profile: &str, path: &Path, error: &io::Error) {
+pub(super) fn log_profile_read_error(
+  log: &mut LogService,
+  profile: &str,
+  path: &Path,
+  error: &io::Error,
+) {
   if error.kind() != io::ErrorKind::NotFound {
     log.warn_operation_failed(
       LogSource::Storage,

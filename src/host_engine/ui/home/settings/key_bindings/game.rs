@@ -134,11 +134,14 @@ struct CaptureState {
   elapsed: Option<Duration>,
 }
 
+/// Game and action IDs changed by the editor. A false value restores the package default.
+pub(crate) type GameBindingEdits = BTreeMap<String, BTreeMap<String, bool>>;
+
 /// An application request produced by game key bindings interactions.
 #[derive(Clone, Debug)]
 pub enum GameKeyBindingsCommand {
   /// A request to back.
-  Back(KeyBindingsProfile),
+  Back(KeyBindingsProfile, GameBindingEdits),
   /// A request to focus search.
   FocusSearch,
   /// A request to blur search.
@@ -178,6 +181,7 @@ pub struct GameKeyBindingsUi {
   key_ascending: bool,
   key_sort: KeySort,
   profile: KeyBindingsProfile,
+  edits: GameBindingEdits,
   capture: Option<CaptureState>,
   objects: UiObjectPool,
   runtime_objects: RuntimeObjectPool,
@@ -279,6 +283,7 @@ impl GameKeyBindingsUi {
       key_ascending: true,
       key_sort: KeySort::Priority,
       profile: KeyBindingsProfile::default(),
+      edits: GameBindingEdits::new(),
       capture: None,
       search_input,
       left_scroll,
@@ -305,6 +310,7 @@ impl GameKeyBindingsUi {
     self.show_color_doc = false;
     self.search_text.clear();
     self.capture = None;
+    self.edits.clear();
     self.rebuild(packages, profile);
     self.selected_game_id = self.filtered_game_ids().first().cloned();
     self.select_first_editable_action();
@@ -316,21 +322,36 @@ impl GameKeyBindingsUi {
       .iter()
       .position(|id| Some(id) == self.selected_game_id.as_ref())
       .unwrap_or(0);
-    for package in &packages {
-      let key = package.id.storage_key();
-      if let Some(game) = &package.game
-        && let Some(draft) = self.profile.user.games.get(&key)
-      {
-        let actions = profile.user.games.entry(key).or_default();
-        for (name, config) in &game.actions {
-          if !config.lock
-            && let Some(keys) = draft.get(name)
-          {
-            actions.insert(name.clone(), keys.clone());
-          }
+    self.edits.retain(|game_key, edits| {
+      let Some(game) = packages
+        .iter()
+        .find(|package| package.id.storage_key() == *game_key)
+        .and_then(|package| package.game.as_ref())
+      else {
+        return false;
+      };
+      let actions = profile.user.games.entry(game_key.clone()).or_default();
+      edits.retain(|action, explicit| {
+        let Some(declared) = game.actions.get(action).filter(|action| !action.lock) else {
+          return false;
+        };
+        let keys = if *explicit {
+          self
+            .profile
+            .user
+            .games
+            .get(game_key)
+            .and_then(|actions| actions.get(action))
+        } else {
+          Some(&declared.keys)
+        };
+        if let Some(keys) = keys {
+          actions.insert(action.clone(), keys.clone());
         }
-      }
-    }
+        keys.is_some()
+      });
+      !edits.is_empty()
+    });
     self.rebuild(packages, profile);
     let ids = self.filtered_game_ids();
     if !self
@@ -463,9 +484,11 @@ impl GameKeyBindingsUi {
         self.restore_game_selection(None);
         None
       }
-      UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {
-        Some(GameKeyBindingsCommand::BlurSearch)
-      }
+      UiEvent::TextInput(
+        TextInputEvent::Cancel { id, .. }
+        | TextInputEvent::Submit { id, .. }
+        | TextInputEvent::PressedOutside { id, .. },
+      ) if *id == self.search_input => Some(GameKeyBindingsCommand::BlurSearch),
       UiEvent::HitArea(HitAreaEvent::HoverEnter { id, .. }) => {
         if *id == self.left_panel_area
           || *id == self.search_area
@@ -659,7 +682,7 @@ impl GameKeyBindingsUi {
       }
     }
     self.capture = None;
-    self.sync_selected_to_profile();
+    self.sync_selected_to_profile(true);
     true
   }
 
@@ -814,7 +837,7 @@ impl GameKeyBindingsUi {
         let row = self.selected_row_mut()?;
         if requested_slot < row.keys.len() {
           row.keys.remove(requested_slot);
-          self.sync_selected_to_profile();
+          self.sync_selected_to_profile(true);
         }
         None
       }
@@ -852,7 +875,10 @@ impl GameKeyBindingsUi {
     }) {
       return Some(GameKeyBindingsCommand::InvalidBindings);
     }
-    Some(GameKeyBindingsCommand::Back(self.profile.clone()))
+    Some(GameKeyBindingsCommand::Back(
+      self.profile.clone(),
+      self.edits.clone(),
+    ))
   }
 
   fn selected_game(&self) -> Option<&GameBindingEntry> {
@@ -1145,7 +1171,7 @@ impl GameKeyBindingsUi {
       .or_else(|| editable.first().cloned());
   }
 
-  fn sync_selected_to_profile(&mut self) {
+  fn sync_selected_to_profile(&mut self, explicit: bool) {
     let Some(game_id) = self.selected_game_id.clone() else {
       return;
     };
@@ -1154,6 +1180,11 @@ impl GameKeyBindingsUi {
     };
     let action = row.action.clone();
     let keys = row.keys.clone();
+    self
+      .edits
+      .entry(game_id.clone())
+      .or_default()
+      .insert(action.clone(), explicit);
     self
       .profile
       .user
@@ -1182,7 +1213,7 @@ impl GameKeyBindingsUi {
       && !row.locked
     {
       row.keys = defaults;
-      self.sync_selected_to_profile();
+      self.sync_selected_to_profile(false);
     }
   }
 
@@ -1209,11 +1240,17 @@ impl GameKeyBindingsUi {
       game
         .rows
         .iter()
+        .filter(|row| !row.locked)
         .map(|row| (row.action.clone(), row.keys.clone()))
         .collect::<Vec<_>>()
     };
-    let user = self.profile.user.games.entry(game_id).or_default();
+    let user = self.profile.user.games.entry(game_id.clone()).or_default();
     for (action, keys) in updated {
+      self
+        .edits
+        .entry(game_id.clone())
+        .or_default()
+        .insert(action.clone(), false);
       user.insert(action, keys);
     }
   }
@@ -2300,6 +2337,7 @@ mod tests {
       key_ascending: true,
       key_sort: KeySort::Priority,
       profile,
+      edits: GameBindingEdits::new(),
       capture: None,
       objects: UiObjectPool::new(),
       runtime_objects: RuntimeObjectPool::new(),
@@ -2396,7 +2434,7 @@ mod tests {
     );
     assert!(matches!(
       ui.try_back(),
-      Some(GameKeyBindingsCommand::Back(_))
+      Some(GameKeyBindingsCommand::Back(..))
     ));
     ui.key_sort = KeySort::Name;
     ui.key_ascending = false;

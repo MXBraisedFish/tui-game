@@ -5,6 +5,7 @@ use crate::host_engine::services::{
   HitAreaEvent, KeyState, MouseEvent, SystemEvent, TerminalKeyCode, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
+use crate::host_engine::ui::MediaListUpdateContext;
 
 /// Return the owned UI object pool of the currently selected program page.
 ///
@@ -368,6 +369,7 @@ pub(super) fn route_input_events(
   context: &mut RuntimePageContext<'_>,
 ) {
   if world.state.current_overlay_kind().is_some() {
+    world.navigation_repeat.clear();
     match world.state.current_overlay_kind() {
       Some(OverlayKind::WindowSizeWarning) => {
         route_window_size_overlay_events(services, world, context.window_size_ui);
@@ -407,6 +409,9 @@ pub(super) fn route_input_events(
     world.state.current_overlay_kind(),
   );
   while let Some(event) = services.input.next_action_event() {
+    world
+      .navigation_repeat
+      .observe(input_owner.0, &event, &services.input, Instant::now());
     if handle_host_key_action(event.action.as_str(), event.state, world) {
       if world.is_stopped() {
         break;
@@ -428,6 +433,7 @@ pub(super) fn route_input_events(
           world.state.current_overlay_kind(),
         )
     {
+      world.navigation_repeat.clear();
       services.input.clear();
       return;
     }
@@ -442,7 +448,17 @@ pub(super) fn route_input_events(
   for event in services.input.drain_system_events() {
     match event {
       SystemEvent::Mouse(mouse) => {
+        if matches!(
+          mouse.kind,
+          crate::host_engine::services::MouseEventKind::Press
+            | crate::host_engine::services::MouseEventKind::Scroll
+        ) {
+          world.navigation_repeat.clear();
+        }
         let consumed = route_mouse_and_events(services, world, &mut context.reborrow(), mouse);
+        if consumed && mouse.kind == crate::host_engine::services::MouseEventKind::Move {
+          world.navigation_repeat.clear();
+        }
         if !consumed && let Some(positions) = terminal_positions.as_ref() {
           route_terminal_check_mouse_event(
             &mouse,
@@ -454,6 +470,7 @@ pub(super) fn route_input_events(
         }
       }
       SystemEvent::Focus(focus) if !focus.gained => {
+        world.navigation_repeat.clear();
         if let Some(pool) = current_objects_mut(
           world,
           context.home_ui,
@@ -486,9 +503,36 @@ pub(super) fn route_input_events(
           world.state.current_overlay_kind(),
         )
     {
+      world.navigation_repeat.clear();
       services.input.clear();
-      break;
+      return;
     }
+  }
+  let settings = context.settings_ui.screenshot_recording_mut();
+  let reordering_fonts = match input_owner.0 {
+    Some(UiNodeKind::ScreenshotSettings) => {
+      settings.screenshot_settings_mut().is_reordering_fonts()
+    }
+    Some(UiNodeKind::RecordingSettings) => settings.recording_settings_mut().is_reordering_fonts(),
+    _ => false,
+  };
+  if reordering_fonts {
+    world.navigation_repeat.clear();
+  }
+  if !services.text_input.is_active()
+    && !services.input.is_raw_key_capture_enabled()
+    && let Some(event) =
+      world
+        .navigation_repeat
+        .next(input_owner.0, &services.input, Instant::now())
+  {
+    route_input_event(
+      &UiEvent::Action(event),
+      services,
+      world,
+      &mut context.reborrow(),
+    );
+    route_component_events(services, world, &mut context.reborrow());
   }
 }
 
@@ -578,22 +622,28 @@ pub(super) fn route_update(
       .screenshot_list_mut()
       .update(
         world.clock.delta_time(),
-        &services.scroll_box,
-        &services.layout,
-        &mut services.audio,
-        &services.storage,
-        &services.async_runtime,
+        MediaListUpdateContext {
+          scroll_box: &services.scroll_box,
+          layout: &services.layout,
+          audio: &mut services.audio,
+          storage: &services.storage,
+          runtime: &services.async_runtime,
+          log: &mut services.log,
+        },
       ),
     Some(UiNodeKind::RecordingList) => settings_ui
       .screenshot_recording_mut()
       .recording_list_mut()
       .update(
         world.clock.delta_time(),
-        &services.scroll_box,
-        &services.layout,
-        &mut services.audio,
-        &services.storage,
-        &services.async_runtime,
+        MediaListUpdateContext {
+          scroll_box: &services.scroll_box,
+          layout: &services.layout,
+          audio: &mut services.audio,
+          storage: &services.storage,
+          runtime: &services.async_runtime,
+          log: &mut services.log,
+        },
       ),
     Some(UiNodeKind::StorageManagement) => {
       let _ = storage_management_ui.update(world.clock.delta_time());

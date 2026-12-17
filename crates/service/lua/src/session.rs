@@ -335,6 +335,7 @@ impl LuaSession {
         base_size: spec.base_size,
         key_actions: api_config.key_actions,
         key_default_actions: api_config.key_default_actions,
+        keyboard: api_config.keyboard,
         language_code: api_config.language_code,
         missing_i18n_template: api_config.missing_i18n_template,
       },
@@ -451,8 +452,24 @@ impl LuaSession {
   ) {
     let mut state = self.api_state.borrow_mut();
     state.context.debug_enabled = debug_enabled;
+    if !debug_enabled {
+      state.protected_call_accounting = true;
+    }
     state.context.key_actions = key_actions;
     state.context.key_default_actions = key_default_actions;
+    state.context.keyboard = Default::default();
+  }
+
+  pub(crate) fn replace_keyboard_bindings(
+    &self,
+    effective: HashMap<String, Vec<Vec<String>>>,
+    defaults: HashMap<String, Vec<Vec<String>>>,
+    provenance: crate::LuaKeyboardProvenance,
+  ) {
+    let mut state = self.api_state.borrow_mut();
+    state.context.key_actions = effective;
+    state.context.key_default_actions = defaults;
+    state.context.keyboard = provenance;
   }
 
   /// Return the execution statistics retained from the most recent callback.
@@ -937,16 +954,17 @@ impl LuaSession {
   /// Drain host commands produced by the session callbacks.
   pub fn take_host_commands(&mut self) -> Vec<LuaHostCommand> {
     let mut state = self.api_state.borrow_mut();
-    state
+    let mut commands = state
       .commands
       .extract_if(.., |cmd| !matches!(cmd, LuaHostCommand::Draw(_)))
-      .collect()
+      .collect();
+    state.debug_logs.drain_into(&mut commands);
+    commands
   }
 
   fn take_pending_diagnostic_commands(&mut self) -> Vec<LuaHostCommand> {
     let mut state = self.api_state.borrow_mut();
-    let commands = std::mem::take(&mut state.commands);
-    commands
+    let mut commands: Vec<_> = std::mem::take(&mut state.commands)
       .into_iter()
       .filter(|command| {
         matches!(
@@ -956,7 +974,9 @@ impl LuaSession {
             | LuaHostCommand::Ignored { .. }
         )
       })
-      .collect()
+      .collect();
+    state.debug_logs.drain_into(&mut commands);
+    commands
   }
 
   /// Drain the structured drawing commands produced for the current frame.
@@ -1001,7 +1021,12 @@ impl LuaSession {
       return;
     }
     self.state = LuaSessionState::Stopped;
-    self.api_state.borrow_mut().commands.clear();
+    {
+      let mut state = self.api_state.borrow_mut();
+      state.commands.clear();
+      state.debug_logs = api::DebugLogBuffer::new();
+      state.protected_call_accounting = true;
+    }
     self.api_state.borrow_mut().completed_frame = None;
     self.api_state.borrow_mut().input = crate::input::LuaInputState::default();
     for (_, callback) in self.event_callbacks.drain() {
@@ -1785,7 +1810,8 @@ where
   let thread = lua
     .create_thread(function)
     .map_err(LuaExecutionFailure::Lua)?;
-  let started = Instant::now();
+  let clock = Rc::new(api::CallbackClock::new());
+  let hook_clock = clock.clone();
   let instructions = Rc::new(Cell::new(0_u64));
   let exceeded = Rc::new(Cell::new(None));
   let hook_instructions = Rc::clone(&instructions);
@@ -1801,7 +1827,7 @@ where
         hook_instructions.set(current);
         let limit = if current > budget.max_instructions {
           Some(LuaExecutionLimitKind::Instructions)
-        } else if started.elapsed() > budget.hard_duration {
+        } else if hook_clock.charged_elapsed() > budget.hard_duration {
           Some(LuaExecutionLimitKind::Time)
         } else {
           None
@@ -1820,14 +1846,14 @@ where
     )
     .map_err(LuaExecutionFailure::Lua)?;
 
-  api_state.borrow_mut().active = Some((started, budget, instructions.clone()));
+  api_state.borrow_mut().active = Some((clock.clone(), budget, instructions.clone()));
   struct ActiveGuard<'a>(&'a SharedApiState);
   impl Drop for ActiveGuard<'_> {
     fn drop(&mut self) {
       let mut api = self.0.borrow_mut();
-      if let Some((start, budget, counter)) = api.active.take() {
-        let elapsed = start.elapsed();
-        api.frame_stats.elapsed += elapsed;
+      if let Some((clock, budget, counter)) = api.active.take() {
+        let elapsed = clock.charged_elapsed();
+        api.frame_stats.elapsed += clock.wall_elapsed();
         api.frame_stats.instructions += counter.get();
         api.frame_stats.callbacks += 1;
         api.frame_stats.slow_callbacks += u64::from(elapsed > budget.warn_duration);
@@ -1847,7 +1873,7 @@ where
     }
   }
   thread.remove_hook();
-  let elapsed = started.elapsed();
+  let elapsed = clock.charged_elapsed();
   let values = match result {
     Err(error) if is_memory_error(&error) => return Err(LuaExecutionFailure::Lua(error)),
     Err(_) if exceeded.get().is_some() || api_state.borrow().fatal_budget_exceeded => {
@@ -5102,6 +5128,120 @@ mod tests {
   }
 
   #[test]
+  fn protected_call_accounting_is_debug_only_and_preserves_nested_return_values() {
+    let source = valid_script(
+      r#"
+      function Init()
+        local ok, error = debug.pcall(debug.get_protected_call_accounting)
+        if not ok then
+          debug.assert(error == "debug.get_protected_call_accounting: [E_PERMISSION] debug mode is disabled")
+          ok = debug.pcall(debug.set_protected_call_accounting, false)
+          debug.assert(not ok)
+          return
+        end
+        debug.assert(error == true)
+        debug.assert(not debug.pcall(debug.set_protected_call_accounting, "false"))
+        debug.assert(not debug.pcall(debug.get_protected_call_accounting, 1))
+        debug.assert(debug.set_protected_call_accounting(false))
+        debug.assert(not debug.get_protected_call_accounting())
+        local values = {debug.pcall(function()
+          debug.set_protected_call_accounting(true)
+          return nil, 7, nil, 8
+        end)}
+        debug.assert(values[1] == true and values[2] == nil and values[3] == 7
+          and values[4] == nil and values[5] == 8)
+        debug.assert(debug.get_protected_call_accounting())
+        debug.set_protected_call_accounting(false)
+        ok, error = debug.xpcall(function() debug.assert(false, {message="expected"}) end,
+          function(message)
+            debug.set_protected_call_accounting(true)
+            return message
+          end)
+        debug.assert(not ok and string.find(error, "expected"))
+        debug.assert(debug.get_protected_call_accounting())
+      end
+    "#,
+    );
+    for debug_enabled in [false, true] {
+      LuaSession::load_with_api(
+        spec(&source, LuaSessionKind::Game),
+        LuaPolicy::default(),
+        LuaApiConfig {
+          debug_enabled,
+          ..LuaApiConfig::default()
+        },
+      )
+      .unwrap();
+    }
+  }
+
+  #[test]
+  fn exempt_protected_call_wrappers_cannot_hide_an_error_handler_resource_limit() {
+    let source = valid_script(
+      r#"
+      function Init()
+        debug.set_protected_call_accounting(false)
+      end
+      function Update()
+        debug.pcall(function()
+          debug.xpcall(function() debug.assert(false) end, function()
+            while true do end
+          end)
+        end)
+      end
+    "#,
+    );
+    let mut session = LuaSession::load_with_api(
+      spec(&source, LuaSessionKind::Game),
+      LuaPolicy::default(),
+      LuaApiConfig {
+        debug_enabled: true,
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    let error = session.update().unwrap_err();
+    assert!(error.message.contains("instruction"));
+    assert!(session.api_state.borrow().active.is_none());
+    session.configure_api(false, Default::default(), Default::default());
+    assert!(session.api_state.borrow().protected_call_accounting);
+  }
+
+  #[test]
+  fn debug_log_buffer_is_bounded_separately_from_host_commands() {
+    let source = valid_script(
+      r#"
+      function Init()
+        local message = string.rep("a", 4096)
+        for i=1,110 do debug.print(message) end
+      end
+    "#,
+    );
+    let mut session = LuaSession::load_with_api(
+      spec(&source, LuaSessionKind::Game),
+      LuaPolicy::default(),
+      LuaApiConfig {
+        debug_enabled: true,
+        ..LuaApiConfig::default()
+      },
+    )
+    .unwrap();
+    assert!(session.api_state.borrow().commands.is_empty());
+    let commands = session.take_host_commands();
+    assert_eq!(
+      commands
+        .iter()
+        .filter(|cmd| matches!(cmd, LuaHostCommand::Print { .. }))
+        .count(),
+      16
+    );
+    assert!(commands.iter().any(
+      |cmd| matches!(cmd, LuaHostCommand::Log { message, .. } if message.contains("suppressed 94"))
+    ));
+    assert!(session.take_host_commands().is_empty());
+  }
+
+  #[test]
   fn protected_calls_follow_lua_multiple_return_semantics() {
     let source = valid_script(
       r##"
@@ -7230,6 +7370,102 @@ mod tests {
       );
     }
     assert_eq!(session.take_host_commands().len(), 2);
+  }
+
+  #[test]
+  fn keyboard_queries_return_registered_actions_and_isolated_binding_snapshots() {
+    let source = valid_script(
+      r#"
+      function Init()
+        local ids = keyboard.get_action_ids()
+        debug.assert(#ids == 3 and ids[1] == "exit" and ids[2] == "jump" and ids[3] == "noop")
+        local all = keyboard.get_actions()
+        debug.assert(all[1].id == "exit" and not all[1].locked and all[1].overridden)
+        debug.assert(all[1].keys[1][1] == "left_ctrl" and all[1].keys[2][1] == "f9")
+        debug.assert(all[1].default_keys[1][1] == "esc")
+        debug.assert(all[2].id == "jump" and all[2].locked and not all[2].overridden)
+        debug.assert(all[2].player_keys == nil and keyboard.get_player_keys("jump") == nil)
+        debug.assert(all[3].id == "noop" and all[3].overridden and #all[3].player_keys == 0)
+        all[1].keys[1][1] = "escape"
+        all[1].player_keys[1][2] = "f1"
+        debug.assert(keyboard.get_action_keys("exit")[1][1] == "left_ctrl")
+        debug.assert(keyboard.get_player_keys("exit")[1][2] == "q")
+        debug.assert(keyboard.get_default_keys("exit")[1][1] == "esc")
+        for _, key in ipairs({ "get_action_keys", "get_player_keys", "get_default_keys" }) do
+          local ok, err = debug.pcall(keyboard[key], "unknown")
+          debug.assert(not ok and err == "keyboard." .. key .. ": [E_NOT_FOUND] unknown game action ID")
+          ok, err = debug.pcall(keyboard[key], 1)
+          debug.assert(not ok)
+          ok, err = debug.pcall(keyboard[key], "exit", "extra")
+          debug.assert(not ok)
+        end
+      end
+      function Update()
+        debug.assert(#keyboard.get_actions() == 1)
+        debug.assert(keyboard.get_action_ids()[1] == "fresh")
+        debug.assert(keyboard.get_player_keys("fresh") == nil)
+        debug.assert(#keyboard.get_action_keys("fresh") == 0)
+      end
+    "#,
+    );
+    let defaults = HashMap::from([
+      ("exit".to_string(), vec![vec!["esc".to_string()]]),
+      ("jump".to_string(), vec![vec!["space".to_string()]]),
+      ("noop".to_string(), vec![vec!["f8".to_string()]]),
+    ]);
+    let player = HashMap::from([
+      (
+        "exit".to_string(),
+        vec![
+          vec!["left_ctrl".to_string(), "q".to_string()],
+          vec!["f9".to_string()],
+        ],
+      ),
+      ("noop".to_string(), Vec::new()),
+    ]);
+    let mut effective = defaults.clone();
+    effective.extend(player.clone());
+    let mut session = LuaSession::load_with_api(
+      spec(&source, LuaSessionKind::Game),
+      LuaPolicy::default(),
+      LuaApiConfig {
+        key_actions: effective,
+        key_default_actions: defaults,
+        keyboard: crate::LuaKeyboardProvenance {
+          player,
+          locked: ["jump".to_string()].into_iter().collect(),
+        },
+        ..LuaApiConfig::default()
+      },
+    )
+    .unwrap();
+    session.replace_keyboard_bindings(
+      HashMap::new(),
+      HashMap::from([("fresh".to_string(), Vec::new())]),
+      Default::default(),
+    );
+    session.update().unwrap();
+  }
+
+  #[test]
+  fn keyboard_queries_reject_screensavers_even_without_actions() {
+    let source = valid_script(
+      r#"
+      function Init()
+        for _, name in ipairs({
+          "get_actions", "get_action_ids", "get_action_keys", "get_player_keys", "get_default_keys"
+        }) do
+          local ok, err = debug.pcall(function() keyboard[name]() end)
+          debug.assert(not ok and err == "keyboard." .. name .. ": [E_PERMISSION] method requires a game session")
+        end
+      end
+    "#,
+    );
+    LuaSession::load(
+      spec(&source, LuaSessionKind::Screensaver),
+      LuaPolicy::default(),
+    )
+    .unwrap();
   }
 
   #[test]

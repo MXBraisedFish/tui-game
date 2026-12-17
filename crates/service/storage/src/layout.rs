@@ -81,6 +81,9 @@ pub const PROFILE_DISPLAY_SETTINGS_FILE: &str = "data/profiles/display_settings.
 /// The profile key bindings file used by this module.
 pub const PROFILE_KEY_BINDINGS_FILE: &str = "data/profiles/key_bindings.json";
 
+/// The optional key-binding override provenance sidecar file.
+pub const PROFILE_KEY_BINDING_OVERRIDES_FILE: &str = "data/profiles/key_binding_overrides.json";
+
 /// The profile game save file used by this module.
 pub const PROFILE_GAME_SAVE_FILE: &str = "data/profiles/game_save.json";
 

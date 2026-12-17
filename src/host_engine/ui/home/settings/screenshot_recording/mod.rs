@@ -10,6 +10,7 @@ pub mod screenshot_list;
 pub mod screenshot_recording;
 pub mod screenshot_settings;
 
+pub(crate) use media_list::MediaListUpdateContext;
 pub use media_list::{MediaListNotice, MediaRenameError};
 pub use recording_list::{RecordingListCommand, RecordingListUi};
 pub use recording_settings::{RecordingSettingsCommand, RecordingSettingsUi};

@@ -156,18 +156,40 @@ pub(super) fn drain_engine_events(
         match &event {
           VideoAsyncEvent::Saved {
             task_id,
-            source_path: _,
+            source_path,
             mp4_path,
+            diagnostics,
             ..
-          } => services.log.info_message(
-            LogSource::Storage,
-            HostLogMessage::new(
-              "log_info.export.video_finished",
-              "Video export {id} finished: {path}",
-            )
-            .param("id", format!("{task_id:?}"))
-            .param("path", mp4_path.display().to_string()),
-          ),
+          } => {
+            services.log.info_message(
+              LogSource::Storage,
+              HostLogMessage::new(
+                "log_info.export.video_finished",
+                "Video export {id} finished: {path}",
+              )
+              .param("id", format!("{task_id:?}"))
+              .param("path", mp4_path.display().to_string()),
+            );
+            if diagnostics.source_has_audio && !diagnostics.output_has_audio {
+              services.log.warn_operation_failed(
+                LogSource::Storage,
+                "preserve_video_audio",
+                source_path
+                  .file_name()
+                  .unwrap_or_default()
+                  .to_string_lossy(),
+                format!(
+                  "task {task_id:?}, FFmpeg {:?}, backend {}, failed external attempts {}",
+                  diagnostics.ffmpeg_status,
+                  diagnostics
+                    .backend
+                    .as_ref()
+                    .map_or("unknown", |backend| backend.as_str()),
+                  diagnostics.external_failures.len(),
+                ),
+              );
+            }
+          }
           VideoAsyncEvent::Failed {
             task_id,
             stage,
@@ -277,7 +299,9 @@ pub(super) fn drain_engine_events(
               error: reason.clone(),
             },
           );
-          if let Some(event) = services.video.scheduler_failed(id, &reason) {
+          if matches!(status, Cancelled { .. }) {
+            services.video.handle_cancelled(id);
+          } else if let Some(event) = services.video.scheduler_failed(id, &reason) {
             video_events.push(event);
           }
           let message = match status {

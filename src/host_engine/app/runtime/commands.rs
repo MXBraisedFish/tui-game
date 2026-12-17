@@ -27,7 +27,7 @@ pub(super) fn apply_home_command(
       let Some(slot) = services.storage.continue_game_save() else {
         return;
       };
-      if !start_game(slot.package, Some(slot.data), false, services, world) {
+      if !start_game(slot.package, Some(slot.data), false, false, services, world) {
         services.package.request_rescan(&services.async_runtime);
       }
     }
@@ -74,16 +74,17 @@ pub(super) fn apply_game_list_command(
         world.state.push_cover_continue_overlay();
         load_cover_continue_action_map(services);
       } else {
-        start_game(package_id, None, false, services, world);
+        start_game(package_id, None, false, false, services, world);
       }
     }
   }
 }
 
-fn start_game(
+pub(super) fn start_game(
   package_id: crate::host_engine::services::PackageId,
   continue_data: Option<serde_json::Value>,
   clear_continue_before_start: bool,
+  debug_override: bool,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) -> bool {
@@ -159,12 +160,14 @@ fn start_game(
   if !package_state.game_enabled(&package_id) {
     return false;
   }
-  let debug_enabled = package_state
-    .game(&package_id)
-    .map_or(package_state.defaults.debug, |state| state.debug);
+  let debug_enabled = debug_override
+    || package_state
+      .game(&package_id)
+      .map_or(package_state.defaults.debug, |state| state.debug);
   let (key_actions, key_default_actions) = entry
     .map(|entry| (entry.key_actions, entry.key_default_actions))
     .unwrap_or_default();
+  let keyboard = game_keyboard_provenance(services, &package, &key_actions);
   if let Err(error) = services.package.validate_game_action_map(&key_actions) {
     log_package_start_error(
       services,
@@ -223,6 +226,7 @@ fn start_game(
     debug_enabled,
     key_actions,
     key_default_actions,
+    keyboard,
     language_code: services.i18n.current_language_code().to_string(),
     missing_i18n_template: services
       .i18n
@@ -377,7 +381,7 @@ pub(super) fn apply_cover_continue_command(
         cover_continue_ui.reset();
         return;
       };
-      let started = start_game(package_id, None, true, services, world);
+      let started = start_game(package_id, None, true, false, services, world);
       if started {
         let _ = world.state.remove_overlay_kind(OverlayKind::CoverContinue);
         cover_continue_ui.reset();
@@ -596,10 +600,56 @@ pub(super) fn apply_game_key_bindings_command(
   world: &mut RuntimeWorld,
 ) {
   match command {
-    GameKeyBindingsCommand::Back(profile) => {
+    GameKeyBindingsCommand::Back(draft, edits) => {
+      let mut profile = synchronize_key_bindings_profile(services, false);
+      let mut overrides = services
+        .storage
+        .read_key_binding_overrides(&mut services.log);
+      for package in services.package.games() {
+        let Some(game) = package.game else { continue };
+        let key = package.id.storage_key();
+        let Some(actions) = edits.get(&key) else {
+          continue;
+        };
+        let user = profile.user.games.entry(key.clone()).or_default();
+        let tracked = overrides.games.entry(key.clone()).or_default();
+        for (id, explicit) in actions {
+          let Some(declared) = game.actions.get(id).filter(|action| !action.lock) else {
+            continue;
+          };
+          if *explicit {
+            if let Some(keys) = draft
+              .user
+              .games
+              .get(&key)
+              .and_then(|actions| actions.get(id))
+            {
+              user.insert(id.clone(), keys.clone());
+              tracked.insert(id.clone(), keys.clone());
+            }
+          } else {
+            user.insert(id.clone(), declared.keys.clone());
+            tracked.remove(id);
+          }
+        }
+        let effective = user.clone().into_iter().collect();
+        if services
+          .package
+          .validate_game_action_map(&effective)
+          .is_err()
+        {
+          apply_game_key_bindings_command(
+            GameKeyBindingsCommand::InvalidBindings,
+            settings_ui,
+            services,
+            world,
+          );
+          return;
+        }
+      }
       if services
         .storage
-        .write_key_bindings_profile(&profile, &mut services.log)
+        .write_key_bindings_profile_with_overrides(&profile, &overrides, &mut services.log)
         .is_ok()
       {
         services.input.clear();
@@ -919,7 +969,7 @@ pub(super) fn apply_recording_list_command(
       }
     }
     RecordingListCommand::ExportRecording { path } => {
-      services.ffmpeg.poll();
+      let ffmpeg_status = services.ffmpeg.poll();
       let profile = services
         .storage
         .read_recording_profile_or_default(&mut services.log);
@@ -927,10 +977,11 @@ pub(super) fn apply_recording_list_command(
         .storage
         .read_screenshot_profile_or_default(&mut services.log)
         .fonts;
-      if let Err(error) = services.video.submit_recording_export(
+      if let Err(error) = services.video.submit_recording_export_with_status(
         &services.async_runtime,
         &services.storage,
         &services.ffmpeg,
+        ffmpeg_status,
         path.clone(),
         fonts,
         profile,
@@ -1672,7 +1723,11 @@ pub(super) fn apply_storage_management_export_command(
         StorageManagementExportCommand::ExportData => ExportType::Data,
         StorageManagementExportCommand::Back => unreachable!(),
       };
-      export_settings_ui.start(export_type, services.storage.root_dir().to_path_buf());
+      export_settings_ui.start(
+        export_type,
+        services.storage.root_dir().to_path_buf(),
+        &services.text_input,
+      );
       world.state.push_export_settings_overlay();
     }
   }

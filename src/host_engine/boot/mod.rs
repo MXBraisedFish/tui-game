@@ -46,6 +46,7 @@ pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
       )
     })?;
     // Capture focus changes throughout package scanning and other potentially slow boot work.
+    services.input.restrict_terminal_shortcut_repeats(true);
     services
       .input
       .start_system_listener(&mut services.async_runtime);

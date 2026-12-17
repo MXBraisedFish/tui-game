@@ -1,10 +1,14 @@
 //! Independent storage smoke entry exercising the public API and checking its results.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use tg_core_package_id::{PackageId, PackageSource, PackageType};
 use tg_service_log::LogService;
-use tg_service_storage::{BestGameSave, DisplaySettingsProfile, StorageService};
+use tg_service_storage::{
+  ActionKeyMap, BestGameSave, DisplaySettingsProfile, KeyBindingMapGroup, KeyBindingOverrides,
+  KeyBindingsProfile, StorageService,
+};
 
 fn main() {
   let root = create_temp_dir("tg-storage-smoke");
@@ -53,6 +57,37 @@ fn main() {
   assert_eq!(storage.best_game_save(&id).unwrap().data, data);
   assert!(
     BestGameSave::try_from(serde_json::json!({"best_string":"x","value":{"score":42}})).is_err()
+  );
+
+  let game_id =
+    PackageId::new(PackageSource::Mod, PackageType::Game, "binding_smoke").expect("game ID");
+  let game_key = game_id.storage_key();
+  let main_keys: ActionKeyMap = ActionKeyMap::from([("jump".into(), vec![vec!["k".into()]])]);
+  let default_keys: ActionKeyMap =
+    ActionKeyMap::from([("jump".into(), vec![vec!["space".into()]])]);
+  let binding_profile = KeyBindingsProfile {
+    default: KeyBindingMapGroup {
+      global: ActionKeyMap::new(),
+      games: BTreeMap::from([(game_key.clone(), default_keys)]),
+    },
+    user: KeyBindingMapGroup {
+      global: ActionKeyMap::new(),
+      games: BTreeMap::from([(game_key.clone(), main_keys.clone())]),
+    },
+  };
+  let overrides = KeyBindingOverrides {
+    games: BTreeMap::from([(game_key.clone(), main_keys)]),
+  };
+  storage
+    .write_key_bindings_profile_with_overrides(&binding_profile, &overrides, &mut log)
+    .expect("persist profile with explicit markers");
+  assert_eq!(storage.read_key_bindings_profile(&mut log), binding_profile);
+  assert_eq!(storage.read_key_binding_overrides(&mut log), overrides);
+  assert_eq!(
+    storage
+      .read_key_binding_overrides(&mut log)
+      .get(&game_key, "jump"),
+    Some([vec!["k".to_string()]].as_slice())
   );
   std::fs::remove_dir_all(&root).expect("clean temp root");
 }

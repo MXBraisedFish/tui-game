@@ -54,6 +54,142 @@ pub enum LuaCallPhase {
   Idle,
 }
 
+const MAX_DEBUG_LOG_ENTRIES: usize = 100;
+const MAX_DEBUG_LOG_BYTES: usize = 64 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct DebugLogBuffer {
+  window_start: Instant,
+  window_count: usize,
+  entries: Vec<LuaHostCommand>,
+  bytes: usize,
+  dropped: usize,
+  last_notice: Option<Instant>,
+}
+
+impl DebugLogBuffer {
+  pub(crate) fn new() -> Self {
+    Self {
+      window_start: Instant::now(),
+      window_count: 0,
+      entries: Vec::new(),
+      bytes: 0,
+      dropped: 0,
+      last_notice: None,
+    }
+  }
+
+  fn push(&mut self, command: LuaHostCommand, bytes: usize) {
+    if self.window_start.elapsed() >= std::time::Duration::from_secs(1) {
+      self.window_start = Instant::now();
+      self.window_count = 0;
+    }
+    if self.window_count >= MAX_DEBUG_LOG_ENTRIES
+      || self.entries.len() >= MAX_DEBUG_LOG_ENTRIES
+      || self.bytes.saturating_add(bytes) > MAX_DEBUG_LOG_BYTES
+    {
+      self.dropped = self.dropped.saturating_add(1);
+    } else {
+      self.entries.push(command);
+      self.bytes += bytes;
+      self.window_count += 1;
+    }
+  }
+
+  pub(crate) fn drain_into(&mut self, commands: &mut Vec<LuaHostCommand>) {
+    commands.append(&mut self.entries);
+    self.bytes = 0;
+    if self.dropped > 0
+      && self
+        .last_notice
+        .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))
+    {
+      self.last_notice = Some(Instant::now());
+      let dropped = std::mem::take(&mut self.dropped);
+      commands.push(LuaHostCommand::Log {
+        level: "warn".to_string(),
+        message: format!("suppressed {dropped} Lua debug log messages due to rate limiting"),
+      });
+    }
+  }
+}
+
+const MAX_CALLBACK_DEBUG_TIME: std::time::Duration = std::time::Duration::from_millis(10);
+
+#[derive(Debug)]
+pub(crate) struct CallbackClock {
+  started: Instant,
+  excluded: std::cell::Cell<std::time::Duration>,
+  operation: std::cell::Cell<Option<Instant>>,
+}
+
+impl CallbackClock {
+  pub(crate) fn new() -> Self {
+    Self {
+      started: Instant::now(),
+      excluded: std::cell::Cell::default(),
+      operation: std::cell::Cell::default(),
+    }
+  }
+
+  pub(crate) fn wall_elapsed(&self) -> std::time::Duration {
+    self.started.elapsed()
+  }
+
+  pub(crate) fn charged_elapsed(&self) -> std::time::Duration {
+    let current = self
+      .operation
+      .get()
+      .map_or(std::time::Duration::ZERO, |start| start.elapsed());
+    self
+      .wall_elapsed()
+      .saturating_sub((self.excluded.get() + current).min(MAX_CALLBACK_DEBUG_TIME))
+  }
+}
+
+fn debug_host_operation<T>(state: &SharedApiState, operation: impl FnOnce() -> T) -> T {
+  let clock = state
+    .borrow()
+    .active
+    .as_ref()
+    .map(|(clock, _, _)| clock.clone());
+  let Some(clock) = clock else {
+    return operation();
+  };
+  struct Guard(Rc<CallbackClock>);
+  impl Drop for Guard {
+    fn drop(&mut self) {
+      if let Some(start) = self.0.operation.take() {
+        self
+          .0
+          .excluded
+          .set((self.0.excluded.get() + start.elapsed()).min(MAX_CALLBACK_DEBUG_TIME));
+      }
+    }
+  }
+  let _guard = if clock.operation.get().is_none() {
+    clock.operation.set(Some(Instant::now()));
+    Some(Guard(clock))
+  } else {
+    None
+  };
+  operation()
+}
+
+/// Provenance for the key bindings of the current game.
+///
+/// # Fields
+///
+/// * `player` - Explicitly saved player bindings, including empty lists for unbound actions.
+/// * `locked` - Actions whose package declaration prevents player changes.
+#[derive(Clone, Debug, Default)]
+pub struct LuaKeyboardProvenance {
+  /// Explicitly saved player bindings, including empty lists for unbound actions.
+  pub player: HashMap<String, Vec<Vec<String>>>,
+  /// Actions whose package declaration prevents player changes.
+  pub locked: std::collections::HashSet<String>,
+}
+
 /// Package-scoped paths, capabilities, bindings, and initial data for API construction.
 ///
 /// # Fields
@@ -61,6 +197,7 @@ pub enum LuaCallPhase {
 /// * `debug_enabled` - The debug enabled.
 /// * `key_actions` - The key actions indexed by their declared keys.
 /// * `key_default_actions` - The key default actions indexed by their declared keys.
+/// * `keyboard` - The saved player and lock provenance for game actions.
 /// * `language_code` - The registered language code.
 /// * `missing_i18n_template` - The missing i18n template.
 /// * `input_method` - The shared platform input-method service.
@@ -79,6 +216,8 @@ pub struct LuaApiConfig {
   pub key_actions: HashMap<String, Vec<Vec<String>>>,
   /// The key default actions indexed by their declared keys.
   pub key_default_actions: HashMap<String, Vec<Vec<String>>>,
+  /// The saved player and lock provenance for game actions.
+  pub keyboard: LuaKeyboardProvenance,
   /// The registered language code.
   pub language_code: String,
   /// The missing i18n template.
@@ -100,6 +239,7 @@ impl Default for LuaApiConfig {
       debug_enabled: false,
       key_actions: HashMap::new(),
       key_default_actions: HashMap::new(),
+      keyboard: LuaKeyboardProvenance::default(),
       language_code: "en_us".to_string(),
       missing_i18n_template: "[Missing i18n Key: {value:missing_key}]".to_string(),
     }
@@ -118,6 +258,7 @@ impl Default for LuaApiConfig {
 /// * `base_size` - The base size.
 /// * `key_actions` - The key actions indexed by their declared keys.
 /// * `key_default_actions` - The key default actions indexed by their declared keys.
+/// * `keyboard` - The saved player and lock provenance for game actions.
 /// * `language_code` - The registered language code.
 /// * `missing_i18n_template` - The missing i18n template.
 /// * `input_method` - The shared platform input-method service.
@@ -144,6 +285,8 @@ pub struct LuaApiContext {
   pub key_actions: HashMap<String, Vec<Vec<String>>>,
   /// The key default actions indexed by their declared keys.
   pub key_default_actions: HashMap<String, Vec<Vec<String>>>,
+  /// The saved player and lock provenance for game actions.
+  pub keyboard: LuaKeyboardProvenance,
   /// The registered language code.
   pub language_code: String,
   /// The missing i18n template.
@@ -416,9 +559,8 @@ pub enum LuaHostCommand {
 /// * `ignored_methods` - The ignored methods.
 /// * `fatal_budget_exceeded` - The fatal budget exceeded.
 /// * `fatal_api_error` - The fatal api error.
-/// * `debug_log_window_started` - The debug log window started.
-/// * `debug_log_count` - The debug log count.
-/// * `debug_log_dropped` - The debug log dropped.
+/// * `debug_logs` - The bounded host diagnostics buffer.
+/// * `protected_call_accounting` - Whether to charge for protected-call wrappers.
 #[derive(Debug)]
 pub(crate) struct LuaApiState {
   pub frame_rate: crate::frame::FrameRate,
@@ -462,16 +604,18 @@ pub(crate) struct LuaApiState {
   pub last_clipboard: Option<Instant>,
   pub last_link: Option<Instant>,
   pub fatal_budget_exceeded: bool,
-  pub active: Option<(Instant, crate::LuaExecutionBudget, Rc<std::cell::Cell<u64>>)>,
+  pub active: Option<(
+    Rc<CallbackClock>,
+    crate::LuaExecutionBudget,
+    Rc<std::cell::Cell<u64>>,
+  )>,
   pub frame_stats: crate::LuaFrameStats,
   /// The fatal api error.
   pub fatal_api_error: bool,
-  /// The debug log window started.
-  pub debug_log_window_started: Instant,
-  /// The debug log count.
-  pub debug_log_count: u32,
-  /// The debug log dropped.
-  pub debug_log_dropped: u32,
+  /// Debug diagnostics owned separately from game commands and VM allocations.
+  pub debug_logs: DebugLogBuffer,
+  /// Whether the protected-call Rust wrappers count toward the development time budget.
+  pub protected_call_accounting: bool,
 }
 
 /// Package translations and the active runtime language exposed to one Lua session.
@@ -543,9 +687,8 @@ pub(crate) fn build_environment(
     last_link: None,
     fatal_budget_exceeded: false,
     fatal_api_error: false,
-    debug_log_window_started: Instant::now(),
-    debug_log_count: 0,
-    debug_log_dropped: 0,
+    debug_logs: DebugLogBuffer::new(),
+    protected_call_accounting: true,
   }));
   let environment = lua.create_table()?;
   libraries::install(lua, &environment, state.clone())?;

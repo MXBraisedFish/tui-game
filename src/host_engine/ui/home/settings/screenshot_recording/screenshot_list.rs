@@ -29,8 +29,7 @@ impl MediaListSpec for ScreenshotListSpec {
       ("screenshot_list.scroll_up", "w"),
       ("screenshot_list.scroll_down", "s"),
       ("screenshot_list.scroll_left", "a"),
-      // Register D deletion first, then interpret it by panel focus; otherwise key consumption
-      // hides right-scroll behavior.
+      // Register the shared D key for both hints; MediaListUi dispatches it by active panel.
       ("screenshot_list.del", "d"),
       ("screenshot_list.scroll_right", "d"),
       ("screenshot_list.focus_up", "up"),

@@ -115,90 +115,120 @@ impl ToolbarCustomUi {
       }],
       "toolbar_custom.",
     );
-    let tip = i18n.get_runtime_text(NS, "toolbar_custom.tip");
-    for (line_index, line) in tip.strip_prefix("f%").unwrap_or(&tip).lines().enumerate() {
-      let text = format!("f%{line}");
-      let width = layout.get_text_width(&text, Some(&tip_params));
-      render.draw_host_text(
-        canvas,
-        &DrawTextParams {
-          x: viewport
-            .x
-            .saturating_add(viewport.width.saturating_sub(width) / 2),
-          y: viewport.y.saturating_add(line_index as u16),
-          text,
-          params: Some(tip_params.clone()),
-          ..Default::default()
-        },
-      );
-    }
-
-    let border_width = viewport.width.saturating_sub(24).max(3);
+    let margin = if viewport.width >= 36 {
+      24
+    } else {
+      (viewport.width / 6) * 2
+    };
+    let border_width = viewport
+      .width
+      .saturating_sub(margin)
+      .max(3)
+      .min(viewport.width);
     let border_x = viewport
       .x
       .saturating_add(viewport.width.saturating_sub(border_width) / 2);
     let border_y = viewport
       .y
       .saturating_add(viewport.height.saturating_sub(3) / 2);
-    render.draw_host_border_rect(
-      canvas,
-      border_x,
-      border_y,
-      border_width,
-      3,
-      &BorderStyle::Line,
-      None,
-      None,
-      None,
-      None,
-    );
-    let cursor = text_input.render_host(
-      &mut self.objects,
-      self.input,
-      &TextInputRenderParams {
-        rect: Rect {
-          x: border_x.saturating_add(1),
-          y: border_y.saturating_add(1),
-          width: border_width.saturating_sub(2),
-          height: 1,
+    let hint_y = viewport.y.saturating_add(viewport.height.saturating_sub(1));
+
+    let tip = i18n.get_runtime_text(NS, "toolbar_custom.tip");
+    for (line_index, line) in tip.strip_prefix("f%").unwrap_or(&tip).lines().enumerate() {
+      let y = viewport.y.saturating_add(line_index as u16);
+      if y >= border_y || y >= hint_y {
+        break;
+      }
+      let text = format!("f%{line}");
+      let width = layout
+        .get_text_width(&text, Some(&tip_params))
+        .min(viewport.width);
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: viewport
+            .x
+            .saturating_add(viewport.width.saturating_sub(width) / 2),
+          y,
+          text,
+          params: Some(tip_params.clone()),
+          max_width: Some(viewport.width),
+          max_height: Some(1),
+          ..Default::default()
         },
-        placeholder: i18n.get_runtime_text(NS, "toolbar_custom.placeholder"),
-        fg: Some(TextColor::Rgb {
-          r: 255,
-          g: 255,
-          b: 255,
-        }),
-        bg: Some(TextColor::Rgb {
-          r: 30,
-          g: 30,
-          b: 30,
-        }),
-        placeholder_fg: Some(TextColor::Rgb {
-          r: 85,
-          g: 87,
-          b: 83,
-        }),
-        ..Default::default()
-      },
-      canvas,
-    );
+      );
+    }
+
+    if border_width >= 2 && viewport.height >= 3 {
+      render.draw_host_border_rect(
+        canvas,
+        border_x,
+        border_y,
+        border_width,
+        3,
+        &BorderStyle::Line,
+        None,
+        None,
+        None,
+        None,
+      );
+    }
+    let inner_width = border_width.saturating_sub(2);
+    let cursor = if inner_width > 0 && viewport.height >= 2 {
+      text_input.render_host(
+        &mut self.objects,
+        self.input,
+        &TextInputRenderParams {
+          rect: Rect {
+            x: border_x.saturating_add(1),
+            y: border_y.saturating_add(1).min(hint_y),
+            width: inner_width,
+            height: 1,
+          },
+          placeholder: i18n.get_runtime_text(NS, "toolbar_custom.placeholder"),
+          fg: Some(TextColor::Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+          }),
+          bg: Some(TextColor::Rgb {
+            r: 30,
+            g: 30,
+            b: 30,
+          }),
+          placeholder_fg: Some(TextColor::Rgb {
+            r: 85,
+            g: 87,
+            b: 83,
+          }),
+          ..Default::default()
+        },
+        canvas,
+      )
+    } else {
+      None
+    };
 
     let hint = format!(
       "f%<fg:rgb(85,87,83)>{}</fg>",
       i18n.get_runtime_text(NS, "toolbar_custom.action.confirm")
     );
-    let hint_width = layout.get_text_width(&hint, None);
-    render.draw_host_text(
-      canvas,
-      &DrawTextParams {
-        x: viewport
-          .x
-          .saturating_add(viewport.width.saturating_sub(hint_width) / 2),
-        y: viewport.y.saturating_add(viewport.height.saturating_sub(1)),
-        text: hint,
-        ..Default::default()
-      },
-    );
+    let hint_width = layout.get_text_width(&hint, None).min(viewport.width);
+    if viewport.width > 0 && viewport.height > 0 {
+      render.draw_host_text(
+        canvas,
+        &DrawTextParams {
+          x: viewport
+            .x
+            .saturating_add(viewport.width.saturating_sub(hint_width) / 2),
+          y: hint_y,
+          text: hint,
+          max_width: Some(viewport.width),
+          max_height: Some(1),
+          ..Default::default()
+        },
+      );
+    }
     cursor
   }
 }
@@ -226,5 +256,50 @@ mod tests {
       })),
       Some(ToolbarCustomCommand::Submit("saved".to_string()))
     );
+  }
+
+  #[test]
+  fn focus_lifecycle_ignores_foreign_events_and_renders_narrow_viewports() {
+    let mut text_input = TextInputService::new();
+    let mut ui = ToolbarCustomUi::init(&text_input, "init".to_string());
+    ui.enter(&mut text_input);
+    assert!(text_input.is_focused(ui.objects(), ui.input));
+
+    // Cancel and PressedOutside do not fabricate unplanned commands; focus stays active until Submit/leave.
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Cancel {
+        id: ui.input,
+        value: "init".to_string(),
+      })),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::PressedOutside {
+        id: ui.input,
+        value: "init".to_string(),
+      })),
+      None
+    );
+    assert_eq!(
+      ui.handle_event(&UiEvent::TextInput(TextInputEvent::Submit {
+        id: TextInputId(u64::MAX),
+        value: "foreign".to_string(),
+      })),
+      None
+    );
+
+    let mut render = RenderService::new();
+    let mut canvas = CanvasService::new();
+    let mut layout = LayoutService::new();
+    let i18n = I18nService::new();
+    for (w, h) in [(80u16, 24u16), (30, 10), (12, 6), (2, 2)] {
+      layout.resize_physical(w, h);
+      canvas.begin_frame(&layout);
+      ui.objects_mut().begin_render();
+      let _ = ui.render(&mut render, &mut canvas, &layout, &i18n, &text_input);
+    }
+
+    ui.leave(&mut text_input);
+    assert!(!text_input.is_focused(ui.objects(), ui.input));
   }
 }

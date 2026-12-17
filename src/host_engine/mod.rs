@@ -28,6 +28,14 @@ use crate::host_engine::services::{HostLogMessage, LogSource, TerminalService};
 /// Propagate boot preparation errors before the runtime and normal shutdown phases can be
 /// entered.
 pub fn run() -> Result<(), (u8, String)> {
+  run_host(None)
+}
+
+pub(crate) fn run_package(launch: app::CliLaunch) -> Result<(), (u8, String)> {
+  run_host(Some(launch))
+}
+
+fn run_host(launch: Option<app::CliLaunch>) -> Result<(), (u8, String)> {
   let root = app::current_deployment_root().map_err(|e| (3, e.to_string()))?;
   let path = root.join("data/log/tui_crash.log");
   install_panic_hook(TerminalService::force_restore, path.clone());
@@ -39,6 +47,7 @@ pub fn run() -> Result<(), (u8, String)> {
   .map_err(|e| (5, e.to_string()))?;
   let mut services = output.services;
   let mut world = output.world;
+  world.cli_launch = launch;
   let result = match output.fault {
     Some(fault) => Err(fault),
     None if world.state.is_shutdown() => Ok(core::ExitState::new()),
@@ -87,6 +96,8 @@ pub fn run() -> Result<(), (u8, String)> {
       })
     }
   };
+  let launch_failure = world.cli_error.take().map(|error| (1, error));
+  let cancelled = world.cli_launch.is_some().then(|| (130, String::new()));
   set_crash_phase(CrashPhase::Shutdown);
   let closed = catch_host_fault(HostFaultPhase::Shutdown, HostFaultDomain::Other, || {
     shutdown::close(&mut services, world, exit)
@@ -95,7 +106,10 @@ pub fn run() -> Result<(), (u8, String)> {
     TerminalService::force_restore();
     return Err(original.unwrap_or((8, "shutdown incomplete".into())));
   }
-  original.map_or(Ok(()), Err)
+  original
+    .or(launch_failure)
+    .or(cancelled)
+    .map_or(Ok(()), Err)
 }
 
 fn log_lifecycle(services: &mut EngineServices, phase: &'static str) {

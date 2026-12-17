@@ -326,6 +326,24 @@ impl GameService {
       .map_or(Ok(()), |session| session.update_frame(elapsed, alpha))
   }
 
+  /// Publish the same action snapshots used by input routing and the Lua key hint queries.
+  ///
+  /// # Arguments
+  ///
+  /// * `effective` - Currently installed bindings for all declared actions.
+  /// * `defaults` - Original bindings declared by the package.
+  /// * `provenance` - Explicit player values and package locks.
+  pub fn replace_keyboard_bindings(
+    &self,
+    effective: std::collections::HashMap<String, Vec<Vec<String>>>,
+    defaults: std::collections::HashMap<String, Vec<Vec<String>>>,
+    provenance: crate::LuaKeyboardProvenance,
+  ) {
+    if let Some(session) = &self.session {
+      session.replace_keyboard_bindings(effective, defaults, provenance);
+    }
+  }
+
   /// Update the player frame limit available to the active session.
   pub fn set_player_fps_limit(&self, limit: Option<u16>) {
     if let Some(session) = &self.session {

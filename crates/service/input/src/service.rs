@@ -97,6 +97,7 @@ pub struct InputService {
   observed_system_events: VecDeque<SystemEvent>,
   key_listener_started: Arc<AtomicBool>,
   system_listener_started: Arc<AtomicBool>,
+  restrict_terminal_shortcut_repeats: Arc<AtomicBool>,
   held_keys: HashSet<Key>,
   blocked_keys: HashSet<Key>,
   blocked_page_keys: HashSet<Key>,
@@ -139,6 +140,7 @@ impl InputService {
       observed_system_events: VecDeque::new(),
       key_listener_started: Arc::new(AtomicBool::new(false)),
       system_listener_started: Arc::new(AtomicBool::new(false)),
+      restrict_terminal_shortcut_repeats: Arc::new(AtomicBool::new(false)),
       held_keys: HashSet::new(),
       blocked_keys: HashSet::new(),
       blocked_page_keys: HashSet::new(),
@@ -200,6 +202,15 @@ impl InputService {
     });
   }
 
+  /// Restrict fallback terminal shortcut repeats to navigation keys for host pages.
+  ///
+  /// Game input retains its ordinary fallback transitions. Text editing has its own event path.
+  pub fn restrict_terminal_shortcut_repeats(&self, restricted: bool) {
+    self
+      .restrict_terminal_shortcut_repeats
+      .store(restricted, Ordering::Release);
+  }
+
   /// Start the terminal listener for key, mouse, resize, and focus events.
   pub fn start_system_listener<E>(&self, async_runtime: &mut AsyncRuntime<E>)
   where
@@ -216,6 +227,7 @@ impl InputService {
     }
 
     let global = self.key_listener_started.clone();
+    let restrict_repeats = self.restrict_terminal_shortcut_repeats.clone();
     async_runtime.spawn_managed_listener(true, move |sender, stop| {
       thread::spawn(move || {
         let poll_interval = Duration::from_millis(50);
@@ -234,7 +246,13 @@ impl InputService {
             if let Ok(ct_event) = ct_event::read() {
               match ct_event {
                 CtEvent::Key(key_event) => {
-                  if key_event.kind != CtKeyEventKind::Release
+                  if (key_event.kind == CtKeyEventKind::Press
+                    || key_event.kind == CtKeyEventKind::Repeat
+                      && (!restrict_repeats.load(Ordering::Acquire)
+                        || matches!(
+                          key_event.code,
+                          CtKeyCode::Up | CtKeyCode::Down | CtKeyCode::Left | CtKeyCode::Right
+                        )))
                     && (!global.load(Ordering::Acquire) || key_event.code == CtKeyCode::F(4))
                   {
                     let key = match key_event.code {

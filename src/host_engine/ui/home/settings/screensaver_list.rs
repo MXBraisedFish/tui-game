@@ -101,6 +101,7 @@ pub struct ScreensaverListUi {
   right_areas: Vec<HitAreaId>,
   entries: Vec<PackageListEntry>,
   revision: Option<(u64, u64)>,
+  preferred_package: Option<PackageId>,
   enabled_order: Vec<PackageId>,
   active: ActiveList,
   left_selected: usize,
@@ -199,6 +200,7 @@ impl ScreensaverListUi {
       right_scroll,
       entries: Vec::new(),
       revision: None,
+      preferred_package: None,
       enabled_order: Vec::new(),
       active: ActiveList::Disabled,
       left_selected: 0,
@@ -248,9 +250,11 @@ impl ScreensaverListUi {
         self.left_selected = 0;
         None
       }
-      UiEvent::TextInput(TextInputEvent::Cancel { id, .. }) if *id == self.search_input => {
-        Some(ScreensaverListCommand::BlurSearch)
-      }
+      UiEvent::TextInput(
+        TextInputEvent::Cancel { id, .. }
+        | TextInputEvent::Submit { id, .. }
+        | TextInputEvent::PressedOutside { id, .. },
+      ) if *id == self.search_input => Some(ScreensaverListCommand::BlurSearch),
       UiEvent::HitArea(HitAreaEvent::HoverEnter { id, .. }) => {
         if matches!(
           *id,
@@ -482,8 +486,29 @@ impl ScreensaverListUi {
       self.sync_entries(package, storage, log);
       self.revision = Some(revision);
     }
+    if let Some(id) = self.preferred_package.take() {
+      if let Some(index) = self
+        .enabled_entries()
+        .iter()
+        .position(|entry| entry.id == id)
+      {
+        self.right_selected = index;
+        self.active = ActiveList::Enabled;
+      } else if let Some(index) = self
+        .disabled_entries()
+        .iter()
+        .position(|entry| entry.id == id)
+      {
+        self.left_selected = index;
+        self.active = ActiveList::Disabled;
+      }
+    }
     let pos = self.compute_layout(layout, i18n, text_input);
     self.prepare_scroll_boxes(scroll_box, layout, &pos);
+  }
+
+  pub(crate) fn select_package_on_render(&mut self, id: PackageId) {
+    self.preferred_package = Some(id);
   }
 
   pub(crate) fn invalidate_rotation(&mut self) {
