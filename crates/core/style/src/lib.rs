@@ -19,7 +19,7 @@ mod frame;
 mod style;
 mod types;
 
-pub use cell::CanvasCell;
+pub use cell::{CanvasCell, CellText};
 pub use color::parse_text_color;
 pub use frame::{ComposedCell, ComposedFrame};
 pub use style::{TerminalColor, TextColor, TextStyle};

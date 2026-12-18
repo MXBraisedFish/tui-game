@@ -3498,6 +3498,7 @@ dependencies = [
  "tg-core-arena",
  "tg-core-audio",
  "tg-service-async",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

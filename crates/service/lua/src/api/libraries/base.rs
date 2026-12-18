@@ -1,6 +1,126 @@
 //! Lua base library bindings with validated arguments and session-owned host access.
 
 use super::*;
+use mlua::ffi;
+
+/// Unwrap a readonly proxy table at Lua stack slot 1 in O(1) using the lightuserdata marker.
+unsafe fn unwrap_readonly_slot1(state: *mut ffi::lua_State) {
+  unsafe {
+    if ffi::lua_getmetatable(state, 1) == 0 {
+      return;
+    }
+    let tag_ptr = &readonly::READONLY_TAG as *const u8 as *const std::ffi::c_void;
+    let ty = ffi::lua_rawgetp(state, -1, tag_ptr);
+    let is_ro = ty == ffi::LUA_TBOOLEAN && ffi::lua_toboolean(state, -1) != 0;
+    ffi::lua_pop(state, 1);
+    if is_ro {
+      if ffi::lua_getfield(state, -1, c"__index".as_ptr()) == ffi::LUA_TTABLE {
+        ffi::lua_replace(state, 1);
+      } else {
+        ffi::lua_pop(state, 1);
+      }
+    }
+    ffi::lua_pop(state, 1);
+  }
+}
+
+/// Zero-allocation O(1)-per-step `next` iterator for `pairs(t)` using native `lua_next`.
+unsafe extern "C-unwind" fn cstack_next_pair(state: *mut ffi::lua_State) -> i32 {
+  unsafe {
+    if ffi::lua_type(state, 1) != ffi::LUA_TTABLE {
+      ffi::luaL_error(
+        state,
+        c"[E_ARG_TYPE] base.next: invalid parameter 'table': expected table".as_ptr(),
+      );
+      return 0;
+    }
+    unwrap_readonly_slot1(state);
+    ffi::lua_settop(state, 2);
+    if ffi::lua_next(state, 1) != 0 {
+      2
+    } else {
+      ffi::lua_pushnil(state);
+      1
+    }
+  }
+}
+
+/// Reusable static iterator for `ipairs(t)` (zero closure alloc per loop, zero Vec per step).
+unsafe extern "C-unwind" fn cstack_ipairs_aux(state: *mut ffi::lua_State) -> i32 {
+  unsafe {
+    if ffi::lua_type(state, 1) != ffi::LUA_TTABLE {
+      ffi::luaL_error(
+        state,
+        c"[E_ARG_TYPE] base.ipairs iterator: invalid parameter 'state': expected table".as_ptr(),
+      );
+      return 0;
+    }
+    let mut is_int = 0;
+    let index = ffi::lua_tointegerx(state, 2, &mut is_int);
+    if is_int == 0 {
+      ffi::luaL_error(
+        state,
+        c"[E_ARG_TYPE] base.ipairs iterator: invalid parameter 'index': expected integer".as_ptr(),
+      );
+      return 0;
+    }
+    let Some(next) = index.checked_add(1) else {
+      ffi::luaL_error(state, c"base.ipairs iterator: index overflow".as_ptr());
+      return 0;
+    };
+    ffi::lua_pushinteger(state, next);
+    if ffi::lua_geti(state, 1, next) == ffi::LUA_TNIL {
+      1
+    } else {
+      2
+    }
+  }
+}
+
+unsafe extern "C-unwind" fn cstack_ipairs(state: *mut ffi::lua_State) -> i32 {
+  unsafe {
+    if ffi::lua_type(state, 1) != ffi::LUA_TTABLE {
+      ffi::luaL_error(
+        state,
+        c"[E_ARG_TYPE] base.ipairs: invalid parameter 'table': expected table".as_ptr(),
+      );
+      return 0;
+    }
+    ffi::lua_pushcfunction(state, cstack_ipairs_aux);
+    ffi::lua_pushvalue(state, 1);
+    ffi::lua_pushinteger(state, 0);
+    3
+  }
+}
+
+unsafe extern "C-unwind" fn cstack_pairs(state: *mut ffi::lua_State) -> i32 {
+  unsafe {
+    if ffi::lua_type(state, 1) != ffi::LUA_TTABLE {
+      ffi::luaL_error(
+        state,
+        c"[E_ARG_TYPE] base.pairs: invalid parameter 'table': expected table".as_ptr(),
+      );
+      return 0;
+    }
+    let meta_ty = ffi::luaL_getmetafield(state, 1, c"__pairs".as_ptr());
+    if meta_ty == ffi::LUA_TNIL {
+      ffi::lua_pushcfunction(state, cstack_next_pair);
+      ffi::lua_pushvalue(state, 1);
+      ffi::lua_pushnil(state);
+      3
+    } else if meta_ty == ffi::LUA_TFUNCTION {
+      ffi::lua_pushvalue(state, 1);
+      ffi::lua_call(state, 1, 3);
+      3
+    } else {
+      ffi::luaL_error(
+        state,
+        c"[E_ARG_TYPE] base.pairs: invalid parameter '__pairs': expected function".as_ptr(),
+      );
+      return 0;
+    }
+  }
+}
 
 /// Build and register the Lua base API in the supplied VM and host context.
 ///
@@ -9,86 +129,23 @@ use super::*;
 /// Propagate Lua allocation, table construction, or function registration errors while installing
 /// this library.
 pub(super) fn base(lua: &Lua) -> mlua::Result<Table> {
-  let ipairs = lua.create_function(|lua, args: MultiValue| {
-    let value = positional_argument(&args, 0, "base.ipairs", "table")?;
-    let Value::Table(table) = value else {
-      return Err(args::invalid("base.ipairs", "table", "table", &value));
-    };
-    let iterator = lua.create_function(|_, args: MultiValue| {
-      let state = positional_argument(&args, 0, "base.ipairs iterator", "state")?;
-      let index = positional_argument(&args, 1, "base.ipairs iterator", "index")?;
-      let Value::Table(state) = state else {
-        return Err(args::invalid(
-          "base.ipairs iterator",
-          "state",
-          "table",
-          &state,
-        ));
-      };
-      let index = args::integer(index, "base.ipairs iterator", "index")?;
-      let next = index
-        .checked_add(1)
-        .ok_or_else(|| args::message("base.ipairs iterator", "index overflow"))?;
-      let value = state.get::<Value>(next)?;
-      if matches!(value, Value::Nil) {
-        Ok(MultiValue::from_vec(vec![Value::Nil]))
-      } else {
-        Ok(MultiValue::from_vec(vec![Value::Integer(next), value]))
-      }
-    })?;
-    Ok(MultiValue::from_vec(vec![
-      Value::Function(iterator),
-      Value::Table(table),
-      Value::Integer(0),
-    ]))
-  })?;
-  let next_for_pairs = lua.create_function(|_, args: MultiValue| {
-    let value = positional_argument(&args, 0, "base.next", "table")?;
-    let Value::Table(table) = value else {
-      return Err(args::invalid("base.next", "table", "table", &value));
-    };
-    let index = args.get(1).cloned().unwrap_or(Value::Nil);
-    next_pair(&table, index)
-  })?;
-  let next = lua.create_function(|lua, values: MultiValue| {
+  let ipairs = unsafe { lua.create_c_function(cstack_ipairs)? };
+  let next_for_pairs = unsafe { lua.create_c_function(cstack_next_pair)? };
+  let next_impl = next_for_pairs.clone();
+  let next = lua.create_function(move |lua, values: MultiValue| {
     let parsed = args::positional(lua, "base.next", values, &["table"], &["key"])?;
     let value = parsed.get(0);
     let Value::Table(table) = value else {
       return Err(args::invalid("base.next", "table", "table", &value));
     };
-    next_pair(&table, parsed.options().raw_get::<Value>("key")?)
-  })?;
-  let pairs = lua.create_function(move |_, args: MultiValue| {
-    let value = positional_argument(&args, 0, "base.pairs", "table")?;
-    let Value::Table(table) = value else {
-      return Err(args::invalid("base.pairs", "table", "table", &value));
+    let key = if parsed.has_options() {
+      parsed.options().raw_get::<Value>("key")?
+    } else {
+      Value::Nil
     };
-    if let Some(metatable) = table.metatable() {
-      let metamethod = metatable.raw_get::<Value>("__pairs")?;
-      if let Value::Function(metamethod) = metamethod {
-        let results = metamethod.call::<MultiValue>(table)?;
-        let mut values = results.into_iter();
-        return Ok(MultiValue::from_vec(vec![
-          values.next().unwrap_or(Value::Nil),
-          values.next().unwrap_or(Value::Nil),
-          values.next().unwrap_or(Value::Nil),
-        ]));
-      }
-      if !matches!(metamethod, Value::Nil) {
-        return Err(args::invalid(
-          "base.pairs",
-          "__pairs",
-          "function",
-          &metamethod,
-        ));
-      }
-    }
-    Ok(MultiValue::from_vec(vec![
-      Value::Function(next_for_pairs.clone()),
-      Value::Table(table),
-      Value::Nil,
-    ]))
+    next_impl.call::<MultiValue>((table, key))
   })?;
+  let pairs = unsafe { lua.create_c_function(cstack_pairs)? };
   let select = lua.create_function(|_, args: MultiValue| {
     let index = positional_argument(&args, 0, "base.select", "index")?;
     let values = args.into_iter().skip(1).collect::<Vec<_>>();
@@ -312,24 +369,6 @@ fn positional_argument(
     .get(index)
     .cloned()
     .ok_or_else(|| args::invalid(method, name, "value", &Value::Nil))
-}
-
-fn next_pair(table: &Table, index: Value) -> mlua::Result<MultiValue> {
-  let source = readonly::backing(table)?;
-  let mut found = matches!(index, Value::Nil);
-  for pair in source.pairs::<Value, Value>() {
-    let (key, value) = pair?;
-    if found {
-      return Ok(MultiValue::from_vec(vec![key, value]));
-    }
-    if raw_equal(&key, &index) {
-      found = true;
-    }
-  }
-  if !matches!(index, Value::Nil) && !found {
-    return Err(args::message("base.next", "invalid key to 'next'"));
-  }
-  Ok(MultiValue::from_vec(vec![Value::Nil]))
 }
 
 fn raw_equal(left: &Value, right: &Value) -> bool {

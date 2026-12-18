@@ -280,7 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       debug.assert(math.normalize_angle(math.MAX_INTEGER) == 7)
       debug.assert(not debug.pcall(math.normalize_angle, math.INFINITE))
       debug.assert(math.type(math.INFINITE) == "float" and math.tointeger(math.INFINITE) == nil)
-      for _, name in ipairs({"enable_action_event", "disable_action_event", "enable_key_event", "disable_key_event"}) do
+      for _, name in ipairs({"set_action_event", "get_action_event", "set_key_event", "get_key_event"}) do
         debug.assert(type(keyboard[name]) == "function")
       end
       debug.assert(keyboard.receive_action_event == nil and keyboard.reject_action_event == nil)

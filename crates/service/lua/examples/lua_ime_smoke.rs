@@ -49,8 +49,8 @@ fn main() {
     local native = {native}
     local locked, unlocked = false, false
     function Init(ctx)
-      debug.assert(ime.enable_input_event())
-      debug.assert(ime.enable_input_event())
+      debug.assert(ime.set_input_event(true))
+      debug.assert(ime.set_input_event(true))
       if native then
         locked = ime.lock()
         unlocked = ime.unlock({{restore_ime=true}})
@@ -60,8 +60,8 @@ fn main() {
       if event.type == "input" then
         texts[#texts+1] = event.data.text
         if event.data.text == "reject" then
-          ime.disable_input_event()
-          ime.enable_input_event()
+          ime.set_input_event(false)
+          ime.set_input_event(true)
         end
       end
     end

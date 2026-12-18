@@ -12,28 +12,83 @@ use std::collections::{HashMap, HashSet};
 /// this library.
 pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
   let source = lua.globals().get::<Table>("table")?;
-  let length = lua
-    .load("function(value) return #value end")
-    .eval::<Function>()?;
 
   let concat = source.get::<Function>("concat")?;
-  source.raw_set("concat", bounded_concat(lua, concat, length.clone())?)?;
+  source.raw_set("concat", bounded_concat(lua, concat)?)?;
   let insert = source.get::<Function>("insert")?;
-  let insert_length = length.clone();
   source.raw_set(
     "insert",
-    bounded_standard_function(lua, insert, move |arguments| {
-      reject_readonly_table(arguments, 0, "table.insert")?;
-      if let Some(table) = table_argument_at(arguments, 0) {
-        let length = checked_table_length(&insert_length, &table, "table.insert")?;
-        if length >= args::MAX_API_TABLE_ENTRIES as i64 {
-          return Err(args::message(
-            "table.insert",
-            "array cannot exceed 16384 entries",
-          ));
+    lua.create_function(move |lua, values: MultiValue| {
+      let method = "table.insert";
+      let mut args_vec = values.into_vec();
+      if args_vec.len() < 2 {
+        let name = if args_vec.is_empty() { "target" } else { "value" };
+        return Err(args::coded(
+          method,
+          args::Code::ArgCount,
+          format!(
+            "missing required parameter '{name}' at position {}",
+            args_vec.len() + 1
+          ),
+        ));
+      }
+      if args_vec.len() > 3 {
+        return Err(args::coded(
+          method,
+          args::Code::ArgCount,
+          format!(
+            "expected 2 positional argument(s) and at most one trailing options table, got {} arguments",
+            args_vec.len()
+          ),
+        ));
+      }
+      let pos_opt = if args_vec.len() == 3 {
+        match args_vec.pop().unwrap() {
+          Value::Nil => None,
+          Value::Table(opts) => {
+            let mut pos = None;
+            args::visit_options_raw(method, &opts, |key, key_str, value| {
+              if key != b"position" {
+                let name = key_str.to_str()?;
+                return Err(args::coded(
+                  method,
+                  args::Code::ArgUnknown,
+                  format!("unknown option '{name}'"),
+                ));
+              }
+              if !matches!(value, Value::Nil) {
+                pos = Some(args::integer(value, method, "position")?);
+              }
+              Ok(())
+            })?;
+            pos
+          }
+          other => return Err(args::invalid(method, "options", "table or nil", &other)),
+        }
+      } else {
+        None
+      };
+      let value = args_vec.pop().unwrap();
+      let target = args_vec.pop().unwrap();
+      if let Value::Table(table) = &target {
+        if readonly::is_proxy(table)? {
+          return Err(readonly_write_error());
+        }
+        let len = table.len()?;
+        if len >= args::MAX_API_TABLE_ENTRIES as i64 {
+          return Err(args::message(method, "array cannot exceed 16384 entries"));
+        }
+        if pos_opt.is_none() {
+          // Fast path: 1 direct C-level Lua seti without bouncing through native wrapper!
+          table.set(len + 1, value)?;
+          return Ok(MultiValue::new());
         }
       }
-      Ok(())
+      let _ = lua;
+      match pos_opt {
+        Some(pos) => insert.call::<MultiValue>((target, pos, value)),
+        None => insert.call::<MultiValue>((target, value)),
+      }
     })?,
   )?;
   let move_table = source.get::<Function>("move")?;
@@ -74,33 +129,84 @@ pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
       Ok(())
     })?,
   )?;
+  // Single-layer direct binding for `table.remove` eliminating double-wrapping and empty-table churn.
   let remove = source.get::<Function>("remove")?;
-  let remove_length = length.clone();
   source.raw_set(
     "remove",
-    bounded_standard_function(lua, remove, move |arguments| {
-      reject_readonly_table(arguments, 0, "table.remove")?;
-      if let Some(table) = table_argument_at(arguments, 0) {
-        let length = checked_table_length(&remove_length, &table, "table.remove")?;
+    lua.create_function(move |_, values: MultiValue| {
+      let method = "table.remove";
+      let mut args_vec = values.into_vec();
+      if args_vec.is_empty() || args_vec.len() > 2 {
+        return Err(args::coded(
+          method,
+          args::Code::ArgCount,
+          format!(
+            "expected 1 positional argument(s) and at most one trailing options table, got {} arguments",
+            args_vec.len()
+          ),
+        ));
+      }
+      let pos_opt = if args_vec.len() == 2 {
+        match args_vec.pop().unwrap() {
+          Value::Nil => None,
+          Value::Table(opts) => {
+            let mut pos = None;
+            args::visit_options_raw(method, &opts, |key, key_str, value| {
+              if key != b"position" {
+                let name = key_str.to_str()?;
+                return Err(args::coded(
+                  method,
+                  args::Code::ArgUnknown,
+                  format!("unknown option '{name}'"),
+                ));
+              }
+              if !matches!(value, Value::Nil) {
+                pos = Some(args::integer(value, method, "position")?);
+              }
+              Ok(())
+            })?;
+            pos
+          }
+          other => return Err(args::invalid(method, "options", "table or nil", &other)),
+        }
+      } else {
+        None
+      };
+      let target = args_vec.pop().unwrap();
+      if let Value::Table(table) = &target {
+        if readonly::is_proxy(table)? {
+          return Err(readonly_write_error());
+        }
+        let length = checked_table_length(table, method)?;
         if length > args::MAX_API_TABLE_ENTRIES as i64 {
           return Err(args::coded(
-            "table.remove",
+            method,
             args::Code::Limit,
             "array exceeds 16384 entries",
           ));
         }
+        if pos_opt.is_none() {
+          if length == 0 {
+            return Ok(MultiValue::from_vec(vec![Value::Nil]));
+          }
+          let removed = table.get::<Value>(length)?;
+          table.set(length, Value::Nil)?;
+          return Ok(MultiValue::from_vec(vec![removed]));
+        }
       }
-      Ok(())
+      match pos_opt {
+        Some(pos) => remove.call::<MultiValue>((target, pos)),
+        None => remove.call::<MultiValue>(target),
+      }
     })?,
   )?;
   let sort = source.get::<Function>("sort")?;
-  let sort_length = length.clone();
   source.raw_set(
     "sort",
     bounded_standard_function(lua, sort, move |arguments| {
       reject_readonly_table(arguments, 0, "table.sort")?;
       if let Some(table) = table_argument_at(arguments, 0) {
-        let length = checked_table_length(&sort_length, &table, "table.sort")?;
+        let length = checked_table_length(&table, "table.sort")?;
         if length > 4096 {
           return Err(args::coded(
             "table.sort",
@@ -135,7 +241,7 @@ pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
               .get(2)
               .is_none_or(|value| matches!(value, Value::Nil)) =>
           {
-            checked_table_length(&length, &table, "table.unpack")?
+            checked_table_length(&table, "table.unpack")?
           }
           None => return Ok(()),
         };
@@ -144,7 +250,7 @@ pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
       Ok(())
     })?,
   )?;
-  let option_methods: [(&str, &str, &[&str], &[&str]); 6] = [
+  let option_methods: [(&str, &str, &[&str], &[&str]); 4] = [
     (
       "concat",
       "table.concat",
@@ -152,18 +258,11 @@ pub(super) fn table_lib(lua: &Lua) -> mlua::Result<Table> {
       &["separator", "start_index", "end_index"],
     ),
     (
-      "insert",
-      "table.insert",
-      &["target", "value"],
-      &["position"],
-    ),
-    (
       "move",
       "table.move",
       &["source", "start_index", "end_index", "target_start_index"],
       &["target"],
     ),
-    ("remove", "table.remove", &["target"], &["position"]),
     ("sort", "table.sort", &["target"], &["comparator"]),
     (
       "unpack",
@@ -331,7 +430,7 @@ where
   })
 }
 
-fn bounded_concat(lua: &Lua, function: Function, length: Function) -> mlua::Result<Function> {
+fn bounded_concat(lua: &Lua, function: Function) -> mlua::Result<Function> {
   lua.create_function(move |_, arguments: MultiValue| {
     if let Some(table) = table_argument_at(&arguments, 0) {
       let start = match optional_integer_argument(&arguments, 2) {
@@ -352,7 +451,7 @@ fn bounded_concat(lua: &Lua, function: Function, length: Function) -> mlua::Resu
             .get(3)
             .is_none_or(|value| matches!(value, Value::Nil)) =>
         {
-          checked_table_length(&length, &table, "table.concat")?
+          checked_table_length(&table, "table.concat")?
         }
         None => return function.call::<MultiValue>(arguments),
       };
@@ -379,9 +478,10 @@ fn table_argument_at(arguments: &MultiValue, index: usize) -> Option<Table> {
   }
 }
 
-fn checked_table_length(length: &Function, table: &Table, method: &str) -> mlua::Result<i64> {
-  let value = length.call::<Value>(table.clone())?;
-  args::integer(value, method, "table length")
+fn checked_table_length(table: &Table, method: &str) -> mlua::Result<i64> {
+  table
+    .len()
+    .map_err(|error| args::message(method, error.to_string()))
 }
 
 fn optional_integer_argument(arguments: &MultiValue, index: usize) -> Option<i64> {

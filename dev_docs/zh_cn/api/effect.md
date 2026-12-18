@@ -27,7 +27,11 @@
 | `apply`    | 应用字符着色器                   | [apply](#apply)       |
 | `set`      | 修改字符着色器的参数             | [set](#set)           |
 | `get_info` | 获取字符着色器的完整信息表       | [get_info](#get_info) |
-| `exists`   | 检查字符着色器是否存在           | [exists](#exists)     |
+| `exists`         | 检查字符着色器是否存在           | [exists](#exists)                 |
+| `compile_shader` | 编译无循环字节码着色器           | [compile_shader](#compile_shader) |
+| `delete_shader`  | 删除指定已编译着色器             | [delete_shader](#delete_shader)   |
+| `run_shader`     | 运行已编译字节码着色器           | [run_shader](#run_shader)         |
+| `run_pipeline`   | 运行原生声明式着色管线           | [run_pipeline](#run_pipeline)     |
 
 ---
 
@@ -777,3 +781,254 @@ debug.print(effect.exists(ef))
 true
 false
 ```
+
+---
+
+## `compile_shader`
+
+编译无循环字节码着色器。
+
+### 调用
+
+```lua
+effect.compile_shader
+```
+
+### 参数
+
+#### 必填参数
+
+| 参数名   | 类型   | 说明             |
+| -------- | ------ | ---------------- |
+| `source` | string | 着色器 DSL 源码  |
+
+### 返回值
+
+返回一个值。
+
+| 类型   | 说明             |
+| ------ | ---------------- |
+| string | 已编译着色器 ID  |
+
+### 示例
+
+```lua
+local shader = effect.compile_shader([[
+  t = clamp01(1.0 - rx / w);
+  fg_r = lerp(fg_r, u.r, t);
+  bold = t >= 0.5;
+]])
+debug.print(shader)
+```
+
+**输出：**
+
+```lua
+shader_001
+```
+
+### 额外说明
+
+- 源码为无循环赋值语句序列（分号 `;` 可选），支持 `//` 与 `--` 单行注释、算术运算（`+`、`-`、`*`、`/`，除数绝对值小于 $10^{-6}$ 时返回 `0`）、比较运算（`<`、`<=`、`>`、`>=`、`==`、`!=`、`~=`，结果为 `1.0` 或 `0.0`）以及布尔字面量 `true`（`1.0`）与 `false`（`0.0`）。
+- **只读内置变量**（禁止赋值）：`x`、`y`（目标表面绝对坐标）、`rx`、`ry`（相对作用区域左上角坐标）、`w`、`h`（作用区域宽高）、`written`（该格是否已写入，`1.0` / `0.0`）。
+- **可读写通道**：前景色 `fg_r`、`fg_g`、`fg_b`（$[0, 255]$，未设前景色时默认读入 `220, 220, 220`）；背景色 `bg_r`、`bg_g`、`bg_b`（$[0, 255]$，未设背景色时默认读入 `0, 0, 0`）；样式开关 `bold`、`dim`、`italic`、`underline`、`reverse`、`strike`、`blink`、`hidden`（读入为 `1.0` / `0.0`，写回时 $\ge 0.5$ 为 `true`）。仅当着色器赋值了某通道时才写回该通道。
+- **Uniform 读取**：通过 `u.<名称>` 读取外部传入的统一参数（未传入时默认 `0.0`）。
+- **内置函数**：
+  - 单参：`sqrt(a)`、`abs(a)`、`sin(a)`、`cos(a)`、`floor(a)`、`clamp01(a)`
+  - 双参：`min(a, b)`、`max(a, b)`、`hash2d(a, b)`
+  - 三参：`clamp(x, lo, hi)`、`lerp(a, b, t)`、`smoothstep(e0, e1, x)`、`select(cond, a, b)`（`cond >= 0.5` 取 `a`，否则取 `b`）
+- **资源上限**：源码上限 **16 KiB**、字节码上限 **256** 条指令、寄存器上限 **48** 个、uniform 上限 **16** 个、单会话最多保存 **256** 个已编译着色器。
+
+---
+
+## `delete_shader`
+
+删除指定已编译着色器。
+
+### 调用
+
+```lua
+effect.delete_shader
+```
+
+### 参数
+
+#### 必填参数
+
+| 参数名 | 类型   | 说明             |
+| ------ | ------ | ---------------- |
+| `id`   | string | 已编译着色器 ID  |
+
+### 返回值
+
+返回一个值。
+
+| 类型    | 说明         |
+| ------- | ------------ |
+| boolean | 删除是否成功 |
+
+### 示例
+
+```lua
+local shader = effect.compile_shader("bold = 1;")
+debug.print(shader)
+debug.print(effect.delete_shader(shader))
+```
+
+**输出：**
+
+```lua
+shader_001
+true
+```
+
+### 额外说明
+
+- `id` 格式无效或对应着色器不存在时抛出异常。
+
+---
+
+## `run_shader`
+
+运行已编译字节码着色器。
+
+### 调用
+
+```lua
+effect.run_shader
+```
+
+### 参数
+
+#### 必填参数
+
+| 参数名   | 类型    | 说明                    |
+| -------- | ------- | ----------------------- |
+| `id`     | string  | 已编译着色器 ID         |
+| `x`      | integer | 作用区域左上角的 x 坐标 |
+| `y`      | integer | 作用区域左上角的 y 坐标 |
+| `width`  | integer | 作用区域宽度            |
+| `height` | integer | 作用区域高度            |
+
+#### 选填参数
+
+| 参数名     | 类型         | 默认值          | 说明                   |
+| ---------- | ------------ | --------------- | ---------------------- |
+| `uniforms` | table        | `{}`            | 统一参数键值表         |
+| `filter`   | string       | `"all"`         | 字符格过滤模式         |
+| `scope`    | const-effect | `effect.CANVAS` | 作用层级               |
+| `slice_id` | string       | `"base"`        | 作用目标画布或图层切片 |
+
+### 示例
+
+```lua
+local spotlight = nil
+
+function Init(ctx)
+  spotlight = effect.compile_shader([[
+    dx = rx - u.cx;
+    dy = ry - u.cy;
+    t = clamp01(1.0 - sqrt(dx * dx + dy * dy) / u.radius);
+    fg_r = lerp(fg_r, 255, t);
+    fg_g = lerp(fg_g, 220, t);
+    fg_b = lerp(fg_b, 120, t);
+    bold = t >= 0.5;
+  ]])
+end
+
+function Render()
+  draw.text(4, 2, "########\n########\n########", { fg = color.GRAY })
+  effect.run_shader(spotlight, 4, 2, 8, 3, {
+    uniforms = { cx = 4, cy = 1, radius = 5 },
+    filter = "non_space",
+  })
+end
+```
+
+**输出：**
+
+【需展示图】![effect_run_shader_example](../image/effect_run_shader_example.png)
+
+### 额外说明
+
+- 零 Lua 逐格回调执行，自动跳过宽字符延续格，整次调用计入单帧绘制指令队列。
+- `filter` 可选值：`"all"`（区域内全部非延续格）、`"written"`（仅已写入格）、`"non_space"`（仅已写入且非空、非单个 ASCII 空格的字符格）。
+- `uniforms` 表中的值仅接受有限数字或 `boolean`（`true` 映射为 `1.0`，`false` 映射为 `0.0`）；未提供的 uniform 默认取 `0.0`。
+- `slice_id` 仅在 `scope = effect.SLICE` 时生效。
+
+---
+
+## `run_pipeline`
+
+运行原生声明式着色管线。
+
+### 调用
+
+```lua
+effect.run_pipeline
+```
+
+### 参数
+
+#### 必填参数
+
+| 参数名   | 类型    | 说明                    |
+| -------- | ------- | ----------------------- |
+| `x`      | integer | 作用区域左上角的 x 坐标 |
+| `y`      | integer | 作用区域左上角的 y 坐标 |
+| `width`  | integer | 作用区域宽度            |
+| `height` | integer | 作用区域高度            |
+
+#### 选填参数
+
+| 参数名       | 类型                 | 默认值                     | 说明                       |
+| ------------ | -------------------- | -------------------------- | -------------------------- |
+| `pattern`    | string               | `"uniform"`                | 空间衰减模式               |
+| `filter`     | string               | `"all"`                    | 字符格过滤模式             |
+| `cx`         | number               | `width * 0.5`              | 径向衰减相对中心 x 坐标    |
+| `cy`         | number               | `height * 0.5`             | 径向衰减相对中心 y 坐标    |
+| `radius`     | number               | `min(width, height) * 0.5` | 径向衰减半径               |
+| `progress`   | number               | `0.5`                      | 线性扫光进度               |
+| `feather`    | number               | `4.0`                      | 线性扫光羽化宽度           |
+| `tint_fg`    | string / const-color | `color.NONE`               | 前景色混合目标色           |
+| `tint_bg`    | string / const-color | `color.NONE`               | 背景色混合目标色           |
+| `intensity`  | number               | `1.0`                      | 全局混合强度系数           |
+| `inner_bold` | number               | `nil`                      | 启用粗体的基础因子下限阈值 |
+| `outer_dim`  | number               | `nil`                      | 启用暗淡的基础因子上限阈值 |
+| `invert_rgb` | boolean              | `false`                    | 是否反转 RGB 前景色        |
+| `scope`      | const-effect         | `effect.CANVAS`            | 作用层级                   |
+| `slice_id`   | string               | `"base"`                   | 作用目标画布或图层切片     |
+
+### 示例
+
+```lua
+function Render()
+  draw.text(4, 2, "########\n########\n########", { fg = color.GRAY })
+  effect.run_pipeline(4, 2, 8, 3, {
+    pattern = "radial",
+    filter = "non_space",
+    cx = 4,
+    cy = 1,
+    radius = 5,
+    tint_fg = color.rgb(255, 220, 120),
+    intensity = 1.0,
+    inner_bold = 0.55,
+    outer_dim = 0.15,
+  })
+end
+```
+
+**输出：**
+
+【需展示图】![effect_run_pipeline_example](../image/effect_run_pipeline_example.png)
+
+### 额外说明
+
+- 零 Lua 逐格回调单遍融合执行，自动跳过宽字符延续格，整次调用计入单帧绘制指令队列。
+- `pattern` 可选值：
+  - `"uniform"`：区域内基础因子恒为 `1.0`。
+  - `"radial"`：以 `(cx, cy)` 为中心、`radius` 为半径的径向线性衰减（`clamp01(1 - dist / radius)`）。
+  - `"linear_sweep"`：沿 x 轴扫光，配合 `progress` 与 `feather` 计算渐隐边缘。
+  - `"checkerboard"`：棋盘格交替（`(rx + ry) % 2 == 0` 为 `1.0`，否则为 `0.0`）。
+- `filter` 可选值：`"all"`、`"written"`、`"non_space"`（含义同 [`run_shader`](#run_shader)）。
+- `intensity` 钳位至 $[0, 1]$，最终颜色混合因子为 `base_t * intensity`；`inner_bold` 与 `outer_dim` 按基础因子 `base_t` 判定（优先 `inner_bold`）；`invert_rgb` 仅作用于 RGB 前景色；`slice_id` 仅在 `scope = effect.SLICE` 时生效。

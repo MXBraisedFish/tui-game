@@ -706,7 +706,7 @@ fn rich_text_json(frame: &ComposedFrame, rect: ScreenshotRect) -> Vec<Vec<serde_
         .filter_map(|x| match frame.get(x, y) {
           Some(ComposedCell::Text(cell)) if !cell.is_continuation() => Some(json!({
             "x": x - rect.x,
-            "text": cell.text,
+            "text": cell.text.as_str(),
             "style": style_json(&cell.style),
           })),
           _ => None,
@@ -1610,7 +1610,7 @@ fn shape_row(
         let text = if cell.text.is_empty() {
           " ".to_string()
         } else {
-          cell.text.clone()
+          cell.text.to_string()
         };
         (text, cell.style.clone())
       }

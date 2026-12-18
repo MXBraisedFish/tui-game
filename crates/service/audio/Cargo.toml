@@ -10,3 +10,6 @@ rodio = { version = "0.22.2", default-features = false, features = ["playback", 
 tg-core-arena = { path = "../../core/arena" }
 tg-core-audio = { path = "../../core/audio" }
 tg-service-async = { path = "../async" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Com"] }

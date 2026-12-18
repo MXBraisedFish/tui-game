@@ -10,10 +10,10 @@
 
 | 方法                    | 说明                                       | 定位                                            |
 | ----------------------- | ------------------------------------------ | ----------------------------------------------- |
-| `skip_actions`           | 将本帧剩余等待处理的输入动作留到后续帧处理 | [skip_actions](#skip_actions)                     |
-| `clear_actions`          | 清除当前等待处理的输入动作                 | [clear_actions](#clear_actions)                   |
-| `enable_focus_release_events`  | 启用游戏失焦时的释放事件补发               | [enable_focus_release_events](#enable_focus_release_events)   |
-| `disable_focus_release_events` | 关闭游戏失焦时的释放事件补发               | [disable_focus_release_events](#disable_focus_release_events) |
+| `skip_actions`             | 将本帧剩余等待处理的输入动作留到后续帧处理 | [skip_actions](#skip_actions)                           |
+| `clear_actions`            | 清除当前等待处理的输入动作                 | [clear_actions](#clear_actions)                         |
+| `set_focus_release_events` | 设置游戏失焦时的释放事件补发开关           | [set_focus_release_events](#set_focus_release_events)   |
+| `get_focus_release_events` | 获取游戏失焦时的释放事件补发开关状态       | [get_focus_release_events](#get_focus_release_events)   |
 
 ---
 
@@ -73,9 +73,9 @@ events.clear_actions()
 
 ---
 
-## `enable_focus_release_events`
+## `set_focus_release_events`
 
-启用游戏失焦时的释放事件补发。
+设置游戏失焦时的释放事件补发开关。
 
 ### 限制
 
@@ -84,8 +84,16 @@ events.clear_actions()
 ### 调用
 
 ```lua
-events.enable_focus_release_events
+events.set_focus_release_events
 ```
+
+### 参数
+
+#### 必填参数
+
+| 参数名    | 类型    | 说明                             |
+| --------- | ------- | -------------------------------- |
+| `enabled` | boolean | 是否启用失焦时的释放事件自动补发 |
 
 ### 返回值
 
@@ -98,7 +106,7 @@ events.enable_focus_release_events
 ### 示例
 
 ```lua
-local success = events.enable_focus_release_events()
+local success = events.set_focus_release_events(false)
 debug.print(success)
 ```
 
@@ -107,12 +115,17 @@ debug.print(success)
 ```lua
 true
 ```
+
+### 额外说明
+
+- 默认值为 `true`。设为 `false` 后，窗口失焦或覆盖屏接管时仅清空当前按住状态，不再补发 `released` 事件。
+- 迁移说明：原 `events.enable_focus_release_events()` / `events.disable_focus_release_events()` 已统一替换为 `events.set_focus_release_events(true)` / `events.set_focus_release_events(false)`。
 
 ---
 
-## `disable_focus_release_events`
+## `get_focus_release_events`
 
-关闭游戏失焦时的释放事件补发。
+获取游戏失焦时的释放事件补发开关状态。
 
 ### 限制
 
@@ -121,22 +134,22 @@ true
 ### 调用
 
 ```lua
-events.disable_focus_release_events
+events.get_focus_release_events
 ```
 
 ### 返回值
 
 返回一个值。
 
-| 类型    | 说明         |
-| ------- | ------------ |
-| boolean | 设置是否成功 |
+| 类型    | 说明                             |
+| ------- | -------------------------------- |
+| boolean | 当前是否启用失焦时的释放事件补发 |
 
 ### 示例
 
 ```lua
-local success = events.disable_focus_release_events()
-debug.print(success)
+local enabled = events.get_focus_release_events()
+debug.print(enabled)
 ```
 
 **输出：**
@@ -144,3 +157,7 @@ debug.print(success)
 ```lua
 true
 ```
+
+### 额外说明
+
+- 只读查询，无副作用。

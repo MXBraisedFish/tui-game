@@ -2075,7 +2075,7 @@ mod tests {
               | u16::from(style.reverse) << 5
               | u16::from(style.hidden) << 6
               | u16::from(style.dim) << 7;
-            palette.push(serde_json::json!({"text":cell.text,"foreground":style.foreground.as_ref().map(color),
+            palette.push(serde_json::json!({"text":cell.text.as_str(),"foreground":style.foreground.as_ref().map(color),
               "background":style.background.as_ref().map(color),"flags":flags,"continuation":cell.is_continuation()}));
             palette.len() - 1
           }

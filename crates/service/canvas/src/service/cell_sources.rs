@@ -50,12 +50,41 @@ impl CanvasService {
     }
   }
 
+  /// Report whether only the base developer surface is active (no visible slices or scrollboxes).
+  pub fn is_base_only(&self) -> bool {
+    self.slices.values().all(|slice| !slice.visible)
+      && self.scroll_boxes.values().all(|sb| !sb.visible)
+  }
+
+  /// Freeze a base-only frame with zero redundant mirror double-writes or full-screen projections.
+  ///
+  /// Safe for all character widths, unwritten holes, and transparent backgrounds whenever no
+  /// slice/scrollbox overlays or deferred cell shaders ran on this frame.
+  pub fn snapshot_base_only(&self) -> CellFrameSnapshot {
+    let mut canvas = self.base.without_cell_sources();
+    canvas.resolve_transparent_backgrounds_to_none();
+    CellFrameSnapshot {
+      canvas,
+      base_is_canvas: true,
+      surfaces: HashMap::new(),
+    }
+  }
+
   /// Freeze final composed cells and all independent source-surface contributions.
   ///
   /// Resolve visible cells' final composition styles back to their source views. Preserve
   /// covered contributions in their original styles and discard mutable tracing metadata.
   pub fn snapshot_cells(&mut self, canvas: &CanvasBuffer) -> CellFrameSnapshot {
     self.resolve_source_backgrounds();
+    if self.is_base_only() && !self.track_cell_sources {
+      let mut frozen = canvas.without_cell_sources();
+      frozen.resolve_transparent_backgrounds_to_none();
+      return CellFrameSnapshot {
+        canvas: frozen,
+        base_is_canvas: true,
+        surfaces: HashMap::new(),
+      };
+    }
     for cell in canvas.select_region(CellEffectRegion {
       x: 0,
       y: 0,
@@ -76,6 +105,7 @@ impl CanvasService {
     }
     CellFrameSnapshot {
       canvas: canvas.without_cell_sources(),
+      base_is_canvas: false,
       surfaces,
     }
   }

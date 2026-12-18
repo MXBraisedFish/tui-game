@@ -3977,7 +3977,7 @@ mod tests {
       .join("../../..")
       .canonicalize()
       .unwrap();
-    let package_dir = repository_root.join("test_package/game/b8_flicker_lab");
+    let package_dir = repository_root.join("tests/packages/game/b8_flicker_lab");
     let request = ScanRequest {
       sequence: 0,
       root: repository_root,
@@ -4280,7 +4280,7 @@ mod tests {
   fn checked_in_lua_test_packages_have_valid_complete_manifests() {
     // Repository package fixtures are reached from the workspace root, not the deployment root.
 
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../test_package");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../tests/packages");
     let request = ScanRequest {
       sequence: 0,
       root: root.clone(),
@@ -4462,7 +4462,7 @@ mod tests {
   #[test]
   fn moved_official_packages_are_explicit_missing_entry_negative_fixtures() {
     let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-      .join("../../../test_package/invalid/official_packages");
+      .join("../../../tests/packages/invalid/official_packages");
     let request = ScanRequest {
       sequence: 0,
       root: fixture_root.clone(),

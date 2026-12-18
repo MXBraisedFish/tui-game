@@ -47,8 +47,8 @@ fn main() {
         fn()
         fn()
       end
-      debug.assert(keyboard.enable_action_event())
-      debug.assert(keyboard.enable_key_event())
+      debug.assert(keyboard.set_action_event(true))
+      debug.assert(keyboard.set_key_event(true))
     end
     function HandleEvent(e)
       if e.type == "action" or e.type == "key" then
@@ -59,9 +59,10 @@ fn main() {
         debug.assert(type(e.data.started) == "boolean")
         seen[#seen+1] = "overlay:" .. tostring(e.data.started)
       elseif e.type == "resize" then
-        local fn = e.data.width == 1 and events.disable_focus_release_events or events.enable_focus_release_events
-        debug.assert(fn())
-        debug.assert(fn())
+        local enabled = e.data.width ~= 1
+        debug.assert(events.set_focus_release_events(enabled))
+        debug.assert(events.set_focus_release_events(enabled))
+        debug.assert(events.get_focus_release_events() == enabled)
       end
     end
     function SaveGame() return {seen = seen} end

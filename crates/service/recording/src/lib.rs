@@ -1309,7 +1309,7 @@ fn recorded_cell(cell: &CanvasCell) -> RecordedCell {
     | (style.hidden as u16) << 6
     | (style.dim as u16) << 7;
   RecordedCell {
-    text: cell.text.clone(),
+    text: cell.text.to_string(),
     foreground: style.foreground.as_ref().map(recorded_color),
     background: style.background.as_ref().map(recorded_color),
     flags,

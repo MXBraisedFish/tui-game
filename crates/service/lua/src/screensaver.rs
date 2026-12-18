@@ -295,7 +295,7 @@ mod tests {
   fn checked_in_screensaver_runs_and_releases_its_object_pool() {
     let entry_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
       .join("../../..")
-      .join("test_package/screensaver/layer_waves/scripts/main.lua");
+      .join("tests/packages/screensaver/layer_waves/scripts/main.lua");
     let session = LuaSession::load(
       LuaSessionSpec {
         package_id: "test_layer_waves".to_string(),

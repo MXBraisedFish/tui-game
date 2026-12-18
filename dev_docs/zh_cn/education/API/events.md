@@ -27,7 +27,7 @@
 
 ## 适用场景
 
-- **失焦释放事件开关（`enable_focus_release_events` / `disable_focus_release_events`）**：默认开启。窗口失焦时，程序会自动为仍处于按下状态的按键与动作补发释放事件以防卡键；若脚本希望在 `focus` 事件里自行重置全部输入状态，可将其关闭。
+- **失焦释放事件开关（`set_focus_release_events` / `get_focus_release_events`）**：默认开启。窗口失焦时，程序会自动为仍处于按下状态的按键与动作补发释放事件以防卡键；若脚本希望在 `focus` 事件里自行重置全部输入状态，可传入 `false` 关闭，并可随时通过 `get_focus_release_events()` 查询当前状态。
 - **动作队列控制（`clear_actions` / `skip_actions`，仅调试模式生效）**：用于调试时清空排队中的普通动作，或将本帧剩余动作延后至下一帧处理。
 
 ---
@@ -43,7 +43,7 @@ local held = { left = false, right = false } -- 记录当前按住的方向状�
 
 function Init(ctx)
   -- 关闭程序在失焦时自动补发的释放事件
-  events.disable_focus_release_events()
+  events.set_focus_release_events(false)
 end
 ```
 
@@ -66,7 +66,7 @@ function HandleEvent(event)
 end
 ```
 
-如需恢复默认防卡键行为，调用 `events.enable_focus_release_events()` 即可。
+如需恢复默认防卡键行为，调用 `events.set_focus_release_events(true)` 即可；需要检查当前开关状态时，调用无副作用的 `events.get_focus_release_events()`。
 
 ---
 

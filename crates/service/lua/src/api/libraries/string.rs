@@ -67,20 +67,48 @@ pub(super) fn string_lib(lua: &Lua, state: SharedApiState) -> mlua::Result<Table
     lua.create_function(|lua, values: MultiValue| {
       let parameters =
         args::positional(lua, "string.sub", values, &["text", "start"], &["finish"])?;
-      let options = parameters.options();
       let text = args::string(
         parameters.required(0, "string.sub", "text")?,
         "string.sub",
         "text",
       )?;
-      let chars = text.chars().collect::<Vec<_>>();
       let start = args::integer(
         parameters.required(1, "string.sub", "start")?,
         "string.sub",
         "start",
       )?;
-      let finish =
-        args::optional_integer(options, "string.sub", "finish", Some(chars.len() as i64))?.unwrap();
+      if text.is_ascii() {
+        let len = text.len();
+        let finish = if parameters.has_options() {
+          args::optional_integer(
+            parameters.options(),
+            "string.sub",
+            "finish",
+            Some(len as i64),
+          )?
+          .unwrap()
+        } else {
+          len as i64
+        };
+        let start = relative_sub_index(start, len).max(1);
+        let finish = relative_sub_index(finish, len).min(len as i128);
+        if start > finish {
+          return Ok(String::new());
+        }
+        return Ok(text[start as usize - 1..finish as usize].to_owned());
+      }
+      let chars = text.chars().collect::<Vec<_>>();
+      let finish = if parameters.has_options() {
+        args::optional_integer(
+          parameters.options(),
+          "string.sub",
+          "finish",
+          Some(chars.len() as i64),
+        )?
+        .unwrap()
+      } else {
+        chars.len() as i64
+      };
       let start = relative_sub_index(start, chars.len()).max(1);
       let finish = relative_sub_index(finish, chars.len()).min(chars.len() as i128);
       if start > finish {

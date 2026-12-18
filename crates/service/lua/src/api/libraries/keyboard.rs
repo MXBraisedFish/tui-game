@@ -9,25 +9,18 @@ use super::*;
 /// Return a Lua error when allocating the library or validating arguments.
 pub(super) fn keyboard(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
   let source = lua.create_table()?;
-  for (name, actions, enabled) in [
-    ("enable_action_event", true, true),
-    ("disable_action_event", true, false),
-    ("enable_key_event", false, true),
-    ("disable_key_event", false, false),
+  for (set_name, get_name, actions) in [
+    ("set_action_event", "get_action_event", true),
+    ("set_key_event", "get_key_event", false),
   ] {
-    let state = state.clone();
+    let setter_state = state.clone();
+    let setter = format!("keyboard.{set_name}");
     source.raw_set(
-      name,
+      set_name,
       lua.create_function(move |_, values: MultiValue| {
-        let method = match name {
-          "enable_action_event" => "keyboard.enable_action_event",
-          "disable_action_event" => "keyboard.disable_action_event",
-          "enable_key_event" => "keyboard.enable_key_event",
-          _ => "keyboard.disable_key_event",
-        };
-        require_game(&state.borrow(), method)?;
-        args::no_args(method, values)?;
-        let mut api = state.borrow_mut();
+        require_game(&setter_state.borrow(), &setter)?;
+        let enabled = args::boolean(args::one(&setter, "enabled", values)?, &setter, "enabled")?;
+        let mut api = setter_state.borrow_mut();
         let current = if actions {
           api.input.actions
         } else {
@@ -55,6 +48,21 @@ pub(super) fn keyboard(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> 
           );
         }
         Ok(true)
+      })?,
+    )?;
+    let getter_state = state.clone();
+    let getter = format!("keyboard.{get_name}");
+    source.raw_set(
+      get_name,
+      lua.create_function(move |_, values: MultiValue| {
+        let api = getter_state.borrow();
+        require_game(&api, &getter)?;
+        args::no_args(&getter, values)?;
+        Ok(if actions {
+          api.input.actions
+        } else {
+          api.input.keys
+        })
       })?,
     )?;
   }

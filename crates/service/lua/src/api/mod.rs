@@ -2,8 +2,8 @@
 
 mod args;
 mod libraries;
-pub(crate) use libraries::process_effect_buffer;
-pub(crate) use libraries::push_host_command;
+pub use libraries::{CompiledCellShader, NativeEffectPass, NativePattern, ShaderCellFilter};
+pub(crate) use libraries::{process_effect_buffer, push_host_command};
 pub(crate) mod readonly;
 
 use std::cell::RefCell;
@@ -306,11 +306,73 @@ pub enum LuaDrawTarget {
   Slice(SliceId),
 }
 
+/// One styled text run inside a batched `draw.grid` command.
+#[derive(Clone, Debug)]
+pub struct LuaGridRun {
+  /// Horizontal offset relative to the grid origin.
+  pub dx: i32,
+  /// Vertical offset relative to the grid origin.
+  pub dy: i32,
+  /// Run text payload.
+  pub text: String,
+  /// Resolved cell style for this run.
+  pub style: tg_core_style::TextStyle,
+}
+
 /// A structured drawing request collected during a script callback.
 #[derive(Clone, Debug)]
 pub enum LuaDrawCommand {
   /// Apply a captured shader after drawing its target surface.
   Effect(crate::LuaEffectRequest),
+  /// Apply an L1 declarative native shader pass in Rust without Lua per-cell callbacks.
+  NativeEffect {
+    /// Whether this shader targets a single slice or the final composed canvas.
+    scope: crate::LuaEffectScope,
+    /// Target surface when `scope == Slice`.
+    target: LuaDrawTarget,
+    /// Signed horizontal origin in cells.
+    x: i32,
+    /// Signed vertical origin in cells.
+    y: i32,
+    /// Effect region width in cells.
+    width: u16,
+    /// Effect region height in cells.
+    height: u16,
+    /// Declarative native shader pass parameters.
+    pass: NativeEffectPass,
+  },
+  /// Apply an L2 compiled loop-free register bytecode shader in Rust.
+  CompiledShader {
+    /// Whether this shader targets a single slice or the final composed canvas.
+    scope: crate::LuaEffectScope,
+    /// Target surface when `scope == Slice`.
+    target: LuaDrawTarget,
+    /// Signed horizontal origin in cells.
+    x: i32,
+    /// Signed vertical origin in cells.
+    y: i32,
+    /// Effect region width in cells.
+    width: u16,
+    /// Effect region height in cells.
+    height: u16,
+    /// Cell filter predicate.
+    filter: ShaderCellFilter,
+    /// Shared compiled bytecode shader.
+    shader: Rc<CompiledCellShader>,
+    /// Bound uniform float slots for this frame.
+    uniforms: [f32; 16],
+  },
+  /// Draw a batched grid of styled runs in a single command.
+  Grid {
+    /// The owning base or slice destination.
+    target: LuaDrawTarget,
+    /// Base horizontal coordinate in terminal cells.
+    x: i32,
+    /// Base vertical coordinate in terminal cells.
+    y: i32,
+    /// Ordered styled text runs relative to `(x, y)`.
+    runs: Vec<LuaGridRun>,
+  },
   /// Draw a session-owned table in its parent surface.
   Table {
     /// The table identity within the current session.

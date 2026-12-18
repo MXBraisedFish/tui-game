@@ -85,9 +85,9 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
       if mode == 4 then
         slice.set(overlay, {event_passthrough = false})
         slice.set(owner, {layer = 2})
-        debug.assert(mouse.disable_mouse_event())
+        debug.assert(mouse.set_mouse_event(false))
       end
-      if mode == 5 then debug.assert(mouse.enable_mouse_event()) end
+      if mode == 5 then debug.assert(mouse.set_mouse_event(true)) end
     end
   "#,
   )

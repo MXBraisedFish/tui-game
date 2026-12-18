@@ -83,7 +83,32 @@ impl FrameCompositor {
 
     let viewport = canvas.viewport();
     if let Some(buffer) = canvas.composed_canvas() {
-      overlay(&mut frame, buffer, viewport.x, viewport.y, true);
+      if viewport.x == 0 && viewport.y == 0 && buffer.width() == width && buffer.height() == height
+      {
+        blit_opaque_full(frame.cells, buffer);
+      } else {
+        overlay(&mut frame, buffer, viewport.x, viewport.y, true);
+      }
+    } else if viewport.x == 0
+      && viewport.y == 0
+      && canvas.base_buffer().width() == width
+      && canvas.base_buffer().height() == height
+    {
+      blit_opaque_full(frame.cells, canvas.base_buffer());
+      for surface in canvas.prepared_surfaces() {
+        match surface {
+          PreparedSurface::Slice(slice) if slice.visible => overlay_slice(
+            &mut frame,
+            slice,
+            viewport.x.saturating_add(slice.rect.x),
+            viewport.y.saturating_add(slice.rect.y),
+          ),
+          PreparedSurface::ScrollBox(scroll_box) if scroll_box.visible => {
+            overlay_scroll_box(&mut frame, scroll_box, viewport.x, viewport.y)
+          }
+          _ => {}
+        }
+      }
     } else {
       overlay(
         &mut frame,
@@ -137,6 +162,23 @@ impl FrameCompositor {
   }
 }
 
+fn blit_opaque_full(dst: &mut [ComposedCell], buffer: &CanvasBuffer) {
+  let src_cells = buffer.cells_slice();
+  let src_written = buffer.written_slice();
+  for ((slot, cell), &written) in dst.iter_mut().zip(src_cells).zip(src_written) {
+    let mut out = cell.clone();
+    if !written {
+      out.text = tg_core_style::CellText::space();
+    } else if out.text.is_empty() && !out.is_continuation() {
+      out.text = tg_core_style::CellText::space();
+    }
+    if out.style.background == Some(TextColor::Transparent) {
+      out.style.background = None;
+    }
+    *slot = ComposedCell::Text(out);
+  }
+}
+
 fn overlay(
   frame: &mut impl CompositionTarget,
   buffer: &CanvasBuffer,
@@ -144,22 +186,42 @@ fn overlay(
   oy: u16,
   opaque: bool,
 ) {
-  for y in 0..buffer.height() {
-    for x in 0..buffer.width() {
-      if !opaque && !buffer.is_written(x, y) {
+  let w = usize::from(buffer.width());
+  let h = usize::from(buffer.height());
+  let cells = buffer.cells_slice();
+  let written = buffer.written_slice();
+  if !opaque && !written.iter().any(|&flag| flag) {
+    return;
+  }
+  for y in 0..h {
+    let row_base = y * w;
+    for x in 0..w {
+      let idx = row_base + x;
+      let is_written = written[idx];
+      if !opaque && !is_written {
         continue;
       }
-      let Some(source) = buffer.get(x, y) else {
-        continue;
-      };
-      let px = ox.saturating_add(x);
-      let py = oy.saturating_add(y);
-      if !buffer.is_written(x, y) {
+      let source = &cells[idx];
+      let px = ox.saturating_add(x as u16);
+      let py = oy.saturating_add(y as u16);
+      if !is_written {
         let mut empty = source.clone();
         empty.text.clear();
-        write_cell(frame, px, py, &empty, buffer.cell_source(x, y));
+        write_cell(
+          frame,
+          px,
+          py,
+          &empty,
+          buffer.cell_source(x as u16, y as u16),
+        );
       } else {
-        write_cell(frame, px, py, source, buffer.cell_source(x, y));
+        write_cell(
+          frame,
+          px,
+          py,
+          source,
+          buffer.cell_source(x as u16, y as u16),
+        );
       }
     }
   }

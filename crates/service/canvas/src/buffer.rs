@@ -2,37 +2,82 @@
 
 use crate::cell_source::{BufferCellSources, OwnedCellBuffer};
 use crate::{CellSource, CellSurface};
-use tg_core_style::CanvasCell;
+use tg_core_style::{CanvasCell, TextColor, TextStyle};
 
-/// A terminal-cell buffer retaining explicit writes and wide-grapheme continuation state.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A terminal-cell buffer retaining explicit writes, wide-grapheme continuation state,
+/// and O(1) dirty-row tracking.
+#[derive(Clone, Debug)]
 pub struct CanvasBuffer {
   width: u16,
   height: u16,
   cells: Vec<CanvasCell>,
   written: Vec<bool>,
   sources: Option<BufferCellSources>,
+  dirty_rows: Vec<u64>,
 }
+
+impl PartialEq for CanvasBuffer {
+  fn eq(&self, other: &Self) -> bool {
+    self.width == other.width
+      && self.height == other.height
+      && self.cells == other.cells
+      && self.written == other.written
+      && self.sources == other.sources
+  }
+}
+
+impl Eq for CanvasBuffer {}
 
 impl CanvasBuffer {
   /// Create a canvas buffer initialized from `width`, `height`.
   pub fn new(width: u16, height: u16) -> Self {
     let size = width as usize * height as usize;
+    let dirty_words = usize::from(height).div_ceil(64);
     Self {
       width,
       height,
       cells: vec![CanvasCell::blank(); size],
       written: vec![false; size],
       sources: None,
+      dirty_rows: vec![0; dirty_words],
     }
   }
+
   /// Return the current width.
+  #[inline]
   pub fn width(&self) -> u16 {
     self.width
   }
+
   /// Return the current height.
+  #[inline]
   pub fn height(&self) -> u16 {
     self.height
+  }
+
+  /// Mark row `y` dirty in O(1).
+  #[inline]
+  pub fn mark_dirty_row(&mut self, y: u16) {
+    let idx = usize::from(y);
+    if let Some(word) = self.dirty_rows.get_mut(idx >> 6) {
+      *word |= 1u64 << (idx & 63);
+    }
+  }
+
+  /// Report whether row `y` was mutated since the last dirty reset.
+  #[inline]
+  pub fn is_row_dirty(&self, y: u16) -> bool {
+    let idx = usize::from(y);
+    self
+      .dirty_rows
+      .get(idx >> 6)
+      .is_some_and(|word| (*word & (1u64 << (idx & 63))) != 0)
+  }
+
+  /// Clear all dirty-row bits.
+  #[inline]
+  pub fn clear_dirty_rows(&mut self) {
+    self.dirty_rows.fill(0);
   }
 
   /// Resize the base terminal-cell buffer and invalidate its previous contents.
@@ -43,15 +88,15 @@ impl CanvasBuffer {
     self.cells = vec![CanvasCell::blank(); size];
     self.written = vec![false; size];
     self.sources = None;
+    self.dirty_rows = vec![u64::MAX; usize::from(height).div_ceil(64)];
   }
 
-  /// Discard the previously retained canvas contents.
+  /// Discard the previously retained canvas contents with zero heap allocations.
   pub fn clear(&mut self) {
     self.sources = None;
-    for (cell, written) in self.cells.iter_mut().zip(&mut self.written) {
-      *cell = CanvasCell::blank();
-      *written = false;
-    }
+    self.cells.fill(CanvasCell::blank());
+    self.written.fill(false);
+    self.dirty_rows.fill(u64::MAX);
   }
 
   /// Write a cell only when its coordinates lie within the buffer bounds.
@@ -61,6 +106,7 @@ impl CanvasBuffer {
   /// * `x` - The horizontal coordinate in terminal cells.
   /// * `y` - The vertical coordinate in terminal cells.
   /// * `cell` - The styled terminal cell to write.
+  #[inline]
   pub fn set(&mut self, x: u16, y: u16, cell: CanvasCell) {
     let Some(index) = self.index(x, y) else {
       return;
@@ -77,10 +123,76 @@ impl CanvasBuffer {
         sources.sources[index] = None;
       }
     }
-    if let Some(target) = self.cells.get_mut(index) {
-      *target = cell;
-      self.written[index] = true;
+    self.cells[index] = cell;
+    self.written[index] = true;
+    self.mark_dirty_row(y);
+  }
+
+  /// Bulk-write a clipped slice of printable ASCII bytes onto row `y` starting at `x_start`.
+  ///
+  /// Avoids per-cell bounds checks, Unicode segmentation, and heap allocations.
+  pub(crate) fn write_ascii_span(&mut self, x_start: u16, y: u16, bytes: &[u8], style: TextStyle) {
+    if y >= self.height || x_start >= self.width || bytes.is_empty() {
+      return;
     }
+    let count = bytes.len().min(usize::from(self.width - x_start));
+    let row_base = usize::from(y) * usize::from(self.width);
+    let start = row_base + usize::from(x_start);
+    let end = start + count;
+    let transparent_bg = matches!(style.background, Some(TextColor::Transparent));
+
+    if !transparent_bg {
+      if let Some(sources) = &mut self.sources {
+        if let Some(owned) = &mut sources.owned {
+          owned
+            .buffer
+            .write_ascii_span(x_start, y, &bytes[..count], style);
+          let surface = owned.surface;
+          let ox = owned.offset.0;
+          let sy = i32::from(y) + owned.offset.1;
+          for (i, slot) in sources.sources[start..end].iter_mut().enumerate() {
+            *slot = Some(CellSource {
+              surface,
+              x: i32::from(x_start) + i as i32 + ox,
+              y: sy,
+            });
+          }
+        } else {
+          sources.sources[start..end].fill(None);
+        }
+      }
+      for (cell, &byte) in self.cells[start..end].iter_mut().zip(&bytes[..count]) {
+        *cell = CanvasCell::ascii_styled(byte, style);
+      }
+      self.written[start..end].fill(true);
+      self.mark_dirty_row(y);
+      return;
+    }
+
+    for (i, &byte) in bytes[..count].iter().enumerate() {
+      let col = x_start + i as u16;
+      let idx = start + i;
+      let mut resolved = style;
+      if self.written[idx] {
+        resolved.background = self.cells[idx].style.background;
+      }
+      let cell = CanvasCell::ascii_styled(byte, resolved);
+      if let Some(sources) = &mut self.sources {
+        if let Some(owned) = &mut sources.owned {
+          owned.buffer.set(col, y, cell.clone());
+          sources.sources[idx] = Some(CellSource {
+            surface: owned.surface,
+            x: i32::from(col) + owned.offset.0,
+            y: i32::from(y) + owned.offset.1,
+          });
+        } else {
+          sources.sources[idx] = None;
+        }
+      }
+      self.cells[idx] = cell;
+      self.written[idx] = true;
+    }
+    self.mark_dirty_row(y);
   }
 
   /// Remove the written cell contribution at the supplied buffer coordinates.
@@ -104,6 +216,7 @@ impl CanvasBuffer {
     if let Some(sources) = &mut self.sources {
       sources.sources[index] = None;
     }
+    self.mark_dirty_row(y);
   }
 
   /// Start retaining source identities, assigning unwritten positions to the fallback surface.
@@ -149,6 +262,7 @@ impl CanvasBuffer {
   }
 
   /// Return the source identity attached to this composition slot, when tracking is enabled.
+  #[inline]
   pub fn cell_source(&self, x: u16, y: u16) -> Option<CellSource> {
     self
       .sources
@@ -167,6 +281,7 @@ impl CanvasBuffer {
   /// * `y` - The destination buffer row.
   /// * `cell` - The cell contribution to compose.
   /// * `source` - The original surface identity, independent of the destination surface.
+  #[inline]
   pub fn set_composited(&mut self, x: u16, y: u16, cell: CanvasCell, source: Option<CellSource>) {
     let Some(index) = self.index(x, y) else {
       return;
@@ -176,11 +291,13 @@ impl CanvasBuffer {
     if let Some(sources) = &mut self.sources {
       sources.sources[index] = source;
     }
+    self.mark_dirty_row(y);
   }
 
   pub(crate) fn owned_cells(&self) -> Option<&OwnedCellBuffer> {
     self.sources.as_ref()?.owned.as_ref()
   }
+
   pub(crate) fn owned_cells_mut(&mut self) -> Option<&mut OwnedCellBuffer> {
     self.sources.as_mut()?.owned.as_mut()
   }
@@ -192,26 +309,59 @@ impl CanvasBuffer {
       cells: self.cells.clone(),
       written: self.written.clone(),
       sources: None,
+      dirty_rows: self.dirty_rows.clone(),
     }
   }
 
-  pub(crate) fn resolve_default_background(
-    &mut self,
-    background: Option<tg_core_style::TextColor>,
-  ) {
-    for cell in &mut self.cells {
-      if cell.style.background.is_none() {
-        cell.style.background.clone_from(&background);
+  pub(crate) fn resolve_transparent_backgrounds_to_none(&mut self) {
+    for (cell, &written) in self.cells.iter_mut().zip(&self.written) {
+      if written && matches!(cell.style.background, Some(TextColor::Transparent)) {
+        cell.style.background = None;
       }
     }
   }
+
+  pub(crate) fn resolve_default_background(&mut self, background: Option<TextColor>) {
+    for cell in &mut self.cells {
+      if cell.style.background.is_none() {
+        cell.style.background = background;
+      }
+    }
+  }
+
+  /// Borrow the contiguous cell slice in row-major order.
+  #[inline]
+  pub fn cells_slice(&self) -> &[CanvasCell] {
+    &self.cells
+  }
+
+  /// Borrow the contiguous cell slice mutably in row-major order.
+  #[inline]
+  pub fn cells_slice_mut(&mut self) -> &mut [CanvasCell] {
+    &mut self.cells
+  }
+
+  /// Borrow the contiguous written flags slice in row-major order.
+  #[inline]
+  pub fn written_slice(&self) -> &[bool] {
+    &self.written
+  }
+
+  /// Borrow the contiguous written flags slice mutably in row-major order.
+  #[inline]
+  pub fn written_slice_mut(&mut self) -> &mut [bool] {
+    &mut self.written
+  }
+
   /// Return access to the requested canvas buffer value when it exists.
+  #[inline]
   pub fn get(&self, x: u16, y: u16) -> Option<&CanvasCell> {
     let index = self.index(x, y)?;
     self.cells.get(index)
   }
 
   /// Report whether the addressed object is written.
+  #[inline]
   pub fn is_written(&self, x: u16, y: u16) -> bool {
     self
       .index(x, y)
@@ -225,17 +375,15 @@ impl CanvasBuffer {
     if y >= self.height {
       return String::new();
     }
-    let mut text = String::new();
-    for x in 0..self.width {
-      if let Some(cell) = self.get(x, y) {
-        text.push_str(&cell.text);
-      } else {
-        text.push(' ');
-      }
+    let mut text = String::with_capacity(usize::from(self.width));
+    let row_base = usize::from(y) * usize::from(self.width);
+    for cell in &self.cells[row_base..row_base + usize::from(self.width)] {
+      text.push_str(cell.text.as_str());
     }
     text
   }
 
+  #[inline]
   fn index(&self, x: u16, y: u16) -> Option<usize> {
     if x >= self.width || y >= self.height {
       return None;

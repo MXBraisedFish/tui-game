@@ -7,11 +7,24 @@ pub const MAX_API_STRING_BYTES: usize = 1024 * 1024;
 /// The max api table entries used by this module.
 pub const MAX_API_TABLE_ENTRIES: usize = 16_384;
 
+/// Cached per-VM empty options table shared when an API call omits its trailing options table.
+struct EmptyOptionsTable(Table);
+
+fn empty_options_table(lua: &Lua) -> mlua::Result<Table> {
+  if let Some(cached) = lua.app_data_ref::<EmptyOptionsTable>() {
+    return Ok(cached.0.clone());
+  }
+  let table = lua.create_table()?;
+  lua.set_app_data(EmptyOptionsTable(table.clone()));
+  Ok(table)
+}
+
 /// Required Lua positional values kept separate from a validated trailing options table.
 #[derive(Debug)]
 pub struct PositionalArgs {
   values: Vec<Value>,
   options: Table,
+  has_options: bool,
 }
 
 impl PositionalArgs {
@@ -55,13 +68,18 @@ impl PositionalArgs {
     index < self.values.len()
   }
 
-  /// Return the validated trailing options table, including an empty table when it was omitted.
+  /// Return the validated trailing options table, including a cached empty table when omitted.
   pub fn options(&self) -> &Table {
     &self.options
   }
+
+  /// Report whether a non-nil options table was actually supplied by the caller.
+  pub fn has_options(&self) -> bool {
+    self.has_options
+  }
 }
 
-/// Parse required positional arguments and a strict trailing options table.
+/// Parse required positional arguments and a strict trailing options table without copying.
 ///
 /// # Arguments
 ///
@@ -82,7 +100,7 @@ pub fn positional(
   required_names: &[&str],
   option_fields: &[&str],
 ) -> mlua::Result<PositionalArgs> {
-  let values = arguments.into_iter().collect::<Vec<_>>();
+  let mut values = arguments.into_vec();
   let required_count = required_names.len();
   if values.len() < required_count {
     let index = values.len();
@@ -97,8 +115,7 @@ pub fn positional(
     ));
   }
 
-  let mut options = lua.create_table()?;
-  if values.len() > required_count {
+  let (options, has_options) = if values.len() > required_count {
     if option_fields.is_empty() {
       return Err(coded(
         method,
@@ -119,20 +136,24 @@ pub fn positional(
         ),
       ));
     }
-    match &values[required_count] {
-      Value::Nil => {}
+    match values.pop().unwrap() {
+      Value::Nil => (empty_options_table(lua)?, false),
       Value::Table(input) => {
-        copy_options(method, input, &mut options, option_fields)?;
+        validate_options(method, &input, option_fields)?;
+        (input, true)
       }
       value => {
-        return Err(invalid(method, "options", "table or nil", value));
+        return Err(invalid(method, "options", "table or nil", &value));
       }
     }
-  }
+  } else {
+    (empty_options_table(lua)?, false)
+  };
 
   Ok(PositionalArgs {
-    values: values[..required_count].to_vec(),
+    values,
     options,
+    has_options,
   })
 }
 
@@ -169,14 +190,55 @@ pub fn variadic(
   Ok(values)
 }
 
-fn copy_options(
+fn validate_options(method: &str, input: &Table, allowed: &[&str]) -> mlua::Result<()> {
+  if input.metatable().is_some() {
+    return Err(message(method, "options table must not have a metatable"));
+  }
+  let mut count = 0_usize;
+  input.for_each::<Value, Value>(|key, _value| {
+    count = count.saturating_add(1);
+    if count > MAX_API_TABLE_ENTRIES {
+      return Err(message(method, "options table exceeds 16384 entries"));
+    }
+    let Value::String(key) = key else {
+      return Err(message(method, "option names must be strings"));
+    };
+    let bytes = key.as_bytes();
+    if !allowed
+      .iter()
+      .any(|field| field.as_bytes() == bytes.as_ref())
+    {
+      let key = key.to_str()?;
+      return Err(coded(
+        method,
+        Code::ArgUnknown,
+        format!("unknown option '{key}'"),
+      ));
+    }
+    Ok(())
+  })
+}
+
+/// Validate and visit raw option-table entries in a single pass using byte slices.
+pub(crate) fn visit_options_raw(
   method: &str,
   input: &Table,
-  output: &mut Table,
-  allowed: &[&str],
+  mut visit: impl FnMut(&[u8], &LuaString, Value) -> mlua::Result<()>,
 ) -> mlua::Result<()> {
-  visit_options(method, input, allowed, |key, value| {
-    output.raw_set(key, value)
+  if input.metatable().is_some() {
+    return Err(message(method, "options table must not have a metatable"));
+  }
+  let mut count = 0_usize;
+  input.for_each::<Value, Value>(|key, value| {
+    count = count.saturating_add(1);
+    if count > MAX_API_TABLE_ENTRIES {
+      return Err(message(method, "options table exceeds 16384 entries"));
+    }
+    let Value::String(key) = key else {
+      return Err(message(method, "option names must be strings"));
+    };
+    let bytes = key.as_bytes();
+    visit(bytes.as_ref(), &key, value)
   })
 }
 
@@ -610,6 +672,7 @@ pub fn optional_string(
 ///
 /// Return a Lua argument error for invalid UTF-8 or converted text longer than 1 MiB; propagate
 /// option-table access errors when applicable.
+#[allow(dead_code)]
 pub fn optional_dynamic_text(
   table: &Table,
   method: &str,

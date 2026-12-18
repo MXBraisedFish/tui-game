@@ -10,16 +10,16 @@
 
 | 方法                  | 说明                 | 定位                                        |
 | --------------------- | -------------------- | ------------------------------------------- |
-| `enable_mouse_event`  | 启用接收原生鼠标事件 | [enable_mouse_event](#enable_mouse_event)   |
-| `disable_mouse_event` | 关闭接收原生鼠标事件 | [disable_mouse_event](#disable_mouse_event) |
+| `set_mouse_event` | 设置是否接收原生鼠标事件     | [set_mouse_event](#set_mouse_event) |
+| `get_mouse_event` | 获取是否开启接收原生鼠标事件 | [get_mouse_event](#get_mouse_event) |
 
 ---
 
 # 方法
 
-## `enable_mouse_event`
+## `set_mouse_event`
 
-启用接收原生鼠标事件。
+设置是否接收原生鼠标事件。
 
 ### 限制
 
@@ -28,8 +28,16 @@
 ### 调用
 
 ```lua
-mouse.enable_mouse_event
+mouse.set_mouse_event
 ```
+
+### 参数
+
+#### 必填参数
+
+| 参数名    | 类型    | 说明                     |
+| --------- | ------- | ------------------------ |
+| `enabled` | boolean | 是否开启接收原生鼠标事件 |
 
 ### 返回值
 
@@ -42,7 +50,7 @@ mouse.enable_mouse_event
 ### 示例
 
 ```lua
-local success = mouse.enable_mouse_event()
+local success = mouse.set_mouse_event(false)
 debug.print(success)
 ```
 
@@ -51,12 +59,17 @@ debug.print(success)
 ```lua
 true
 ```
+
+### 额外说明
+
+- 默认值为 `true`。从开启切换为 `false` 时，会丢弃尚未投递的旧 `mouse` 事件。
+- 迁移说明：原 `mouse.enable_mouse_event()` / `mouse.disable_mouse_event()` 已统一替换为 `mouse.set_mouse_event(true)` / `mouse.set_mouse_event(false)`。
 
 ---
 
-## `disable_mouse_event`
+## `get_mouse_event`
 
-关闭接收原生鼠标事件，并丢弃尚未投递的 `mouse` 事件。
+获取是否开启接收原生鼠标事件。
 
 ### 限制
 
@@ -65,22 +78,22 @@ true
 ### 调用
 
 ```lua
-mouse.disable_mouse_event
+mouse.get_mouse_event
 ```
 
 ### 返回值
 
 返回一个值。
 
-| 类型    | 说明         |
-| ------- | ------------ |
-| boolean | 设置是否成功 |
+| 类型    | 说明                     |
+| ------- | ------------------------ |
+| boolean | 当前是否开启原生鼠标事件 |
 
 ### 示例
 
 ```lua
-local success = mouse.disable_mouse_event()
-debug.print(success)
+local enabled = mouse.get_mouse_event()
+debug.print(enabled)
 ```
 
 **输出：**
@@ -88,3 +101,7 @@ debug.print(success)
 ```lua
 true
 ```
+
+### 额外说明
+
+- 只读查询，无副作用。

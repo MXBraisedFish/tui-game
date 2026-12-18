@@ -307,7 +307,7 @@ end
 
 ```lua
 function Init(ctx)
-  keyboard.enable_key_event()
+  keyboard.set_key_event(true)
 end
 
 function HandleEvent(event)
@@ -389,7 +389,7 @@ end
 
 ```lua
 function Init(ctx)
-  ime.enable_input_event()
+  ime.set_input_event(true)
 end
 
 function HandleEvent(event)

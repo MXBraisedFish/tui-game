@@ -140,7 +140,7 @@ def verify_deployment(root, cwd, logs, platform):
         raise RuntimeError("Deployment path incorrectly depends on the current working directory")
     if platform == "windows":
         checks.append(command(
-            ["pwsh", "-NoProfile", "-File", cwd / "tools/check_windows_runtime.ps1", exe],
+            ["pwsh", "-NoProfile", "-File", Path(__file__).resolve().with_name("check_windows_runtime.ps1"), exe],
             cwd, logs / "windows-imports.txt",
         ))
     return checks
@@ -267,4 +267,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

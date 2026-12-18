@@ -11,10 +11,12 @@ use super::surface::{
 use super::{CanvasCell, buffer::CanvasBuffer, top_layer::TopLayer};
 use tg_core_geometry::{Rect, Size};
 use tg_core_style::{TextColor, TextStyle};
-use tg_core_unicode::graphemes;
+use tg_core_unicode::grapheme_columns;
 use tg_service_layout::LayoutService;
-use tg_service_rich_text::RichTextSegment;
-use tg_service_text_layout::{self as text_layout, DrawTextParams, LayoutLine, TextAlign};
+use tg_service_rich_text::{RichTextSegment, TextMode};
+use tg_service_text_layout::{
+  self as text_layout, DrawTextParams, LayoutLine, TextAlign, TextWrapMode,
+};
 
 /// The public entry point for canvas operations.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -535,8 +537,39 @@ impl CanvasService {
   /// * `y` - The vertical coordinate in terminal cells.
   /// * `params` - The formatting or rendering parameters.
   pub fn text_at(&mut self, x: i32, y: i32, params: &DrawTextParams) {
-    let lines = text_layout::layout_text_lines(params);
-    Self::draw_layout_lines(&mut self.base, x, y, params.line_align, &lines);
+    Self::draw_text_params_to(&mut self.base, x, y, params);
+  }
+
+  /// Write a single-line styled text run directly to the base buffer or a visible slice.
+  ///
+  /// Bypasses rich-text parsing and multi-line layout for pre-styled batch grid runs.
+  pub fn styled_text_at(
+    &mut self,
+    surface: Option<SliceId>,
+    x: i32,
+    y: i32,
+    text: &str,
+    style: TextStyle,
+  ) -> bool {
+    match surface {
+      None => {
+        Self::styled_text_to(&mut self.base, x, y, text, style);
+        true
+      }
+      Some(id) => {
+        let Some(slice) = self.slices.get_mut(&id).filter(|slice| slice.visible) else {
+          return false;
+        };
+        Self::styled_text_to(
+          &mut slice.buffer,
+          x.saturating_sub(i32::from(slice.source_x)),
+          y.saturating_sub(i32::from(slice.source_y)),
+          text,
+          style,
+        );
+        true
+      }
+    }
   }
 
   /// Write styled text to the base buffer with grapheme-width and surface clipping rules.
@@ -579,9 +612,16 @@ impl CanvasService {
   /// * `y` - The vertical coordinate in terminal cells.
   /// * `params` - The formatting or rendering parameters.
   pub fn text_at_on(&mut self, id: SliceId, x: i32, y: i32, params: &DrawTextParams) -> bool {
-    self.text_layout_at_on(id, (x, y), params.line_align, || {
-      text_layout::layout_text_lines(params)
-    })
+    let Some(slice) = self.slices.get_mut(&id).filter(|slice| slice.visible) else {
+      return false;
+    };
+    Self::draw_text_params_to(
+      &mut slice.buffer,
+      x.saturating_sub(i32::from(slice.source_x)),
+      y.saturating_sub(i32::from(slice.source_y)),
+      params,
+    );
+    true
   }
 
   /// Write resolved text lines to a visible slice, building them only if it exists.
@@ -694,8 +734,7 @@ impl CanvasService {
     else {
       return false;
     };
-    let lines = text_layout::layout_text_lines(params);
-    Self::draw_layout_lines(&mut scroll_box.buffer, x, y, params.line_align, &lines);
+    Self::draw_text_params_to(&mut scroll_box.buffer, x, y, params);
     true
   }
 
@@ -765,8 +804,7 @@ impl CanvasService {
   /// * `y` - The vertical coordinate in terminal cells.
   /// * `params` - The formatting or rendering parameters.
   pub fn host_text_at(&mut self, x: i32, y: i32, params: &DrawTextParams) {
-    let lines = text_layout::layout_text_lines(params);
-    Self::draw_layout_lines(&mut self.host, x, y, params.line_align, &lines);
+    Self::draw_text_params_to(&mut self.host, x, y, params);
   }
 
   /// Write styled text to the top buffer with grapheme-width and surface clipping rules.
@@ -782,8 +820,7 @@ impl CanvasService {
   /// * `y` - The vertical coordinate in terminal cells.
   /// * `params` - The formatting or rendering parameters.
   pub fn top_text_at(&mut self, x: i32, y: i32, params: &DrawTextParams) {
-    let lines = text_layout::layout_text_lines(params);
-    Self::draw_layout_lines(self.top.buffer_mut(), x, y, params.line_align, &lines);
+    Self::draw_text_params_to(self.top.buffer_mut(), x, y, params);
   }
 
   /// Paint a measured line on the top surface at its resolved position.
@@ -931,41 +968,88 @@ impl CanvasService {
     }
   }
 
+  fn draw_text_params_to(buffer: &mut CanvasBuffer, x: i32, y: i32, params: &DrawTextParams) {
+    let direct_text = match params.text_mode {
+      TextMode::Plain => Some(params.text.as_str()),
+      TextMode::Auto if !params.text.starts_with("f%") => Some(
+        params
+          .text
+          .strip_prefix(r"\f")
+          .map_or(params.text.as_str(), |_| &params.text[1..]),
+      ),
+      _ => None,
+    };
+    if let Some(text) = direct_text
+      && params.max_width.is_none()
+      && params.max_height.is_none()
+      && params.line_align == TextAlign::Left
+      && !text.contains('\r')
+    {
+      let has_newline = text.contains('\n');
+      if !has_newline {
+        Self::styled_text_to(buffer, x, y, text, params_style(params));
+        return;
+      }
+      if params.wrap_mode != TextWrapMode::None {
+        let style = params_style(params);
+        for (line_idx, line) in text.split('\n').enumerate() {
+          let row_y = y.saturating_add(i32::try_from(line_idx).unwrap_or(i32::MAX));
+          if row_y >= i32::from(buffer.height()) {
+            break;
+          }
+          Self::styled_text_to(buffer, x, row_y, line, style);
+        }
+        return;
+      }
+    }
+    let lines = text_layout::layout_text_lines(params);
+    Self::draw_layout_lines(buffer, x, y, params.line_align, &lines);
+  }
+
   fn styled_text_to(buffer: &mut CanvasBuffer, x: i32, y: i32, text: &str, style: TextStyle) {
     let Ok(y) = u16::try_from(y) else {
       return;
     };
-    if y >= buffer.height() {
+    if y >= buffer.height() || text.is_empty() {
       return;
     }
 
-    let gs = graphemes(text);
-    let mut cursor_x = x;
     let buffer_width = i32::from(buffer.width());
+    if x >= buffer_width {
+      return;
+    }
 
-    for g in &gs {
+    // Printable ASCII fast path: zero Unicode segmentation, zero heap allocations.
+    if text.is_ascii() && text.bytes().all(|b| b >= 0x20 && b != 0x7F) {
+      let bytes = text.as_bytes();
+      let skip = if x < 0 { x.unsigned_abs() as usize } else { 0 };
+      if skip >= bytes.len() {
+        return;
+      }
+      let dst_x = x.max(0) as u16;
+      buffer.write_ascii_span(dst_x, y, &bytes[skip..], style);
+      return;
+    }
+
+    let mut cursor_x = x;
+    for (grapheme, display_width) in grapheme_columns(text) {
       if cursor_x >= buffer_width {
         break;
       }
 
-      if g.display_width == 0 {
+      if display_width == 0 {
         if let Ok(visible_x) = u16::try_from(cursor_x)
           && visible_x < buffer.width()
         {
-          let final_style = resolve_background(style.clone(), buffer, visible_x, y);
-          buffer.set(visible_x, y, CanvasCell::styled(&g.text, final_style));
+          let final_style = resolve_background(style, buffer, visible_x, y);
+          buffer.set(visible_x, y, CanvasCell::styled(grapheme, final_style));
         }
-
         continue;
       }
 
-      let grapheme_width = i32::try_from(g.display_width).unwrap_or(i32::MAX);
+      let grapheme_width = i32::try_from(display_width).unwrap_or(i32::MAX);
       let next_x = cursor_x.saturating_add(grapheme_width);
-      if next_x <= 0 {
-        cursor_x = next_x;
-        continue;
-      }
-      if cursor_x < 0 {
+      if next_x <= 0 || cursor_x < 0 {
         cursor_x = next_x;
         continue;
       }
@@ -973,9 +1057,9 @@ impl CanvasService {
         break;
       }
       let visible_x = cursor_x as u16;
-      let final_style = resolve_background(style.clone(), buffer, visible_x, y);
-      buffer.set(visible_x, y, CanvasCell::styled(&g.text, final_style));
-      for offset in 1..g.display_width {
+      let final_style = resolve_background(style, buffer, visible_x, y);
+      buffer.set(visible_x, y, CanvasCell::styled(grapheme, final_style));
+      for offset in 1..display_width {
         let cont_x = visible_x.saturating_add(offset as u16);
         buffer.set(cont_x, y, CanvasCell::continuation());
       }
@@ -1379,8 +1463,17 @@ impl CanvasService {
   ) {
     let block_width = lines.iter().map(|line| line.width).max().unwrap_or(0);
     let block_width = i32::try_from(block_width).unwrap_or(i32::MAX);
+    let buffer_width = i32::from(buffer.width());
+    let buffer_height = buffer.height();
 
     for (line_index, line) in lines.iter().enumerate() {
+      let cursor_y = y.saturating_add(i32::try_from(line_index).unwrap_or(i32::MAX));
+      let Ok(uy) = u16::try_from(cursor_y) else {
+        continue;
+      };
+      if uy >= buffer_height {
+        break;
+      }
       let line_width = i32::try_from(line.width).unwrap_or(i32::MAX);
       let offset = match align {
         TextAlign::Left => 0,
@@ -1388,29 +1481,50 @@ impl CanvasService {
         TextAlign::Right => block_width.saturating_sub(line_width),
       };
       let mut cursor_x = x.saturating_add(offset);
-      let cursor_y = y.saturating_add(i32::try_from(line_index).unwrap_or(i32::MAX));
-      let mut run_text = String::new();
-      let mut run_style: Option<&TextStyle> = None;
-      let mut run_width = 0usize;
 
+      // Write pre-segmented layout graphemes directly into buffer without re-concatenation
+      // or a second Unicode segmentation pass.
       for item in &line.items {
-        match run_style {
-          Some(style) if style == &item.style => {}
-          Some(style) => {
-            Self::styled_text_to(buffer, cursor_x, cursor_y, &run_text, style.clone());
-            cursor_x = cursor_x.saturating_add(i32::try_from(run_width).unwrap_or(i32::MAX));
-            run_text.clear();
-            run_width = 0;
-            run_style = Some(&item.style);
-          }
-          None => run_style = Some(&item.style),
+        if cursor_x >= buffer_width {
+          break;
         }
-        run_text.push_str(&item.text);
-        run_width += item.width;
-      }
-
-      if let Some(style) = run_style {
-        Self::styled_text_to(buffer, cursor_x, cursor_y, &run_text, style.clone());
+        if item.width == 0 {
+          if let Ok(visible_x) = u16::try_from(cursor_x)
+            && visible_x < buffer.width()
+          {
+            let final_style = resolve_background(item.style, buffer, visible_x, uy);
+            buffer.set(
+              visible_x,
+              uy,
+              CanvasCell::styled(item.text.as_str(), final_style),
+            );
+          }
+          continue;
+        }
+        let gw = i32::try_from(item.width).unwrap_or(i32::MAX);
+        let next_x = cursor_x.saturating_add(gw);
+        if next_x <= 0 || cursor_x < 0 {
+          cursor_x = next_x;
+          continue;
+        }
+        if next_x > buffer_width {
+          break;
+        }
+        let visible_x = cursor_x as u16;
+        let final_style = resolve_background(item.style, buffer, visible_x, uy);
+        buffer.set(
+          visible_x,
+          uy,
+          CanvasCell::styled(item.text.as_str(), final_style),
+        );
+        for off in 1..item.width {
+          buffer.set(
+            visible_x.saturating_add(off as u16),
+            uy,
+            CanvasCell::continuation(),
+          );
+        }
+        cursor_x = next_x;
       }
     }
   }
@@ -1501,6 +1615,21 @@ fn physical_rect(viewport: Rect, rect: Rect) -> Rect {
 }
 
 // A transparent background inherits the cell already written beneath this text.
+
+fn params_style(params: &DrawTextParams) -> TextStyle {
+  TextStyle {
+    foreground: params.fg,
+    background: params.bg,
+    bold: params.bold,
+    italic: params.italic,
+    underline: params.underline,
+    strike: params.strike,
+    blink: params.blink,
+    reverse: params.reverse,
+    hidden: params.hidden,
+    dim: params.dim,
+  }
+}
 
 fn resolve_background(mut style: TextStyle, buffer: &CanvasBuffer, x: u16, y: u16) -> TextStyle {
   if matches!(style.background, Some(TextColor::Transparent))

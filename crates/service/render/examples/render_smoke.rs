@@ -31,7 +31,7 @@ fn main() {
     },
   );
 
-  let text_at = |x, y| canvas.cell_at(x, y).map(|cell| cell.text.clone());
+  let text_at = |x, y| canvas.cell_at(x, y).map(|cell| cell.text.to_string());
   assert_eq!(text_at(0, 0).as_deref(), Some("┌"));
   assert_eq!(text_at(5, 2).as_deref(), Some("┘"));
   assert_eq!(text_at(8, 1).as_deref(), Some("h"));

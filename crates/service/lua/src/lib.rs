@@ -40,7 +40,8 @@ mod session;
 mod frame;
 
 pub use api::{
-  LuaApiConfig, LuaApiContext, LuaDrawCommand, LuaDrawTarget, LuaHostCommand, LuaKeyboardProvenance,
+  CompiledCellShader, LuaApiConfig, LuaApiContext, LuaDrawCommand, LuaDrawTarget, LuaGridRun,
+  LuaHostCommand, LuaKeyboardProvenance, NativeEffectPass, NativePattern, ShaderCellFilter,
 };
 pub use effects::{LuaCellEffect, LuaEffectRequest, LuaEffectScope};
 pub use events::{

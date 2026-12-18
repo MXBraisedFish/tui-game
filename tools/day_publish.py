@@ -182,12 +182,17 @@ def latest_state(releases, date, sha, run):
     return "draft", current
 
 
+def release_history(repo):
+    pages = json.loads(subprocess.check_output([
+        "gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100",
+    ], text=True))
+    return [release for page in pages for release in page]
+
+
 def publish(repo, output, sha, date, run):
     if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
         raise RuntimeError("Only an authorized scheduled workflow can publish")
-    releases = json.loads(subprocess.check_output([
-        "gh", "api", f"repos/{repo}/releases?per_page=100",
-    ], text=True))
+    releases = release_history(repo)
     status, current = latest_state(releases, date, sha, run)
     if status != "draft":
         print(f"Day release is {status}; no remote changes.")
@@ -201,7 +206,7 @@ def publish(repo, output, sha, date, run):
         ])
     assets = sorted(output.iterdir())
     # A retry may replace assets of this unpublished draft, never a published release.
-    releases = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases?per_page=100"], text=True))
+    releases = release_history(repo)
     draft = next(item for item in releases if item["tag_name"] == tag and item["draft"])
     uploaded = {asset["name"]: asset for asset in draft["assets"]}
     if not uploaded.keys() <= {asset.name for asset in assets}:
@@ -239,4 +244,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -1,5 +1,8 @@
 //! Runtime support for the audio service.
 
+#[cfg(windows)]
+mod wasapi;
+
 use std::{
   collections::HashMap,
   fs::{self, File},
@@ -393,14 +396,24 @@ fn run_audio_runtime(command_rx: Receiver<AudioCommand>, event_tx: EventSink<Aud
   let stream_error_reported = Arc::new(AtomicBool::new(false));
   let stream_error_event_tx = event_tx.clone();
   let callback_error_reported = stream_error_reported.clone();
-  let mut output = DeviceSinkBuilder::from_default_device()
-    .map(|builder| {
-      builder.with_error_callback(move |_error| {
-        report_backend_failure_once(&stream_error_event_tx, &callback_error_reported);
+  #[cfg(windows)]
+  let apartment = wasapi::AudioApartment::enter();
+  #[cfg(windows)]
+  let can_open_output = apartment.is_some();
+  #[cfg(not(windows))]
+  let can_open_output = true;
+  let mut output = if can_open_output {
+    DeviceSinkBuilder::from_default_device()
+      .map(|builder| {
+        builder.with_error_callback(move |_error| {
+          report_backend_failure_once(&stream_error_event_tx, &callback_error_reported);
+        })
       })
-    })
-    .and_then(DeviceSinkBuilder::open_stream)
-    .ok();
+      .and_then(DeviceSinkBuilder::open_stream)
+      .ok()
+  } else {
+    None
+  };
   let capture_state = Arc::new(CaptureTapState::default());
   let mut output_player = None;
   let playback_mixer = output.as_ref().map(|output| {

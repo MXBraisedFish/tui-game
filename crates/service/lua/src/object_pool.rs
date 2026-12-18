@@ -14,7 +14,7 @@ mod progressbar;
 pub(crate) use markdown::LuaMarkdownBinding;
 pub(crate) use progressbar::LuaProgressbarBinding;
 mod scene;
-pub(crate) use scene::ReplayStep;
+pub(crate) use scene::{ReplayStep, RustEffectStep};
 mod scrollbox;
 pub(crate) use input::LuaInputBinding;
 pub(crate) use link::LuaLinkBinding;
@@ -118,6 +118,9 @@ pub struct LuaObjectPool {
   /// The character shaders owned by this session.
   pub(crate) effects: BTreeMap<u64, crate::LuaCellEffect>,
   pub(crate) next_effect_id: u64,
+  /// Compiled L2 loop-free register bytecode shaders owned by this session.
+  pub(crate) shaders: BTreeMap<u64, Rc<crate::CompiledCellShader>>,
+  pub(crate) next_shader_id: u64,
   pub(crate) scrollboxes: BTreeMap<u64, LuaScrollboxBinding>,
   pub(crate) next_scrollbox_id: u64,
   pub(crate) markdowns: BTreeMap<u64, LuaMarkdownBinding>,
@@ -148,6 +151,8 @@ impl LuaObjectPool {
       table_clock: Duration::ZERO,
       effects: BTreeMap::new(),
       next_effect_id: 0,
+      shaders: BTreeMap::new(),
+      next_shader_id: 0,
       scrollboxes: BTreeMap::new(),
       next_scrollbox_id: 0,
       markdowns: BTreeMap::new(),

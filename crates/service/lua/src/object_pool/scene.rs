@@ -18,6 +18,89 @@ struct SceneCommand {
   layout: Option<Vec<LayoutLine>>,
 }
 
+/// A Rust-native L1 pipeline or L2 compiled bytecode shader step requiring zero Lua callbacks.
+pub(crate) enum RustEffectStep {
+  Native {
+    scope: crate::LuaEffectScope,
+    target: LuaDrawTarget,
+    x: i32,
+    y: i32,
+    width: u16,
+    height: u16,
+    pass: crate::NativeEffectPass,
+  },
+  Compiled {
+    scope: crate::LuaEffectScope,
+    target: LuaDrawTarget,
+    x: i32,
+    y: i32,
+    width: u16,
+    height: u16,
+    filter: crate::ShaderCellFilter,
+    shader: Rc<crate::CompiledCellShader>,
+    uniforms: [f32; 16],
+  },
+}
+
+impl RustEffectStep {
+  pub(crate) fn scope(&self) -> crate::LuaEffectScope {
+    match self {
+      Self::Native { scope, .. } | Self::Compiled { scope, .. } => *scope,
+    }
+  }
+
+  pub(crate) fn target(&self) -> LuaDrawTarget {
+    match self {
+      Self::Native { target, .. } | Self::Compiled { target, .. } => *target,
+    }
+  }
+
+  pub(crate) fn apply_to_buffer(
+    &self,
+    buffer: &mut tg_service_canvas::buffer::CanvasBuffer,
+    offset: (i32, i32),
+  ) {
+    match self {
+      Self::Native {
+        x,
+        y,
+        width,
+        height,
+        pass,
+        ..
+      } => {
+        pass.apply(
+          buffer,
+          x.saturating_sub(offset.0),
+          y.saturating_sub(offset.1),
+          *width,
+          *height,
+        );
+      }
+      Self::Compiled {
+        x,
+        y,
+        width,
+        height,
+        filter,
+        shader,
+        uniforms,
+        ..
+      } => {
+        shader.execute(
+          buffer,
+          x.saturating_sub(offset.0),
+          y.saturating_sub(offset.1),
+          *width,
+          *height,
+          *filter,
+          uniforms,
+        );
+      }
+    }
+  }
+}
+
 // Keep commands inline to avoid one heap allocation per draw in the frame loop.
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum ReplayStep {
@@ -26,6 +109,7 @@ pub(crate) enum ReplayStep {
   Begin(SliceId),
   End(SliceId),
   Effect(crate::LuaEffectRequest),
+  RustEffect(RustEffectStep),
 }
 
 impl LuaObjectPool {
@@ -60,8 +144,42 @@ impl LuaObjectPool {
     }
     let steps = self.prepare_draw_commands(canvas, commands);
     let mut skipped = 0;
+    let mut canvas_rust_effects = Vec::new();
     for step in steps {
-      self.replay_step(render, canvas, step, &mut skipped);
+      match step {
+        ReplayStep::RustEffect(effect) => {
+          if skipped > 0 {
+            continue;
+          }
+          if effect.scope() == crate::LuaEffectScope::Canvas {
+            canvas_rust_effects.push(effect);
+          } else {
+            let target = match effect.target() {
+              LuaDrawTarget::Base => None,
+              LuaDrawTarget::Slice(id) => Some(id),
+            };
+            if let Some((buffer, offset)) = canvas.cell_effect_buffer(target) {
+              effect.apply_to_buffer(buffer, offset);
+            }
+          }
+        }
+        other => self.replay_step(render, canvas, other, &mut skipped),
+      }
+    }
+    if !canvas_rust_effects.is_empty() {
+      if canvas.is_base_only() && canvas.composed_canvas().is_none() {
+        if let Some((buffer, offset)) = canvas.cell_effect_buffer(None) {
+          for effect in &canvas_rust_effects {
+            effect.apply_to_buffer(buffer, offset);
+          }
+        }
+      } else {
+        let mut buffer = tg_service_render_pipeline::FrameCompositor::new().compose_canvas(canvas);
+        for effect in &canvas_rust_effects {
+          effect.apply_to_buffer(&mut buffer, (0, 0));
+        }
+        canvas.set_composed_canvas(buffer);
+      }
     }
     self.finish_pointer_frame();
     Ok(())
@@ -80,6 +198,50 @@ impl LuaObjectPool {
           if request.effect.scope == crate::LuaEffectScope::Canvas =>
         {
           canvas_effects.push(ReplayStep::Effect(request));
+          continue;
+        }
+        LuaDrawCommand::NativeEffect {
+          scope,
+          target,
+          x,
+          y,
+          width,
+          height,
+          pass,
+        } if scope == crate::LuaEffectScope::Canvas => {
+          canvas_effects.push(ReplayStep::RustEffect(RustEffectStep::Native {
+            scope,
+            target,
+            x,
+            y,
+            width,
+            height,
+            pass,
+          }));
+          continue;
+        }
+        LuaDrawCommand::CompiledShader {
+          scope,
+          target,
+          x,
+          y,
+          width,
+          height,
+          filter,
+          shader,
+          uniforms,
+        } if scope == crate::LuaEffectScope::Canvas => {
+          canvas_effects.push(ReplayStep::RustEffect(RustEffectStep::Compiled {
+            scope,
+            target,
+            x,
+            y,
+            width,
+            height,
+            filter,
+            shader,
+            uniforms,
+          }));
           continue;
         }
         command => command,
@@ -310,7 +472,32 @@ impl LuaObjectPool {
           );
           (*x, *y, Size { width, height })
         }
-        LuaDrawCommand::EraseRect { .. } | LuaDrawCommand::Effect(_) => continue,
+        LuaDrawCommand::Grid { x, y, runs, .. } if scrollbox.is_some() => {
+          let mut max_w = 0_u16;
+          let mut max_h = 0_u16;
+          for run in runs {
+            let rx = i64::from(*x) + i64::from(run.dx);
+            let ry = i64::from(*y) + i64::from(run.dy);
+            let rw = tg_core_unicode::display_width(&run.text) as i64;
+            if rw > 0 && rx + rw > 0 && ry + 1 > 0 {
+              max_w = max_w.max((rx + rw).clamp(0, i64::from(u16::MAX)) as u16);
+              max_h = max_h.max((ry + 1).clamp(0, i64::from(u16::MAX)) as u16);
+            }
+          }
+          (
+            0,
+            0,
+            Size {
+              width: max_w,
+              height: max_h,
+            },
+          )
+        }
+        LuaDrawCommand::Grid { .. }
+        | LuaDrawCommand::EraseRect { .. }
+        | LuaDrawCommand::Effect(_)
+        | LuaDrawCommand::NativeEffect { .. }
+        | LuaDrawCommand::CompiledShader { .. } => continue,
       };
       if size.width > 0
         && size.height > 0
@@ -414,7 +601,51 @@ impl LuaObjectPool {
             self.plan_embedded(id, commands, ordered_slices, steps, depth + 1);
           }
         }
-        (LuaDrawCommand::Effect(request), _) => effects.push(request),
+        (LuaDrawCommand::Effect(request), _) => effects.push(ReplayStep::Effect(request)),
+        (
+          LuaDrawCommand::NativeEffect {
+            scope,
+            target,
+            x,
+            y,
+            width,
+            height,
+            pass,
+          },
+          _,
+        ) => effects.push(ReplayStep::RustEffect(RustEffectStep::Native {
+          scope,
+          target,
+          x,
+          y,
+          width,
+          height,
+          pass,
+        })),
+        (
+          LuaDrawCommand::CompiledShader {
+            scope,
+            target,
+            x,
+            y,
+            width,
+            height,
+            filter,
+            shader,
+            uniforms,
+          },
+          _,
+        ) => effects.push(ReplayStep::RustEffect(RustEffectStep::Compiled {
+          scope,
+          target,
+          x,
+          y,
+          width,
+          height,
+          filter,
+          shader,
+          uniforms,
+        })),
         (command, _) => steps.push(ReplayStep::Draw(command)),
       }
     }
@@ -430,7 +661,7 @@ impl LuaObjectPool {
         }
       }
     }
-    steps.extend(effects.into_iter().map(ReplayStep::Effect));
+    steps.extend(effects);
   }
 
   fn plan_embedded(
@@ -582,7 +813,25 @@ impl LuaObjectPool {
     command: LuaDrawCommand,
   ) {
     match command {
-      LuaDrawCommand::Surface { .. } | LuaDrawCommand::Effect(_) => {}
+      LuaDrawCommand::Surface { .. }
+      | LuaDrawCommand::Effect(_)
+      | LuaDrawCommand::NativeEffect { .. }
+      | LuaDrawCommand::CompiledShader { .. } => {}
+      LuaDrawCommand::Grid { target, x, y, runs } => {
+        let surface = match target {
+          LuaDrawTarget::Base => None,
+          LuaDrawTarget::Slice(id) => Some(id),
+        };
+        for run in &runs {
+          canvas.styled_text_at(
+            surface,
+            x.saturating_add(run.dx),
+            y.saturating_add(run.dy),
+            &run.text,
+            run.style,
+          );
+        }
+      }
       LuaDrawCommand::Progressbar { id, target, x, y } => {
         self.draw_progressbar(id, target, (x, y), canvas)
       }
@@ -667,7 +916,10 @@ impl LuaObjectPool {
 fn command_target(command: &LuaDrawCommand) -> LuaDrawTarget {
   match command {
     LuaDrawCommand::Effect(request) => request.target,
-    LuaDrawCommand::Progressbar { target, .. }
+    LuaDrawCommand::NativeEffect { target, .. }
+    | LuaDrawCommand::CompiledShader { target, .. }
+    | LuaDrawCommand::Grid { target, .. }
+    | LuaDrawCommand::Progressbar { target, .. }
     | LuaDrawCommand::Table { target, .. }
     | LuaDrawCommand::Surface { target, .. }
     | LuaDrawCommand::Link { target, .. }

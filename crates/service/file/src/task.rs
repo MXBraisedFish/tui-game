@@ -896,12 +896,17 @@ fn create_lua_directory_tree(root: &Path, target: &Path) -> Result<(), FileFailu
 
 fn remove_lua_path(path: &Path, recursive: bool) -> Result<(), FileFailure> {
   let metadata = fs::symlink_metadata(path)?;
-  if metadata.file_type().is_symlink() {
-    return if fs::metadata(path).is_ok_and(|target| target.is_dir()) {
-      fs::remove_dir(path).map_err(FileFailure::from)
-    } else {
-      fs::remove_file(path).map_err(FileFailure::from)
-    };
+  let file_type = metadata.file_type();
+  if file_type.is_symlink() {
+    #[cfg(windows)]
+    {
+      use std::os::windows::fs::FileTypeExt;
+
+      if file_type.is_symlink_dir() {
+        return fs::remove_dir(path).map_err(FileFailure::from);
+      }
+    }
+    return fs::remove_file(path).map_err(FileFailure::from);
   }
   if metadata.is_file() {
     return fs::remove_file(path).map_err(FileFailure::from);
@@ -1763,9 +1768,13 @@ mod tests {
     let link = directory.join("link");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("kept.txt"), "kept").unwrap();
-    if create_directory_link(&target, &link).is_err() {
-      fs::remove_dir_all(directory).unwrap();
-      return;
+    if let Err(error) = create_directory_link(&target, &link) {
+      #[cfg(windows)]
+      if error.raw_os_error() == Some(1314) {
+        fs::remove_dir_all(directory).unwrap();
+        return;
+      }
+      panic!("create directory link: {error}");
     }
 
     let relative = SafeRelativePath::parse("link").unwrap();
@@ -1775,6 +1784,14 @@ mod tests {
     remove_lua_path(&removable, true).unwrap();
     assert!(fs::symlink_metadata(&link).is_err());
     assert!(target.join("kept.txt").is_file());
+
+    let missing_target = directory.join("missing");
+    create_directory_link(&missing_target, &link).unwrap();
+    let removable =
+      resolve_sandbox_path(&directory, &relative, SandboxPathKind::Removable).unwrap();
+    remove_lua_path(&removable, false).unwrap();
+    assert!(link.symlink_metadata().is_err());
+    assert!(!missing_target.exists());
     fs::remove_dir_all(directory).unwrap();
   }
 

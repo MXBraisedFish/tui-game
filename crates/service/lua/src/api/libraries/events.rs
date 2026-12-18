@@ -34,25 +34,26 @@ pub(super) fn events(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       })?,
     )?;
   }
-  for (name, enabled) in [
-    ("enable_focus_release_events", true),
-    ("disable_focus_release_events", false),
-  ] {
-    let state = state.clone();
-    source.raw_set(
-      name,
-      lua.create_function(move |_, values: MultiValue| {
-        let method = if enabled {
-          "events.enable_focus_release_events"
-        } else {
-          "events.disable_focus_release_events"
-        };
-        require_game(&state.borrow(), method)?;
-        args::no_args(method, values)?;
-        state.borrow_mut().input.focus_release = enabled;
-        Ok(true)
-      })?,
-    )?;
-  }
+  let setter_state = state.clone();
+  source.raw_set(
+    "set_focus_release_events",
+    lua.create_function(move |_, values: MultiValue| {
+      let method = "events.set_focus_release_events";
+      require_game(&setter_state.borrow(), method)?;
+      let enabled = args::boolean(args::one(method, "enabled", values)?, method, "enabled")?;
+      setter_state.borrow_mut().input.focus_release = enabled;
+      Ok(true)
+    })?,
+  )?;
+  source.raw_set(
+    "get_focus_release_events",
+    lua.create_function(move |_, values: MultiValue| {
+      let method = "events.get_focus_release_events";
+      let api = state.borrow();
+      require_game(&api, method)?;
+      args::no_args(method, values)?;
+      Ok(api.input.focus_release)
+    })?,
+  )?;
   readonly::proxy(lua, source)
 }

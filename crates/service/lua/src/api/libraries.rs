@@ -35,6 +35,7 @@ mod draw;
 mod effect;
 mod frame;
 pub(crate) use effect::process_buffer as process_effect_buffer;
+pub use effect::{CompiledCellShader, NativeEffectPass, NativePattern, ShaderCellFilter};
 mod encoding;
 mod events;
 mod file;
@@ -63,8 +64,8 @@ mod widget_scrollbox;
 mod widget_table;
 
 use measurement::{
-  draw_target_size, draw_text_parameters, parse_color, parse_draw_target, parse_draw_text_params,
-  positional_table, positive_u16,
+  draw_target_size, parse_color, parse_draw_target, parse_draw_text_direct, positional_table,
+  positive_u16, positive_u16_value,
 };
 use string::rich_text_params;
 

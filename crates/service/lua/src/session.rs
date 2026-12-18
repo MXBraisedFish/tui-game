@@ -823,11 +823,14 @@ impl LuaSession {
       ));
     }
     let commands = self.take_draw_commands();
-    canvas.begin_cell_source_tracking();
-    if !commands
+    let has_effects = commands
       .iter()
-      .any(|command| matches!(command, LuaDrawCommand::Effect(_)))
-    {
+      .any(|command| matches!(command, LuaDrawCommand::Effect(_)));
+    if !has_effects {
+      let base_only = canvas.is_base_only();
+      if !base_only {
+        canvas.begin_cell_source_tracking();
+      }
       let result = self
         .with_objects_mut(|objects| objects.replay_draw_commands(render, canvas, commands))
         .unwrap_or_else(|| {
@@ -837,10 +840,15 @@ impl LuaSession {
         })
         .map_err(|error| self.error(LuaErrorStage::Callback, Some("Effect"), error));
       if result.is_ok() {
-        self.record_completed_frame(canvas);
+        if base_only && canvas.is_base_only() {
+          self.api_state.borrow_mut().completed_frame = Some(Rc::new(canvas.snapshot_base_only()));
+        } else {
+          self.record_completed_frame(canvas);
+        }
       }
       return result;
     }
+    canvas.begin_cell_source_tracking();
     let steps = self
       .with_objects_mut(|objects| objects.prepare_draw_commands(canvas, commands))
       .ok_or_else(|| {
@@ -855,40 +863,70 @@ impl LuaSession {
     let mut steps = Some(steps);
     self.api_state.borrow_mut().phase = LuaCallPhase::Effect;
     let outcome = self.lua.scope(|scope| {
+      enum PendingCanvasEffect {
+        Lua(crate::LuaEffectRequest),
+        Rust(crate::object_pool::RustEffectStep),
+      }
       let function = scope.create_function_mut(|lua, ()| {
         let mut skipped = 0;
-        let mut canvas_effects = Vec::new();
+        let mut canvas_effects: Vec<PendingCanvasEffect> = Vec::new();
         for step in steps.take().unwrap_or_default() {
-          if let crate::object_pool::ReplayStep::Effect(request) = step {
-            if skipped > 0 {
-              continue;
-            }
-            if request.effect.scope == crate::LuaEffectScope::Canvas {
-              canvas_effects.push(request);
-            } else {
-              let target = match request.target {
-                crate::LuaDrawTarget::Base => None,
-                crate::LuaDrawTarget::Slice(id) => Some(id),
-              };
-              if let Some((buffer, offset)) = canvas.cell_effect_buffer(target) {
-                let changes = api::process_effect_buffer(lua, &request, buffer, offset)?;
-                canvas.project_cell_changes(&changes, false);
+          match step {
+            crate::object_pool::ReplayStep::Effect(request) => {
+              if skipped > 0 {
+                continue;
+              }
+              if request.effect.scope == crate::LuaEffectScope::Canvas {
+                canvas_effects.push(PendingCanvasEffect::Lua(request));
+              } else {
+                let target = match request.target {
+                  crate::LuaDrawTarget::Base => None,
+                  crate::LuaDrawTarget::Slice(id) => Some(id),
+                };
+                if let Some((buffer, offset)) = canvas.cell_effect_buffer(target) {
+                  let changes = api::process_effect_buffer(lua, &request, buffer, offset)?;
+                  canvas.project_cell_changes(&changes, false);
+                }
               }
             }
-          } else {
-            let mut objects = objects.borrow_mut();
-            let pool = objects.as_mut().ok_or_else(|| {
-              mlua::Error::RuntimeError("session object pool is unavailable".into())
-            })?;
-            pool.replay_step(render, canvas, step, &mut skipped);
+            crate::object_pool::ReplayStep::RustEffect(rust_effect) => {
+              if skipped > 0 {
+                continue;
+              }
+              if rust_effect.scope() == crate::LuaEffectScope::Canvas {
+                canvas_effects.push(PendingCanvasEffect::Rust(rust_effect));
+              } else {
+                let target = match rust_effect.target() {
+                  crate::LuaDrawTarget::Base => None,
+                  crate::LuaDrawTarget::Slice(id) => Some(id),
+                };
+                if let Some((buffer, offset)) = canvas.cell_effect_buffer(target) {
+                  rust_effect.apply_to_buffer(buffer, offset);
+                }
+              }
+            }
+            other => {
+              let mut objects = objects.borrow_mut();
+              let pool = objects.as_mut().ok_or_else(|| {
+                mlua::Error::RuntimeError("session object pool is unavailable".into())
+              })?;
+              pool.replay_step(render, canvas, other, &mut skipped);
+            }
           }
         }
         if !canvas_effects.is_empty() {
           let mut buffer =
             tg_service_render_pipeline::FrameCompositor::new().compose_canvas(canvas);
-          for request in canvas_effects {
-            let changes = api::process_effect_buffer(lua, &request, &mut buffer, (0, 0))?;
-            canvas.project_cell_changes(&changes, true);
+          for effect in canvas_effects {
+            match effect {
+              PendingCanvasEffect::Lua(request) => {
+                let changes = api::process_effect_buffer(lua, &request, &mut buffer, (0, 0))?;
+                canvas.project_cell_changes(&changes, true);
+              }
+              PendingCanvasEffect::Rust(rust_effect) => {
+                rust_effect.apply_to_buffer(&mut buffer, (0, 0));
+              }
+            }
           }
           canvas.set_composed_canvas(buffer);
         }
@@ -1817,6 +1855,7 @@ where
   let hook_instructions = Rc::clone(&instructions);
   let hook_exceeded = Rc::clone(&exceeded);
   let hook_api_state = api_state.clone();
+  let hook_ticks = Cell::new(0_u32);
   thread
     .set_hook(
       HookTriggers::new().every_nth_instruction(hook_interval),
@@ -1825,9 +1864,11 @@ where
           .get()
           .saturating_add(u64::from(hook_interval));
         hook_instructions.set(current);
+        let ticks = hook_ticks.get().wrapping_add(1);
+        hook_ticks.set(ticks);
         let limit = if current > budget.max_instructions {
           Some(LuaExecutionLimitKind::Instructions)
-        } else if hook_clock.charged_elapsed() > budget.hard_duration {
+        } else if (ticks & 3) == 0 && hook_clock.charged_elapsed() > budget.hard_duration {
           Some(LuaExecutionLimitKind::Time)
         } else {
           None
@@ -2638,8 +2679,18 @@ mod tests {
       })
     );
 
+    let mut format_result = lua_to_json(format_result, 0, 32, &mut HashSet::new()).unwrap();
+    let native_format = format_result.as_object_mut().unwrap();
+    // The C library used by native Lua can include a sign bit in the spelling of NaN.
+    for key in ["fixed_nan", "fixed_negative_nan"] {
+      let value = native_format.remove(key).unwrap();
+      assert!(
+        matches!(value.as_str(), Some("nan" | "-nan")),
+        "{key}: {value}"
+      );
+    }
     assert_eq!(
-      lua_to_json(format_result, 0, 32, &mut HashSet::new()).unwrap(),
+      format_result,
       serde_json::json!({
         "formatted": "v:0007",
         "general_scientific": "1.23e+04",
@@ -2651,8 +2702,6 @@ mod tests {
         "scientific": "1.25e+01",
         "scientific_upper": "1.25E+01",
         "fixed_infinity": "inf",
-        "fixed_nan": "nan",
-        "fixed_negative_nan": "nan",
         "fixed_negative_infinity": "-inf",
         "quoted_nul": "\"a\\0b\"",
         "quoted_control": "\"\\1\"",
@@ -6069,17 +6118,19 @@ mod tests {
       "game.save_best",
       "events.skip_actions",
       "events.clear_actions",
-      "events.enable_focus_release_events",
-      "events.disable_focus_release_events",
+      "events.set_focus_release_events",
+      "events.get_focus_release_events",
       "ime.lock",
       "ime.unlock",
       "ime.write_clipboard",
-      "ime.enable_input_event",
-      "ime.disable_input_event",
-      "keyboard.enable_action_event",
-      "keyboard.disable_action_event",
-      "keyboard.enable_key_event",
-      "keyboard.disable_key_event",
+      "ime.set_input_event",
+      "ime.get_input_event",
+      "keyboard.set_action_event",
+      "keyboard.get_action_event",
+      "keyboard.set_key_event",
+      "keyboard.get_key_event",
+      "mouse.set_mouse_event",
+      "mouse.get_mouse_event",
       "file.write",
       "file.list_dir",
       "file.create_dir",
@@ -6699,7 +6750,7 @@ mod tests {
   fn game_file_access_and_debug_logging_are_independently_gated() {
     let package_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
       .join("../../..")
-      .join("test_package/game/permissions_lab");
+      .join("tests/packages/game/permissions_lab");
     let entry_path = package_root.join("scripts/main.lua");
     let make_spec = || LuaSessionSpec {
       package_id: "test_permissions_lab".to_string(),
@@ -7056,11 +7107,12 @@ mod tests {
         debug.assert(ime.lock() == false)
         debug.assert(ime.unlock() == false)
         debug.assert(ime.unlock({restore_ime=false}) == false)
-        for _, fn in ipairs({ime.enable_input_event, ime.disable_input_event}) do
-          debug.assert(fn() == true and fn() == true)
-          debug.assert(not select(1, debug.pcall(function() fn({}) end)))
+        for _, enabled in ipairs({true, false}) do
+          debug.assert(ime.set_input_event(enabled))
+          debug.assert(ime.set_input_event(enabled))
+          debug.assert(ime.get_input_event() == enabled)
         end
-        debug.assert(ime.enable_input_event())
+        debug.assert(ime.set_input_event(true))
         for _, call in ipairs({
           function() ime.lock(nil) end,
           function() ime.unlock(false) end,
@@ -7118,14 +7170,14 @@ mod tests {
       r#"
       local seen = {}
       function Init(ctx)
-        debug.assert(ime.enable_input_event())
+        debug.assert(ime.set_input_event(true))
       end
       function HandleEvent(e)
         if e.type == "input" then
           seen[#seen+1] = e.data.text
           if e.data.text == "toggle" then
-            ime.disable_input_event()
-            ime.enable_input_event()
+            ime.set_input_event(false)
+            ime.set_input_event(true)
           end
         end
       end
@@ -7213,9 +7265,8 @@ mod tests {
       r#"
       local seen = 0
       function Init(ctx)
-        debug.assert(keyboard.enable_key_event())
-        debug.assert(not debug.pcall(mouse.enable_mouse_event, true))
-        debug.assert(not debug.pcall(mouse.disable_mouse_event, true))
+        debug.assert(keyboard.set_key_event(true))
+        debug.assert(mouse.get_mouse_event())
       end
       function HandleEvent(event)
         if event.type == "mouse" then seen = seen + 1 end
@@ -7228,8 +7279,8 @@ mod tests {
     let Value::Table(library) = session.environment_value("mouse") else {
       panic!("mouse library is unavailable");
     };
-    let enable = library.get::<Function>("enable_mouse_event").unwrap();
-    let disable = library.get::<Function>("disable_mouse_event").unwrap();
+    let set = library.get::<Function>("set_mouse_event").unwrap();
+    let get = library.get::<Function>("get_mouse_event").unwrap();
     let mouse = Data::mouse(MouseEvent {
       kind: MouseEventKind::Press,
       button: Some(MouseButton::Left),
@@ -7248,8 +7299,9 @@ mod tests {
     let action_generation = session.input_generation(&action).unwrap();
     let key_generation = session.input_generation(&key).unwrap();
     let original = session.input_generation(&mouse).unwrap();
-    assert!(disable.call::<bool>(()).unwrap());
-    assert!(disable.call::<bool>(()).unwrap());
+    assert!(set.call::<bool>(false).unwrap());
+    assert!(set.call::<bool>(false).unwrap());
+    assert!(!get.call::<bool>(()).unwrap());
     assert_eq!(session.input_generation(&mouse), None);
     let send = |session: &mut LuaSession, generation| {
       session
@@ -7264,7 +7316,8 @@ mod tests {
         .unwrap();
     };
     send(&mut session, original);
-    assert!(enable.call::<bool>(()).unwrap());
+    assert!(set.call::<bool>(true).unwrap());
+    assert!(get.call::<bool>(()).unwrap());
     let current = session.input_generation(&mouse).unwrap();
     assert_ne!(current, original);
     assert_eq!(session.input_generation(&action), Some(action_generation));
@@ -7275,34 +7328,50 @@ mod tests {
   }
 
   #[test]
-  fn mouse_subscription_methods_require_a_game_session() {
+  fn input_event_switches_validate_arguments_and_report_session_defaults() {
     let source = valid_script(
       r#"
       function Init(ctx)
-        for _, method in ipairs({mouse.enable_mouse_event, mouse.disable_mouse_event}) do
-          local ok, error = debug.pcall(method)
-          debug.assert(not ok and string.find(error, "requires a game session"))
+        for _, switch in ipairs({
+          {keyboard, "action_event", true}, {keyboard, "key_event", false},
+          {mouse, "mouse_event", true}, {ime, "input_event", false},
+          {events, "focus_release_events", true},
+        }) do
+          local library, suffix, default = table.unpack(switch)
+          local set, get = library["set_" .. suffix], library["get_" .. suffix]
+          debug.assert(library["enable_" .. suffix] == nil)
+          debug.assert(library["disable_" .. suffix] == nil)
+          debug.assert(get() == default and get() == default)
+          debug.assert(not debug.pcall(set))
+          debug.assert(not debug.pcall(set, nil))
+          debug.assert(not debug.pcall(set, 1))
+          debug.assert(not debug.pcall(set, "true"))
+          debug.assert(not debug.pcall(set, {enabled = true}))
+          debug.assert(not debug.pcall(set, true, nil))
+          debug.assert(not debug.pcall(get, nil))
+          debug.assert(get() == default)
         end
       end
     "#,
     );
-    LuaSession::load(
-      spec(&source, LuaSessionKind::Screensaver),
-      LuaPolicy::default(),
-    )
-    .unwrap();
+    let mut session =
+      LuaSession::load(spec(&source, LuaSessionKind::Game), LuaPolicy::default()).unwrap();
+    assert!(session.take_host_commands().is_empty());
+    assert!(session.take_input_releases().is_empty());
   }
 
   #[test]
   fn keyboard_rejection_reports_queue_failure_without_discarding_active_input() {
-    let source = valid_script("function Init(ctx) keyboard.enable_key_event() end");
+    let source = valid_script("function Init(ctx) keyboard.set_key_event(true) end");
     let mut session =
       LuaSession::load(spec(&source, LuaSessionKind::Game), LuaPolicy::default()).unwrap();
     let Value::Table(library) = session.environment_value("keyboard") else {
       panic!("keyboard library is unavailable");
     };
-    let reject_action: Function = library.get("disable_action_event").unwrap();
-    let reject_key: Function = library.get("disable_key_event").unwrap();
+    let set_action: Function = library.get("set_action_event").unwrap();
+    let set_key: Function = library.get("set_key_event").unwrap();
+    let get_action: Function = library.get("get_action_event").unwrap();
+    let get_key: Function = library.get("get_key_event").unwrap();
     {
       let mut state = session.api_state.borrow_mut();
       assert!(state.input.accept(&crate::LuaEventData::Action {
@@ -7315,16 +7384,20 @@ mod tests {
       }));
       state.commands.resize(4096, LuaHostCommand::ExitGame);
     }
-    assert!(!reject_action.call::<bool>(()).unwrap());
-    assert!(!reject_key.call::<bool>(()).unwrap());
+    assert!(!set_action.call::<bool>(false).unwrap());
+    assert!(!set_key.call::<bool>(false).unwrap());
+    assert!(get_action.call::<bool>(()).unwrap());
+    assert!(get_key.call::<bool>(()).unwrap());
     {
       let state = session.api_state.borrow();
       assert!(state.input.actions && state.input.keys && !state.fatal_api_error);
     }
     assert!(session.take_input_releases().is_empty());
     session.take_host_commands();
-    assert!(reject_action.call::<bool>(()).unwrap());
-    assert!(reject_key.call::<bool>(()).unwrap());
+    assert!(set_action.call::<bool>(false).unwrap());
+    assert!(set_key.call::<bool>(false).unwrap());
+    assert!(!get_action.call::<bool>(()).unwrap());
+    assert!(!get_key.call::<bool>(()).unwrap());
     assert_eq!(session.take_input_releases().len(), 2);
     assert_eq!(session.take_host_commands().len(), 2);
   }
@@ -7336,15 +7409,15 @@ mod tests {
       function Init(ctx)
         debug.assert(keyboard.receive_action_event == nil and keyboard.reject_action_event == nil)
         debug.assert(keyboard.receive_key_event == nil and keyboard.reject_key_event == nil)
-        for _, fn in ipairs({
-          keyboard.enable_action_event, keyboard.disable_action_event,
-          keyboard.enable_key_event, keyboard.disable_key_event,
+        for _, pair in ipairs({
+          {keyboard.set_action_event, keyboard.get_action_event},
+          {keyboard.set_key_event, keyboard.get_key_event},
         }) do
-          debug.assert(fn() == true)
-          debug.assert(fn() == true)
-          debug.assert(not select(1, debug.pcall(function() fn({}) end)))
+          local set, get = table.unpack(pair)
+          debug.assert(set(true) and set(true) and get())
+          debug.assert(set(false) and set(false) and not get())
         end
-        debug.assert(not select(1, debug.pcall(function() keyboard.enable_key_event = true end)))
+        debug.assert(not select(1, debug.pcall(function() keyboard.set_key_event = true end)))
       end
     "#,
     );
@@ -7475,20 +7548,21 @@ mod tests {
       r#"
       local seen = {}
       function Init(ctx)
-        keyboard.enable_key_event()
-        for _, fn in ipairs({events.enable_focus_release_events, events.disable_focus_release_events}) do
-          debug.assert(fn())
-          debug.assert(fn())
-          debug.assert(not select(1, debug.pcall(function() fn(nil) end)))
+        keyboard.set_key_event(true)
+        for _, enabled in ipairs({true, false}) do
+          debug.assert(events.set_focus_release_events(enabled))
+          debug.assert(events.set_focus_release_events(enabled))
+          debug.assert(events.get_focus_release_events() == enabled)
         end
-        debug.assert(events.enable_focus_release_events())
-        debug.assert(not select(1, debug.pcall(function() events.disable_focus_release_events = true end)))
+        debug.assert(events.set_focus_release_events(true))
+        debug.assert(not select(1, debug.pcall(function() events.set_focus_release_events = true end)))
       end
       function HandleEvent(e)
         if e.type == "resize" then
-          local fn = e.data.width == 1 and events.disable_focus_release_events or events.enable_focus_release_events
-          debug.assert(fn())
-          debug.assert(fn())
+          local enabled = e.data.width ~= 1
+          debug.assert(events.set_focus_release_events(enabled))
+          debug.assert(events.set_focus_release_events(enabled))
+          debug.assert(events.get_focus_release_events() == enabled)
         elseif e.type == "key" or e.type == "action" then
           seen[#seen+1] = e.type .. ":" .. e.data.state
         end
@@ -7614,17 +7688,12 @@ mod tests {
   fn overlay_takeover_uses_focus_release_policy_and_discards_stale_input() {
     use crate::{LuaActionState as State, LuaEventBroker, LuaEventData as Data, LuaSessionToken};
     for enabled in [true, false] {
-      let setting = if enabled {
-        "enable_focus_release_events"
-      } else {
-        "disable_focus_release_events"
-      };
       let source = valid_script(&format!(
         r#"
         local seen = {{}}
         function Init(ctx)
-          keyboard.enable_key_event()
-          events.{setting}()
+          keyboard.set_key_event(true)
+          events.set_focus_release_events({enabled})
         end
         function HandleEvent(e)
           if e.type == "key" or e.type == "action" then
@@ -7763,7 +7832,7 @@ mod tests {
       r#"
       local keys=0
       function HandleEvent(e)
-        if e.type == "resize" then keyboard.enable_key_event() end
+        if e.type == "resize" then keyboard.set_key_event(true) end
         if e.type == "key" then keys=keys+1 end
       end
       function SaveGame() return {keys=keys} end
@@ -7822,12 +7891,12 @@ mod tests {
     let source = valid_script(
       r#"
       local seen = ""
-      function Init(ctx) keyboard.enable_key_event() end
+      function Init(ctx) keyboard.set_key_event(true) end
       function HandleEvent(e)
         seen = seen .. e.type .. "/" .. (e.data.action or e.data.key) .. "/" .. e.data.state .. ";"
         if e.type == "action" and e.data.state == "pressed" then
-          keyboard.disable_action_event()
-          keyboard.enable_action_event()
+          keyboard.set_action_event(false)
+          keyboard.set_action_event(true)
         end
       end
       function SaveGame() return {seen=seen} end
@@ -8422,8 +8491,8 @@ mod tests {
   fn test_package_entries_execute_the_basic_lifecycle() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
     for (directory, session_kind, expected_package_count) in [
-      ("test_package/game", LuaSessionKind::Game, 4),
-      ("test_package/screensaver", LuaSessionKind::Screensaver, 3),
+      ("tests/packages/game", LuaSessionKind::Game, 4),
+      ("tests/packages/screensaver", LuaSessionKind::Screensaver, 3),
     ] {
       let package_root = manifest_dir.join(directory);
       let mut package_count = 0;

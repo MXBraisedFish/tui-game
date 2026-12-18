@@ -120,7 +120,7 @@ impl Harness {
       .get(x, y)
       .unwrap()
     {
-      tg_core_style::ComposedCell::Text(cell) => cell.text.clone(),
+      tg_core_style::ComposedCell::Text(cell) => cell.text.to_string(),
       tg_core_style::ComposedCell::Empty => " ".into(),
     }
   }

@@ -10,11 +10,11 @@
 
 | 方法                  | 说明                 | 定位                                        |
 | --------------------- | -------------------- | ------------------------------------------- |
-| `lock`                | 锁定输入法           | [lock](#lock)                               |
-| `unlock`              | 解锁输入法           | [unlock](#unlock)                           |
-| `enable_input_event` | 启用接收文字输入事件 | [enable_input_event](#enable_input_event) |
-| `disable_input_event`  | 关闭接收文字输入事件 | [disable_input_event](#disable_input_event)   |
-| `write_clipboard`     | 将文字写入剪贴板     | [write_clipboard](#write_clipboard)         |
+| `lock`            | 锁定输入法                   | [lock](#lock)                       |
+| `unlock`          | 解锁输入法                   | [unlock](#unlock)                   |
+| `set_input_event` | 设置是否接收文字输入事件     | [set_input_event](#set_input_event) |
+| `get_input_event` | 获取是否开启接收文字输入事件 | [get_input_event](#get_input_event) |
+| `write_clipboard` | 将文字写入剪贴板             | [write_clipboard](#write_clipboard) |
 
 ---
 
@@ -102,9 +102,9 @@ true
 
 ---
 
-## `enable_input_event`
+## `set_input_event`
 
-启用接收终端提交的文字。
+设置是否接收终端提交的文字。
 
 ### 限制
 
@@ -113,8 +113,16 @@ true
 ### 调用
 
 ```lua
-ime.enable_input_event
+ime.set_input_event
 ```
+
+### 参数
+
+#### 必填参数
+
+| 参数名    | 类型    | 说明                     |
+| --------- | ------- | ------------------------ |
+| `enabled` | boolean | 是否开启接收文字输入事件 |
 
 ### 返回值
 
@@ -127,7 +135,7 @@ ime.enable_input_event
 ### 示例
 
 ```lua
-local success = ime.enable_input_event()
+local success = ime.set_input_event(true)
 debug.print(success)
 ```
 
@@ -136,12 +144,17 @@ debug.print(success)
 ```lua
 true
 ```
+
+### 额外说明
+
+- 默认值为 `false`。从开启切换为 `false` 时，会丢弃尚未投递的旧 `input` 事件。
+- 迁移说明：原 `ime.enable_input_event()` / `ime.disable_input_event()` 已统一替换为 `ime.set_input_event(true)` / `ime.set_input_event(false)`。
 
 ---
 
-## `disable_input_event`
+## `get_input_event`
 
-关闭接收终端提交的文字。
+获取是否开启接收终端提交的文字。
 
 ### 限制
 
@@ -150,29 +163,33 @@ true
 ### 调用
 
 ```lua
-ime.disable_input_event
+ime.get_input_event
 ```
 
 ### 返回值
 
 返回一个值。
 
-| 类型    | 说明         |
-| ------- | ------------ |
-| boolean | 设置是否成功 |
+| 类型    | 说明                     |
+| ------- | ------------------------ |
+| boolean | 当前是否开启文字输入事件 |
 
 ### 示例
 
 ```lua
-local success = ime.disable_input_event()
-debug.print(success)
+local enabled = ime.get_input_event()
+debug.print(enabled)
 ```
 
 **输出：**
 
 ```lua
-true
+false
 ```
+
+### 额外说明
+
+- 只读查询，无副作用。
 
 ---
 

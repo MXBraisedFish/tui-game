@@ -70,24 +70,32 @@ pub(super) fn ime(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
       Ok(success)
     })?,
   )?;
-  for (name, enabled) in [("enable_input_event", true), ("disable_input_event", false)] {
-    let state = state.clone();
-    source.raw_set(
-      name,
-      lua.create_function(move |_, values: MultiValue| {
-        let method = format!("ime.{name}");
-        require_game(&state.borrow(), &method)?;
-        args::no_args(&method, values)?;
-        let mut api = state.borrow_mut();
-        if api.input.text != enabled {
-          api.input.text = enabled;
-          if !enabled {
-            api.input.close_text();
-          }
+  let setter_state = state.clone();
+  source.raw_set(
+    "set_input_event",
+    lua.create_function(move |_, values: MultiValue| {
+      let method = "ime.set_input_event";
+      require_game(&setter_state.borrow(), method)?;
+      let enabled = args::boolean(args::one(method, "enabled", values)?, method, "enabled")?;
+      let mut api = setter_state.borrow_mut();
+      if api.input.text != enabled {
+        api.input.text = enabled;
+        if !enabled {
+          api.input.close_text();
         }
-        Ok(true)
-      })?,
-    )?;
-  }
+      }
+      Ok(true)
+    })?,
+  )?;
+  source.raw_set(
+    "get_input_event",
+    lua.create_function(move |_, values: MultiValue| {
+      let method = "ime.get_input_event";
+      let api = state.borrow();
+      require_game(&api, method)?;
+      args::no_args(method, values)?;
+      Ok(api.input.text)
+    })?,
+  )?;
   readonly::proxy(lua, source)
 }

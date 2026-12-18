@@ -14,7 +14,7 @@
 /// * `reverse` - Whether the reverse text style is enabled.
 /// * `hidden` - Whether the hidden text style is enabled.
 /// * `dim` - Whether the dim text style is enabled.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextStyle {
   /// The foreground color override, or `None` to inherit the default.
   pub foreground: Option<TextColor>,
@@ -39,7 +39,7 @@ pub struct TextStyle {
 }
 
 /// A named terminal color, explicit RGB color, or terminal-default color.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextColor {
   /// A named ANSI palette color.
   Terminal(TerminalColor),
@@ -67,7 +67,7 @@ pub enum TextColor {
 }
 
 /// One of the sixteen named ANSI colors resolved by the terminal or export palette.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalColor {
   /// The black entry in the ANSI palette.
   Black,

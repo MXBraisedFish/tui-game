@@ -113,7 +113,7 @@ impl Harness {
       .unwrap()
   }
   fn cell(&self, x: u16, y: u16) -> String {
-    self.canvas.cell_at(x, y - 2).unwrap().text.clone()
+    self.canvas.cell_at(x, y - 2).unwrap().text.to_string()
   }
   fn update(&mut self) {
     self.session.update().unwrap();

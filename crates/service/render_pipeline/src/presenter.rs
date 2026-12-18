@@ -5,9 +5,7 @@ use std::io::{self, Write};
 use crossterm::{
   QueueableCommand,
   cursor::MoveTo,
-  style::{
-    Attribute, Color, Print, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor,
-  },
+  style::{Attribute, Color, ResetColor, SetAttribute, SetBackgroundColor, SetForegroundColor},
 };
 use once_cell::sync::Lazy;
 use palette::{IntoColor, Lab, Srgb, color_difference::Ciede2000};
@@ -152,8 +150,11 @@ impl FramePresenter {
     full_redraw: bool,
     truecolor: bool,
   ) -> io::Result<()> {
+    let mut active_style: Option<TextStyle> = None;
+    let mut cursor_pos: Option<(u16, u16)> = None;
+
     for y in 0..frame.height() {
-      let mut run: Option<(u16, &TextStyle)> = None;
+      let mut run: Option<(u16, TextStyle)> = None;
 
       for x in 0..frame.width() {
         let current = frame.get(x, y).unwrap_or(&ComposedCell::Empty);
@@ -166,16 +167,26 @@ impl FramePresenter {
 
             let changed = full_redraw || self.previous_cell(x, y) != current;
 
-            match &run {
-              None if changed => run = Some((x, &current_cell.style)),
-              Some((_, style)) if changed && *style == &current_cell.style => {}
+            match run {
+              None if changed => run = Some((x, current_cell.style)),
+              Some((_, style)) if changed && style == current_cell.style => {}
               _ => {
                 if let Some((start, style)) = run {
-                  queue_text_run(stdout, frame, y, start, x, style, truecolor)?;
+                  queue_text_run_delta(
+                    stdout,
+                    frame,
+                    y,
+                    start,
+                    x,
+                    &style,
+                    truecolor,
+                    &mut active_style,
+                    &mut cursor_pos,
+                  )?;
                 }
 
                 if changed {
-                  run = Some((x, &current_cell.style));
+                  run = Some((x, current_cell.style));
                 } else {
                   run = None;
                 }
@@ -184,7 +195,17 @@ impl FramePresenter {
           }
           ComposedCell::Empty => {
             if let Some((start, style)) = run {
-              queue_text_run(stdout, frame, y, start, x, style, truecolor)?;
+              queue_text_run_delta(
+                stdout,
+                frame,
+                y,
+                start,
+                x,
+                &style,
+                truecolor,
+                &mut active_style,
+                &mut cursor_pos,
+              )?;
             }
             run = None;
           }
@@ -192,7 +213,17 @@ impl FramePresenter {
       }
 
       if let Some((start, style)) = run {
-        queue_text_run(stdout, frame, y, start, frame.width(), style, truecolor)?;
+        queue_text_run_delta(
+          stdout,
+          frame,
+          y,
+          start,
+          frame.width(),
+          &style,
+          truecolor,
+          &mut active_style,
+          &mut cursor_pos,
+        )?;
       }
     }
 
@@ -208,6 +239,49 @@ impl FramePresenter {
   }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn queue_text_run_delta(
+  stdout: &mut impl Write,
+  frame: &ComposedFrame,
+  y: u16,
+  start: u16,
+  end: u16,
+  style: &TextStyle,
+  truecolor: bool,
+  active_style: &mut Option<TextStyle>,
+  cursor_pos: &mut Option<(u16, u16)>,
+) -> io::Result<()> {
+  let mut has_any = false;
+  for x in start..end {
+    if let Some(ComposedCell::Text(cell)) = frame.get(x, y)
+      && !cell.is_continuation()
+      && !cell.text.is_empty()
+    {
+      has_any = true;
+      break;
+    }
+  }
+  if !has_any {
+    return Ok(());
+  }
+
+  if *cursor_pos != Some((start, y)) {
+    stdout.queue(MoveTo(start, y))?;
+  }
+  queue_style_delta(stdout, style, truecolor, active_style)?;
+  for x in start..end {
+    if let Some(ComposedCell::Text(cell)) = frame.get(x, y)
+      && !cell.is_continuation()
+    {
+      stdout.write_all(cell.text.as_bytes())?;
+    }
+  }
+  *cursor_pos = Some((end, y));
+
+  Ok(())
+}
+
+#[cfg(test)]
 fn queue_text_run(
   stdout: &mut impl Write,
   frame: &ComposedFrame,
@@ -217,24 +291,19 @@ fn queue_text_run(
   style: &TextStyle,
   truecolor: bool,
 ) -> io::Result<()> {
-  let mut run_text = String::new();
-  for x in start..end {
-    if let Some(ComposedCell::Text(cell)) = frame.get(x, y)
-      && !cell.is_continuation()
-    {
-      run_text.push_str(&cell.text);
-    }
-  }
-
-  if run_text.is_empty() {
-    return Ok(());
-  }
-
-  stdout.queue(MoveTo(start, y))?;
-  queue_style(stdout, style, truecolor)?;
-  stdout.queue(Print(run_text))?;
-
-  Ok(())
+  let mut active = None;
+  let mut cursor = None;
+  queue_text_run_delta(
+    stdout,
+    frame,
+    y,
+    start,
+    end,
+    style,
+    truecolor,
+    &mut active,
+    &mut cursor,
+  )
 }
 
 fn terminal_color_to_crossterm(color: &TerminalColor) -> Color {
@@ -325,65 +394,131 @@ fn rgb_to_lab(rgb: (u8, u8, u8)) -> Lab {
   linear.into_color()
 }
 
+static ANSI256_LUT: Lazy<Box<[u8; 16 * 16 * 16]>> = Lazy::new(|| {
+  let mut lut = vec![0u8; 16 * 16 * 16].into_boxed_slice();
+  for r4 in 0u8..16 {
+    let r = (r4 << 4) | r4;
+    for g4 in 0u8..16 {
+      let g = (g4 << 4) | g4;
+      for b4 in 0u8..16 {
+        let b = (b4 << 4) | b4;
+        let target = rgb_to_lab((r, g, b));
+        let best = LAB_PALETTE
+          .iter()
+          .min_by(|(_, a), (_, b)| {
+            let da = target.difference(*a);
+            let db = target.difference(*b);
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+          })
+          .expect("LAB_PALETTE non-empty");
+        let idx = ((r4 as usize) << 8) | ((g4 as usize) << 4) | (b4 as usize);
+        lut[idx] = best.0;
+      }
+    }
+  }
+  lut.try_into().expect("exact 4096-byte LUT")
+});
+
 fn nearest_ansi256(r: u8, g: u8, b: u8) -> Color {
-  let target = rgb_to_lab((r, g, b));
-
-  let best = LAB_PALETTE
-    .iter()
-    .min_by(|(_, a), (_, b)| {
-      let da = target.difference(*a);
-      let db = target.difference(*b);
-      da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-    })
-    .expect("LAB_PALETTE 非空");
-
-  Color::AnsiValue(best.0)
+  let idx = (((r >> 4) as usize) << 8) | (((g >> 4) as usize) << 4) | ((b >> 4) as usize);
+  Color::AnsiValue(ANSI256_LUT[idx])
 }
 
-fn queue_style(stdout: &mut impl Write, style: &TextStyle, truecolor: bool) -> io::Result<()> {
-  stdout.queue(ResetColor)?;
-  stdout.queue(SetAttribute(Attribute::Reset))?;
+#[inline]
+fn style_attr_mask(style: &TextStyle) -> u8 {
+  (u8::from(style.reverse) << 0)
+    | (u8::from(style.bold) << 1)
+    | (u8::from(style.italic) << 2)
+    | (u8::from(style.underline) << 3)
+    | (u8::from(style.strike) << 4)
+    | (u8::from(style.blink) << 5)
+    | (u8::from(style.hidden) << 6)
+    | (u8::from(style.dim) << 7)
+}
 
-  if let Some(foreground) = &style.foreground {
+#[inline]
+fn effective_bg(style: &TextStyle) -> Option<TextColor> {
+  match style.background {
+    Some(TextColor::Transparent) => None,
+    other => other,
+  }
+}
+
+fn queue_style_delta(
+  stdout: &mut impl Write,
+  style: &TextStyle,
+  truecolor: bool,
+  active: &mut Option<TextStyle>,
+) -> io::Result<()> {
+  if active.as_ref() == Some(style) {
+    return Ok(());
+  }
+  let target_mask = style_attr_mask(style);
+  let target_fg = style.foreground;
+  let target_bg = effective_bg(style);
+
+  let needs_reset = match active {
+    None => true,
+    Some(prev) => {
+      let prev_mask = style_attr_mask(prev);
+      (prev_mask & !target_mask) != 0
+        || (prev.foreground.is_some() && target_fg.is_none())
+        || (effective_bg(prev).is_some() && target_bg.is_none())
+    }
+  };
+
+  let (prev_mask, prev_fg, prev_bg) = if needs_reset {
+    stdout.queue(SetAttribute(Attribute::Reset))?;
+    (0u8, None, None)
+  } else {
+    let prev = active.as_ref().unwrap();
+    (style_attr_mask(prev), prev.foreground, effective_bg(prev))
+  };
+
+  if target_fg != prev_fg
+    && let Some(foreground) = target_fg
+  {
     stdout.queue(SetForegroundColor(text_color_to_crossterm(
-      foreground, truecolor,
+      &foreground,
+      truecolor,
     )))?;
   }
-
-  if let Some(background) = &style.background
-    && !matches!(background, TextColor::Transparent)
+  if target_bg != prev_bg
+    && let Some(background) = target_bg
   {
     stdout.queue(SetBackgroundColor(text_color_to_crossterm(
-      background, truecolor,
+      &background,
+      truecolor,
     )))?;
   }
 
-  if style.reverse {
-    stdout.queue(SetAttribute(Attribute::Reverse))?;
-  }
-  if style.bold {
-    stdout.queue(SetAttribute(Attribute::Bold))?;
-  }
-  if style.italic {
-    stdout.queue(SetAttribute(Attribute::Italic))?;
-  }
-  if style.underline {
-    stdout.queue(SetAttribute(Attribute::Underlined))?;
-  }
-  if style.strike {
-    stdout.queue(SetAttribute(Attribute::CrossedOut))?;
-  }
-  if style.blink {
-    stdout.queue(SetAttribute(Attribute::SlowBlink))?;
-  }
-  if style.hidden {
-    stdout.queue(SetAttribute(Attribute::Hidden))?;
-  }
-  if style.dim {
-    stdout.queue(SetAttribute(Attribute::Dim))?;
+  let newly_enabled = target_mask & !prev_mask;
+  if newly_enabled != 0 {
+    const ATTRS: [Attribute; 8] = [
+      Attribute::Reverse,
+      Attribute::Bold,
+      Attribute::Italic,
+      Attribute::Underlined,
+      Attribute::CrossedOut,
+      Attribute::SlowBlink,
+      Attribute::Hidden,
+      Attribute::Dim,
+    ];
+    for (bit, attr) in ATTRS.iter().enumerate() {
+      if (newly_enabled & (1 << bit)) != 0 {
+        stdout.queue(SetAttribute(*attr))?;
+      }
+    }
   }
 
+  *active = Some(*style);
   Ok(())
+}
+
+#[cfg(test)]
+fn queue_style(stdout: &mut impl Write, style: &TextStyle, truecolor: bool) -> io::Result<()> {
+  let mut active = None;
+  queue_style_delta(stdout, style, truecolor, &mut active)
 }
 
 #[cfg(test)]
@@ -498,7 +633,7 @@ mod tests {
       .present_to_writer(&frame, &mut writer, false, None, true)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m\x1b[0mAB\x1b[0m");
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m");
     assert_eq!(writer.writes, 1);
     assert_eq!(writer.flushes, 1);
     assert_eq!(presenter.previous.as_ref(), Some(&frame));
@@ -514,8 +649,8 @@ mod tests {
       .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m\x1b[0mAB\x1b[0m\x1b[1;2H");
-    assert_eq!(writer.bytes.len(), 26);
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m\x1b[1;2H");
+    assert_eq!(writer.bytes.len(), 22);
     assert_eq!(writer.writes, 1);
     assert_eq!(writer.flushes, 1);
   }
@@ -533,7 +668,7 @@ mod tests {
       .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m\x1b[0mAB\x1b[0m\x1b[1;2H");
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m\x1b[1;2H");
     assert_eq!(writer.writes, writer.bytes.len().div_ceil(3));
     assert_eq!(writer.flushes, 1);
     assert_eq!(presenter.previous.as_ref(), Some(&frame));
@@ -621,7 +756,7 @@ mod tests {
         .into_iter()
         .all(|writer| writer.bytes.ends_with(b"\x1b[0m\x1b[1;2H"))
     );
-    assert_eq!(measurements, [(10, 1, 1), (25, 1, 1), (26, 1, 1)]);
+    assert_eq!(measurements, [(10, 1, 1), (21, 1, 1), (22, 1, 1)]);
   }
 
   #[test]
@@ -711,7 +846,7 @@ mod tests {
       .present_to_writer(&cleared, &mut writer, false, None, true)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m\x1b[0m \x1b[0m");
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m \x1b[0m");
   }
 
   #[test]
@@ -769,7 +904,7 @@ mod tests {
 
     let output = String::from_utf8(writer.bytes).unwrap();
     assert!(output.contains("\x1b[1m"), "{output:?}");
-    assert!(output.contains("\x1b[0m\x1b[0mB"), "{output:?}");
+    assert!(output.contains("\x1b[0mB"), "{output:?}");
   }
 
   #[test]

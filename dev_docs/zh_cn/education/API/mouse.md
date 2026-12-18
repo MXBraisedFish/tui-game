@@ -97,11 +97,7 @@ end
 
 -- 进入纯键盘菜单时关闭原生鼠标，返回游玩时再开启
 local function set_mouse_enabled(enabled)
-  if enabled then
-    mouse.enable_mouse_event()
-  else
-    mouse.disable_mouse_event()
-  end
+  mouse.set_mouse_event(enabled)
 end
 ```
 

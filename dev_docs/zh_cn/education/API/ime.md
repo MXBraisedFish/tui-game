@@ -79,7 +79,7 @@ local command_line = ""
 
 function Init(ctx)
   ime.unlock({ restore_ime = true }) -- 允许输入法组合输入，并恢复玩家原先的输入法状态
-  ime.enable_input_event()           -- 开启接收终端提交的文本
+  ime.set_input_event(true)          -- 开启接收终端提交的文本
 end
 
 function HandleEvent(event)
@@ -103,13 +103,13 @@ local draft = ""
 local function set_typing_mode(active)
   typing = active
   if active then
-    keyboard.disable_action_event()    -- 暂停常规游戏动作
+    keyboard.set_action_event(false)   -- 暂停常规游戏动作
     ime.unlock({ restore_ime = true }) -- 解锁输入法
-    ime.enable_input_event()           -- 开始接收输入文本
+    ime.set_input_event(true)          -- 开始接收输入文本
   else
-    ime.disable_input_event()          -- 停止接收输入文本
+    ime.set_input_event(false)         -- 停止接收输入文本
     ime.lock()                         -- 重新锁定输入法
-    keyboard.enable_action_event()     -- 恢复常规游戏动作
+    keyboard.set_action_event(true)    -- 恢复常规游戏动作
   end
 end
 

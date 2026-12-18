@@ -46,6 +46,7 @@ pub(crate) struct OwnedCellBuffer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellFrameSnapshot {
   pub(crate) canvas: CanvasBuffer,
+  pub(crate) base_is_canvas: bool,
   pub(crate) surfaces: HashMap<CellSurface, OwnedCellBuffer>,
 }
 
@@ -62,6 +63,7 @@ impl CellFrameSnapshot {
   ) -> Vec<CellEffectCell> {
     let (buffer, offset) = match surface {
       None => (&self.canvas, (0, 0)),
+      Some(CellSurface::Base) if self.base_is_canvas => (&self.canvas, (0, 0)),
       Some(surface) => match self.surfaces.get(&surface) {
         Some(owned) => (&*owned.buffer, owned.offset),
         None => return Vec::new(),

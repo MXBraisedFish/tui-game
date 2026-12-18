@@ -58,12 +58,8 @@ end
 
 ```lua
 local function set_input_locked(locked)
-  if locked then
-    -- 关闭订阅时，程序会为已按下的动作自动补发释放事件
-    keyboard.disable_action_event()
-  else
-    keyboard.enable_action_event()
-  end
+  -- 传入 false 关闭订阅时，程序会为已按下的动作自动补发释放事件
+  keyboard.set_action_event(not locked)
 end
 ```
 
@@ -77,8 +73,8 @@ end
 local waiting_any_key = true
 
 function Init(ctx)
-  keyboard.disable_action_event() -- 暂不需要动作事件
-  keyboard.enable_key_event()     -- 开启原始按键事件
+  keyboard.set_action_event(false) -- 暂不需要动作事件
+  keyboard.set_key_event(true)     -- 开启原始按键事件
 end
 
 function HandleEvent(event)
@@ -86,8 +82,8 @@ function HandleEvent(event)
     if waiting_any_key then
       -- 收到任意键后切换回正常的动作事件模式
       waiting_any_key = false
-      keyboard.disable_key_event()
-      keyboard.enable_action_event()
+      keyboard.set_key_event(false)
+      keyboard.set_action_event(true)
     else
       debug.info("当前物理按键：" .. event.data.key)
     end

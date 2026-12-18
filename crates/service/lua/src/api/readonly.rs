@@ -1,6 +1,13 @@
 //! Lua proxy tables that reject writes while preserving library lookup and iteration.
 
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, LightUserData, Lua, Table, Value};
+
+pub(crate) static READONLY_TAG: u8 = 0;
+
+#[inline]
+pub(crate) fn readonly_tag_key() -> LightUserData {
+  LightUserData(&READONLY_TAG as *const u8 as *mut std::ffi::c_void)
+}
 
 /// Create a Lua proxy that reads the source table and rejects attempts to assign fields.
 ///
@@ -13,6 +20,7 @@ pub fn proxy(lua: &Lua, source: Table) -> mlua::Result<Table> {
   let metatable = lua.create_table()?;
   metatable.set("__index", source.clone())?;
   metatable.raw_set("__tui_game_readonly", true)?;
+  metatable.raw_set(readonly_tag_key(), true)?;
   metatable.set(
     "__newindex",
     lua.create_function(|_, (_table, _key, _value): (Value, Value, Value)| {
@@ -49,7 +57,7 @@ pub fn proxy(lua: &Lua, source: Table) -> mlua::Result<Table> {
 pub fn backing(table: &Table) -> mlua::Result<Table> {
   if let Some(metatable) = table.metatable()
     && metatable
-      .raw_get::<bool>("__tui_game_readonly")
+      .raw_get::<bool>(readonly_tag_key())
       .unwrap_or(false)
     && let Value::Table(source) = metatable.raw_get::<Value>("__index")?
   {
@@ -70,7 +78,7 @@ pub fn is_proxy(table: &Table) -> mlua::Result<bool> {
   };
   Ok(
     metatable
-      .raw_get::<bool>("__tui_game_readonly")
+      .raw_get::<bool>(readonly_tag_key())
       .unwrap_or(false),
   )
 }
