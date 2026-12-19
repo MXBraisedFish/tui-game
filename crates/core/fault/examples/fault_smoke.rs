@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tg_core_fault::{
-  CrashPhase, HostFaultDomain, HostFaultPhase, catch_host_fault, finalize_host_fault,
-  install_panic_hook, set_crash_phase,
+  HostFaultDomain, LifecyclePhase, ProcessExitCode, catch_host_fault, current_lifecycle_phase,
+  finalize_host_fault, install_panic_hook, set_lifecycle_phase,
 };
 
 static TERMINAL_RESTORED: AtomicBool = AtomicBool::new(false);
@@ -24,12 +24,13 @@ fn main() {
       .is_err()
   );
   assert!(!TERMINAL_RESTORED.load(Ordering::SeqCst));
-  set_crash_phase(CrashPhase::Runtime);
-  let fault = catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Other, || -> () {
-    panic!("smoke panic")
-  })
-  .expect_err("panic must be converted into a fault");
+  set_lifecycle_phase(LifecyclePhase::Runtime);
+  assert_eq!(current_lifecycle_phase(), LifecyclePhase::Runtime);
+  let fault = catch_host_fault(HostFaultDomain::Runtime, || -> () { panic!("smoke panic") })
+    .expect_err("panic must be converted into a fault");
   assert!(fault.to_string().contains("smoke panic"));
+  assert_eq!(fault.exit_code(), ProcessExitCode::RUNTIME_FAULT);
+  assert!(fault.can_present_exception_ui());
   assert!(
     fault.location.is_some(),
     "supervised panic is captured by the hook"
@@ -38,14 +39,13 @@ fn main() {
     !TERMINAL_RESTORED.load(Ordering::SeqCst),
     "supervised panic keeps the terminal"
   );
-  let value = catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Other, || 7).unwrap();
+  let value = catch_host_fault(HostFaultDomain::Runtime, || 7).unwrap();
   assert_eq!(value, 7);
   assert!(!finalize_host_fault("smoke", &fault, &root));
   assert!(finalize_host_fault("smoke", &fault, &log));
-  let second = catch_host_fault(HostFaultPhase::Shutdown, HostFaultDomain::Other, || {
-    panic!("secondary")
-  })
-  .unwrap_err();
+  set_lifecycle_phase(LifecyclePhase::Shutdown);
+  let second = catch_host_fault(HostFaultDomain::Shutdown, || panic!("secondary")).unwrap_err();
+  assert_eq!(second.exit_code(), ProcessExitCode::SHUTDOWN_INCOMPLETE);
   assert!(finalize_host_fault("smoke", &second, &log));
   let text = std::fs::read_to_string(log).unwrap();
   assert!(

@@ -13,14 +13,8 @@ use std::rc::Rc;
 ///
 /// * `async_runtime` - The async runtime instance used by this owner.
 /// * `engine_events` - The engine events.
-/// * `audio` - The audio service instance used by this owner.
-/// * `network` - The network service instance used by this owner.
 /// * `random` - The random service instance used by this owner.
 /// * `animation` - The animation service instance used by this owner.
-/// * `screenshot` - The screenshot service instance used by this owner.
-/// * `recording` - The recording service instance used by this owner.
-/// * `ffmpeg` - The FFmpeg service instance used by this owner.
-/// * `video` - The video service instance used by this owner.
 /// * `package` - The package service instance used by this owner.
 /// * `popup` - The popup service instance used by this owner.
 /// * `clipboard` - The clipboard service instance used by this owner.
@@ -52,24 +46,14 @@ use std::rc::Rc;
 pub struct EngineServices {
   /// The async runtime instance used by this owner.
   pub async_runtime: AsyncRuntime,
+  /// The last presented frame available for copy mode.
+  pub copy_mode: CopyModeService,
   /// The engine events.
   pub engine_events: EngineEventQueue,
-  /// The audio service instance used by this owner.
-  pub audio: AudioService,
-  /// The network service instance used by this owner.
-  pub network: NetworkService,
   /// The random service instance used by this owner.
   pub random: RandomService,
   /// The animation service instance used by this owner.
   pub animation: AnimationService,
-  /// The screenshot service instance used by this owner.
-  pub screenshot: ScreenshotService,
-  /// The recording service instance used by this owner.
-  pub recording: RecordingService,
-  /// The FFmpeg service instance used by this owner.
-  pub ffmpeg: FfmpegService,
-  /// The video service instance used by this owner.
-  pub video: VideoService,
   /// The package service instance used by this owner.
   pub package: PackageService,
   /// The popup service instance used by this owner.
@@ -94,7 +78,7 @@ pub struct EngineServices {
   pub input: InputService,
   /// The input method service instance used by this owner.
   pub input_method: Rc<RefCell<InputMethodService>>,
-  /// A requested save failed or a final recording did not finish on time.
+  /// A required player save failed.
   pub important_write_failed: bool,
   /// Per-session measurements from the previous frame (game, screensaver).
   pub previous_lua_frame: [Option<tg_service_lua::LuaFrameStats>; 2],
@@ -167,23 +151,14 @@ impl EngineServices {
         io::Error::new(error.kind(), format!("configure package log path: {error}"))
       })?;
     let image_cache_dir = storage.path("data/cache/images");
-    let ffmpeg = FfmpegService::background(storage.system_dir_path());
     let async_runtime = AsyncRuntime::new();
-    let audio = AudioService::new(tg_service_async::EventSink::new(
-      async_runtime.event_sender(),
-    ));
 
     Ok(Self {
       async_runtime,
       engine_events: EngineEventQueue::new(),
-      audio,
-      network: NetworkService::new(),
+      copy_mode: CopyModeService::new(),
       random: RandomService::new(),
       animation: AnimationService::new(),
-      screenshot: ScreenshotService::new(),
-      recording: RecordingService::new(),
-      ffmpeg,
-      video: VideoService::new(),
       terminal: TerminalService::new(),
       clipboard: Rc::new(RefCell::new(ClipboardService::new())),
       runtime_objects: RuntimeObjectPool::new(),

@@ -3,6 +3,7 @@
 use std::{io, path::Path};
 
 use serde_json::{Value, json};
+use tg_core_fault::ProcessExitCode;
 use tg_core_package_id::{PackageId, PackageType};
 use tg_service_package::{PackageInfo, PackageService};
 use tg_service_storage::{
@@ -66,10 +67,16 @@ pub(super) fn run(root: &Path, kind: PackageType, arguments: &[String]) -> CliRe
   // A choice may take arbitrarily long, so resolve the identity in a fresh snapshot.
   packages = inspection(&root, language)?;
   let package = packages.find_by_id(&id).ok_or_else(|| {
-    if action == "check" && packages.invalid_package(&id) {
-      (4, "The selected package failed validation.".into())
+    if packages.invalid_package(&id) {
+      (
+        ProcessExitCode::PACKAGE_INVALID,
+        "The selected package failed validation.".into(),
+      )
     } else {
-      (3, "The selected package is no longer available.".into())
+      (
+        ProcessExitCode::PACKAGE_UNAVAILABLE,
+        "The selected package is no longer available.".into(),
+      )
     }
   })?;
   match action {
@@ -86,7 +93,7 @@ pub(super) fn run(root: &Path, kind: PackageType, arguments: &[String]) -> CliRe
     "check" => {
       packages
         .validate_for_launch(&package)
-        .map_err(|error| (4, terminal_text(&error)))?;
+        .map_err(|error| (ProcessExitCode::PACKAGE_INVALID, terminal_text(&error)))?;
       if options.json {
         emit_json(
           json!({ "id": package.id.storage_key(), "valid": true, "lua_execution_tested": false }),
@@ -105,11 +112,14 @@ pub(super) fn run(root: &Path, kind: PackageType, arguments: &[String]) -> CliRe
     }
     "run" | "quick" | "debug" => {
       if !enabled(&state_profile, &id) {
-        return Err((3, "The selected package is disabled.".into()));
+        return Err((
+          ProcessExitCode::PACKAGE_UNAVAILABLE,
+          "The selected package is disabled.".into(),
+        ));
       }
       packages
         .validate_for_launch(&package)
-        .map_err(|error| (4, terminal_text(&error)))?;
+        .map_err(|error| (ProcessExitCode::PACKAGE_INVALID, terminal_text(&error)))?;
       let saved = if kind == PackageType::Game {
         profile::<GameSaveProfile>(&root, PROFILE_GAME_SAVE_FILE)?.continue_slot
       } else {
@@ -118,7 +128,7 @@ pub(super) fn run(root: &Path, kind: PackageType, arguments: &[String]) -> CliRe
       if let Some(slot) = &saved {
         if !interactive() {
           return Err((
-            3,
+            ProcessExitCode::USAGE_ERROR,
             "A continuation save exists. Interactive confirmation is required.".into(),
           ));
         }
@@ -199,7 +209,7 @@ fn inspection(root: &Path, language: &str) -> CliResult<PackageService> {
   packages.inspect(root, language, "[Missing i18n Key: {value:missing_key}]");
   if packages.scan_failed() {
     Err((
-      5,
+      ProcessExitCode::STORAGE_IO_ERROR,
       "Package scan failed to read a complete deployment snapshot.".into(),
     ))
   } else {
@@ -212,7 +222,7 @@ fn profile<T: serde::de::DeserializeOwned + Default>(root: &Path, relative: &str
   match read {
     Ok(text) => serde_json::from_str(&text).map_err(|e| {
       (
-        4,
+        ProcessExitCode::STORAGE_IO_ERROR,
         format!(
           "{relative}: invalid profile at {}:{}.",
           e.line(),
@@ -238,7 +248,7 @@ fn resolve(
     let id = PackageId::from_storage_key(target).map_err(usage)?;
     if id.package_type != kind {
       return Err((
-        3,
+        ProcessExitCode::PACKAGE_UNAVAILABLE,
         "The ID does not refer to the requested package type.".into(),
       ));
     }
@@ -247,7 +257,7 @@ fn resolve(
   let ids = packages.command_candidates(kind, target);
   match ids {
     [] => Err((
-      3,
+      ProcessExitCode::PACKAGE_UNAVAILABLE,
       format!(
         "Shortcut {target:?} was not found. Try tg {} list.",
         kind.as_str()
@@ -270,7 +280,7 @@ fn resolve(
       }
       if !interactive {
         return Err((
-          3,
+          ProcessExitCode::PACKAGE_UNAVAILABLE,
           "The shortcut is ambiguous. Select a candidate with --id.".into(),
         ));
       }

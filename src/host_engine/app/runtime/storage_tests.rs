@@ -3,7 +3,7 @@ use super::*;
 use std::fs;
 
 #[test]
-fn opening_settings_is_read_only_and_failed_toolbar_submit_can_retry() {
+fn failed_toolbar_submit_can_retry() {
   let root = std::env::temp_dir().join(format!(
     "tg-settings-{}",
     SystemTime::now()
@@ -16,26 +16,6 @@ fn opening_settings_is_read_only_and_failed_toolbar_submit_can_retry() {
   services.i18n.load_embedded_fallback();
   let mut world = RuntimeWorld::new();
   world.state.enter_runtime();
-  let mut settings = SettingsUi::init(
-    &services.hit_area,
-    &services.text_input,
-    &services.scroll_box,
-  );
-  for (command, path) in [
-    (
-      ScreenshotRecordingCommand::OpenScreenshotSettings,
-      services.storage.profile_screenshot_path(),
-    ),
-    (
-      ScreenshotRecordingCommand::OpenRecordingSettings,
-      services.storage.profile_recording_path(),
-    ),
-  ] {
-    fs::write(&path, b"{").unwrap();
-    apply_screenshot_recording_command(command, &mut settings, &mut services, &mut world);
-    assert_eq!(fs::read(&path).unwrap(), b"{");
-    world.state.pop_ui_node();
-  }
   let mut display = DisplaySettingsUi::init(
     &services.hit_area,
     &services.text_input,
@@ -74,48 +54,8 @@ fn opening_settings_is_read_only_and_failed_toolbar_submit_can_retry() {
       .top_toolbar_custom_text,
     "draft"
   );
-  for path in [
-    services.storage.profile_screenshot_path(),
-    services.storage.profile_recording_path(),
-  ] {
-    fs::remove_file(path).unwrap();
-  }
-  let capture = crate::host_engine::services::ScreenshotProfile {
-    auto_exit: true,
-    ..Default::default()
-  };
-  apply_screenshot_settings_command(
-    ScreenshotSettingsCommand::Changed(capture),
-    &mut settings,
-    &mut services,
-    &mut world,
-  );
-  let fonts = vec!["test font".to_owned()];
-  apply_recording_settings_command(
-    RecordingSettingsCommand::ChangedFonts(fonts.clone()),
-    &mut settings,
-    &mut services,
-    &mut world,
-  );
-  let recording = crate::host_engine::services::RecordingProfile {
-    auto_recording: AutoRecordingMode::Host,
-    ..Default::default()
-  };
-  apply_recording_settings_command(
-    RecordingSettingsCommand::Changed(recording.clone()),
-    &mut settings,
-    &mut services,
-    &mut world,
-  );
   let reopened =
     crate::host_engine::services::StorageService::new(root.clone(), &mut services.log).unwrap();
-  let saved = reopened.read_screenshot_profile(&mut services.log).unwrap();
-  assert!(saved.auto_exit);
-  assert_eq!(saved.fonts, fonts);
-  assert_eq!(
-    reopened.read_recording_profile(&mut services.log).unwrap(),
-    recording
-  );
   assert_eq!(
     reopened.display_settings_profile().top_toolbar_custom_text,
     "draft"
@@ -125,7 +65,7 @@ fn opening_settings_is_read_only_and_failed_toolbar_submit_can_retry() {
 }
 
 #[test]
-fn cleanup_waits_for_media_writes_and_preserves_products() {
+fn cleanup_waits_for_active_writes_and_preserves_other_storage() {
   let root = std::env::temp_dir().join(format!(
     "tg-cleanup-{}",
     SystemTime::now()
@@ -139,7 +79,7 @@ fn cleanup_waits_for_media_writes_and_preserves_products() {
   world.state.enter_runtime();
   let mut ui = ClearWarningUi::init(&services.hit_area);
   let cache = services.storage.cache_dir_path();
-  let products = services.storage.screenshot_dir_path();
+  let products = services.storage.mod_dir_path();
   fs::create_dir_all(&cache).unwrap();
   fs::create_dir_all(&products).unwrap();
   let source = cache.join("probe");
@@ -186,19 +126,6 @@ fn cleanup_waits_for_media_writes_and_preserves_products() {
   barrier.finish(id);
   assert!(!source.exists());
   assert_eq!(fs::read(&product).unwrap(), b"product");
-  assert!(services.recording.start(
-    crate::host_engine::services::ComposedFrame::new(4, 4),
-    Some(30),
-    &services.storage
-  ));
-  fs::write(&source, b"recording").unwrap();
-  apply_clear_warning_command(
-    ClearWarningCommand::Confirm,
-    &mut ui,
-    &mut services,
-    &mut world,
-  );
-  assert_eq!(fs::read(&source).unwrap(), b"recording");
   drop(services);
   fs::remove_dir_all(root).unwrap();
 }
@@ -273,7 +200,7 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
   profile
     .user
     .global
-    .insert(HOST_KEY_SCREENSHOT.into(), vec![vec!["f9".into()]]);
+    .insert(HOST_KEY_COPY_MODE.into(), vec![vec!["f9".into()]]);
   for global in [true, false] {
     world.state.enter_ui_node(if global {
       UiNodeState::global_key_bindings()
@@ -323,55 +250,6 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
       profile.user.global
     );
   }
-  drop(services);
-  fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn repeated_exit_waits_for_recording_and_does_not_restart_it() {
-  let root = std::env::temp_dir().join(format!(
-    "tg-exit-record-{}",
-    SystemTime::now()
-      .duration_since(UNIX_EPOCH)
-      .unwrap()
-      .as_nanos()
-  ));
-  fs::create_dir_all(root.join("data/profiles")).unwrap();
-  let mut services = EngineServices::for_test(root.clone());
-  let dir = services.storage.recording_cache_dir_path();
-  fs::create_dir_all(&dir).unwrap();
-  let mut world = RuntimeWorld::new();
-  world.state.enter_runtime();
-  assert!(services.recording.start(
-    crate::host_engine::services::ComposedFrame::new(4, 4),
-    Some(30),
-    &services.storage
-  ));
-  world.state.request_shutdown();
-  world.state.request_shutdown();
-  let mut stop = None;
-  let mut elapsed = Duration::ZERO;
-  let mut broker = LuaEventBroker::new();
-  let deadline = Instant::now() + Duration::from_secs(5);
-  while !world.state.is_shutdown() {
-    assert!(Instant::now() < deadline);
-    services
-      .engine_events
-      .extend(services.async_runtime.poll_events());
-    drain_engine_events(&mut services, &mut broker, 0, None, &HashMap::new());
-    update_exit_preparation(
-      &mut services,
-      &mut world,
-      &HashMap::new(),
-      Duration::from_millis(1),
-      &mut elapsed,
-      &mut stop,
-    );
-    std::thread::sleep(Duration::from_millis(1));
-  }
-  assert_eq!(services.recording.state(), RecordingState::Stopped);
-  assert!(!services.important_write_failed);
-  assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
   drop(services);
   fs::remove_dir_all(root).unwrap();
 }

@@ -9,7 +9,7 @@ use crate::host_engine::services::{
   UiObjectPoolOwner,
 };
 
-const MENU_LEN: usize = 7;
+const MENU_LEN: usize = 5;
 const NS: &str = "storage_management_clear";
 
 const MENU_KEYS: &[&str] = &[
@@ -17,8 +17,6 @@ const MENU_KEYS: &[&str] = &[
   "storage_management.clear.log",
   "storage_management.clear.mod",
   "storage_management.clear.profile",
-  "storage_management.clear.screenshot",
-  "storage_management.clear.recording",
   "storage_management.clear.data",
 ];
 
@@ -53,10 +51,6 @@ pub enum StorageManagementClearCommand {
   ClearMod,
   /// A request to clear profile.
   ClearProfile,
-  /// A request to clear screenshot.
-  ClearScreenshot,
-  /// A request to clear recording.
-  ClearRecording,
   /// A request to clear data.
   ClearData,
 }
@@ -146,21 +140,9 @@ impl StorageManagementClearUi {
         priority: 0,
       },
       ActionMapEntry {
-        action: "storage_management_clear.focus_screenshot".to_string(),
-        description: "Focus clear screenshot".to_string(),
-        keys: vec![vec!["5".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: "storage_management_clear.focus_recording".to_string(),
-        description: "Focus clear recording".to_string(),
-        keys: vec![vec!["6".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
         action: "storage_management_clear.focus_data".to_string(),
         description: "Focus clear data".to_string(),
-        keys: vec![vec!["7".to_string()]],
+        keys: vec![vec!["5".to_string()]],
         priority: 0,
       },
     ]
@@ -212,16 +194,8 @@ impl StorageManagementClearUi {
           self.selected_index = 3;
           None
         }
-        "storage_management_clear.focus_screenshot" => {
-          self.selected_index = 4;
-          None
-        }
-        "storage_management_clear.focus_recording" => {
-          self.selected_index = 5;
-          None
-        }
         "storage_management_clear.focus_data" => {
-          self.selected_index = 6;
+          self.selected_index = 4;
           None
         }
         _ => None,
@@ -327,8 +301,6 @@ impl StorageManagementClearUi {
       1 => StorageManagementClearCommand::ClearLog,
       2 => StorageManagementClearCommand::ClearMod,
       3 => StorageManagementClearCommand::ClearProfile,
-      4 => StorageManagementClearCommand::ClearScreenshot,
-      5 => StorageManagementClearCommand::ClearRecording,
       _ => StorageManagementClearCommand::ClearData,
     }
   }

@@ -1,48 +1,19 @@
-//! Crash-phase tracking, supervised panic capture, and best-effort crash-log persistence.
+//! Supervised panic capture and best-effort crash-log persistence.
 
 use std::backtrace::Backtrace;
 use std::io::Write;
 use std::panic;
 use std::path::{Path, PathBuf};
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::{CapturedPanic, HostFault, capture_panic, current_fault_domain, is_supervised};
+use crate::{
+  CapturedPanic, HostFault, capture_panic, current_fault_domain, current_lifecycle_phase,
+  is_supervised,
+};
 
-/// The host lifecycle phase recorded when a panic occurs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CrashPhase {
-  /// The boot stage of the operation.
-  Boot = 0,
-  /// The init stage of the operation.
-  Init = 1,
-  /// The runtime stage of the operation.
-  Runtime = 2,
-  /// The shutdown stage of the operation.
-  Shutdown = 3,
-  /// The operation is stopped.
-  Stopped = 4,
-}
-
-static CRASH_PHASE: AtomicU8 = AtomicU8::new(CrashPhase::Boot as u8);
 static WORKER_RECORDED: AtomicBool = AtomicBool::new(false);
 static CRASH_RECORDED: AtomicBool = AtomicBool::new(false);
-
-/// Record the lifecycle phase used by subsequent panic reports.
-pub fn set_crash_phase(phase: CrashPhase) {
-  CRASH_PHASE.store(phase as u8, Ordering::SeqCst);
-}
-
-/// Return the most recently recorded crash phase.
-pub fn current_crash_phase() -> CrashPhase {
-  match CRASH_PHASE.load(Ordering::SeqCst) {
-    1 => CrashPhase::Init,
-    2 => CrashPhase::Runtime,
-    3 => CrashPhase::Shutdown,
-    4 => CrashPhase::Stopped,
-    _ => CrashPhase::Boot,
-  }
-}
 
 /// Install panic reporting that captures supervised faults and restores the terminal for other
 /// panics.
@@ -53,10 +24,11 @@ pub fn install_panic_hook(restore_terminal: fn(), crash_log_path: PathBuf) {
   let previous_hook = panic::take_hook();
 
   panic::set_hook(Box::new(move |panic_info| {
-    let phase = current_crash_phase();
+    let phase = current_lifecycle_phase();
 
     if is_supervised() {
       capture_panic(CapturedPanic {
+        phase,
         domain: current_fault_domain(),
         detail: panic_info
           .payload_as_str()
@@ -148,6 +120,9 @@ fn write_record(crash_log_path: &Path, kind: &str, record: &str) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::{
+    HostFaultDomain, LifecyclePhase, catch_host_fault, set_lifecycle_phase, with_fault_domain,
+  };
   use std::process::Command;
 
   const CHILD_CRASH_PATH: &str = "TUI_GAME_FAULT_TEST_CRASH_PATH";
@@ -156,16 +131,18 @@ mod tests {
   fn leave_terminal_unchanged() {}
 
   #[test]
-  fn crash_phase_round_trips_through_the_global_slot() {
+  fn lifecycle_phase_round_trips_through_the_global_slot() {
     for phase in [
-      CrashPhase::Init,
-      CrashPhase::Runtime,
-      CrashPhase::Shutdown,
-      CrashPhase::Stopped,
-      CrashPhase::Boot,
+      LifecyclePhase::Runtime,
+      LifecyclePhase::Shutdown,
+      LifecyclePhase::Stopped,
+      LifecyclePhase::Boot,
     ] {
-      set_crash_phase(phase);
-      assert_eq!(current_crash_phase(), phase);
+      set_lifecycle_phase(phase);
+      assert_eq!(
+        std::thread::spawn(current_lifecycle_phase).join().unwrap(),
+        phase
+      );
     }
   }
 
@@ -210,7 +187,52 @@ mod tests {
       return;
     }
     let crash_log_path = PathBuf::from(std::env::var_os(CHILD_CRASH_PATH).unwrap());
-    install_panic_hook(leave_terminal_unchanged, crash_log_path);
-    panic!("controlled child panic");
+    install_panic_hook(leave_terminal_unchanged, crash_log_path.clone());
+    if std::env::var_os(CHILD_MODE).is_some_and(|mode| mode == "worker") {
+      assert!(
+        std::thread::spawn(|| panic!("worker failure"))
+          .join()
+          .is_err()
+      );
+      set_lifecycle_phase(LifecyclePhase::Runtime);
+      let fault = catch_host_fault(HostFaultDomain::Runtime, || {
+        with_fault_domain(HostFaultDomain::TerminalRender, || {
+          panic!("first host fault")
+        })
+      })
+      .unwrap_err();
+      assert_eq!(fault.phase, LifecyclePhase::Runtime);
+      assert_eq!(fault.domain, HostFaultDomain::TerminalRender);
+      assert!(fault.location.is_some());
+      assert!(finalize_host_fault("test", &fault, &crash_log_path));
+      let later = HostFault::error(HostFaultDomain::Shutdown, "later host fault");
+      assert!(finalize_host_fault("test", &later, &crash_log_path));
+    } else {
+      panic!("controlled child panic");
+    }
+  }
+
+  #[test]
+  fn worker_fault_does_not_consume_the_first_host_fault_record() {
+    let root = std::env::temp_dir().join(format!("tg-fault-worker-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let log = root.join("tui_crash.log");
+    let output = Command::new(std::env::current_exe().unwrap())
+      .args(["--exact", "crash::tests::panic_hook_child_entry"])
+      .env(CHILD_MODE, "worker")
+      .env(CHILD_CRASH_PATH, &log)
+      .output()
+      .unwrap();
+    assert!(
+      output.status.success(),
+      "{}",
+      String::from_utf8_lossy(&output.stdout)
+    );
+    let text = std::fs::read_to_string(log).unwrap();
+    assert!(text.contains("[WorkerFault]") && text.contains("worker failure"));
+    assert!(text.contains("detail=first host fault"));
+    assert_eq!(text.matches("[HostFault]").count(), 1);
+    assert!(!text.contains("detail=later host fault"));
+    std::fs::remove_dir_all(root).unwrap();
   }
 }

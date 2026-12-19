@@ -34,7 +34,7 @@ fn main() {
   let mut params = RichTextParams::default();
   params
     .key_actions
-    .insert("screenshot.exit".to_string(), vec![vec!["esc".to_string()]]);
+    .insert("copy_mode.exit".to_string(), vec![vec!["esc".to_string()]]);
 
   let home_id = popups
     .enqueue(
@@ -57,9 +57,9 @@ fn main() {
   popups.suspend_source("home");
   let progress_id = popups
     .enqueue(
-      PopupSpec::plain("导出中 30%...", TextColor::Terminal(TerminalColor::Cyan))
-        .with_source("screenshot")
-        .with_dedup_key("video.progress")
+      PopupSpec::plain("正在复制...", TextColor::Terminal(TerminalColor::Cyan))
+        .with_source("copy_mode")
+        .with_dedup_key("copy_mode.status")
         .with_policy(PopupPriority::High, false)
         .with_lifetime(Duration::from_secs(2), false),
     )
@@ -68,11 +68,11 @@ fn main() {
   assert_eq!(
     popups.enqueue(
       PopupSpec::plain(
-        "视频已导出，但没有声音 🎉\n原因：未检测到 FFmpeg",
+        "已复制选区 🎉\n内容已写入剪贴板，可在其他窗口粘贴",
         TextColor::Terminal(TerminalColor::Yellow),
       )
-      .with_source("screenshot")
-      .with_dedup_key("video.progress")
+      .with_source("copy_mode")
+      .with_dedup_key("copy_mode.status")
       .with_policy(PopupPriority::High, false)
       .with_line_align(TextAlign::Center)
       .with_lifetime(Duration::from_secs(2), false),
@@ -81,7 +81,7 @@ fn main() {
   );
   popups.enqueue(
     PopupSpec::rich(
-      "按 <b>{key:screenshot.exit}</b> 退出截图模式",
+      "按 <b>{key:copy_mode.exit}</b> 退出复制模式",
       Some(params),
       TextColor::Terminal(TerminalColor::White),
     )
@@ -97,7 +97,7 @@ fn main() {
         vertical: 0,
       },
     )
-    .with_source("screenshot")
+    .with_source("copy_mode")
     .with_lifetime(Duration::ZERO, true),
   );
 
@@ -122,8 +122,8 @@ fn main() {
     assert!(item.frame_rect.y + item.frame_rect.height <= 16);
   }
 
-  // Clear screenshot scene and resume home notice (displayed once with intact timer).
-  assert_eq!(popups.clear_source("screenshot"), 2);
+  // Clear copy mode and resume home notice (displayed once with intact timer).
+  assert_eq!(popups.clear_source("copy_mode"), 2);
   popups.resume_source("home");
   let resumed = popups.layout(Size {
     width: 48,

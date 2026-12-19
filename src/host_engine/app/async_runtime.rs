@@ -1,9 +1,8 @@
 //! Application completion-event aggregation and conversion into service-owned Lua routing inputs.
 
 use crate::host_engine::services::{
-  AudioAsyncEvent, CommittedTextEvent, ExportAsyncEvent, FileEvent, ImageEvent, InputListenerError,
-  KeyEvent, LogSource, LuaRoutableEvent, NetworkEvent, PackageAsyncEvent, RecordingAsyncEvent,
-  ScreenshotAsyncEvent, SystemEvent, TimeAsyncEvent, VideoAsyncEvent,
+  CommittedTextEvent, ExportAsyncEvent, FileEvent, ImageEvent, InputListenerError, KeyEvent,
+  LogSource, LuaRoutableEvent, PackageAsyncEvent, SystemEvent, TimeAsyncEvent,
 };
 
 /// A engine event payload queued for its owning consumer.
@@ -19,20 +18,10 @@ pub enum EngineEvent {
   Package(PackageAsyncEvent),
   /// A export notification delivered to the owning consumer.
   Export(ExportAsyncEvent),
-  /// A screenshot notification delivered to the owning consumer.
-  Screenshot(ScreenshotAsyncEvent),
-  /// A recording notification delivered to the owning consumer.
-  Recording(RecordingAsyncEvent),
-  /// A video notification delivered to the owning consumer.
-  Video(VideoAsyncEvent),
   /// A file notification delivered to the owning consumer.
   File(FileEvent),
   /// A image notification delivered to the owning consumer.
   Image(ImageEvent),
-  /// A network notification delivered to the owning consumer.
-  Network(NetworkEvent),
-  /// A audio notification delivered to the owning consumer.
-  Audio(AudioAsyncEvent),
   /// A time notification delivered to the owning consumer.
   Time(TimeAsyncEvent),
   /// A task finished notification delivered to the owning consumer.
@@ -76,10 +65,8 @@ impl EngineEvent {
   /// Return the current Lua routable.
   pub fn lua_routable(&self) -> Option<LuaRoutableEvent<'_>> {
     Some(match self {
-      Self::Audio(event) => LuaRoutableEvent::Audio(event),
       Self::File(event) => LuaRoutableEvent::File(event),
       Self::Image(event) => LuaRoutableEvent::Image(event),
-      Self::Network(event) => LuaRoutableEvent::Network(event),
       Self::Time(event) => LuaRoutableEvent::Time(event),
       _ => return None,
     })
@@ -99,18 +86,13 @@ macro_rules! engine_event_from {
 }
 
 engine_event_from! {
-  AudioAsyncEvent => Audio,
   CommittedTextEvent => CommittedText,
   ExportAsyncEvent => Export,
   FileEvent => File,
   ImageEvent => Image,
-  NetworkEvent => Network,
   PackageAsyncEvent => Package,
-  RecordingAsyncEvent => Recording,
-  ScreenshotAsyncEvent => Screenshot,
   SystemEvent => System,
   TimeAsyncEvent => Time,
-  VideoAsyncEvent => Video,
 }
 
 #[cfg(test)]

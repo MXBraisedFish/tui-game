@@ -6,9 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::host_engine::app::{BootOutput, EngineEvent, EngineServices, RuntimeWorld};
-use crate::host_engine::core::{
-  HostFault, HostFaultDomain, HostFaultPhase, catch_host_fault, with_fault_domain,
-};
+use crate::host_engine::core::{HostFault, HostFaultDomain, catch_host_fault, with_fault_domain};
 use crate::host_engine::services::{HOST_VERSION, HostLogMessage, LogSource, PackageEvent};
 use crate::host_engine::ui::{BootLoadingUi, BootProgress, BootStage};
 
@@ -20,28 +18,27 @@ use crate::host_engine::ui::{BootLoadingUi, BootProgress, BootStage};
 /// Return an error when deployment paths, essential services, or boot resources cannot be
 /// initialized.
 pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
-  let mut services = EngineServices::new(deployment_root)?;
   let mut world = RuntimeWorld::new();
+  let mut services = EngineServices::new(deployment_root)?;
 
-  let result = catch_host_fault(HostFaultPhase::Boot, HostFaultDomain::Other, || {
+  let result = catch_host_fault(HostFaultDomain::Boot, || {
     let terminal_profile = with_fault_domain(HostFaultDomain::Storage, || {
       services
         .storage
         .read_terminal_profile_or_default(&mut services.log)
     });
-    services.terminal.apply_capability_profile(
-      terminal_profile.unicode,
-      terminal_profile.color.as_deref(),
-      terminal_profile.mouse,
-    );
-    with_fault_domain(HostFaultDomain::Terminal, || {
+    with_fault_domain(HostFaultDomain::TerminalRender, || {
+      services.terminal.apply_capability_profile(
+        terminal_profile.unicode,
+        terminal_profile.color.as_deref(),
+        terminal_profile.mouse,
+      );
       services.terminal.enter()?;
       services.terminal.set_title("Tui Game")
     })
     .map_err(|error| {
       HostFault::error(
-        HostFaultPhase::Boot,
-        HostFaultDomain::Terminal,
+        HostFaultDomain::TerminalRender,
         format!("failed to enter terminal mode: {error}"),
       )
     })?;
@@ -63,7 +60,7 @@ fn prepare_supervised(
   present_progress(services, BootProgress::at(BootStage::Terminal))?;
   present_progress(services, BootProgress::at(BootStage::Language))?;
 
-  with_fault_domain(HostFaultDomain::I18n, || {
+  with_fault_domain(HostFaultDomain::Boot, || {
     services
       .i18n
       .refresh_language_registry(&services.storage, &mut services.log);
@@ -135,7 +132,7 @@ fn prepare_supervised(
   present_progress(services, BootProgress::at(BootStage::Services))?;
   log_stage_complete(services, BootStage::Services);
 
-  let scanned = with_fault_domain(HostFaultDomain::Package, || {
+  let scanned = with_fault_domain(HostFaultDomain::Boot, || {
     let root_dir = services.storage.root_dir().to_path_buf();
     let package_language = services.i18n.current_language().to_string();
     let missing_template = services
@@ -146,8 +143,7 @@ fn prepare_supervised(
       .configure_scan(&root_dir, &package_language, &missing_template);
     if !services.package.request_rescan(&services.async_runtime) {
       return Err(HostFault::error(
-        HostFaultPhase::Boot,
-        HostFaultDomain::Package,
+        HostFaultDomain::Boot,
         "initial package scan could not be submitted",
       ));
     }
@@ -182,8 +178,7 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
   while !finished {
     if std::time::Instant::now() >= deadline {
       return Err(HostFault::error(
-        HostFaultPhase::Boot,
-        HostFaultDomain::Async,
+        HostFaultDomain::Boot,
         services
           .i18n
           .get_runtime_text("boot_loading", "boot_loading.scan_timeout"),
@@ -218,8 +213,7 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
         EngineEvent::Task(tg_service_async::TaskStatusEvent::Finished { .. }) => {}
         EngineEvent::Task(error) => {
           return Err(HostFault::error(
-            HostFaultPhase::Boot,
-            HostFaultDomain::Package,
+            HostFaultDomain::Boot,
             format!("initial package scan failed: {error:?}"),
           ));
         }
@@ -238,14 +232,14 @@ fn present_progress(
   services: &mut EngineServices,
   progress: BootProgress,
 ) -> Result<(), HostFault> {
-  if let Ok((width, height)) = crossterm::terminal::size()
-    && (width != services.layout.physical_width() || height != services.layout.physical_height())
-  {
-    services.layout.resize_physical(width, height);
-    services.canvas.resize(width, height);
-    services.presenter.request_render();
-  }
-  with_fault_domain(HostFaultDomain::Render, || {
+  with_fault_domain(HostFaultDomain::TerminalRender, || {
+    if let Ok((width, height)) = crossterm::terminal::size()
+      && (width != services.layout.physical_width() || height != services.layout.physical_height())
+    {
+      services.layout.resize_physical(width, height);
+      services.canvas.resize(width, height);
+      services.presenter.request_render();
+    }
     services.canvas.begin_frame(&services.layout);
     BootLoadingUi::render(
       &mut services.render,
@@ -262,8 +256,7 @@ fn present_progress(
   })
   .map_err(|error| {
     HostFault::error(
-      HostFaultPhase::Boot,
-      HostFaultDomain::Render,
+      HostFaultDomain::TerminalRender,
       format!("boot loading page presentation failed: {error}"),
     )
   })

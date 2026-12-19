@@ -5,7 +5,6 @@ use crate::host_engine::services::{
   HitAreaEvent, KeyState, MouseEvent, SystemEvent, TerminalKeyCode, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
-use crate::host_engine::ui::MediaListUpdateContext;
 
 /// Return the owned UI object pool of the currently selected program page.
 ///
@@ -64,33 +63,6 @@ pub(super) fn current_objects_mut<'a>(
     Some(UiNodeKind::DisplaySettings) => Some(display_settings_ui.objects_mut()),
     Some(UiNodeKind::ToolbarCustom) => Some(display_settings_ui.custom_mut().objects_mut()),
     Some(UiNodeKind::ScreensaverList) => Some(screensaver_list_ui.objects_mut()),
-    Some(UiNodeKind::ScreenshotRecording) => {
-      Some(settings_ui.screenshot_recording_mut().objects_mut())
-    }
-    Some(UiNodeKind::ScreenshotSettings) => Some(
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .objects_mut(),
-    ),
-    Some(UiNodeKind::RecordingSettings) => Some(
-      settings_ui
-        .screenshot_recording_mut()
-        .recording_settings_mut()
-        .objects_mut(),
-    ),
-    Some(UiNodeKind::ScreenshotList) => Some(
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_list_mut()
-        .objects_mut(),
-    ),
-    Some(UiNodeKind::RecordingList) => Some(
-      settings_ui
-        .screenshot_recording_mut()
-        .recording_list_mut()
-        .objects_mut(),
-    ),
     Some(UiNodeKind::SecuritySettings) => Some(security_settings_ui.objects_mut()),
     Some(UiNodeKind::StorageManagement) => Some(storage_management_ui.objects_mut()),
     Some(UiNodeKind::StorageManagementClear) => Some(storage_management_clear_ui.objects_mut()),
@@ -180,38 +152,6 @@ pub(super) fn deactivate_hidden_pools(
   deactivate(
     UiNodeKind::ScreensaverList,
     screensaver_list_ui.objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::ScreenshotRecording,
-    settings_ui.screenshot_recording_mut().objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::ScreenshotSettings,
-    settings_ui
-      .screenshot_recording_mut()
-      .screenshot_settings_mut()
-      .objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::RecordingSettings,
-    settings_ui
-      .screenshot_recording_mut()
-      .recording_settings_mut()
-      .objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::ScreenshotList,
-    settings_ui
-      .screenshot_recording_mut()
-      .screenshot_list_mut()
-      .objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::RecordingList,
-    settings_ui
-      .screenshot_recording_mut()
-      .recording_list_mut()
-      .objects_mut(),
   );
   deactivate(
     UiNodeKind::SecuritySettings,
@@ -375,9 +315,9 @@ pub(super) fn route_input_events(
         route_window_size_overlay_events(services, world, context.window_size_ui);
       }
       Some(OverlayKind::ClearWarning) => {
-        let revision = services.storage.recording_profile_revision();
+        let revision = services.storage.package_revision();
         route_clear_warning_overlay_events(services, world, context.clear_warning_ui);
-        if revision != services.storage.recording_profile_revision() {
+        if revision != services.storage.package_revision() {
           context.home_ui.set_continue_game_name(None);
           clear_exiting_pool(context.display_settings_ui.objects_mut(), services);
           *context.display_settings_ui = DisplaySettingsUi::init(
@@ -508,17 +448,6 @@ pub(super) fn route_input_events(
       return;
     }
   }
-  let settings = context.settings_ui.screenshot_recording_mut();
-  let reordering_fonts = match input_owner.0 {
-    Some(UiNodeKind::ScreenshotSettings) => {
-      settings.screenshot_settings_mut().is_reordering_fonts()
-    }
-    Some(UiNodeKind::RecordingSettings) => settings.recording_settings_mut().is_reordering_fonts(),
-    _ => false,
-  };
-  if reordering_fonts {
-    world.navigation_repeat.clear();
-  }
   if !services.text_input.is_active()
     && !services.input.is_raw_key_capture_enabled()
     && let Some(event) =
@@ -564,7 +493,6 @@ pub(super) fn route_update(
     game_package_ui,
     screensaver_package_ui,
     clear_warning_ui,
-    screenshot_capture_ui,
     export_loading_ui,
     language_loading_ui,
     ..
@@ -576,10 +504,8 @@ pub(super) fn route_update(
       export_loading_ui.update(&services.time, world.clock.delta_time());
     } else if world.state.current_overlay_kind() == Some(OverlayKind::ClearWarning) {
       clear_warning_ui.update(world.clock.delta_time());
-    } else if world.state.current_overlay_kind() == Some(OverlayKind::ScreenshotCapture) {
-      screenshot_capture_ui.update(world.clock.delta_time());
     }
-    if world.state.current_overlay_kind() != Some(OverlayKind::ScreenshotCapture) {
+    if world.state.current_overlay_kind() != Some(OverlayKind::CopyMode) {
       return;
     }
   }
@@ -606,45 +532,6 @@ pub(super) fn route_update(
     Some(UiNodeKind::ScreensaverList) => {
       let _ = screensaver_list_ui.update(world.clock.delta_time());
     }
-    Some(UiNodeKind::ScreenshotRecording) => {
-      settings_ui
-        .screenshot_recording_mut()
-        .update(world.clock.delta_time());
-    }
-    Some(UiNodeKind::ScreenshotSettings) => {
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .update(world.clock.delta_time());
-    }
-    Some(UiNodeKind::ScreenshotList) => settings_ui
-      .screenshot_recording_mut()
-      .screenshot_list_mut()
-      .update(
-        world.clock.delta_time(),
-        MediaListUpdateContext {
-          scroll_box: &services.scroll_box,
-          layout: &services.layout,
-          audio: &mut services.audio,
-          storage: &services.storage,
-          runtime: &services.async_runtime,
-          log: &mut services.log,
-        },
-      ),
-    Some(UiNodeKind::RecordingList) => settings_ui
-      .screenshot_recording_mut()
-      .recording_list_mut()
-      .update(
-        world.clock.delta_time(),
-        MediaListUpdateContext {
-          scroll_box: &services.scroll_box,
-          layout: &services.layout,
-          audio: &mut services.audio,
-          storage: &services.storage,
-          runtime: &services.async_runtime,
-          log: &mut services.log,
-        },
-      ),
     Some(UiNodeKind::StorageManagement) => {
       let _ = storage_management_ui.update(world.clock.delta_time());
     }
@@ -992,47 +879,6 @@ fn route_input_event(
         apply_screensaver_list_command(command, screensaver_list_ui, services, world);
       }
     }
-    Some(UiNodeKind::ScreenshotRecording) => {
-      if let Some(command) = settings_ui.screenshot_recording_mut().handle_event(event) {
-        apply_screenshot_recording_command(command, settings_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::ScreenshotSettings) => {
-      if let Some(command) = settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .handle_event(event)
-      {
-        apply_screenshot_settings_command(command, settings_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::RecordingSettings) => {
-      if let Some(command) = settings_ui
-        .screenshot_recording_mut()
-        .recording_settings_mut()
-        .handle_event(event)
-      {
-        apply_recording_settings_command(command, settings_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::ScreenshotList) => {
-      if let Some(command) = settings_ui
-        .screenshot_recording_mut()
-        .screenshot_list_mut()
-        .handle_event(event)
-      {
-        apply_screenshot_list_command(command, settings_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::RecordingList) => {
-      if let Some(command) = settings_ui
-        .screenshot_recording_mut()
-        .recording_list_mut()
-        .handle_event(event)
-      {
-        apply_recording_list_command(command, settings_ui, services, world);
-      }
-    }
     Some(UiNodeKind::SecuritySettings) => {
       if let Some(command) = security_settings_ui.handle_event(event) {
         apply_security_settings_command(command, security_settings_ui, services, world);
@@ -1120,7 +966,7 @@ fn route_input_event(
   }
 }
 
-/// Apply a host shortcut to recording, screenshot, toolbar, or application navigation state.
+/// Apply a host shortcut to copy mode, toolbar, or application navigation state.
 ///
 /// # Arguments
 ///
@@ -1133,15 +979,13 @@ pub(super) fn handle_host_key_action(
   world: &mut RuntimeWorld,
 ) -> bool {
   match action {
-    HOST_KEY_SCREENSHOT
-    | HOST_KEY_RECORDING
+    HOST_KEY_COPY_MODE
     | HOST_KEY_SCREENSAVER
     | HOST_KEY_TOP_TOOLBAR
-    | HOST_KEY_RECORDING_PAUSE
     | HOST_KEY_TOP_TOOLBAR_SWITCH => true,
     HOST_KEY_FORCE_STOP => {
       if state == KeyState::Pressed {
-        world.state.request_shutdown();
+        world.state.enter_shutdown();
       }
       true
     }

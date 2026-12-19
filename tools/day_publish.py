@@ -84,7 +84,7 @@ def verify_archive(path, platform, sha, version, expected_binary=None, category=
                 raise ValueError(f"File digest mismatch: {name}")
         if not category:
             exe = "tg.exe" if platform == "windows" else "tg"
-            required = {"assets/", "assets/fonts/mmo.ttf", "assets/language/language_registry.json",
+            required = {"assets/", "assets/language/language_registry.json",
                         "scripts/", "scripts/game/", "scripts/screensaver/", "system/", exe}
             if not required <= match or expected_binary is None or zip_digest(archive, exe) != sha256(expected_binary):
                 raise ValueError(f"Incomplete deployment: {platform}")
@@ -107,10 +107,6 @@ def collect(artifact_root, output, sha, date, trusted_run):
             raise ValueError("Platform manifest does not match the pinned run")
         if not summary["verified_cli"] or not summary["validation"] or summary["local_only"]:
             raise ValueError(f"Native validation incomplete: {platform}")
-        if platform == "linux" and not any(
-            "--ignored" in command["command"] for command in summary["validation"]["checks"]
-        ):
-            raise ValueError("The controlled FFmpeg audio/cancel verification is missing")
         expected_set[platform] = summary
 
     versions = {summary["version"] for summary in expected_set.values()}

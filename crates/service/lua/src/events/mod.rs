@@ -6,12 +6,11 @@ pub(crate) mod translate;
 use mlua::{Lua, Table};
 
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
-use tg_service_network::{NetworkError, NetworkErrorCode, NetworkMethod};
 
 pub use broker::{
   LuaEnqueueError, LuaEventBroker, LuaEventCallbackId, LuaEventDelivery, LuaEventRoute,
   LuaRoutableEvent, LuaSessionToken, LuaTaskOperation, MAX_LUA_EVENTS_PER_FRAME,
-  MAX_LUA_NETWORK_TASKS_PER_SESSION, MAX_LUA_PENDING_EVENTS,
+  MAX_LUA_PENDING_EVENTS,
 };
 /// The retained state of Lua action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,98 +198,6 @@ impl LuaFileOperation {
       self,
       Self::WriteText | Self::WriteBytes | Self::ListDir | Self::CreateDir | Self::Remove
     )
-  }
-}
-
-/// Failures reported by Lua event operations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LuaEventErrorCode {
-  /// The invalid request failure condition.
-  InvalidRequest,
-  /// The permission denied failure condition.
-  PermissionDenied,
-  /// The not found failure condition.
-  NotFound,
-  /// The too large failure condition.
-  TooLarge,
-  /// The invalid UTF-8 failure condition.
-  InvalidUtf8,
-  /// The cancelled failure condition.
-  Cancelled,
-  /// The timeout failure condition.
-  Timeout,
-  /// The io failure condition.
-  Io,
-  /// The network failure condition.
-  Network,
-  /// The unsupported failure condition.
-  Unsupported,
-  /// The decode failure condition.
-  Decode,
-  /// The backend unavailable failure condition.
-  BackendUnavailable,
-  /// The internal failure condition.
-  Internal,
-}
-
-impl LuaEventErrorCode {
-  /// Return the stable string key for this Lua event error code.
-  pub fn as_str(self) -> &'static str {
-    match self {
-      Self::InvalidRequest => "invalid_request",
-      Self::PermissionDenied => "permission_denied",
-      Self::NotFound => "not_found",
-      Self::TooLarge => "too_large",
-      Self::InvalidUtf8 => "invalid_utf8",
-      Self::Cancelled => "cancelled",
-      Self::Timeout => "timeout",
-      Self::Io => "io",
-      Self::Network => "network",
-      Self::Unsupported => "unsupported",
-      Self::Decode => "decode",
-      Self::BackendUnavailable => "backend_unavailable",
-      Self::Internal => "internal",
-    }
-  }
-}
-
-/// Failures reported by Lua event operations.
-///
-/// # Fields
-///
-/// * `code` - The stable error or language code.
-/// * `message` - The diagnostic or display message.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LuaEventError {
-  /// The stable error or language code.
-  pub code: LuaEventErrorCode,
-  /// The diagnostic or display message.
-  pub message: String,
-}
-
-impl LuaEventError {
-  /// Create a stable public error message from its code without exposing internal diagnostic
-  /// detail.
-  pub fn sanitized(code: LuaEventErrorCode) -> Self {
-    Self {
-      code,
-      message: match code {
-        LuaEventErrorCode::InvalidRequest => "invalid request",
-        LuaEventErrorCode::PermissionDenied => "permission denied",
-        LuaEventErrorCode::NotFound => "resource not found",
-        LuaEventErrorCode::TooLarge => "resource exceeds its size limit",
-        LuaEventErrorCode::InvalidUtf8 => "resource is not valid UTF-8",
-        LuaEventErrorCode::Cancelled => "request was cancelled",
-        LuaEventErrorCode::Timeout => "request timed out",
-        LuaEventErrorCode::Io => "I/O operation failed",
-        LuaEventErrorCode::Network => "network operation failed",
-        LuaEventErrorCode::Unsupported => "operation is not supported",
-        LuaEventErrorCode::Decode => "audio resource could not be decoded",
-        LuaEventErrorCode::BackendUnavailable => "audio output is unavailable",
-        LuaEventErrorCode::Internal => "internal operation failed",
-      }
-      .to_string(),
-    }
   }
 }
 
@@ -519,53 +426,6 @@ pub struct LuaImageEvent {
   pub outcome: LuaImageOutcome,
 }
 
-/// The Lua network outcome representation used by this module.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LuaNetworkOutcome {
-  /// The response setting for Lua network outcome.
-  Response {
-    /// The final url.
-    final_url: String,
-    /// The status.
-    status: u16,
-    /// The headers.
-    headers: std::collections::BTreeMap<String, String>,
-    /// The body.
-    body: LuaNetworkBody,
-  },
-  /// The failed setting for Lua network outcome.
-  Failed(LuaEventError),
-}
-
-/// The Lua network body representation used by this module.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LuaNetworkBody {
-  /// The text setting for Lua network body.
-  Text(String),
-  /// The bytes setting for Lua network body.
-  Bytes(Vec<u8>),
-}
-
-/// A Lua network event payload queued for its owning consumer.
-///
-/// # Fields
-///
-/// * `request_id` - The identifier of the request.
-/// * `method` - The method.
-/// * `url` - The url.
-/// * `outcome` - The outcome.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LuaNetworkEvent {
-  /// The identifier of the request.
-  pub request_id: u64,
-  /// The method.
-  pub method: NetworkMethod,
-  /// The url.
-  pub url: String,
-  /// The outcome.
-  pub outcome: LuaNetworkOutcome,
-}
-
 /// A Lua hit area event payload queued for its owning consumer.
 ///
 /// # Fields
@@ -677,63 +537,6 @@ pub struct LuaScrollBoxEvent {
   pub y: u16,
 }
 
-/// The Lua audio event kind representation used by this module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LuaAudioEventKind {
-  /// A ready notification delivered to the owning consumer.
-  Ready,
-  /// A started notification delivered to the owning consumer.
-  Started,
-  /// The operation is paused.
-  Paused,
-  /// A resumed notification delivered to the owning consumer.
-  Resumed,
-  /// The operation is stopped.
-  Stopped,
-  /// The operation is finished.
-  Finished,
-  /// A failed notification delivered to the owning consumer.
-  Failed,
-}
-
-impl LuaAudioEventKind {
-  /// Return the stable string key for this Lua audio event kind.
-  pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Ready => "prepared",
-      Self::Started => "started",
-      Self::Paused => "paused",
-      Self::Resumed => "resumed",
-      Self::Stopped => "stopped",
-      Self::Finished => "finished",
-      Self::Failed => "failed",
-    }
-  }
-}
-
-/// A Lua audio event payload queued for its owning consumer.
-///
-/// # Fields
-///
-/// * `id` - The identifier of the owned object.
-/// * `kind` - The Lua audio event kind carried by this Lua audio event.
-/// * `duration_ms` - The duration measured in milliseconds.
-/// * `position_ms` - The position measured in milliseconds.
-/// * `error` - The error.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LuaAudioEvent {
-  /// The identifier of the owned object.
-  pub id: u64,
-  /// The Lua audio event kind carried by this Lua audio event.
-  pub kind: LuaAudioEventKind,
-  /// The duration measured in milliseconds.
-  pub duration_ms: Option<u64>,
-  /// The position measured in milliseconds.
-  pub position_ms: Option<u64>,
-  /// The error.
-  pub error: Option<LuaEventError>,
-}
-
 /// The Lua event data representation used by this module.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LuaEventData {
@@ -808,10 +611,6 @@ pub enum LuaEventData {
   I18n(LuaI18nEvent),
   /// The image setting for Lua event data.
   Image(LuaImageEvent),
-  /// The network setting for Lua event data.
-  Network(LuaNetworkEvent),
-  /// The audio setting for Lua event data.
-  Audio(LuaAudioEvent),
   /// The hit area setting for Lua event data.
   HitArea(LuaHitAreaEvent),
   /// The hyperlink setting for Lua event data.
@@ -841,8 +640,6 @@ impl LuaEventData {
       Self::File(_) => "file",
       Self::I18n(_) => "i18n",
       Self::Image(_) => "image",
-      Self::Network(_) => "network",
-      Self::Audio(_) => "audio",
       Self::HitArea(_) => "hitbox",
       Self::Hyperlink(_) => "link",
       Self::Markdown(_) => "markdown",
@@ -891,7 +688,7 @@ impl LuaEventData {
         event.kind,
         LuaAnimationEventKind::Finished | LuaAnimationEventKind::Cancelled
       ),
-      Self::Error(_) | Self::File(_) | Self::I18n(_) | Self::Image(_) | Self::Network(_) => true,
+      Self::Error(_) | Self::File(_) | Self::I18n(_) | Self::Image(_) => true,
       _ => false,
     }
   }
@@ -970,9 +767,7 @@ impl LuaEventData {
         | Self::Animation(_)
         | Self::Error(_)
         | Self::I18n(_)
-        | Self::Image(_)
-        | Self::Network(_) => true,
-        Self::Audio(_) => true,
+        | Self::Image(_) => true,
       },
     }
   }
@@ -1099,47 +894,6 @@ impl LuaEventData {
           }
         }
       }
-      Self::Network(event) => {
-        data.set("request_id", event.request_id.to_string())?;
-        data.set("kind", format!("{}_completed", event.method.as_str()))?;
-        data.set("url", event.url.as_str())?;
-        match &event.outcome {
-          LuaNetworkOutcome::Response {
-            final_url,
-            status,
-            headers,
-            body,
-          } => {
-            data.set("ok", true)?;
-            data.set("final_url", final_url.as_str())?;
-            data.set("status", *status)?;
-            let header_table = lua.create_table()?;
-            for (name, value) in headers {
-              header_table.set(name.as_str(), value.as_str())?;
-            }
-            data.set("headers", header_table)?;
-            match body {
-              LuaNetworkBody::Text(text) => data.set("text", text.as_str())?,
-              LuaNetworkBody::Bytes(bytes) => {
-                data.set("bytes", lua.create_string(bytes)?)?;
-              }
-            }
-          }
-          LuaNetworkOutcome::Failed(error) => {
-            data.set("ok", false)?;
-            data.set("error", error_table(lua, error)?)?;
-          }
-        }
-      }
-      Self::Audio(event) => {
-        data.set("id", event.id.to_string())?;
-        data.set("kind", event.kind.as_str())?;
-        data.set("duration_ms", event.duration_ms)?;
-        data.set("position_ms", event.position_ms)?;
-        if let Some(error) = &event.error {
-          data.set("error", error_table(lua, error)?)?;
-        }
-      }
       Self::HitArea(event) => {
         data.set("id", format!("hitbox_{:03}", event.id))?;
         data.set("relative_x", event.relative_x)?;
@@ -1205,29 +959,6 @@ pub struct LuaRuntimeEvent {
   pub frame: u64,
   /// The data.
   pub data: LuaEventData,
-}
-
-fn error_table(lua: &Lua, error: &LuaEventError) -> mlua::Result<Table> {
-  let table = lua.create_table()?;
-  table.set("code", error.code.as_str())?;
-  table.set("message", error.message.as_str())?;
-  Ok(table)
-}
-
-/// Map network failures to script-visible errors without leaking destination details.
-pub(super) fn sanitize_network_error(error: &NetworkError) -> LuaEventError {
-  let code = match error.code {
-    NetworkErrorCode::InvalidRequest => LuaEventErrorCode::InvalidRequest,
-    NetworkErrorCode::PermissionDenied => LuaEventErrorCode::PermissionDenied,
-    NetworkErrorCode::TooLarge => LuaEventErrorCode::TooLarge,
-    NetworkErrorCode::InvalidUtf8 => LuaEventErrorCode::InvalidUtf8,
-    NetworkErrorCode::Cancelled => LuaEventErrorCode::Cancelled,
-    NetworkErrorCode::Timeout => LuaEventErrorCode::Timeout,
-    NetworkErrorCode::Network => LuaEventErrorCode::Network,
-    NetworkErrorCode::Unsupported => LuaEventErrorCode::Unsupported,
-    NetworkErrorCode::Internal => LuaEventErrorCode::Internal,
-  };
-  LuaEventError::sanitized(code)
 }
 
 fn mouse_kind(kind: MouseEventKind) -> &'static str {
@@ -1365,16 +1096,6 @@ mod tests {
         expected,
       );
     }
-    assert_kind(
-      LuaEventData::Audio(LuaAudioEvent {
-        id: 1,
-        kind: LuaAudioEventKind::Ready,
-        duration_ms: Some(1000),
-        position_ms: None,
-        error: None,
-      }),
-      "prepared",
-    );
     for (kind, expected) in [
       (
         LuaAnimationEventKind::Marker {
@@ -1428,90 +1149,6 @@ mod tests {
         assert!(matches!(data.get::<Value>(field).unwrap(), Value::Nil));
       }
     }
-  }
-
-  #[test]
-  fn network_payload_exposes_exactly_one_response_body_field() {
-    let lua = Lua::new();
-    let text = LuaEventData::Network(LuaNetworkEvent {
-      request_id: 11,
-      method: NetworkMethod::Get,
-      url: "https://example.com/request".to_string(),
-      outcome: LuaNetworkOutcome::Response {
-        final_url: "https://example.com/final".to_string(),
-        status: 200,
-        headers: std::collections::BTreeMap::from([(
-          "content-type".to_string(),
-          "text/plain".to_string(),
-        )]),
-        body: LuaNetworkBody::Text("hello".to_string()),
-      },
-    })
-    .to_lua_table(&lua)
-    .unwrap();
-    assert_eq!(text.get::<String>("kind").unwrap(), "get_completed");
-    assert_eq!(
-      text.get::<String>("url").unwrap(),
-      "https://example.com/request"
-    );
-    assert_eq!(
-      text.get::<String>("final_url").unwrap(),
-      "https://example.com/final"
-    );
-    assert_eq!(text.get::<u16>("status").unwrap(), 200);
-    assert_eq!(text.get::<String>("text").unwrap(), "hello");
-    assert!(matches!(text.get::<Value>("bytes").unwrap(), Value::Nil));
-    let headers = text.get::<Table>("headers").unwrap();
-    assert_eq!(headers.get::<String>("content-type").unwrap(), "text/plain");
-
-    let bytes = LuaEventData::Network(LuaNetworkEvent {
-      request_id: 12,
-      method: NetworkMethod::Post,
-      url: "https://example.com/upload".to_string(),
-      outcome: LuaNetworkOutcome::Response {
-        final_url: "https://example.com/upload".to_string(),
-        status: 201,
-        headers: std::collections::BTreeMap::new(),
-        body: LuaNetworkBody::Bytes(vec![0, 1, 255]),
-      },
-    })
-    .to_lua_table(&lua)
-    .unwrap();
-    assert_eq!(bytes.get::<String>("kind").unwrap(), "post_completed");
-    assert!(matches!(bytes.get::<Value>("text").unwrap(), Value::Nil));
-    assert_eq!(
-      bytes
-        .get::<mlua::LuaString>("bytes")
-        .unwrap()
-        .as_bytes()
-        .as_ref(),
-      &[0, 1, 255]
-    );
-  }
-
-  #[test]
-  fn network_failure_only_exposes_sanitized_error() {
-    let lua = Lua::new();
-    let data = LuaEventData::Network(LuaNetworkEvent {
-      request_id: 13,
-      method: NetworkMethod::Get,
-      url: "https://example.com/private?token=secret".to_string(),
-      outcome: LuaNetworkOutcome::Failed(sanitize_network_error(&NetworkError::at(
-        NetworkErrorCode::Timeout,
-        "response_body",
-      ))),
-    })
-    .to_lua_table(&lua)
-    .unwrap();
-    assert!(!data.get::<bool>("ok").unwrap());
-    assert!(matches!(data.get::<Value>("status").unwrap(), Value::Nil));
-    assert!(matches!(data.get::<Value>("text").unwrap(), Value::Nil));
-    assert!(matches!(data.get::<Value>("bytes").unwrap(), Value::Nil));
-    let error = data.get::<Table>("error").unwrap();
-    assert_eq!(error.get::<String>("code").unwrap(), "timeout");
-    let message = error.get::<String>("message").unwrap();
-    assert!(!message.contains("C:\\"));
-    assert!(!message.contains("private"));
   }
 
   #[test]
@@ -1582,33 +1219,6 @@ mod tests {
         "image",
       ),
       (
-        LuaEventData::Network(LuaNetworkEvent {
-          request_id: 5,
-          method: NetworkMethod::Get,
-          url: "https://example.invalid".to_string(),
-          outcome: LuaNetworkOutcome::Response {
-            final_url: "https://example.invalid/final".to_string(),
-            status: 404,
-            headers: std::collections::BTreeMap::from([(
-              "content-type".to_string(),
-              "text/plain".to_string(),
-            )]),
-            body: LuaNetworkBody::Text("missing".to_string()),
-          },
-        }),
-        "network",
-      ),
-      (
-        LuaEventData::Audio(LuaAudioEvent {
-          id: 6,
-          kind: LuaAudioEventKind::Ready,
-          duration_ms: Some(1_200),
-          position_ms: None,
-          error: None,
-        }),
-        "audio",
-      ),
-      (
         LuaEventData::HitArea(LuaHitAreaEvent {
           relative_x: 1,
           relative_y: 2,
@@ -1672,7 +1282,6 @@ mod tests {
   fn request_ids_keep_the_full_unsigned_range_as_strings() {
     let lua = Lua::new();
     for request_id in [1, i64::MAX as u64 + 1, u64::MAX] {
-      let error = LuaEventError::sanitized(LuaEventErrorCode::Io);
       let cases = [
         LuaEventData::File(LuaFileEvent {
           request_id,
@@ -1691,12 +1300,6 @@ mod tests {
           callback_language_code: "en_us".into(),
           namespaces: None,
         }),
-        LuaEventData::Network(LuaNetworkEvent {
-          request_id,
-          method: NetworkMethod::Get,
-          url: "https://example.invalid".into(),
-          outcome: LuaNetworkOutcome::Failed(error),
-        }),
       ];
       for event in cases {
         let data = event.to_lua_table(&lua).unwrap();
@@ -1707,7 +1310,6 @@ mod tests {
           LuaEventData::File(_) => format!("file_{request_id:03}"),
           LuaEventData::Image(_) => format!("image_{request_id:03}"),
           LuaEventData::I18n(_) => format!("i18n_{request_id:03}"),
-          LuaEventData::Network(_) => request_id.to_string(),
           _ => unreachable!(),
         };
         assert_eq!(id.to_str().unwrap().as_ref(), expected);
@@ -1766,28 +1368,5 @@ mod tests {
     assert_eq!(timer.get::<Value>("executed_count").unwrap(), Value::Nil);
     assert_eq!(timer.get::<Value>("tip").unwrap(), Value::Nil);
     assert_eq!(timer.get::<Value>("callback").unwrap(), Value::Nil);
-
-    let audio = LuaEventData::Audio(LuaAudioEvent {
-      id: 9,
-      kind: LuaAudioEventKind::Failed,
-      duration_ms: None,
-      position_ms: None,
-      error: Some(LuaEventError::sanitized(
-        LuaEventErrorCode::BackendUnavailable,
-      )),
-    })
-    .to_lua_table(&lua)
-    .unwrap();
-    assert_eq!(audio.get::<String>("kind").unwrap(), "failed");
-    assert_eq!(audio.get::<Value>("duration_ms").unwrap(), Value::Nil);
-    assert_eq!(audio.get::<Value>("position_ms").unwrap(), Value::Nil);
-    assert_eq!(
-      audio
-        .get::<Table>("error")
-        .unwrap()
-        .get::<String>("code")
-        .unwrap(),
-      "backend_unavailable"
-    );
   }
 }

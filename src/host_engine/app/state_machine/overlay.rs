@@ -58,10 +58,10 @@ pub enum OverlayKind {
   /// The progress display while language and package resources reload.
   LanguageLoading,
   /// The capture selection displayed above every other overlay.
-  ScreenshotCapture,
+  CopyMode,
   /// The screensaver displayed above ordinary overlays and below size/capture warnings.
   Screensaver,
-  /// The physical terminal-size warning displayed below screenshot capture.
+  /// The physical terminal-size warning displayed below copy mode.
   WindowSizeWarning,
 }
 
@@ -219,7 +219,7 @@ impl OverlayKind {
       OverlayKind::LanguageLoading => 20,
       OverlayKind::Screensaver => 25,
       OverlayKind::WindowSizeWarning => 30,
-      OverlayKind::ScreenshotCapture => 40,
+      OverlayKind::CopyMode => 40,
     }
   }
 }
@@ -252,24 +252,24 @@ mod tests {
   }
 
   #[test]
-  fn screenshot_capture_overrides_window_size_warning() {
+  fn copy_mode_overrides_window_size_warning() {
     let mut stack = OverlayStackState::new();
     stack.push(overlay(OverlayKind::WindowSizeWarning));
-    stack.push(overlay(OverlayKind::ScreenshotCapture));
+    stack.push(overlay(OverlayKind::CopyMode));
 
-    assert_eq!(stack.current_kind(), Some(OverlayKind::ScreenshotCapture));
+    assert_eq!(stack.current_kind(), Some(OverlayKind::CopyMode));
   }
 
   #[test]
-  fn screenshot_then_window_then_screensaver_then_regular_overlay() {
+  fn copy_mode_then_window_then_screensaver_then_regular_overlay() {
     let mut stack = OverlayStackState::new();
     stack.push(overlay(OverlayKind::LanguageLoading));
     stack.push(overlay(OverlayKind::Screensaver));
     stack.push(overlay(OverlayKind::WindowSizeWarning));
-    stack.push(overlay(OverlayKind::ScreenshotCapture));
+    stack.push(overlay(OverlayKind::CopyMode));
 
-    assert_eq!(stack.current_kind(), Some(OverlayKind::ScreenshotCapture));
-    stack.remove_kind(OverlayKind::ScreenshotCapture);
+    assert_eq!(stack.current_kind(), Some(OverlayKind::CopyMode));
+    stack.remove_kind(OverlayKind::CopyMode);
     assert_eq!(stack.current_kind(), Some(OverlayKind::WindowSizeWarning));
     stack.remove_kind(OverlayKind::WindowSizeWarning);
     assert_eq!(stack.current_kind(), Some(OverlayKind::Screensaver));
@@ -278,17 +278,17 @@ mod tests {
   #[test]
   fn fixed_overlay_priority_does_not_depend_on_insertion_order() {
     let mut stack = OverlayStackState::new();
-    stack.push(overlay(OverlayKind::ScreenshotCapture));
+    stack.push(overlay(OverlayKind::CopyMode));
     stack.push(overlay(OverlayKind::WindowSizeWarning));
     stack.push(overlay(OverlayKind::Screensaver));
     stack.push(overlay(OverlayKind::GameWarning));
 
-    assert_eq!(stack.current_kind(), Some(OverlayKind::ScreenshotCapture));
+    assert_eq!(stack.current_kind(), Some(OverlayKind::CopyMode));
     assert_eq!(stack.top().map(|item| item.kind), stack.current_kind());
 
     assert_eq!(
       stack.pop().map(|item| item.kind),
-      Some(OverlayKind::ScreenshotCapture)
+      Some(OverlayKind::CopyMode)
     );
     assert_eq!(stack.current_kind(), Some(OverlayKind::WindowSizeWarning));
     assert_eq!(
@@ -337,7 +337,7 @@ mod tests {
     }
     assert!(!OverlayKind::Screensaver.is_program_overlay());
     assert!(!OverlayKind::WindowSizeWarning.is_program_overlay());
-    assert!(!OverlayKind::ScreenshotCapture.is_program_overlay());
+    assert!(!OverlayKind::CopyMode.is_program_overlay());
   }
 
   #[test]
@@ -402,7 +402,7 @@ mod tests {
     let mut stack = OverlayStackState::new();
     stack.push(overlay(OverlayKind::Screensaver));
     stack.push(overlay(OverlayKind::WindowSizeWarning));
-    stack.push(overlay(OverlayKind::ScreenshotCapture));
+    stack.push(overlay(OverlayKind::CopyMode));
     stack.remove_kind(OverlayKind::WindowSizeWarning);
     assert_eq!(
       stack.drain_transitions(),

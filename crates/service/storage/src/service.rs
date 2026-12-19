@@ -10,7 +10,6 @@ use super::GameSaveProfile;
 use super::bootstrap::ensure_storage_layout;
 use super::layout;
 use super::profile::DisplaySettingsProfile;
-use tg_core_audio::{AudioError, AudioErrorCode, ResolvedAudioFile};
 use tg_service_log::LogService;
 
 /// The public entry point for storage operations.
@@ -18,16 +17,13 @@ use tg_service_log::LogService;
 /// # Fields
 ///
 /// * `display_settings` - The display settings.
-/// * `recording_profile_revision` - The recording profile revision.
 /// * `game_save` - The game save.
 pub struct StorageService {
   root_dir: PathBuf,
   /// The display settings.
   pub(super) display_settings: DisplaySettingsProfile,
-  /// The recording profile revision.
   pub(super) package_revision: Cell<u64>,
   pub(super) save_revision: Cell<u64>,
-  pub(super) recording_profile_revision: Cell<u64>,
   /// The game save.
   pub(super) game_save: RefCell<GameSaveProfile>,
 }
@@ -51,7 +47,6 @@ impl StorageService {
       display_settings: DisplaySettingsProfile::default(),
       package_revision: Cell::new(0),
       save_revision: Cell::new(0),
-      recording_profile_revision: Cell::new(0),
       game_save: RefCell::new(GameSaveProfile::default()),
     };
 
@@ -132,26 +127,6 @@ impl StorageService {
     self.path(layout::DATA_LOG_DIR)
   }
 
-  /// Return the current screenshot dir path.
-  pub fn screenshot_dir_path(&self) -> PathBuf {
-    self.path(layout::DATA_SCREENSHOT_DIR)
-  }
-
-  /// Return the current screenshot cache dir path.
-  pub fn screenshot_cache_dir_path(&self) -> PathBuf {
-    self.path(layout::SCREENSHOT_CACHE_DIR)
-  }
-
-  /// Return the current recording cache dir path.
-  pub fn recording_cache_dir_path(&self) -> PathBuf {
-    self.path(layout::RECORDING_CACHE_DIR)
-  }
-
-  /// Return the current recording dir path.
-  pub fn recording_dir_path(&self) -> PathBuf {
-    self.path(layout::DATA_RECORDING_DIR)
-  }
-
   /// Return the current tUI log path.
   pub fn tui_log_path(&self) -> PathBuf {
     self.path(layout::TUI_LOG_FILE)
@@ -192,16 +167,6 @@ impl StorageService {
     self.path(layout::PROFILE_PACKAGE_STATE_FILE)
   }
 
-  /// Return the current profile screenshot path.
-  pub fn profile_screenshot_path(&self) -> PathBuf {
-    self.path(layout::PROFILE_SCREENSHOT_FILE)
-  }
-
-  /// Return the current profile recording path.
-  pub fn profile_recording_path(&self) -> PathBuf {
-    self.path(layout::PROFILE_RECORDING_FILE)
-  }
-
   /// Return the current profile display settings path.
   pub fn profile_display_settings_path(&self) -> PathBuf {
     self.path(layout::PROFILE_DISPLAY_SETTINGS_FILE)
@@ -225,69 +190,6 @@ impl StorageService {
   /// Return the current language assets root path.
   pub fn language_assets_root_path(&self) -> PathBuf {
     self.path(layout::ASSETS_LANGUAGE_DIR)
-  }
-
-  /// Resolve a playable audio asset while enforcing its permitted asset root.
-  ///
-  /// # Errors
-  ///
-  /// Return an error for an invalid relative asset path, an escaping path, a missing file, or an
-  /// unsupported audio source.
-  pub fn resolve_audio_asset(&self, relative: &Path) -> Result<ResolvedAudioFile, AudioError> {
-    if relative.as_os_str().is_empty()
-      || relative.is_absolute()
-      || !relative
-        .components()
-        .all(|part| matches!(part, std::path::Component::Normal(_)))
-    {
-      return Err(AudioError::sanitized(AudioErrorCode::InvalidPath));
-    }
-    let root = self.root_dir.join("assets");
-    let canonical_deployment = self
-      .root_dir
-      .canonicalize()
-      .map_err(|_| AudioError::sanitized(AudioErrorCode::NotFound))?;
-    let canonical_root = root
-      .canonicalize()
-      .map_err(|_| AudioError::sanitized(AudioErrorCode::NotFound))?;
-    let candidate = root.join(relative);
-    let canonical_file = candidate
-      .canonicalize()
-      .map_err(|_| AudioError::sanitized(AudioErrorCode::NotFound))?;
-    if !canonical_root.is_dir()
-      || !canonical_root.starts_with(&canonical_deployment)
-      || !canonical_file.is_file()
-      || !canonical_file.starts_with(&canonical_root)
-    {
-      return Err(AudioError::sanitized(AudioErrorCode::PermissionDenied));
-    }
-    Ok(ResolvedAudioFile::new(canonical_file))
-  }
-
-  /// Resolve a recording audio file while enforcing the recording storage root.
-  ///
-  /// # Errors
-  ///
-  /// Return an error for invalid or escaping recording paths, unavailable audio files, or
-  /// mismatched target kinds.
-  pub fn resolve_recording_audio(&self, path: &Path) -> Result<ResolvedAudioFile, AudioError> {
-    if !path.is_absolute() {
-      return Err(AudioError::sanitized(AudioErrorCode::InvalidPath));
-    }
-    let root = self.recording_cache_dir_path();
-    let canonical_root = root
-      .canonicalize()
-      .map_err(|_| AudioError::sanitized(AudioErrorCode::NotFound))?;
-    let canonical_file = path
-      .canonicalize()
-      .map_err(|_| AudioError::sanitized(AudioErrorCode::NotFound))?;
-    if !canonical_root.is_dir()
-      || !canonical_file.is_file()
-      || !canonical_file.starts_with(&canonical_root)
-    {
-      return Err(AudioError::sanitized(AudioErrorCode::PermissionDenied));
-    }
-    Ok(ResolvedAudioFile::new(canonical_file))
   }
 
   /// Return the current language registry path.
@@ -342,26 +244,6 @@ impl StorageService {
     self.remove_recreate(self.log_dir_path(), log)
   }
 
-  /// Clear the screenshot retained by this storage service.
-  ///
-  /// # Errors
-  ///
-  /// Propagate filesystem errors while removing the selected storage entries and recreating their
-  /// required directories.
-  pub fn clear_screenshot(&self, log: &mut LogService) -> io::Result<()> {
-    self.remove_recreate(self.screenshot_dir_path(), log)
-  }
-
-  /// Clear the recording retained by this storage service.
-  ///
-  /// # Errors
-  ///
-  /// Propagate filesystem errors while removing the selected storage entries and recreating their
-  /// required directories.
-  pub fn clear_recording(&self, log: &mut LogService) -> io::Result<()> {
-    self.remove_recreate(self.recording_dir_path(), log)
-  }
-
   /// Clear the mod retained by this storage service.
   ///
   /// # Errors
@@ -389,9 +271,6 @@ impl StorageService {
       .set(self.package_revision.get().wrapping_add(1));
     self.reload_display_settings_profile(log);
     self.reload_game_save_profile(log);
-    self
-      .recording_profile_revision
-      .set(self.recording_profile_revision.get().wrapping_add(1));
     result
   }
 
@@ -463,7 +342,6 @@ impl StorageService {
       display_settings: DisplaySettingsProfile::default(),
       package_revision: Cell::new(0),
       save_revision: Cell::new(0),
-      recording_profile_revision: Cell::new(0),
       game_save: RefCell::new(GameSaveProfile::default()),
     }
   }
@@ -474,46 +352,6 @@ mod tests {
   use std::time::{SystemTime, UNIX_EPOCH};
 
   use super::*;
-
-  #[test]
-  fn host_audio_assets_are_canonical_and_cannot_escape_assets() {
-    let nonce = SystemTime::now()
-      .duration_since(UNIX_EPOCH)
-      .unwrap()
-      .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-      "tui-game-storage-audio-{}-{nonce}",
-      std::process::id()
-    ));
-    std::fs::create_dir_all(root.join("assets/audio")).unwrap();
-    std::fs::write(root.join("assets/audio/test.wav"), b"test").unwrap();
-    std::fs::write(root.join("outside.wav"), b"outside").unwrap();
-    let storage = StorageService::from_root_for_test(root.clone());
-
-    let resolved = storage
-      .resolve_audio_asset(Path::new("audio/test.wav"))
-      .unwrap();
-    assert_eq!(
-      resolved.path(),
-      root.join("assets/audio/test.wav").canonicalize().unwrap()
-    );
-    assert!(matches!(
-      storage.resolve_audio_asset(Path::new("../outside.wav")),
-      Err(AudioError {
-        code: AudioErrorCode::InvalidPath,
-        ..
-      })
-    ));
-    assert!(matches!(
-      storage.resolve_audio_asset(&root.join("outside.wav")),
-      Err(AudioError {
-        code: AudioErrorCode::InvalidPath,
-        ..
-      })
-    ));
-
-    std::fs::remove_dir_all(root).unwrap();
-  }
 
   #[test]
   fn production_constructor_uses_only_the_explicit_deployment_root() {
@@ -701,31 +539,27 @@ mod tests {
     let mut storage = StorageService::new(root.clone(), &mut log).unwrap();
     let dirs = [
       storage.cache_dir_path(),
-      storage.screenshot_dir_path(),
-      storage.recording_dir_path(),
       storage.log_dir_path(),
       storage.mod_dir_path(),
       storage.profiles_dir_path(),
       root.join("assets"),
     ];
-    for selected in 0..=6 {
+    for selected in 0..=4 {
       for dir in &dirs {
         std::fs::write(dir.join("marker"), b"preserve").unwrap();
       }
       match selected {
         0 => storage.clear_cache(&mut log),
-        1 => storage.clear_screenshot(&mut log),
-        2 => storage.clear_recording(&mut log),
-        3 => storage.clear_log(&mut log),
-        4 => storage.clear_mod(&mut log),
-        5 => storage.clear_profiles(&mut log),
+        1 => storage.clear_log(&mut log),
+        2 => storage.clear_mod(&mut log),
+        3 => storage.clear_profiles(&mut log),
         _ => storage.clear_data(&mut log),
       }
       .unwrap();
       for (index, dir) in dirs.iter().enumerate() {
         assert!(dir.is_dir());
         let marker = dir.join("marker");
-        if index != 6 && (selected == 6 || selected == index) {
+        if index != 4 && (selected == 4 || selected == index) {
           assert!(!marker.exists());
         } else {
           assert_eq!(std::fs::read(marker).unwrap(), b"preserve");

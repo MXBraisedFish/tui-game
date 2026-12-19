@@ -47,16 +47,6 @@ pub enum UiNodeKind {
   ToolbarCustom,
   /// The screensaver list setting for UI node kind.
   ScreensaverList,
-  /// The screenshot recording setting for UI node kind.
-  ScreenshotRecording,
-  /// The screenshot settings setting for UI node kind.
-  ScreenshotSettings,
-  /// The recording settings setting for UI node kind.
-  RecordingSettings,
-  /// The screenshot list setting for UI node kind.
-  ScreenshotList,
-  /// The recording list setting for UI node kind.
-  RecordingList,
   /// The security settings setting for UI node kind.
   SecuritySettings,
   /// The language select setting for UI node kind.
@@ -81,8 +71,6 @@ pub enum UiNodeKind {
   ScreensaverPackage,
   /// The About setting for UI node kind.
   About,
-  /// The exit warning setting for UI node kind.
-  ExitWarning,
 }
 
 /// The retained interaction state of a program page.
@@ -161,51 +149,6 @@ impl UiNodeState {
   pub fn screensaver_list() -> Self {
     Self {
       kind: UiNodeKind::ScreensaverList,
-      logic: UiNodeLogicState,
-      render: UiNodeRenderState,
-    }
-  }
-
-  /// Create retained navigation state for the screenshot recording program page.
-  pub fn screenshot_recording() -> Self {
-    Self {
-      kind: UiNodeKind::ScreenshotRecording,
-      logic: UiNodeLogicState,
-      render: UiNodeRenderState,
-    }
-  }
-
-  /// Create retained navigation state for the screenshot settings program page.
-  pub fn screenshot_settings() -> Self {
-    Self {
-      kind: UiNodeKind::ScreenshotSettings,
-      logic: UiNodeLogicState,
-      render: UiNodeRenderState,
-    }
-  }
-
-  /// Create retained navigation state for the recording settings program page.
-  pub fn recording_settings() -> Self {
-    Self {
-      kind: UiNodeKind::RecordingSettings,
-      logic: UiNodeLogicState,
-      render: UiNodeRenderState,
-    }
-  }
-
-  /// Create retained navigation state for the screenshot list program page.
-  pub fn screenshot_list() -> Self {
-    Self {
-      kind: UiNodeKind::ScreenshotList,
-      logic: UiNodeLogicState,
-      render: UiNodeRenderState,
-    }
-  }
-
-  /// Create retained navigation state for the recording list program page.
-  pub fn recording_list() -> Self {
-    Self {
-      kind: UiNodeKind::RecordingList,
       logic: UiNodeLogicState,
       render: UiNodeRenderState,
     }
@@ -314,15 +257,6 @@ impl UiNodeState {
   pub fn about() -> Self {
     Self {
       kind: UiNodeKind::About,
-      logic: UiNodeLogicState,
-      render: UiNodeRenderState,
-    }
-  }
-
-  /// Create retained navigation state for the exit warning program page.
-  pub fn exit_warning() -> Self {
-    Self {
-      kind: UiNodeKind::ExitWarning,
       logic: UiNodeLogicState,
       render: UiNodeRenderState,
     }

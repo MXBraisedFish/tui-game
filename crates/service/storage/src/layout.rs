@@ -12,12 +12,6 @@ pub const DATA_CACHE_DIR: &str = "data/cache";
 /// The image cache dir used by this module.
 pub const IMAGE_CACHE_DIR: &str = "data/cache/images";
 
-/// The screenshot cache dir used by this module.
-pub const SCREENSHOT_CACHE_DIR: &str = "data/cache/screenshot";
-
-/// The recording cache dir used by this module.
-pub const RECORDING_CACHE_DIR: &str = "data/cache/recording";
-
 /// The data profiles dir used by this module.
 pub const DATA_PROFILES_DIR: &str = "data/profiles";
 
@@ -29,12 +23,6 @@ pub const DATA_GAME_LOG_DIR: &str = "data/log/game";
 
 /// The data screensaver log dir used by this module.
 pub const DATA_SCREENSAVER_LOG_DIR: &str = "data/log/screensaver";
-
-/// The data screenshot dir used by this module.
-pub const DATA_SCREENSHOT_DIR: &str = "data/screenshot";
-
-/// The data recording dir used by this module.
-pub const DATA_RECORDING_DIR: &str = "data/recording";
 
 /// The data mod dir used by this module.
 pub const DATA_MOD_DIR: &str = "data/mod";
@@ -69,12 +57,6 @@ pub const PROFILE_TERMINAL_FILE: &str = "data/profiles/terminal_profile.json";
 /// The profile package state file used by this module.
 pub const PROFILE_PACKAGE_STATE_FILE: &str = "data/profiles/package_state.json";
 
-/// The profile screenshot file used by this module.
-pub const PROFILE_SCREENSHOT_FILE: &str = "data/profiles/screenshot_profile.json";
-
-/// The profile recording file used by this module.
-pub const PROFILE_RECORDING_FILE: &str = "data/profiles/recording_profile.json";
-
 /// The profile display settings file used by this module.
 pub const PROFILE_DISPLAY_SETTINGS_FILE: &str = "data/profiles/display_settings.json";
 
@@ -104,14 +86,10 @@ pub const REQUIRED_DIRECTORIES: &[&str] = &[
   DATA_DIR,
   DATA_CACHE_DIR,
   IMAGE_CACHE_DIR,
-  SCREENSHOT_CACHE_DIR,
-  RECORDING_CACHE_DIR,
   DATA_PROFILES_DIR,
   DATA_LOG_DIR,
   DATA_GAME_LOG_DIR,
   DATA_SCREENSAVER_LOG_DIR,
-  DATA_SCREENSHOT_DIR,
-  DATA_RECORDING_DIR,
   DATA_MOD_DIR,
   DATA_MOD_GAME_DIR,
   DATA_MOD_SCREENSAVER_DIR,
@@ -131,14 +109,6 @@ pub const DEFAULT_FILES: &[(&str, &str)] = &[
   (
     PROFILE_PACKAGE_STATE_FILE,
     r#"{"defaults":{"enabled":true,"debug":false},"games":{},"screensavers":{}}"#,
-  ),
-  (
-    PROFILE_SCREENSHOT_FILE,
-    r#"{"guide_seen":false,"double_action":"save_png","auto_exit":false,"fonts":[]}"#,
-  ),
-  (
-    PROFILE_RECORDING_FILE,
-    r#"{"popup":"all","auto_recording":"off","auto_split":"minutes3","capture_frame_rate":"fps60","export_frame_rate":"recorded","quality":"balanced","keyframe_interval_seconds":2,"pixel_scale":"original","gpu_acceleration":"auto"}"#,
   ),
   (
     PROFILE_DISPLAY_SETTINGS_FILE,

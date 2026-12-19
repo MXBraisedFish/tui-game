@@ -3,6 +3,7 @@
 use super::*;
 use super::{host_viewport::apply_host_viewport, router::current_objects_mut};
 use crate::host_engine::services::UiObjectPoolOwner;
+use tg_service_popup::{PopupPriority, PopupSpec};
 
 /// Draw the active page and visible overlays in composition order, returning any requested
 /// terminal cursor.
@@ -41,20 +42,13 @@ pub(super) fn route_render(
     clear_warning_ui,
     cover_continue_ui,
     export_settings_ui,
-    screenshot_capture_ui,
-    exit_warning_ui,
+    copy_mode_ui,
     screensaver_overlay_ui,
     export_loading_ui,
     language_loading_ui,
     top_toolbar,
-    pending_screenshot_saves,
     ..
   } = context;
-  let image_queue = pending_screenshot_saves.len();
-  let image_progress = pending_screenshot_saves
-    .iter()
-    .min_by_key(|(task_id, _)| task_id.0)
-    .map(|(_, save)| save.progress);
   if let Some(OverlayKind::WindowSizeWarning) = world.state.current_overlay_kind() {
     apply_host_viewport(services, false);
     let runtime = world.state.runtime().unwrap();
@@ -83,9 +77,9 @@ pub(super) fn route_render(
     return None;
   }
 
-  if world.state.current_overlay_kind() == Some(OverlayKind::ScreenshotCapture) {
+  if world.state.current_overlay_kind() == Some(OverlayKind::CopyMode) {
     apply_host_viewport(services, false);
-    screenshot_capture_ui.render(
+    copy_mode_ui.render(
       &mut services.render,
       &mut services.canvas,
       &services.layout,
@@ -276,47 +270,7 @@ pub(super) fn route_render(
       &services.scroll_box,
     );
   }
-  if world.state.current_ui_kind() == Some(UiNodeKind::ScreenshotSettings) {
-    settings_ui
-      .screenshot_recording_mut()
-      .screenshot_settings_mut()
-      .prepare_surfaces(&services.scroll_box, &services.layout, &services.i18n);
-  }
-  if world.state.current_ui_kind() == Some(UiNodeKind::RecordingSettings) {
-    settings_ui
-      .screenshot_recording_mut()
-      .recording_settings_mut()
-      .prepare_surfaces(&services.scroll_box, &services.layout, &services.i18n);
-  }
-  if world.state.current_ui_kind() == Some(UiNodeKind::ScreenshotList) {
-    settings_ui
-      .screenshot_recording_mut()
-      .screenshot_list_mut()
-      .prepare_surfaces(
-        &services.layout,
-        &services.i18n,
-        &services.text_input,
-        &services.scroll_box,
-      );
-  }
-  if world.state.current_ui_kind() == Some(UiNodeKind::RecordingList) {
-    settings_ui
-      .screenshot_recording_mut()
-      .recording_list_mut()
-      .prepare_surfaces(
-        &services.layout,
-        &services.i18n,
-        &services.text_input,
-        &services.scroll_box,
-      );
-  }
-
-  if world.state.current_ui_kind() == Some(UiNodeKind::ExitWarning) {
-    exit_warning_ui.objects_mut().begin_render();
-    exit_warning_ui
-      .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
-  } else if !lua_game_prepared
+  if !lua_game_prepared
     && let Some(objects) = current_objects_mut(
       world,
       home_ui,
@@ -423,71 +377,6 @@ pub(super) fn route_render(
         &services.text_input,
         &services.scroll_box,
       );
-    }
-    Some(UiNodeKind::ScreenshotRecording) => {
-      settings_ui.screenshot_recording_mut().render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::ScreenshotSettings) => {
-      input_cursor = settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .render(
-          &mut services.render,
-          &mut services.canvas,
-          &services.layout,
-          &services.i18n,
-          &services.hit_area,
-          &services.text_input,
-          &services.scroll_box,
-        );
-    }
-    Some(UiNodeKind::RecordingSettings) => {
-      input_cursor = settings_ui
-        .screenshot_recording_mut()
-        .recording_settings_mut()
-        .render(
-          &mut services.render,
-          &mut services.canvas,
-          &services.layout,
-          &services.i18n,
-          &services.hit_area,
-          &services.text_input,
-          &services.scroll_box,
-        );
-    }
-    Some(UiNodeKind::ScreenshotList) => {
-      input_cursor = settings_ui
-        .screenshot_recording_mut()
-        .screenshot_list_mut()
-        .render(
-          &mut services.render,
-          &mut services.canvas,
-          &services.layout,
-          &services.i18n,
-          &services.hit_area,
-          &services.text_input,
-          &services.scroll_box,
-        );
-    }
-    Some(UiNodeKind::RecordingList) => {
-      input_cursor = settings_ui
-        .screenshot_recording_mut()
-        .recording_list_mut()
-        .render(
-          &mut services.render,
-          &mut services.canvas,
-          &services.layout,
-          &services.i18n,
-          &services.hit_area,
-          &services.text_input,
-          &services.scroll_box,
-        );
     }
     Some(UiNodeKind::SecuritySettings) => {
       security_settings_ui.render(
@@ -618,47 +507,13 @@ pub(super) fn route_render(
       );
     }
     Some(UiNodeKind::About) => {}
-    Some(UiNodeKind::ExitWarning) => {
-      if let Some(mode @ (ExitWarningMode::ExportWarning | ExitWarningMode::WaitingForExports)) =
-        exit_warning_mode(world)
-      {
-        let image = (image_queue > 0).then_some((image_queue, image_progress.unwrap_or(0.0)));
-        let video_count = services.video.active_export_count();
-        let video = (video_count > 0).then(|| {
-          (
-            video_count,
-            services
-              .video
-              .first_active_progress()
-              .map(|progress| progress.ratio)
-              .unwrap_or(0.0),
-          )
-        });
-        exit_warning_ui.render(
-          &mut services.render,
-          &mut services.canvas,
-          &services.layout,
-          &services.i18n,
-          &services.progress_bar,
-          &services.hit_area,
-          mode,
-          image,
-          video,
-        );
-      }
-    }
     _ => {}
   }
 
   if show_top_toolbar {
     let custom_text = (world.state.current_ui_kind() == Some(UiNodeKind::ToolbarCustom))
       .then(|| display_settings_ui.custom_text().to_string());
-    top_toolbar.render(
-      services,
-      image_queue,
-      image_progress,
-      custom_text.as_deref(),
-    );
+    top_toolbar.render(services, custom_text.as_deref());
   }
 
   input_cursor

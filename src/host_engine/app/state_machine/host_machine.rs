@@ -4,15 +4,13 @@ use super::{
   MainHostState, OverlayKind, OverlayState, RuntimeClosingState, RuntimeState, UiNodeKind,
   UiNodeState,
 };
-use crate::host_engine::core::CrashPhase;
+use crate::host_engine::core::LifecyclePhase;
 
 /// The retained application lifecycle state and active runtime branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostMachineState {
   /// The operation is boot.
   Boot,
-  /// The operation is init.
-  Init,
   /// The operation is runtime.
   Runtime(RuntimeState),
   /// The operation is shutdown.
@@ -25,11 +23,6 @@ impl HostMachineState {
   /// Create a host machine state with its initial state.
   pub fn new() -> Self {
     HostMachineState::Boot
-  }
-
-  /// Report whether this host machine state is runtime.
-  pub fn is_runtime(&self) -> bool {
-    matches!(self, HostMachineState::Runtime(_))
   }
 
   /// Report whether this host machine state is shutdown.
@@ -58,20 +51,14 @@ impl HostMachineState {
     }
   }
 
-  /// Return the current crash phase.
-  pub fn crash_phase(&self) -> CrashPhase {
+  /// Return the lifecycle phase represented by this application state.
+  pub fn lifecycle_phase(&self) -> LifecyclePhase {
     match self {
-      HostMachineState::Boot => CrashPhase::Boot,
-      HostMachineState::Init => CrashPhase::Init,
-      HostMachineState::Runtime(_) => CrashPhase::Runtime,
-      HostMachineState::Shutdown => CrashPhase::Shutdown,
-      HostMachineState::Stopped => CrashPhase::Stopped,
+      HostMachineState::Boot => LifecyclePhase::Boot,
+      HostMachineState::Runtime(_) => LifecyclePhase::Runtime,
+      HostMachineState::Shutdown => LifecyclePhase::Shutdown,
+      HostMachineState::Stopped => LifecyclePhase::Stopped,
     }
-  }
-
-  /// Initialize runtime state for the application lifecycle.
-  pub fn enter_init(&mut self) {
-    *self = HostMachineState::Init;
   }
 
   /// Enter the runtime lifecycle state, creating runtime state when needed.
@@ -91,30 +78,9 @@ impl HostMachineState {
     }
   }
 
-  /// Record an exceptional shutdown request for fault handling.
-  pub fn request_exception_shutdown(&mut self) {
-    if let Some(runtime) = self.runtime_mut() {
-      runtime.request_exception_close();
-    }
-  }
-
   /// Return the current closing state.
   pub fn closing_state(&self) -> Option<RuntimeClosingState> {
     self.runtime()?.closing()
-  }
-
-  /// Update the closing state used by this host machine state.
-  pub fn set_closing_state(&mut self, state: RuntimeClosingState) {
-    if let Some(runtime) = self.runtime_mut() {
-      runtime.set_closing(state);
-    }
-  }
-
-  /// Clear a pending shutdown request so runtime interaction can continue.
-  pub fn cancel_shutdown_request(&mut self) {
-    if let Some(runtime) = self.runtime_mut() {
-      runtime.cancel_close();
-    }
   }
 
   /// Mark the application lifecycle as stopped.
@@ -265,11 +231,11 @@ impl HostMachineState {
     }
   }
 
-  /// Show the screenshot capture overlay through the prioritized runtime stack.
-  pub fn push_screenshot_capture_overlay(&mut self) {
+  /// Show the copy mode overlay through the prioritized runtime stack.
+  pub fn push_copy_mode_overlay(&mut self) {
     if let Some(runtime) = self.runtime_mut() {
       runtime.overlays_mut().push(OverlayState {
-        kind: OverlayKind::ScreenshotCapture,
+        kind: OverlayKind::CopyMode,
         logic: super::OverlayLogicState,
         render: super::OverlayRenderState {
           required_width: 0,
@@ -334,17 +300,19 @@ mod tests {
   #[test]
   fn normal_shutdown_moves_runtime_through_shutdown_to_stopped() {
     let mut state = HostMachineState::new();
-    state.enter_init();
+    assert_eq!(state.lifecycle_phase(), LifecyclePhase::Boot);
     state.enter_runtime();
-    assert!(state.is_runtime());
+    assert_eq!(state.lifecycle_phase(), LifecyclePhase::Runtime);
 
     state.request_shutdown();
     assert_eq!(state.closing_state(), Some(RuntimeClosingState::Requested));
 
     state.enter_shutdown();
     assert!(state.is_shutdown());
+    assert_eq!(state.lifecycle_phase(), LifecyclePhase::Shutdown);
     state.enter_stopped();
     assert!(state.is_stopped());
+    assert_eq!(state.lifecycle_phase(), LifecyclePhase::Stopped);
   }
 
   #[test]

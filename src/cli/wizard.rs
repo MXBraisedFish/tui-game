@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use tg_core_fault::ProcessExitCode;
 use tg_core_package_id::{PackageId, PackageSource, PackageType};
 use tg_core_version::{HOST_API_RELEASE, PACKAGE_MANIFEST_VERSION};
 use tg_service_package::PackageService;
@@ -329,7 +330,7 @@ impl PackageDraft {
       write_new(&stage.0.join(name), contents).map_err(io_failure)?;
     }
     PackageService::inspect_development_package(&stage.0, self.kind, "en_us")
-      .map_err(|error| (4, error))?;
+      .map_err(|error| (ProcessExitCode::PACKAGE_INVALID, error))?;
 
     // Reserving the destination atomically prevents overwriting a newly created directory.
     fs::create_dir(&self.destination).map_err(io_failure)?;
@@ -404,7 +405,8 @@ fn write_new(path: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 fn to_bytes(value: &Value) -> CliResult<Vec<u8>> {
-  serde_json::to_vec_pretty(value).map_err(|error| (1, error.to_string()))
+  serde_json::to_vec_pretty(value)
+    .map_err(|error| (ProcessExitCode::GENERAL_FAILURE, error.to_string()))
 }
 
 #[cfg(test)]

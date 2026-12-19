@@ -45,10 +45,6 @@ pub enum ExportScope {
   Mod,
   /// The profile setting for export scope.
   Profile,
-  /// The screenshot setting for export scope.
-  Screenshot,
-  /// The recording setting for export scope.
-  Recording,
   /// The data setting for export scope.
   Data,
 }
@@ -60,8 +56,6 @@ impl ExportScope {
       Self::Log => storage.log_dir_path(),
       Self::Mod => storage.mod_dir_path(),
       Self::Profile => storage.profiles_dir_path(),
-      Self::Screenshot => storage.screenshot_dir_path(),
-      Self::Recording => storage.recording_dir_path(),
       Self::Data => storage.data_dir_path(),
     }
   }
@@ -72,8 +66,6 @@ impl ExportScope {
       Self::Log => root_dir.join("data/log"),
       Self::Mod => root_dir.join("data/mod"),
       Self::Profile => root_dir.join("data/profiles"),
-      Self::Screenshot => root_dir.join("data/screenshot"),
-      Self::Recording => root_dir.join("data/recording"),
       Self::Data => root_dir.join("data"),
     }
   }

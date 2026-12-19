@@ -1,7 +1,7 @@
 //! Exercise localized best-score callbacks and raw restoration without running the host.
 //!
 //! Run `cargo run -p tg-service-lua --example lua_best_save_smoke --locked`.
-//! Only a writable temporary directory is required; no terminal or audio device is used.
+//! Only a writable temporary directory is required; no terminal is used.
 
 use std::{
   fs,

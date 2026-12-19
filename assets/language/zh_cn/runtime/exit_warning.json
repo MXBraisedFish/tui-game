@@ -1,19 +1,7 @@
 {
-  "exit_warning.title.stop": "退出警告",
-  "exit_warning.stop.tip.export": "当前仍有导出任务正在后台进行。\n退出程序将中断导出过程，并可能导致已导出的内容损坏。",
-  "exit_warning.stop.tip.export.queue.image": "截屏导出队列：<fg:bright_red>{value:image_queue}</fg>",
-  "exit_warning.stop.tip.export.queue.image.get": "所有截屏导出任务已完成",
-  "exit_warning.stop.tip.export.queue.video": "录屏导出队列：<fg:bright_red>{value:video_queue}</fg>",
-  "exit_warning.stop.tip.export.queue.video.get": "所有录屏导出任务已完成",
-  "exit_warning.stop.tip.export.auto_exit.tip": "所有导出任务完成后，程序将自动退出。",
-  "exit_warning.stop.tip.export.auto_exit": "{key:exit_warning.tip_export_auto_exit} 导出完成后自动退出",
-  "exit_warning.stop.tip.export.back": "{key:exit_warning.tip_export_back} 返回",
-  "exit_warning.stop.tip.export.exit": "{key:exit_warning.tip_export_exit} 立即退出",
-  "exit_warning.stop.tip.export.stopping": "正在关闭服务...",
 
   "exit_warning.title.exception": "异常退出",
   "exit_warning.exception.tip": "程序发生异常并即将退出。\n可查看日志了解详细信息。\n如需提交 Bug，请附上相关日志。",
   "exit_warning.exception.countdown": "{value:second} 秒后自动退出",
-  "exit_warning.exception.exit": "{key:exit_warning.tip_export_exit} 立即退出",
-  "exit_warning.write_failed": "部分数据未能保存，请检查日志。"
+  "exit_warning.exception.exit": "{key:exit_warning.exit_now} 立即退出"
 }

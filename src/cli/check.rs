@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tg_core_fault::ProcessExitCode;
 use tg_core_version::HOST_VERSION;
 use tg_service_package::{PackageEvent, PackageService, PackageSource};
 use tg_service_storage as layout;
@@ -19,7 +20,7 @@ const MANIFEST_LIMIT: u64 = 8 * 1024 * 1024;
 const FILE_LIMIT: usize = 25_000;
 const REPORT_LIMIT: usize = 300;
 const EXECUTABLE: &str = if cfg!(windows) { "tg.exe" } else { "tg" };
-const BASE_FILES: &[&str] = &[layout::LANGUAGE_REGISTRY_FILE, "assets/fonts/mmo.ttf"];
+const BASE_FILES: &[&str] = &[layout::LANGUAGE_REGISTRY_FILE];
 const BASE_DIRECTORIES: &[&str] = &[
   "assets",
   "scripts",
@@ -37,7 +38,8 @@ struct Manifest {
   arch: String,
   channel: String,
   commit: String,
-  components: BTreeMap<String, bool>,
+  #[serde(rename = "components")]
+  _components: BTreeMap<String, bool>,
   files: Vec<ManifestFile>,
 }
 
@@ -55,7 +57,6 @@ struct ManifestFile {
 enum Severity {
   Error,
   Warning,
-  Skipped,
 }
 
 #[derive(Serialize)]
@@ -72,7 +73,6 @@ struct Issue {
 struct Counts {
   errors: usize,
   warnings: usize,
-  skipped: usize,
 }
 
 #[derive(Serialize)]
@@ -93,7 +93,7 @@ impl Report {
       integrity: "unverified",
       counts: Counts::default(),
       issues: Vec::new(),
-      exit_code: 0,
+      exit_code: ProcessExitCode::SUCCESS,
     }
   }
 
@@ -109,13 +109,12 @@ impl Report {
       Severity::Error => {
         self.counts.errors += 1;
         self.exit_code = self.exit_code.max(if code == "io" || code == "unstable" {
-          5
+          ProcessExitCode::STORAGE_IO_ERROR
         } else {
-          4
+          ProcessExitCode::GENERAL_FAILURE
         });
       }
       Severity::Warning => self.counts.warnings += 1,
-      Severity::Skipped => self.counts.skipped += 1,
     }
     if self.issues.len() < REPORT_LIMIT {
       self.issues.push(Issue {
@@ -163,17 +162,16 @@ impl Report {
     if json {
       println!(
         "{}",
-        serde_json::to_string(&self).map_err(|error| (1, error.to_string()))?
+        serde_json::to_string(&self)
+          .map_err(|error| (ProcessExitCode::GENERAL_FAILURE, error.to_string()))?
       );
     } else {
       for issue in &self.issues {
         let label = match (chinese, issue.severity) {
           (true, Severity::Error) => "错误",
           (true, Severity::Warning) => "警告",
-          (true, Severity::Skipped) => "跳过",
           (false, Severity::Error) => "error",
           (false, Severity::Warning) => "warning",
-          (false, Severity::Skipped) => "skipped",
         };
         eprintln!(
           "[{label}] {} {}",
@@ -182,18 +180,16 @@ impl Report {
         );
       }
       println!(
-        "{} · {} · {} {} / {} {} / {} {}",
+        "{} · {} · {} {} / {} {}",
         self.scope,
         self.integrity,
         self.counts.errors,
         if chinese { "项错误" } else { "errors" },
         self.counts.warnings,
         if chinese { "项警告" } else { "warnings" },
-        self.counts.skipped,
-        if chinese { "项跳过" } else { "skipped" },
       );
     }
-    if self.exit_code == 0 {
+    if self.exit_code == ProcessExitCode::SUCCESS {
       Ok(())
     } else {
       Err((self.exit_code, String::new()))
@@ -204,40 +200,33 @@ impl Report {
 pub(super) fn run(root: &Path, arguments: &[String]) -> CliResult {
   let canonical_root = root.canonicalize().map_err(io_failure)?;
   let root = canonical_root.as_path();
-  let (mut scope, mut strict, mut json, mut deep) = ("all", false, false, false);
+  let (mut scope, mut strict, mut json) = ("all", false, false);
   for arg in arguments {
     match arg.as_str() {
       "assets" | "scripts" | "system" | "data" if scope == "all" => scope = arg.as_str(),
       "--strict" if !strict => strict = true,
       "--json" if !json => json = true,
-      "--deep" if !deep => deep = true,
       _ => {
         return Err(usage(
-          "Usage: tg check [assets|scripts|system|data] [--strict] [--deep] [--json]",
+          "Usage: tg check [assets|scripts|system|data] [--strict] [--json]",
         ));
       }
     }
   }
-  if (deep && scope != "data") || (strict && scope == "data") {
-    return Err(usage(
-      "--deep is for data. --strict requires an official resource scope.",
-    ));
+  if strict && scope == "data" {
+    return Err(usage("--strict requires an official resource scope."));
   }
 
   let mut report = Report::new(scope);
-  let mut read_manifest = None;
-  if scope != "data" {
-    read_manifest = check_manifest(root, scope, strict, &mut report);
-    if read_manifest.is_none() {
-      for path in BASE_DIRECTORIES
-        .iter()
-        .chain(BASE_FILES)
-        .copied()
-        .chain([EXECUTABLE])
-      {
-        if in_scope(path, scope) {
-          verify_required(root, path, &mut report);
-        }
+  if scope != "data" && check_manifest(root, scope, strict, &mut report).is_none() {
+    for path in BASE_DIRECTORIES
+      .iter()
+      .chain(BASE_FILES)
+      .copied()
+      .chain([EXECUTABLE])
+    {
+      if in_scope(path, scope) {
+        verify_required(root, path, &mut report);
       }
     }
   }
@@ -248,35 +237,8 @@ pub(super) fn run(root: &Path, arguments: &[String]) -> CliResult {
   if matches!(scope, "scripts" | "all") {
     check_packages(root, &mut report);
   }
-  if matches!(scope, "system" | "all") {
-    use tg_service_ffmpeg::DependencyStatus;
-    let ffmpeg_declared = read_manifest
-      .and_then(|manifest| manifest.components.get("ffmpeg").copied())
-      .unwrap_or(false);
-    match tg_service_ffmpeg::inspect_candidate(&root.join("system")) {
-      Ok(()) => report.add(
-        Severity::Skipped,
-        "ffmpeg_unprobed",
-        "system",
-        "system",
-        "FFmpeg was found. Encoding capability was not tested.",
-      ),
-      Err(DependencyStatus::Disabled) if !ffmpeg_declared => {}
-      Err(status) => report.add(
-        if ffmpeg_declared && strict || status == DependencyStatus::InvalidConfiguration {
-          Severity::Error
-        } else {
-          Severity::Warning
-        },
-        "ffmpeg_unavailable",
-        "system",
-        "system",
-        format!("FFmpeg {status:?}; recordings with audio may only export without audio."),
-      ),
-    }
-  }
   if scope == "data" {
-    check_data(root, deep, &mut report);
+    check_data(root, &mut report);
   }
 
   report.finished(json, is_chinese(root))
@@ -646,24 +608,6 @@ fn check_assets(root: &Path, report: &mut Report) {
     }
     Err(_) => {}
   }
-
-  let font = "assets/fonts/mmo.ttf";
-  match within(root, font).and_then(|path| {
-    let file = File::open(path)?;
-    let mut bytes = Vec::new();
-    file.take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > 32 * 1024 * 1024 {
-      return Err(io::ErrorKind::InvalidData.into());
-    }
-    fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
-      .map_err(|_| io::ErrorKind::InvalidData.into())
-  }) {
-    Ok(_) => {}
-    Err(error) if !report.issues.iter().any(|item| item.relative_path == font) => {
-      report.io("assets", font, &error)
-    }
-    Err(_) => {}
-  }
 }
 
 fn placeholders(text: &str) -> BTreeMap<&str, usize> {
@@ -789,7 +733,7 @@ fn check_packages(root: &Path, report: &mut Report) {
   }
 }
 
-fn check_data(root: &Path, deep: bool, report: &mut Report) {
+fn check_data(root: &Path, report: &mut Report) {
   macro_rules! profile {
     ($path:expr, $ty:ty) => {{
       let path = $path;
@@ -821,121 +765,9 @@ fn check_data(root: &Path, deep: bool, report: &mut Report) {
     layout::KeyBindingsProfile
   );
   profile!(
-    "data/profiles/screenshot_profile.json",
-    layout::ScreenshotProfile
-  );
-  profile!(
-    "data/profiles/recording_profile.json",
-    layout::RecordingProfile
-  );
-  profile!(
     "data/profiles/display_settings.json",
     layout::DisplaySettingsProfile
   );
-  for (directory, screenshot) in [
-    (layout::RECORDING_CACHE_DIR, false),
-    (layout::SCREENSHOT_CACHE_DIR, true),
-  ] {
-    for path in entries(root, directory, report) {
-      if !path.ends_with(".json") {
-        continue;
-      }
-      let result = within(root, &path).and_then(|file| {
-        if !file.is_file() {
-          return Err(io::ErrorKind::InvalidData.into());
-        }
-        if screenshot {
-          return Ok(
-            tg_service_screenshot::ScreenshotService::read_json(&file)
-              .is_some_and(|document| valid_screenshot(&document, deep)),
-          );
-        }
-        let metadata = if deep {
-          tg_service_recording::read_recording_playback(&file)
-            .ok()
-            .map(|playback| playback.metadata().clone())
-        } else {
-          tg_service_recording::load_recording_playback_metadata(&file)
-        };
-        let Some(metadata) = metadata else {
-          return Ok(false);
-        };
-        if deep && let Some(audio) = metadata.audio {
-          let valid = audio.path.canonicalize().is_ok_and(|candidate| {
-            candidate.starts_with(root)
-              && candidate.parent() == file.parent()
-              && candidate.is_file()
-              && File::open(candidate).is_ok_and(|mut audio| {
-                let mut header = [0; 12];
-                audio.read_exact(&mut header).is_ok()
-                  && &header[0..4] == b"RIFF"
-                  && &header[8..12] == b"WAVE"
-              })
-          });
-          if !valid {
-            report.add(
-              Severity::Error,
-              "recording_audio",
-              "data",
-              &path,
-              "The recording audio companion is missing, unsafe, or invalid.",
-            );
-          }
-        }
-        Ok(true)
-      });
-      match result {
-        Ok(true) => {}
-        Ok(false) => report.add(
-          Severity::Error,
-          "media_structure",
-          "data",
-          &path,
-          "Media record failed validation.",
-        ),
-        Err(error) => report.io("data", &path, &error),
-      }
-    }
-  }
-}
-
-fn valid_screenshot(document: &serde_json::Value, deep: bool) -> bool {
-  let size = |name: &str, key: &str| document.get(name)?.get(key)?.as_u64();
-  let Some((width, height)) = size("selection", "width").zip(size("selection", "height")) else {
-    return false;
-  };
-  let Some((x, y)) = size("selection", "x").zip(size("selection", "y")) else {
-    return false;
-  };
-  if size("frame", "width").is_none_or(|bound| x.saturating_add(width) > bound)
-    || size("frame", "height").is_none_or(|bound| y.saturating_add(height) > bound)
-    || !document
-      .get("timestamp")
-      .is_some_and(serde_json::Value::is_string)
-    || !document
-      .get("plain_text")
-      .is_some_and(serde_json::Value::is_string)
-  {
-    return false;
-  }
-  !deep
-    || document
-      .get("rich_text")
-      .and_then(serde_json::Value::as_array)
-      .is_some_and(|rows| {
-        rows.len() as u64 == height
-          && rows.iter().all(|row| {
-            row.as_array().is_some_and(|cells| {
-              cells.iter().all(|cell| {
-                cell
-                  .get("x")
-                  .and_then(serde_json::Value::as_u64)
-                  .is_some_and(|x| x < width)
-                  && cell.get("text").is_some_and(serde_json::Value::is_string)
-              })
-            })
-          })
-      })
 }
 
 fn entries(root: &Path, folder: &str, report: &mut Report) -> Vec<String> {

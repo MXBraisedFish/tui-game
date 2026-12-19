@@ -476,9 +476,6 @@ pub(super) fn apply_settings_command(
     SettingsUiCommand::OpenScreensaverList => {
       world.state.enter_ui_node(UiNodeState::screensaver_list())
     }
-    SettingsUiCommand::OpenScreenshotRecording => world
-      .state
-      .enter_ui_node(UiNodeState::screenshot_recording()),
   }
 }
 
@@ -696,489 +693,6 @@ pub(super) fn apply_game_key_bindings_command(
       &services.layout,
       dy,
     ),
-  }
-}
-
-/// Apply the screenshot recording view command to application state and its services.
-///
-/// # Arguments
-///
-/// * `command` - The command.
-/// * `settings_ui` - The settings ui.
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-pub(super) fn apply_screenshot_recording_command(
-  command: ScreenshotRecordingCommand,
-  settings_ui: &mut SettingsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
-  match command {
-    ScreenshotRecordingCommand::Back => {
-      world.state.pop_ui_node();
-      let ui = settings_ui.screenshot_recording_mut();
-      clear_exiting_pool(ui.objects_mut(), services);
-      *ui = ScreenshotRecordingUi::init(
-        &services.hit_area,
-        &services.text_input,
-        &services.scroll_box,
-      );
-    }
-    ScreenshotRecordingCommand::OpenScreenshotSettings => {
-      let profile = services
-        .storage
-        .read_screenshot_profile_or_default(&mut services.log);
-      *settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut() = ScreenshotSettingsUi::init(
-        &services.hit_area,
-        &services.text_input,
-        &services.scroll_box,
-        profile,
-      );
-      world
-        .state
-        .enter_ui_node(UiNodeState::screenshot_settings());
-    }
-    ScreenshotRecordingCommand::OpenRecordingSettings => {
-      let profile = services
-        .storage
-        .read_recording_profile_or_default(&mut services.log);
-      let fonts = services
-        .storage
-        .read_screenshot_profile_or_default(&mut services.log)
-        .fonts;
-      *settings_ui
-        .screenshot_recording_mut()
-        .recording_settings_mut() = RecordingSettingsUi::init(
-        &services.hit_area,
-        &services.text_input,
-        &services.scroll_box,
-        profile,
-        fonts,
-      );
-      world.state.enter_ui_node(UiNodeState::recording_settings());
-    }
-    ScreenshotRecordingCommand::OpenScreenshotList => {
-      let path = services.storage.screenshot_cache_dir_path();
-      let ui = settings_ui.screenshot_recording_mut().screenshot_list_mut();
-      ui.reset_for_entry(
-        &mut services.text_input,
-        &services.scroll_box,
-        &services.layout,
-      );
-      if let Err(error) = ui.reload(&path) {
-        services.log.error_operation_failed(
-          LogSource::Ui,
-          "scan_screenshot_cache",
-          path.display().to_string(),
-          error.to_string(),
-        );
-      }
-      world.state.enter_ui_node(UiNodeState::screenshot_list());
-    }
-    ScreenshotRecordingCommand::OpenRecordingList => {
-      let path = services.storage.recording_cache_dir_path();
-      let ui = settings_ui.screenshot_recording_mut().recording_list_mut();
-      ui.reset_for_entry(
-        &mut services.text_input,
-        &services.scroll_box,
-        &services.layout,
-      );
-      if let Err(error) = ui.reload(&path) {
-        services.log.error_operation_failed(
-          LogSource::Ui,
-          "scan_recording_cache",
-          path.display().to_string(),
-          error.to_string(),
-        );
-      }
-      world.state.enter_ui_node(UiNodeState::recording_list());
-    }
-  }
-}
-
-/// Apply the screenshot list view command to application state and its services.
-///
-/// # Arguments
-///
-/// * `command` - The command.
-/// * `settings_ui` - The settings ui.
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-pub(super) fn apply_screenshot_list_command(
-  command: ScreenshotListCommand,
-  settings_ui: &mut SettingsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
-  let ui = settings_ui.screenshot_recording_mut().screenshot_list_mut();
-  match command {
-    ScreenshotListCommand::Back => {
-      ui.leave(&mut services.audio);
-      ui.blur_search(&mut services.text_input);
-      clear_exiting_pool(ui.objects_mut(), services);
-      world.state.pop_ui_node();
-    }
-    ScreenshotListCommand::FocusSearch => ui.focus_search(&mut services.text_input),
-    ScreenshotListCommand::BlurSearch => ui.blur_search(&mut services.text_input),
-    ScreenshotListCommand::SelectList(dy) => {
-      ui.select_list(&services.scroll_box, &services.layout, dy)
-    }
-    ScreenshotListCommand::ScrollList(dy) => {
-      ui.scroll_list(&services.scroll_box, &services.layout, dy)
-    }
-    ScreenshotListCommand::ScrollInfo { dx, dy } => {
-      ui.scroll_info(&services.scroll_box, &services.layout, dx, dy)
-    }
-    ScreenshotListCommand::BeginRename => ui.begin_rename(&mut services.text_input),
-    ScreenshotListCommand::CancelRename => ui.cancel_rename(&mut services.text_input),
-    ScreenshotListCommand::CommitRename { old_name, new_name } => {
-      let directory = services.storage.screenshot_cache_dir_path();
-      if services
-        .screenshot
-        .is_source_exporting(&directory.join(format!("{old_name}.json")))
-      {
-        ui.rename_io_failed();
-        return;
-      }
-      if let Err(error) =
-        ui.commit_rename(&directory, &old_name, &new_name, &mut services.text_input)
-      {
-        ui.rename_io_failed();
-        services.log.error_operation_failed(
-          LogSource::Ui,
-          "rename_screenshot",
-          format!("{old_name}->{new_name}"),
-          error.to_string(),
-        );
-      }
-    }
-    ScreenshotListCommand::CopyScreenshot { frame, rect, rich } => {
-      let copied = if rich {
-        super::copy_screenshot_rich_text(services, &frame, rect)
-      } else {
-        super::copy_screenshot_text(services, &frame, rect)
-      };
-      services.screenshot.report_operation(Some(copied), None);
-    }
-    ScreenshotListCommand::SaveScreenshot {
-      source_path,
-      frame,
-      rect,
-      copy,
-    } => {
-      let copied = copy.then(|| super::copy_screenshot_text(services, &frame, rect));
-      let task_id = match super::submit_screenshot_png(services, frame, rect) {
-        Ok(id) => id,
-        Err(error) => {
-          show_popup(
-            services,
-            ScreenshotModeToastKind::Operation {
-              copy_succeeded: copied,
-              save: Some(error),
-            },
-          );
-          return;
-        }
-      };
-      services
-        .screenshot
-        .register_source_export(task_id, source_path);
-      services.screenshot.report_operation(copied, Some(task_id));
-    }
-    ScreenshotListCommand::ExportRecording { .. } => {}
-    ScreenshotListCommand::RequestDelete { path } => {
-      if services.screenshot.is_source_exporting(&path) {
-        show_delete_blocked_popup(services, "screenshot_list", "screenshot_list.popup.no_del");
-      } else {
-        ui.begin_delete(path);
-      }
-    }
-    ScreenshotListCommand::ConfirmDelete { path } => {
-      if services.screenshot.is_source_exporting(&path) {
-        ui.cancel_delete();
-        show_delete_blocked_popup(services, "screenshot_list", "screenshot_list.popup.no_del");
-      } else if let Err(error) = ui.finish_delete(&path) {
-        ui.cancel_delete();
-        services.log.error_operation_failed(
-          LogSource::Storage,
-          "delete_screenshot",
-          path.display().to_string(),
-          error.to_string(),
-        );
-      }
-    }
-  }
-}
-
-/// Apply the recording list view command to application state and its services.
-///
-/// # Arguments
-///
-/// * `command` - The command.
-/// * `settings_ui` - The settings ui.
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-pub(super) fn apply_recording_list_command(
-  command: RecordingListCommand,
-  settings_ui: &mut SettingsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
-  let ui = settings_ui.screenshot_recording_mut().recording_list_mut();
-  match command {
-    RecordingListCommand::Back => {
-      ui.leave(&mut services.audio);
-      ui.blur_search(&mut services.text_input);
-      clear_exiting_pool(ui.objects_mut(), services);
-      world.state.pop_ui_node();
-    }
-    RecordingListCommand::FocusSearch => ui.focus_search(&mut services.text_input),
-    RecordingListCommand::BlurSearch => ui.blur_search(&mut services.text_input),
-    RecordingListCommand::SelectList(dy) => {
-      ui.select_list(&services.scroll_box, &services.layout, dy)
-    }
-    RecordingListCommand::ScrollList(dy) => {
-      ui.scroll_list(&services.scroll_box, &services.layout, dy);
-    }
-    RecordingListCommand::ScrollInfo { dx, dy } => {
-      ui.scroll_info(&services.scroll_box, &services.layout, dx, dy)
-    }
-    RecordingListCommand::BeginRename => ui.begin_rename(&mut services.text_input),
-    RecordingListCommand::CancelRename => ui.cancel_rename(&mut services.text_input),
-    RecordingListCommand::CommitRename { old_name, new_name } => {
-      let directory = services.storage.recording_cache_dir_path();
-      if services
-        .video
-        .is_source_exporting(&directory.join(format!("{old_name}.json")))
-      {
-        ui.rename_io_failed();
-        return;
-      }
-      if let Err(error) =
-        ui.commit_rename(&directory, &old_name, &new_name, &mut services.text_input)
-      {
-        ui.rename_io_failed();
-        services.log.error_operation_failed(
-          LogSource::Ui,
-          "rename_recording",
-          format!("{old_name}->{new_name}"),
-          error.to_string(),
-        );
-      }
-    }
-    RecordingListCommand::ExportRecording { path } => {
-      let ffmpeg_status = services.ffmpeg.poll();
-      let profile = services
-        .storage
-        .read_recording_profile_or_default(&mut services.log);
-      let fonts = services
-        .storage
-        .read_screenshot_profile_or_default(&mut services.log)
-        .fonts;
-      if let Err(error) = services.video.submit_recording_export_with_status(
-        &services.async_runtime,
-        &services.storage,
-        &services.ffmpeg,
-        ffmpeg_status,
-        path.clone(),
-        fonts,
-        profile,
-      ) {
-        services.log.error_operation_failed(
-          LogSource::Storage,
-          format!("submit_recording_export:{}", error.stage),
-          path.display().to_string(),
-          error.message,
-        );
-      }
-    }
-    RecordingListCommand::RequestDelete { path } => {
-      if services.video.is_source_exporting(&path) {
-        show_delete_blocked_popup(
-          services,
-          "recording_list",
-          "recording_list_list.popup.no_del",
-        );
-      } else {
-        ui.begin_delete(path);
-      }
-    }
-    RecordingListCommand::ConfirmDelete { path } => {
-      if services.video.is_source_exporting(&path) {
-        ui.cancel_delete();
-        show_delete_blocked_popup(
-          services,
-          "recording_list",
-          "recording_list_list.popup.no_del",
-        );
-      } else {
-        match ui.finish_delete(&path) {
-          Ok(true) => show_delete_blocked_popup(services, "screenshot", "media.audio.retained"),
-          Ok(false) => {}
-          Err(error) => {
-            ui.cancel_delete();
-            storage_notice(services, "save_failed");
-            services.log.error_operation_failed(
-              LogSource::Storage,
-              "delete_recording",
-              path.display().to_string(),
-              error.to_string(),
-            );
-          }
-        }
-      }
-    }
-    RecordingListCommand::CopyScreenshot { .. } | RecordingListCommand::SaveScreenshot { .. } => {}
-  }
-}
-
-fn show_delete_blocked_popup(services: &mut EngineServices, namespace: &str, key: &str) {
-  services.popup.show(PopupRequest {
-    text: services.i18n.get_runtime_text(namespace, key),
-    color: TextColor::Rgb {
-      r: 255,
-      g: 76,
-      b: 76,
-    },
-    duration: Duration::from_secs(2),
-    dismiss_on: Vec::new(),
-    replaceable: true,
-    persistent: false,
-  });
-}
-
-/// Apply the recording settings view command to application state and its services.
-///
-/// # Arguments
-///
-/// * `command` - The command.
-/// * `settings_ui` - The settings ui.
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-pub(super) fn apply_recording_settings_command(
-  command: RecordingSettingsCommand,
-  settings_ui: &mut SettingsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
-  let ui = settings_ui
-    .screenshot_recording_mut()
-    .recording_settings_mut();
-  match command {
-    RecordingSettingsCommand::Changed(profile) => {
-      if services
-        .storage
-        .write_recording_profile(&profile, &mut services.log)
-        .is_err()
-      {
-        storage_notice(services, "save_failed");
-      }
-    }
-    RecordingSettingsCommand::ChangedFonts(fonts) => {
-      let mut profile = services
-        .storage
-        .read_screenshot_profile_or_default(&mut services.log);
-      profile.fonts = fonts;
-      if services
-        .storage
-        .write_screenshot_profile(&profile, &mut services.log)
-        .is_err()
-      {
-        storage_notice(services, "save_failed");
-      }
-    }
-    RecordingSettingsCommand::ExportFontPreview(fonts) => {
-      services.screenshot.request_font_preview(fonts);
-    }
-    RecordingSettingsCommand::OpenFonts => ui.open_fonts(),
-    RecordingSettingsCommand::StartAddFont => ui.start_add_font(&mut services.text_input),
-    RecordingSettingsCommand::StartModifyFont => ui.start_modify_font(&mut services.text_input),
-    RecordingSettingsCommand::FinishFontEdit(value) => {
-      ui.finish_font_edit(&mut services.text_input, value)
-    }
-    RecordingSettingsCommand::CancelFontEdit => ui.cancel_font_edit(&mut services.text_input),
-    RecordingSettingsCommand::ScrollFonts(dy) => {
-      ui.scroll_fonts(&services.scroll_box, &services.layout, dy)
-    }
-    RecordingSettingsCommand::Back => {
-      clear_exiting_pool(ui.objects_mut(), services);
-      world.state.pop_ui_node();
-    }
-  }
-}
-
-/// Apply the screenshot settings view command to application state and its services.
-///
-/// # Arguments
-///
-/// * `command` - The command.
-/// * `settings_ui` - The settings ui.
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-pub(super) fn apply_screenshot_settings_command(
-  command: ScreenshotSettingsCommand,
-  settings_ui: &mut SettingsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
-  match command {
-    ScreenshotSettingsCommand::Changed(profile) => {
-      if services
-        .storage
-        .write_screenshot_profile(&profile, &mut services.log)
-        .is_err()
-      {
-        storage_notice(services, "save_failed");
-      }
-    }
-    ScreenshotSettingsCommand::ExportFontPreview(fonts) => {
-      services.screenshot.request_font_preview(fonts);
-    }
-    ScreenshotSettingsCommand::OpenFonts => {
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .open_fonts();
-    }
-    ScreenshotSettingsCommand::StartAddFont => {
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .start_add_font(&mut services.text_input);
-    }
-    ScreenshotSettingsCommand::StartModifyFont => {
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .start_modify_font(&mut services.text_input);
-    }
-    ScreenshotSettingsCommand::FinishFontEdit(value) => {
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .finish_font_edit(&mut services.text_input, value);
-    }
-    ScreenshotSettingsCommand::CancelFontEdit => {
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .cancel_font_edit(&mut services.text_input);
-    }
-    ScreenshotSettingsCommand::ScrollFonts(dy) => {
-      settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut()
-        .scroll_fonts(&services.scroll_box, &services.layout, dy);
-    }
-    ScreenshotSettingsCommand::Back => {
-      let ui = settings_ui
-        .screenshot_recording_mut()
-        .screenshot_settings_mut();
-      clear_exiting_pool(ui.objects_mut(), services);
-      world.state.pop_ui_node();
-    }
   }
 }
 
@@ -1562,8 +1076,6 @@ pub(super) fn apply_storage_management_clear_command(
     | StorageManagementClearCommand::ClearLog
     | StorageManagementClearCommand::ClearMod
     | StorageManagementClearCommand::ClearProfile
-    | StorageManagementClearCommand::ClearScreenshot
-    | StorageManagementClearCommand::ClearRecording
     | StorageManagementClearCommand::ClearData => {
       let (target, path) = match command {
         StorageManagementClearCommand::ClearCache => {
@@ -1578,14 +1090,6 @@ pub(super) fn apply_storage_management_clear_command(
         StorageManagementClearCommand::ClearProfile => (
           ClearWarningTarget::Profile,
           services.storage.profiles_dir_path(),
-        ),
-        StorageManagementClearCommand::ClearScreenshot => (
-          ClearWarningTarget::Screenshot,
-          services.storage.screenshot_dir_path(),
-        ),
-        StorageManagementClearCommand::ClearRecording => (
-          ClearWarningTarget::Recording,
-          services.storage.recording_dir_path(),
         ),
         StorageManagementClearCommand::ClearData => {
           (ClearWarningTarget::Data, services.storage.data_dir_path())
@@ -1616,20 +1120,18 @@ pub(super) fn apply_clear_warning_command(
     && let Some(target) = clear_warning_ui.target()
   {
     let snapshot = services.async_runtime.write_barrier().snapshot();
-    let sources = matches!(target, ClearWarningTarget::Cache | ClearWarningTarget::Data);
-    let conflict=snapshot.queued.iter().chain(&snapshot.writing).chain(&snapshot.pending_commits).any(|path|{
-      path.starts_with(clear_warning_ui.target_path())
-       || (sources && (path.starts_with(services.storage.screenshot_dir_path()) || path.starts_with(services.storage.recording_dir_path())))
+    let conflict = snapshot
+      .queued
+      .iter()
+      .chain(&snapshot.writing)
+      .chain(&snapshot.pending_commits)
+      .any(|path| {
+        path.starts_with(clear_warning_ui.target_path())
        // An archive may read from the cleanup target but publish outside the deployment.
        || matches!(path.extension().and_then(|v|v.to_str()),Some("zip"|"tar"|"gz"))
-    });
+      });
     if !snapshot.accepting_writes
       || conflict
-      || (sources
-        && (ScreenshotListUi::has_background_readers()
-          || services.recording.state() != RecordingState::Stopped))
-      || ((sources || target == ClearWarningTarget::Recording)
-        && services.video.active_export_count() > 0)
       || (matches!(
         target,
         ClearWarningTarget::Data | ClearWarningTarget::Profile | ClearWarningTarget::Mod
@@ -1643,8 +1145,6 @@ pub(super) fn apply_clear_warning_command(
       ClearWarningTarget::Log => services.storage.clear_log(&mut services.log),
       ClearWarningTarget::Mod => services.storage.clear_mod(&mut services.log),
       ClearWarningTarget::Profile => services.storage.clear_profiles(&mut services.log),
-      ClearWarningTarget::Screenshot => services.storage.clear_screenshot(&mut services.log),
-      ClearWarningTarget::Recording => services.storage.clear_recording(&mut services.log),
       ClearWarningTarget::Data => services.storage.clear_data(&mut services.log),
     };
     if let Err(error) = result {
@@ -1710,16 +1210,12 @@ pub(super) fn apply_storage_management_export_command(
     | StorageManagementExportCommand::ExportLog
     | StorageManagementExportCommand::ExportMod
     | StorageManagementExportCommand::ExportProfile
-    | StorageManagementExportCommand::ExportScreenshot
-    | StorageManagementExportCommand::ExportRecording
     | StorageManagementExportCommand::ExportData => {
       let export_type = match command {
         StorageManagementExportCommand::ExportCache => ExportType::Cache,
         StorageManagementExportCommand::ExportLog => ExportType::Log,
         StorageManagementExportCommand::ExportMod => ExportType::Mod,
         StorageManagementExportCommand::ExportProfile => ExportType::Profile,
-        StorageManagementExportCommand::ExportScreenshot => ExportType::Screenshot,
-        StorageManagementExportCommand::ExportRecording => ExportType::Recording,
         StorageManagementExportCommand::ExportData => ExportType::Data,
         StorageManagementExportCommand::Back => unreachable!(),
       };
@@ -2285,10 +1781,6 @@ pub(super) fn apply_export_settings_command(
         Some(ExportType::Log) => crate::host_engine::services::export::ExportScope::Log,
         Some(ExportType::Mod) => crate::host_engine::services::export::ExportScope::Mod,
         Some(ExportType::Profile) => crate::host_engine::services::export::ExportScope::Profile,
-        Some(ExportType::Screenshot) => {
-          crate::host_engine::services::export::ExportScope::Screenshot
-        }
-        Some(ExportType::Recording) => crate::host_engine::services::export::ExportScope::Recording,
         Some(ExportType::Data) => crate::host_engine::services::export::ExportScope::Data,
         None => {
           let _ = world.state.remove_overlay_kind(OverlayKind::ExportSettings);

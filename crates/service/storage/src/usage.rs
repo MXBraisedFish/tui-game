@@ -12,15 +12,13 @@ use std::{
 use tg_service_async::{AsyncJob, AsyncRuntime, TaskCancellation, TaskId, TaskStatusEvent};
 
 /// Ordered paths for the deployment total and its overlapping subtotals.
-pub const USAGE_PATHS: [&str; 8] = [
+pub const USAGE_PATHS: [&str; 6] = [
   "",
   layout::DATA_DIR,
   layout::DATA_CACHE_DIR,
   layout::DATA_LOG_DIR,
   layout::DATA_PROFILES_DIR,
   layout::DATA_MOD_DIR,
-  layout::DATA_SCREENSHOT_DIR,
-  layout::DATA_RECORDING_DIR,
 ];
 type Sizes = [Option<u64>; USAGE_PATHS.len()];
 
@@ -40,7 +38,7 @@ impl StorageScan {
     match self.receiver.try_recv() {
       Ok(sizes) => Some(sizes),
       Err(crossbeam_channel::TryRecvError::Empty) => None,
-      Err(_) => Some([None; 8]),
+      Err(_) => Some([None; USAGE_PATHS.len()]),
     }
   }
 }
@@ -85,7 +83,7 @@ impl<E> AsyncJob<E> for UsageJob {
 }
 pub(super) fn scan(root: &Path, mut cancelled: impl FnMut() -> bool) -> Option<(Sizes, usize)> {
   let paths = USAGE_PATHS.map(|p| root.join(p));
-  let mut sizes = [Some(0u64); 8];
+  let mut sizes = [Some(0u64); USAGE_PATHS.len()];
   let mut visited = 0;
   let mut stack = vec![(root.to_owned(), 0)];
   while let Some((dir, depth)) = stack.pop() {
@@ -108,7 +106,7 @@ pub(super) fn scan(root: &Path, mut cancelled: impl FnMut() -> bool) -> Option<(
       }
       visited += 1;
       if visited > 1_000_000 {
-        return Some(([None; 8], visited));
+        return Some(([None; USAGE_PATHS.len()], visited));
       }
       let Ok(item) = item else {
         mark_unknown(&dir, &paths, &mut sizes);
@@ -143,7 +141,7 @@ pub(super) fn scan(root: &Path, mut cancelled: impl FnMut() -> bool) -> Option<(
   }
   Some((sizes, visited))
 }
-fn mark_unknown(path: &Path, paths: &[PathBuf; 8], sizes: &mut Sizes) {
+fn mark_unknown(path: &Path, paths: &[PathBuf; USAGE_PATHS.len()], sizes: &mut Sizes) {
   for (prefix, total) in paths.iter().zip(sizes) {
     if path.starts_with(prefix) || prefix.starts_with(path) {
       *total = None;
@@ -166,7 +164,10 @@ mod tests {
         .as_nanos()
     ));
     fs::create_dir(&root).unwrap();
-    assert_eq!(scan(&root, || false).unwrap().0, [Some(0); 8]);
+    assert_eq!(
+      scan(&root, || false).unwrap().0,
+      [Some(0); USAGE_PATHS.len()]
+    );
     let cache = root.join("data/cache");
     fs::create_dir_all(&cache).unwrap();
     fs::write(root.join("a"), b"123").unwrap();
@@ -182,8 +183,6 @@ mod tests {
         Some(4005),
         Some(4002),
         Some(4000),
-        Some(0),
-        Some(0),
         Some(0),
         Some(0),
         Some(0)

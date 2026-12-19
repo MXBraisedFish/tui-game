@@ -11,7 +11,7 @@ use crate::host_engine::services::{
   TableService, TableStyle, USAGE_PATHS, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
-const ROW_LEN: usize = 8;
+const ROW_LEN: usize = USAGE_PATHS.len();
 const NS: &str = "storage_management_view";
 const SCROLL_STEP: Duration = Duration::from_millis(160);
 
@@ -22,8 +22,6 @@ const ROW_KEYS: &[&str] = &[
   "storage_management_view.name.log",
   "storage_management_view.name.profile",
   "storage_management_view.name.mod",
-  "storage_management_view.name.screenshot",
-  "storage_management_view.name.recording",
 ];
 
 #[derive(Clone)]

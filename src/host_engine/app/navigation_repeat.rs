@@ -154,7 +154,7 @@ mod tests {
     let mut log = LogService::new();
     let binding = KeyBinding {
       pattern: KeyPattern::Single(Key::Down),
-      action: "recording_list.focus_down".to_string(),
+      action: "game_list.focus_down".to_string(),
       priority: 0,
     };
     input.load_key_bindings(vec![binding.clone()]);
@@ -167,7 +167,7 @@ mod tests {
       &mut log,
     );
     input.poll();
-    let owner = UiNodeKind::RecordingList;
+    let owner = UiNodeKind::GameList;
     let now = Instant::now();
     let mut repeat = NavigationRepeat::default();
     let event = input.collect_action_events().into_iter().next().unwrap();
@@ -201,7 +201,7 @@ mod tests {
     repeat.arm(owner, binding.clone(), now);
     assert!(
       repeat
-        .take_due(Some(UiNodeKind::ScreenshotList), late, |_| true)
+        .take_due(Some(UiNodeKind::Mods), late, |_| true)
         .is_none()
     );
     repeat.arm(owner, binding, now);
@@ -213,10 +213,10 @@ mod tests {
     for action in [
       "fonts_settings.confirm",
       "fonts_settings.del",
-      "recording_list.back",
+      "game_list.back",
       "home.confirm",
-      "recording_list.switch",
-      "screenshot_list.copy",
+      "game_list.switch",
+      "copy_mode.copy",
       "game_list.start",
     ] {
       assert!(!is_navigation(action), "{action}");

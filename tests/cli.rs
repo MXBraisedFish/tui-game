@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use tg_core_fault::ProcessExitCode;
 
 struct Deployment {
   root: PathBuf,
@@ -23,7 +24,6 @@ impl Deployment {
     let root = std::env::temp_dir().join(format!("tg CLI 验证 {} {nonce}", std::process::id()));
     let binary = root.join(if cfg!(windows) { "tg.exe" } else { "tg" });
     for folder in [
-      "assets/fonts",
       "assets/language/en_us/runtime",
       "scripts/game",
       "scripts/screensaver",
@@ -32,11 +32,6 @@ impl Deployment {
       fs::create_dir_all(root.join(folder)).unwrap();
     }
     fs::copy(env!("CARGO_BIN_EXE_tg"), &binary).unwrap();
-    fs::copy(
-      Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/mmo.ttf"),
-      root.join("assets/fonts/mmo.ttf"),
-    )
-    .unwrap();
     fs::write(
       root.join("assets/language/language_registry.json"),
       br#"[{"code":"en_us","name":"English","direction":"ltr"}]"#,
@@ -47,15 +42,10 @@ impl Deployment {
       br#"{"title":"Sample"}"#,
     )
     .unwrap();
-    fs::write(
-      root.join("system/dependencies.json"),
-      br#"{"ffmpeg":{"enabled":false}}"#,
-    )
-    .unwrap();
     Self { root, binary }
   }
 
-  fn run(&self, arguments: &[&str], expected: i32) -> Output {
+  fn run(&self, arguments: &[&str], expected: u8) -> Output {
     let output = Command::new(&self.binary)
       .args(arguments)
       .current_dir(self.root.parent().unwrap())
@@ -64,7 +54,7 @@ impl Deployment {
       .unwrap();
     assert_eq!(
       output.status.code(),
-      Some(expected),
+      Some(i32::from(expected)),
       "{arguments:?}: {} {}",
       String::from_utf8_lossy(&output.stdout),
       String::from_utf8_lossy(&output.stderr)
@@ -72,7 +62,7 @@ impl Deployment {
     output
   }
 
-  fn verify(&self, arguments: &[&str], expected: i32) -> Value {
+  fn verify(&self, arguments: &[&str], expected: u8) -> Value {
     serde_json::from_slice(&self.run(arguments, expected).stdout).unwrap()
   }
 
@@ -89,10 +79,8 @@ impl Deployment {
     let executable = self.binary.file_name().unwrap().to_str().unwrap();
     for path in [
       executable,
-      "assets/fonts/mmo.ttf",
       "assets/language/language_registry.json",
       "assets/language/en_us/runtime/sample.json",
-      "system/dependencies.json",
     ] {
       let bytes = fs::read(self.root.join(path)).unwrap();
       let hash: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
@@ -108,7 +96,7 @@ impl Deployment {
       "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
       "channel": option_env!("TG_BUILD_CHANNEL").unwrap_or("day"),
       "commit": option_env!("TG_BUILD_SHA").unwrap_or("0000000000000000000000000000000000000000"),
-      "components": { "ffmpeg": false },
+      "components": {},
       "files": files,
     })
   }
@@ -156,28 +144,60 @@ impl Drop for Deployment {
 }
 
 #[test]
+fn host_boot_storage_error_writes_crash_log_before_initializing_the_terminal() {
+  let deployment = Deployment::new();
+  fs::create_dir(deployment.root.join("data")).unwrap();
+  fs::write(deployment.root.join("data/profiles"), b"blocked").unwrap();
+
+  let output = deployment.run(&[], ProcessExitCode::STORAGE_IO_ERROR);
+
+  let crash_path = deployment.root.join("data/log/tui_crash.log");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains(crash_path.to_str().unwrap()), "{stderr}");
+  let crash = fs::read_to_string(&crash_path).unwrap();
+  assert!(crash.contains("run_id=boot"), "{crash}");
+  assert!(crash.contains("phase=Boot"), "{crash}");
+  assert!(crash.contains("domain=Storage"), "{crash}");
+  assert!(
+    crash.contains("create required storage directory"),
+    "{crash}"
+  );
+}
+
+#[test]
 fn strict_inventory_detects_same_size_change_and_check_never_initializes_storage() {
   let deployed = Deployment::new();
   assert_eq!(
-    deployed.verify(&["-c", "--json"], 0)["integrity"],
+    deployed.verify(&["-c", "--json"], ProcessExitCode::SUCCESS)["integrity"],
     "unverified"
   );
   assert_eq!(
-    deployed.verify(&["check", "--strict", "--json"], 4)["issues"][0]["code"],
+    deployed.verify(
+      &["check", "--strict", "--json"],
+      ProcessExitCode::GENERAL_FAILURE
+    )["issues"][0]["code"],
     "manifest_missing"
   );
-  let assets = String::from_utf8(deployed.run(&["-p", "assets"], 0).stdout).unwrap();
+  let assets = String::from_utf8(
+    deployed
+      .run(&["-p", "assets"], ProcessExitCode::SUCCESS)
+      .stdout,
+  )
+  .unwrap();
   assert_eq!(Path::new(assets.trim()), deployed.root.join("assets"));
   let manifest = deployed.manifest();
   deployed.write_json("resources.manifest.json", &manifest);
-  let same = deployed.verify(&["check", "--strict", "--json"], 0);
+  let same = deployed.verify(&["check", "--strict", "--json"], ProcessExitCode::SUCCESS);
   assert_eq!(same["integrity"], "verified");
   let resource = deployed
     .root
     .join("assets/language/en_us/runtime/sample.json");
   let before = fs::read(&resource).unwrap();
   fs::write(&resource, br#"{"title":"SAmple"}"#).unwrap();
-  let response = deployed.verify(&["check", "--strict", "--json"], 4);
+  let response = deployed.verify(
+    &["check", "--strict", "--json"],
+    ProcessExitCode::GENERAL_FAILURE,
+  );
   assert_eq!(response["integrity"], "failed");
   assert_eq!(response["issues"][0]["code"], "hash_mismatch");
   assert_eq!(fs::read(&resource).unwrap().len(), before.len());
@@ -187,7 +207,7 @@ fn strict_inventory_detects_same_size_change_and_check_never_initializes_storage
     "path": "assets/../not-allowed", "required": true, "length": null, "sha256": null,
   }));
   deployed.write_json("resources.manifest.json", &malformed);
-  let issues = deployed.verify(&["check", "--json"], 4);
+  let issues = deployed.verify(&["check", "--json"], ProcessExitCode::GENERAL_FAILURE);
   assert!(
     issues["issues"]
       .as_array()
@@ -203,21 +223,41 @@ fn command_aliases_use_type_scope_and_require_an_explicit_selection_when_piped()
   deployed.package("scripts", "game", "sample", "Sample");
   deployed.package("data/mod", "game", "third_party", "sample");
   deployed.package("scripts", "screensaver", "saver", "sample");
-  let games = deployed.verify(&["-g", "list", "--json"], 0);
+  let games = deployed.verify(&["-g", "list", "--json"], ProcessExitCode::SUCCESS);
   assert_eq!(games["count"], 2);
   assert_eq!(
-    deployed.verify(&["-s", "check", "SAMPLE", "--json"], 0)["id"],
+    deployed.verify(
+      &["-s", "check", "SAMPLE", "--json"],
+      ProcessExitCode::SUCCESS
+    )["id"],
     "official/screensaver/saver"
   );
-  let ambiguity = deployed.run(&["game", "info", "sample"], 3);
+  let ambiguity = deployed.run(
+    &["game", "info", "sample"],
+    ProcessExitCode::PACKAGE_UNAVAILABLE,
+  );
   let candidates = String::from_utf8(ambiguity.stderr).unwrap();
   assert!(candidates.contains("mod/game/third_party"));
   assert!(candidates.contains("official/game/sample"));
   let selected = deployed.verify(
     &["game", "check", "--id", "official/game/sample", "--json"],
-    0,
+    ProcessExitCode::SUCCESS,
   );
   assert_eq!(selected["lua_execution_tested"], false);
-  assert_eq!(deployed.run(&["build", "game"], 2).stdout, b"");
+  deployed.write_json("scripts/game/sample/game.json", &json!({"entry": false}));
+  deployed.run(
+    &["game", "check", "--id", "official/game/sample"],
+    ProcessExitCode::PACKAGE_INVALID,
+  );
+  deployed.run(
+    &["game", "run", "--id", "official/game/sample"],
+    ProcessExitCode::PACKAGE_INVALID,
+  );
+  assert_eq!(
+    deployed
+      .run(&["build", "game"], ProcessExitCode::USAGE_ERROR)
+      .stdout,
+    b""
+  );
   assert!(!deployed.root.join("data/profiles").exists());
 }

@@ -24,10 +24,6 @@ pub enum ClearWarningTarget {
   Mod,
   /// The profile setting for clear warning target.
   Profile,
-  /// The screenshot setting for clear warning target.
-  Screenshot,
-  /// The recording setting for clear warning target.
-  Recording,
   /// The data setting for clear warning target.
   Data,
 }
@@ -40,8 +36,6 @@ impl ClearWarningTarget {
       Self::Log => "clear_warning.description.log",
       Self::Mod => "clear_warning.description.mod",
       Self::Profile => "clear_warning.description.profile",
-      Self::Screenshot => "clear_warning.description.screenshot",
-      Self::Recording => "clear_warning.description.recording",
       Self::Data => "clear_warning.description.data",
     }
   }

@@ -9,7 +9,6 @@ tg-service-async = { path = "../async" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tg-core-atomic-fs = { path = "../../core/atomic_fs" }
-tg-core-audio = { path = "../../core/audio" }
 tg-core-package-id = { path = "../../core/package_id" }
 tg-service-log = { path = "../log" }
 tg-service-package = { path = "../package" }

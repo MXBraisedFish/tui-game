@@ -48,12 +48,11 @@ class DayReleaseTests(unittest.TestCase):
             artifact.mkdir(parents=True)
             source = self.root / platform
             directories = ("assets", "scripts", "scripts/game", "scripts/screensaver", "system")
-            for folder in (*directories, "assets/fonts", "assets/language"):
+            for folder in (*directories, "assets/language"):
                 (source / folder).mkdir(parents=True, exist_ok=True)
             executable = "tg.exe" if platform == "windows" else "tg"
             files = {
                 executable: fake_header(platform),
-                "assets/fonts/mmo.ttf": b"font fixture",
                 "assets/language/language_registry.json": b"language fixture",
                 "scripts/game/sample.txt": b"script fixture",
             }
@@ -72,7 +71,7 @@ class DayReleaseTests(unittest.TestCase):
             metadata = {
                 "sha": SHA, "version": VERSION, "platform": platform, "arch": arch,
                 "verified_cli": [{"command": ["tg", "check", "--strict", "--json"]}],
-                "validation": {"checks": [{"command": ["cargo", "test", "--ignored"]}]},
+                "validation": {"checks": [{"command": ["cargo", "test", "--workspace", "--locked"]}]},
                 "local_only": False,
                 "artifacts": {path.name: sha256(path) for path in artifact.iterdir()},
             }

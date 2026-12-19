@@ -31,14 +31,6 @@ pub struct PopupId(
 pub enum PopupDismissEvent {
   /// A UI input notification delivered to the owning consumer.
   UiInput,
-  /// A screenshot mode input notification delivered to the owning consumer.
-  ScreenshotModeInput,
-  /// A screenshot operation input notification delivered to the owning consumer.
-  ScreenshotOperationInput,
-  /// A media rename resolved notification delivered to the owning consumer.
-  MediaRenameResolved,
-  /// A recording control notification delivered to the owning consumer.
-  RecordingControl,
 }
 
 /// Screen anchor where a popup frame is positioned within the viewport.

@@ -1178,24 +1178,6 @@ impl PackageService {
     resolve_package_entry_path(package)
   }
 
-  /// Resolve a playable audio asset while enforcing its permitted asset root.
-  ///
-  /// # Errors
-  ///
-  /// Return an error for an invalid relative asset path, an escaping path, a missing file, or an
-  /// unsupported audio source.
-  pub fn resolve_audio_asset(
-    &self,
-    package: &PackageInfo,
-    relative: &Path,
-  ) -> Result<tg_core_audio::ResolvedAudioFile, tg_core_audio::AudioError> {
-    resolve_package_file(&package.path, Path::new("assets"), relative)
-      .map(tg_core_audio::ResolvedAudioFile::new)
-      .ok_or_else(|| {
-        tg_core_audio::AudioError::sanitized(tg_core_audio::AudioErrorCode::InvalidPath)
-      })
-  }
-
   /// Return the current mod games.
   pub fn mod_games(&self) -> Vec<PackageListEntry> {
     self

@@ -3,9 +3,10 @@
 //! # Examples
 //!
 //! ```rust
-//! use tg_core_fault::{HostFaultDomain, HostFaultPhase, catch_host_fault};
+//! use tg_core_fault::{HostFaultDomain, LifecyclePhase, catch_host_fault, set_lifecycle_phase};
 //!
-//! let result = catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Other, || 42);
+//! set_lifecycle_phase(LifecyclePhase::Runtime);
+//! let result = catch_host_fault(HostFaultDomain::Runtime, || 42);
 //! assert_eq!(result.expect("successful operation"), 42);
 //! ```
 
@@ -16,46 +17,26 @@ use std::panic::{self, AssertUnwindSafe};
 
 mod crash;
 
-pub use crash::{CrashPhase, finalize_host_fault, install_panic_hook, set_crash_phase};
+pub use crash::{finalize_host_fault, install_panic_hook};
+pub use lifecycle::{
+  LifecyclePhase, ProcessExitCode, current_lifecycle_phase, set_lifecycle_phase,
+};
 
-/// The supervised host phase in which a fault occurred.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HostFaultPhase {
-  /// The boot stage of the operation.
-  Boot,
-  /// The runtime stage of the operation.
-  Runtime,
-  /// The shutdown stage of the operation.
-  Shutdown,
-}
+mod lifecycle;
 
-/// The subsystem responsible for a supervised fault.
+/// The host failure domain used to select recovery and process status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostFaultDomain {
-  /// The storage setting for host fault domain.
+  /// Startup preparation and initialization.
+  Boot,
+  /// Terminal ownership, drawing, or frame presentation.
+  TerminalRender,
+  /// Deployment, configuration, or player-data I/O.
   Storage,
-  /// The terminal setting for host fault domain.
-  Terminal,
-  /// The i18n setting for host fault domain.
-  I18n,
-  /// The package setting for host fault domain.
-  Package,
-  /// The input setting for host fault domain.
-  Input,
-  /// The audio setting for host fault domain.
-  Audio,
-  /// The network setting for host fault domain.
-  Network,
-  /// The lua setting for host fault domain.
-  Lua,
-  /// The ui setting for host fault domain.
-  Ui,
-  /// The render setting for host fault domain.
-  Render,
-  /// The async setting for host fault domain.
-  Async,
-  /// The other setting for host fault domain.
-  Other,
+  /// Internal engine work during runtime.
+  Runtime,
+  /// Incomplete shutdown or failed required cleanup.
+  Shutdown,
 }
 
 /// The classification of a returned failure or captured panic.
@@ -65,8 +46,6 @@ pub enum HostFaultKind {
   Error,
   /// The panic failure condition.
   Panic,
-  /// The invariant failure condition.
-  Invariant,
 }
 
 /// A classified host failure with phase, domain, diagnostic detail, and captured panic context.
@@ -82,7 +61,7 @@ pub enum HostFaultKind {
 #[derive(Clone, Debug)]
 pub struct HostFault {
   /// The host fault phase carried by this host fault.
-  pub phase: HostFaultPhase,
+  pub phase: LifecyclePhase,
   /// The subsystem used to classify a fault.
   pub domain: HostFaultDomain,
   /// The host fault kind carried by this host fault.
@@ -96,21 +75,32 @@ pub struct HostFault {
 }
 
 impl HostFault {
-  /// Create a non-panic host fault with the supplied phase, domain, and diagnostic detail.
-  ///
-  /// # Arguments
-  ///
-  /// * `phase` - The lifecycle phase used to classify the operation.
-  /// * `domain` - The subsystem used to classify a fault.
-  /// * `detail` - The diagnostic detail attached to the fault.
-  pub fn error(phase: HostFaultPhase, domain: HostFaultDomain, detail: impl Into<String>) -> Self {
+  /// Create a returned host fault in the current lifecycle phase.
+  pub fn error(domain: HostFaultDomain, detail: impl Into<String>) -> Self {
     Self {
-      phase,
+      phase: current_lifecycle_phase(),
       domain,
       kind: HostFaultKind::Error,
       detail: detail.into(),
       location: None,
       backtrace: Backtrace::force_capture().to_string(),
+    }
+  }
+
+  /// Report whether the fault permits presenting an exception page on an active terminal.
+  pub fn can_present_exception_ui(&self) -> bool {
+    self.domain != HostFaultDomain::TerminalRender
+  }
+
+  /// Return the process status for this fault's domain and lifecycle phase.
+  pub fn exit_code(&self) -> u8 {
+    match self.domain {
+      HostFaultDomain::TerminalRender => ProcessExitCode::TERMINAL_RENDER_FAULT,
+      HostFaultDomain::Storage => ProcessExitCode::STORAGE_IO_ERROR,
+      HostFaultDomain::Shutdown => ProcessExitCode::SHUTDOWN_INCOMPLETE,
+      HostFaultDomain::Boot => ProcessExitCode::BOOT_FAULT,
+      HostFaultDomain::Runtime if self.phase == LifecyclePhase::Boot => ProcessExitCode::BOOT_FAULT,
+      HostFaultDomain::Runtime => ProcessExitCode::RUNTIME_FAULT,
     }
   }
 }
@@ -131,12 +121,15 @@ impl std::error::Error for HostFault {}
 ///
 /// # Fields
 ///
+/// * `phase` - The lifecycle phase at the time of the panic.
 /// * `domain` - The subsystem used to classify a fault.
 /// * `detail` - The diagnostic detail attached to the fault.
 /// * `location` - The location.
 /// * `backtrace` - The backtrace.
 #[derive(Clone, Debug)]
 pub struct CapturedPanic {
+  /// The lifecycle phase at the time of the panic.
+  pub phase: LifecyclePhase,
   /// The subsystem used to classify a fault.
   pub domain: HostFaultDomain,
   /// The diagnostic detail attached to the fault.
@@ -153,7 +146,7 @@ thread_local! {
   #[allow(clippy::missing_const_for_thread_local)]
   static SUPERVISED: Cell<bool> = const { Cell::new(false) };
   #[allow(clippy::missing_const_for_thread_local)]
-  static CURRENT_DOMAIN: Cell<HostFaultDomain> = const { Cell::new(HostFaultDomain::Other) };
+  static CURRENT_DOMAIN: Cell<HostFaultDomain> = const { Cell::new(HostFaultDomain::Runtime) };
   #[allow(clippy::missing_const_for_thread_local)]
   static CAPTURED_PANIC: RefCell<Option<CapturedPanic>> = const { RefCell::new(None) };
 }
@@ -187,21 +180,15 @@ pub fn capture_panic(report: CapturedPanic) {
 
 /// Run an operation under panic supervision and return its value or a classified host fault.
 ///
-/// # Arguments
-///
-/// * `phase` - The lifecycle phase used to classify the operation.
-/// * `domain` - The subsystem used to classify a fault.
-/// * `operation` - The operation to execute within the boundary.
-///
 /// # Errors
 ///
 /// Return a panic-classified host fault when the operation panics; ordinary errors returned by
 /// the operation remain part of its successful return value.
 pub fn catch_host_fault<T>(
-  phase: HostFaultPhase,
   domain: HostFaultDomain,
   operation: impl FnOnce() -> T,
 ) -> Result<T, HostFault> {
+  let phase_at_entry = current_lifecycle_phase();
   let was_supervised = SUPERVISED.replace(true);
   let previous_domain = CURRENT_DOMAIN.replace(domain);
   let outer = CAPTURED_PANIC.with_borrow_mut(Option::take);
@@ -218,7 +205,9 @@ pub fn catch_host_fault<T>(
         .map(|report| report.detail.clone())
         .unwrap_or_else(|| panic_payload(&payload));
       Err(HostFault {
-        phase,
+        phase: captured
+          .as_ref()
+          .map_or(phase_at_entry, |report| report.phase),
         domain: captured.as_ref().map_or(domain, |report| report.domain),
         kind: HostFaultKind::Panic,
         detail,
@@ -248,32 +237,78 @@ mod tests {
 
   #[test]
   fn nested_guards_restore_domains() {
-    for phase in [
-      HostFaultPhase::Boot,
-      HostFaultPhase::Runtime,
-      HostFaultPhase::Shutdown,
-    ] {
-      let first = catch_host_fault(phase, HostFaultDomain::Storage, || {
-        let inner = catch_host_fault(phase, HostFaultDomain::Ui, || panic!("inner")).unwrap_err();
-        assert_eq!(inner.domain, HostFaultDomain::Ui);
-        assert!(is_supervised());
-        panic!("outer")
-      })
-      .unwrap_err();
-      assert_eq!(first.detail, "outer");
-      assert_eq!(first.domain, HostFaultDomain::Storage);
-      assert!(!is_supervised());
-    }
+    let first = catch_host_fault(HostFaultDomain::Storage, || {
+      let inner = catch_host_fault(HostFaultDomain::Runtime, || panic!("inner")).unwrap_err();
+      assert_eq!(inner.domain, HostFaultDomain::Runtime);
+      assert!(is_supervised());
+      assert_eq!(current_fault_domain(), HostFaultDomain::Storage);
+      panic!("outer")
+    })
+    .unwrap_err();
+    assert_eq!(first.detail, "outer");
+    assert_eq!(first.domain, HostFaultDomain::Storage);
+    assert!(!is_supervised());
   }
+
   #[test]
   fn supervised_panic_becomes_host_fault() {
-    let result = catch_host_fault(HostFaultPhase::Runtime, HostFaultDomain::Ui, || {
-      panic!("broken ui invariant")
-    });
+    let result = catch_host_fault(HostFaultDomain::Runtime, || panic!("broken runtime state"));
     let fault = result.unwrap_err();
-    assert_eq!(fault.phase, HostFaultPhase::Runtime);
-    assert_eq!(fault.domain, HostFaultDomain::Ui);
+    assert_eq!(fault.domain, HostFaultDomain::Runtime);
     assert_eq!(fault.kind, HostFaultKind::Panic);
-    assert!(fault.detail.contains("broken ui invariant"));
+    assert!(fault.detail.contains("broken runtime state"));
+  }
+
+  #[test]
+  fn domains_have_one_exit_code_and_exception_policy() {
+    for phase in [
+      LifecyclePhase::Boot,
+      LifecyclePhase::Runtime,
+      LifecyclePhase::Shutdown,
+      LifecyclePhase::Stopped,
+    ] {
+      for (domain, code, can_present) in [
+        (HostFaultDomain::Boot, 10, true),
+        (HostFaultDomain::TerminalRender, 11, false),
+        (HostFaultDomain::Storage, 5, true),
+        (
+          HostFaultDomain::Runtime,
+          if phase == LifecyclePhase::Boot {
+            10
+          } else {
+            12
+          },
+          true,
+        ),
+        (HostFaultDomain::Shutdown, 13, true),
+      ] {
+        let fault = HostFault {
+          phase,
+          ..HostFault::error(domain, "test")
+        };
+        assert_eq!(fault.exit_code(), code);
+        assert_eq!(fault.can_present_exception_ui(), can_present);
+      }
+    }
+  }
+
+  #[test]
+  fn process_exit_codes_keep_the_public_numeric_contract() {
+    assert_eq!(
+      [
+        ProcessExitCode::SUCCESS,
+        ProcessExitCode::GENERAL_FAILURE,
+        ProcessExitCode::USAGE_ERROR,
+        ProcessExitCode::PACKAGE_UNAVAILABLE,
+        ProcessExitCode::PACKAGE_INVALID,
+        ProcessExitCode::STORAGE_IO_ERROR,
+        ProcessExitCode::BOOT_FAULT,
+        ProcessExitCode::TERMINAL_RENDER_FAULT,
+        ProcessExitCode::RUNTIME_FAULT,
+        ProcessExitCode::SHUTDOWN_INCOMPLETE,
+        ProcessExitCode::CANCELLED,
+      ],
+      [0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 130]
+    );
   }
 }

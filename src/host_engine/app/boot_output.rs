@@ -49,7 +49,7 @@ impl BootOutput {
 mod tests {
   use super::*;
   use crate::host_engine::core::ExitState;
-  use crate::host_engine::core::{HostFaultDomain, HostFaultPhase};
+  use crate::host_engine::core::{HostFaultDomain, LifecyclePhase};
 
   #[test]
   fn boot_fault_keeps_the_partially_initialized_services_available() {
@@ -63,21 +63,19 @@ mod tests {
     ));
     std::fs::create_dir_all(root.join("data/profiles")).unwrap();
     let services = EngineServices::for_test(root.clone());
-    let fault = HostFault::error(
-      HostFaultPhase::Boot,
-      HostFaultDomain::I18n,
-      "test boot failure",
-    );
+    let fault = HostFault {
+      phase: LifecyclePhase::Boot,
+      ..HostFault::error(HostFaultDomain::Boot, "test boot failure")
+    };
 
     let mut output = BootOutput::from_boot_result(services, RuntimeWorld::new(), Err(fault));
 
     assert_eq!(output.services.storage.root_dir(), root);
-    assert_eq!(output.fault.unwrap().phase, HostFaultPhase::Boot);
+    assert_eq!(output.fault.unwrap().phase, LifecyclePhase::Boot);
     let admission = output.services.async_runtime.admission();
-    assert!(crate::host_engine::shutdown::close(
-      &mut output.services,
-      output.world,
-      ExitState::new()
+    assert!(matches!(
+      crate::host_engine::shutdown::close(&mut output.services, output.world, ExitState::new()),
+      Ok(true)
     ));
     assert!(admission.reserve(0).is_err());
     assert!(!output.services.terminal.is_active());

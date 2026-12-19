@@ -9,6 +9,7 @@ use std::{
   path::{Path, PathBuf},
 };
 
+use tg_core_fault::ProcessExitCode;
 use tg_core_package_id::PackageType;
 use tg_service_storage as layout;
 
@@ -20,7 +21,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
   (
     "check",
     "-c",
-    "check [assets|scripts|system|data] [--strict] [--deep] [--json]",
+    "check [assets|scripts|system|data] [--strict] [--json]",
   ),
   (
     "game",
@@ -45,8 +46,6 @@ const PATHS: &[(&str, &str)] = &[
   ("logs", layout::DATA_LOG_DIR),
   ("profiles", layout::DATA_PROFILES_DIR),
   ("saves", layout::PROFILE_GAME_SAVE_FILE),
-  ("screenshots", layout::DATA_SCREENSHOT_DIR),
-  ("recordings", layout::DATA_RECORDING_DIR),
 ];
 
 pub(crate) fn run(arguments: &[String]) -> CliResult {
@@ -126,14 +125,6 @@ fn help(command: Option<&str>, chinese: bool) {
         .collect::<Vec<_>>()
         .join(", ")
     );
-    println!(
-      "{}",
-      if chinese {
-        "截图与录制的源记录位于 data/cache，导出文件位于 screenshots 和 recordings 所指目录。"
-      } else {
-        "Source records are under data/cache. Exported media is in the screenshots and recordings paths."
-      }
-    );
   }
   println!(
     "{}",
@@ -151,8 +142,6 @@ fn version() -> CliResult {
   println!("Lua {}", tg_service_lua::LUA_RELEASE);
   println!("API {HOST_API_RELEASE}");
   println!("Package manifest {PACKAGE_MANIFEST_VERSION}");
-  println!("Recording format {MEDIA_MANIFEST_VERSION}");
-  println!("Screenshot format {MEDIA_MANIFEST_VERSION}");
   println!("Image cache format {IMAGE_CACHE_FORMAT_VERSION}");
   if let Some(channel) = option_env!("TG_BUILD_CHANNEL") {
     println!("Channel {channel}");
@@ -183,15 +172,15 @@ fn paths(root: &Path, arguments: &[String]) -> CliResult {
 }
 
 fn usage(message: impl Into<String>) -> (u8, String) {
-  (2, message.into())
+  (ProcessExitCode::USAGE_ERROR, message.into())
 }
 
 fn io_failure(error: io::Error) -> (u8, String) {
-  (5, error.to_string())
+  (ProcessExitCode::STORAGE_IO_ERROR, error.to_string())
 }
 
 fn cancellation() -> (u8, String) {
-  (130, String::new())
+  (ProcessExitCode::CANCELLED, String::new())
 }
 
 fn interactive() -> bool {

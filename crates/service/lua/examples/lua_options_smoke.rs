@@ -1,7 +1,7 @@
 //! Exercise strict optional parameters through independent game and screensaver sessions.
 //!
 //! Run `cargo run -p tg-service-lua --example lua_options_smoke --locked` with a writable
-//! temporary directory. No terminal, audio device, or deployed assets are required.
+//! temporary directory. No terminal or deployed assets are required.
 
 use std::{
   fs,

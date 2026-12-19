@@ -206,8 +206,8 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
   services.screensaver.start(hidden_saver, saver_id, None);
   synchronize_lua_event_sessions(&mut services, &mut broker);
   world.state.push_screensaver_overlay(40, 20);
-  world.state.push_screenshot_capture_overlay();
-  world.state.push_screenshot_capture_overlay();
+  world.state.push_copy_mode_overlay();
+  world.state.push_copy_mode_overlay();
   queue_lua_overlay_transitions(&mut services, &mut world, &mut broker, 100);
   dispatch_lua_events(&mut services, &mut world, &mut broker);
   let base = start + Duration::from_secs(11);
@@ -271,7 +271,7 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
   handle_lua_queue_overflow(&mut services, &mut world, owner.unwrap());
   assert!(services.game.is_active());
   assert_eq!(services.game.effective_fps_limit(), Some(60));
-  world.state.push_screenshot_capture_overlay();
+  world.state.push_copy_mode_overlay();
   synchronize_lua_event_sessions(&mut services, &mut broker);
   clocks.advance(
     &mut services,
@@ -282,7 +282,7 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
   assert!(!services.game.is_active());
   assert_eq!(
     world.state.current_overlay_kind(),
-    Some(OverlayKind::ScreenshotCapture)
+    Some(OverlayKind::CopyMode)
   );
   assert!(
     world

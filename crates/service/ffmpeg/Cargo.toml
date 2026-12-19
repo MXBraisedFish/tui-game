@@ -1,9 +1,0 @@
-[package]
-name = "tg-service-ffmpeg"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-serde.workspace = true
-serde_json.workspace = true
-tg-service-storage = { path = "../storage" }

@@ -70,7 +70,6 @@ impl LogLabels {
       LogSource::Render,
       LogSource::Input,
       LogSource::Storage,
-      LogSource::Audio,
       LogSource::Pack,
       LogSource::Lua,
       LogSource::Game,

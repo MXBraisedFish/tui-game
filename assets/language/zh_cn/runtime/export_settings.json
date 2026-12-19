@@ -10,8 +10,6 @@
   "export_settings.scope.log": "日志",
   "export_settings.scope.mod": "模组",
   "export_settings.scope.profile": "配置",
-  "export_settings.scope.screenshot": "截屏",
-  "export_settings.scope.recording": "录屏",
   "export_settings.scope.data": "数据",
   "export_settings.set.name.default": "TUI GAME {type}_{time}",
   "export_settings.set.path.default": "{root}",

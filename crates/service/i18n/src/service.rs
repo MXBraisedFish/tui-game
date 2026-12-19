@@ -189,8 +189,8 @@ mod tests {
       )]),
     );
     assert_eq!(
-      service.get_runtime_text("recording_list", "recording_list.action.unknown"),
-      "[缺少：recording_list.action.unknown]"
+      service.get_runtime_text("copy_mode", "copy_mode.action.unknown"),
+      "[缺少：copy_mode.action.unknown]"
     );
 
     service.clear_runtime_texts();
@@ -199,8 +199,8 @@ mod tests {
       "[Missing i18n Key: {value:missing_key}]"
     );
     assert_eq!(
-      service.get_runtime_text("recording_list", "action.unknown"),
-      "[Missing i18n Key: recording_list.action.unknown]"
+      service.get_runtime_text("copy_mode", "action.unknown"),
+      "[Missing i18n Key: copy_mode.action.unknown]"
     );
   }
 }

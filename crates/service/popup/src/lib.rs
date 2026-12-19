@@ -612,7 +612,7 @@ mod tests {
       text: text.to_string(),
       color: TextColor::Rgb { r: 1, g: 2, b: 3 },
       duration: Duration::from_secs(2),
-      dismiss_on: vec![PopupDismissEvent::RecordingControl],
+      dismiss_on: vec![PopupDismissEvent::UiInput],
       replaceable,
       persistent: false,
     }
@@ -634,7 +634,7 @@ mod tests {
     assert!(!service.show(legacy_request("second", true)));
     assert_eq!(service.view().unwrap().text, "first");
     service.update(CONDITIONAL_DISMISS_DELAY);
-    assert!(service.dismiss(PopupDismissEvent::RecordingControl));
+    assert!(service.dismiss(PopupDismissEvent::UiInput));
     assert!(service.show(legacy_request("second", true)));
   }
 
@@ -657,7 +657,7 @@ mod tests {
     service.update(Duration::MAX);
 
     assert_eq!(service.view().unwrap().text, "stopping");
-    assert!(!service.dismiss(PopupDismissEvent::RecordingControl));
+    assert!(!service.dismiss(PopupDismissEvent::UiInput));
     assert!(!service.show(legacy_request("replacement", true)));
   }
 
@@ -698,7 +698,7 @@ mod tests {
   #[test]
   fn long_cjk_english_and_emoji_wrap_accurately_and_relayout_on_resize() {
     let mut service = PopupService::new();
-    let message = "视频已导出，但没有声音 🎉 Export finished without audio: ffmpeg_not_found";
+    let message = "已复制选区 🎉 Selected terminal cells are now available on the clipboard";
     service.enqueue(
       PopupSpec::plain(
         message,
@@ -793,9 +793,9 @@ mod tests {
       .insert("mod_id".to_string(), "demo_pack".to_string());
     params
       .key_actions
-      .insert("screenshot.exit".to_string(), vec![vec!["esc".to_string()]]);
+      .insert("copy_mode.exit".to_string(), vec![vec!["esc".to_string()]]);
     service.enqueue(PopupSpec::rich(
-      "Press <b>{key:screenshot.exit}</b> for {value:mod_id}",
+      "Press <b>{key:copy_mode.exit}</b> for {value:mod_id}",
       Some(params),
       TextColor::Terminal(TerminalColor::White),
     ));
@@ -985,20 +985,20 @@ mod tests {
     service.enqueue(continue_spec);
     assert_eq!(service.view().unwrap().text, "Continue save available");
 
-    // Enter screenshot mode: suspend home, show screenshot toast and top-left guide.
+    // Enter copy mode: suspend home, show copy mode toast and top-left guide.
     service.suspend_source("home");
     assert!(service.is_source_suspended("home"));
     assert!(service.view().is_none());
 
     service.enqueue(
-      PopupSpec::plain("Screenshot mode", TextColor::Terminal(TerminalColor::Green))
-        .with_source("screenshot")
+      PopupSpec::plain("Copy mode", TextColor::Terminal(TerminalColor::Green))
+        .with_source("copy_mode")
         .with_lifetime(Duration::from_secs(3), false),
     );
     service.enqueue(
       PopupSpec::plain("Drag to select", TextColor::Terminal(TerminalColor::White))
         .with_anchor(PopupAnchor::TopLeft)
-        .with_source("screenshot")
+        .with_source("copy_mode")
         .with_lifetime(Duration::ZERO, true),
     );
     assert_eq!(service.active_count(), 2);
@@ -1007,8 +1007,8 @@ mod tests {
     service.update(Duration::from_secs(10));
     assert_eq!(service.active_count(), 1, "only persistent guide remains");
 
-    // Exit screenshot mode and return home.
-    assert_eq!(service.clear_source("screenshot"), 1);
+    // Exit copy mode and return home.
+    assert_eq!(service.clear_source("copy_mode"), 1);
     service.resume_source("home");
     assert_eq!(service.view().unwrap().text, "Continue save available");
 

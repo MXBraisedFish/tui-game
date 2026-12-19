@@ -3,26 +3,20 @@
 use super::*;
 use std::collections::BTreeMap;
 
-/// The host key screenshot used by this module.
-pub(super) const HOST_KEY_SCREENSHOT: &str = "host_key.screenshot";
-/// The host key recording used by this module.
-pub(super) const HOST_KEY_RECORDING: &str = "host_key.recording";
+/// The host key copy mode used by this module.
+pub(super) const HOST_KEY_COPY_MODE: &str = "host_key.copy_mode";
 /// The host key screensaver used by this module.
 pub(super) const HOST_KEY_SCREENSAVER: &str = "host_key.screensaver";
 /// The host key force stop used by this module.
 pub(super) const HOST_KEY_FORCE_STOP: &str = "host_key.force_stop";
 /// The host key top toolbar used by this module.
 pub(super) const HOST_KEY_TOP_TOOLBAR: &str = "host_key.top_toolbar";
-/// The host key recording pause used by this module.
-pub(super) const HOST_KEY_RECORDING_PAUSE: &str = "host_key.recording.pause";
 /// The host key top toolbar switch used by this module.
 pub(super) const HOST_KEY_TOP_TOOLBAR_SWITCH: &str = "host_key.top_toolbar.switch";
 
 /// The host key order used by this module.
 pub(super) const HOST_KEY_ORDER: &[&str] = &[
-  HOST_KEY_SCREENSHOT,
-  HOST_KEY_RECORDING,
-  HOST_KEY_RECORDING_PAUSE,
+  HOST_KEY_COPY_MODE,
   HOST_KEY_SCREENSAVER,
   HOST_KEY_FORCE_STOP,
   HOST_KEY_TOP_TOOLBAR,
@@ -31,12 +25,7 @@ pub(super) const HOST_KEY_ORDER: &[&str] = &[
 
 fn host_key_defaults() -> ActionKeyMap {
   [
-    (HOST_KEY_SCREENSHOT, vec![vec!["f1".to_string()]]),
-    (HOST_KEY_RECORDING, vec![vec!["f2".to_string()]]),
-    (
-      HOST_KEY_RECORDING_PAUSE,
-      vec![vec!["f2".to_string(), "q".to_string()]],
-    ),
+    (HOST_KEY_COPY_MODE, vec![vec!["f1".to_string()]]),
     (HOST_KEY_SCREENSAVER, vec![vec!["f3".to_string()]]),
     (HOST_KEY_FORCE_STOP, vec![vec!["f4".to_string()]]),
     (HOST_KEY_TOP_TOOLBAR, vec![vec!["f5".to_string()]]),
@@ -174,29 +163,6 @@ pub(super) fn load_current_action_map(services: &mut EngineServices, world: &Run
     Some(UiNodeKind::DisplaySettings) => load_display_settings_action_map(services),
     Some(UiNodeKind::ToolbarCustom) => {}
     Some(UiNodeKind::ScreensaverList) => load_screensaver_list_action_map(services),
-    Some(UiNodeKind::ScreenshotRecording) => load_action_map(
-      services,
-      &ScreenshotRecordingUi::action_map(),
-      "ScreenshotRecordingUi",
-    ),
-    Some(UiNodeKind::ScreenshotSettings) => load_action_map(
-      services,
-      &ScreenshotSettingsUi::action_map(),
-      "ScreenshotSettingsUi",
-    ),
-    Some(UiNodeKind::RecordingSettings) => load_action_map(
-      services,
-      &RecordingSettingsUi::action_map(),
-      "RecordingSettingsUi",
-    ),
-    Some(UiNodeKind::ScreenshotList) => load_action_map(
-      services,
-      &ScreenshotListUi::action_map(),
-      "ScreenshotListUi",
-    ),
-    Some(UiNodeKind::RecordingList) => {
-      load_action_map(services, &RecordingListUi::action_map(), "RecordingListUi")
-    }
     Some(UiNodeKind::SecuritySettings) => load_security_settings_action_map(services),
     Some(UiNodeKind::StorageManagement) => load_storage_management_action_map(services),
     Some(UiNodeKind::StorageManagementClear) => load_storage_management_clear_action_map(services),
@@ -211,10 +177,6 @@ pub(super) fn load_current_action_map(services: &mut EngineServices, world: &Run
     Some(UiNodeKind::ScreensaverPackage) => load_screensaver_package_action_map(services),
     Some(UiNodeKind::TerminalCheck) => load_terminal_check_action_map(services),
     Some(UiNodeKind::About) => load_about_action_map(services),
-    Some(UiNodeKind::ExitWarning) => load_exit_warning_action_map(
-      services,
-      world.state.closing_state() == Some(RuntimeClosingState::WaitingForExports),
-    ),
     _ => {}
   }
 }
@@ -307,13 +269,9 @@ pub(super) fn load_cover_continue_action_map(services: &mut EngineServices) {
   load_action_map(services, &CoverContinueUi::action_map(), "CoverContinueUi");
 }
 
-/// Install shortcuts owned by the screenshot capture view.
-pub(super) fn load_screenshot_capture_action_map(services: &mut EngineServices) {
-  load_action_map(
-    services,
-    &ScreenshotCaptureUi::action_map(),
-    "ScreenshotCaptureUi",
-  );
+/// Install shortcuts owned by the copy mode view.
+pub(super) fn load_copy_mode_action_map(services: &mut EngineServices) {
+  load_action_map(services, &CopyModeUi::action_map(), "CopyModeUi");
 }
 
 fn load_home_action_map(services: &mut EngineServices) {
@@ -389,17 +347,9 @@ pub(super) fn load_export_settings_action_map(services: &mut EngineServices) {
   );
 }
 
-/// Install exit shortcuts appropriate to normal confirmation or pending export completion.
-pub(super) fn load_exit_warning_action_map(
-  services: &mut EngineServices,
-  waiting_for_exports: bool,
-) {
-  let entries = if waiting_for_exports {
-    ExitWarningUi::waiting_action_map()
-  } else {
-    ExitWarningUi::action_map()
-  };
-  load_action_map(services, &entries, "ExitWarningUi");
+/// Install the immediate-exit shortcut for the exceptional shutdown page.
+pub(super) fn load_exit_warning_action_map(services: &mut EngineServices) {
+  load_action_map(services, &ExitWarningUi::action_map(), "ExitWarningUi");
 }
 
 fn load_language_select_action_map(services: &mut EngineServices) {
@@ -466,18 +416,18 @@ mod tests {
   #[test]
   fn host_rich_text_uses_user_and_default_global_maps_independently() {
     let mut profile = KeyBindingsProfile::default();
-    profile.default.global.insert(
-      HOST_KEY_SCREENSHOT.to_string(),
-      vec![vec!["f1".to_string()]],
-    );
+    profile
+      .default
+      .global
+      .insert(HOST_KEY_COPY_MODE.to_string(), vec![vec!["f1".to_string()]]);
     profile.user.global.insert(
-      HOST_KEY_SCREENSHOT.to_string(),
+      HOST_KEY_COPY_MODE.to_string(),
       vec![vec!["1".to_string()], vec!["2".to_string()]],
     );
 
     let params = host_key_rich_text_params(&profile);
     let visible = RichTextService::new().visible_text(
-      "f%{key:host_key.screenshot}|{key_default:host_key.screenshot}",
+      "f%{key:host_key.copy_mode}|{key_default:host_key.copy_mode}",
       Some(&params),
     );
 

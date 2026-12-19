@@ -1,0 +1,8 @@
+[package]
+name = "tg-service-copy-mode"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tg-core-style = { path = "../../core/style" }
+unicode-width = { workspace = true }

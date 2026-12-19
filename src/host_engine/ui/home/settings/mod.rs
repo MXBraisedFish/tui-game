@@ -14,7 +14,6 @@ pub mod key_bindings;
 pub mod language;
 pub mod mods;
 pub mod screensaver_list;
-pub mod screenshot_recording;
 pub mod security;
 pub mod storage_management;
 pub mod toolbar_custom;
@@ -22,9 +21,8 @@ pub mod toolbar_custom;
 pub(crate) use mods::PackageListRenderContext;
 
 use key_bindings::KeyBindingsUi;
-use screenshot_recording::ScreenshotRecordingUi;
 
-const SETTINGS_MENU_LEN: usize = 8;
+const SETTINGS_MENU_LEN: usize = 7;
 
 const MENU_KEYS: &[&str] = &[
   "settings.language",
@@ -34,7 +32,6 @@ const MENU_KEYS: &[&str] = &[
   "settings.security_settings",
   "settings.display_settings",
   "settings.screensaver_list",
-  "settings.screenshot_recording",
 ];
 
 /// Resolved geometry and positions used to display settings.
@@ -53,7 +50,6 @@ pub struct SettingsUi {
   runtime_objects: RuntimeObjectPool,
   back_area: HitAreaId,
   menu_areas: [HitAreaId; SETTINGS_MENU_LEN],
-  screenshot_recording: ScreenshotRecordingUi,
   key_bindings: KeyBindingsUi,
 }
 
@@ -96,8 +92,6 @@ pub enum SettingsUiCommand {
   OpenDisplaySettings,
   /// A request to open screensaver list.
   OpenScreensaverList,
-  /// A request to open screenshot recording.
-  OpenScreenshotRecording,
 }
 
 impl SettingsUi {
@@ -120,14 +114,8 @@ impl SettingsUi {
       menu_areas: std::array::from_fn(|_| hit_area.create(&mut objects, HitAreaOptions::default())),
       objects,
       runtime_objects: RuntimeObjectPool::new(),
-      screenshot_recording: ScreenshotRecordingUi::init(hit_area, text_input, scroll_box),
       key_bindings: KeyBindingsUi::init(hit_area, text_input, scroll_box),
     }
-  }
-
-  /// Return mutable access to the owned screenshot recording.
-  pub fn screenshot_recording_mut(&mut self) -> &mut ScreenshotRecordingUi {
-    &mut self.screenshot_recording
   }
 
   /// Return mutable access to the owned key bindings.
@@ -204,12 +192,6 @@ impl SettingsUi {
         keys: vec![vec!["7".to_string()]],
         priority: 0,
       },
-      ActionMapEntry {
-        action: "settings.focus_screenshot_recording".to_string(),
-        description: "Focus screenshot and recording option".to_string(),
-        keys: vec![vec!["8".to_string()]],
-        priority: 0,
-      },
     ]
   }
 
@@ -234,7 +216,6 @@ impl SettingsUi {
           4 => Some(SettingsUiCommand::OpenSecuritySettings),
           5 => Some(SettingsUiCommand::OpenDisplaySettings),
           6 => Some(SettingsUiCommand::OpenScreensaverList),
-          7 => Some(SettingsUiCommand::OpenScreenshotRecording),
           _ => None,
         }
       }
@@ -259,7 +240,6 @@ impl SettingsUi {
           4 => Some(SettingsUiCommand::OpenSecuritySettings),
           5 => Some(SettingsUiCommand::OpenDisplaySettings),
           6 => Some(SettingsUiCommand::OpenScreensaverList),
-          7 => Some(SettingsUiCommand::OpenScreenshotRecording),
           _ => None,
         },
         "settings.back" => Some(SettingsUiCommand::Back),
@@ -289,10 +269,6 @@ impl SettingsUi {
         }
         "settings.focus_screensaver_list" => {
           self.selected_index = 6;
-          None
-        }
-        "settings.focus_screenshot_recording" => {
-          self.selected_index = 7;
           None
         }
 

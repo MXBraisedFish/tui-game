@@ -1,18 +1,6 @@
 {
-  "exit_warning.title.stop": "Exit Warning",
-  "exit_warning.stop.tip.export": "Background export tasks are still running.\nExiting now will interrupt the export process and may corrupt the exported files.",
-  "exit_warning.stop.tip.export.queue.image": "Screenshot Export Queue: <fg:bright_red>{value:image_queue}</fg>",
-  "exit_warning.stop.tip.export.queue.video": "Recording Export Queue: <fg:bright_red>{value:video_queue}</fg>",
-  "exit_warning.stop.tip.export.queue.image.get": "All screenshot exports are complete.",
-  "exit_warning.stop.tip.export.queue.video.get": "All recording exports are complete.",
-  "exit_warning.stop.tip.export.auto_exit.tip": "The application will exit automatically after all export tasks are complete.",
-  "exit_warning.stop.tip.export.auto_exit": "{key:exit_warning.tip_export_auto_exit} Exit When Exports Complete",
-  "exit_warning.stop.tip.export.back": "{key:exit_warning.tip_export_back} Back",
-  "exit_warning.stop.tip.export.exit": "{key:exit_warning.tip_export_exit} Exit Now",
-  "exit_warning.stop.tip.export.stopping": "Stopping service...",
   "exit_warning.title.exception": "Unexpected Exit",
   "exit_warning.exception.tip": "The application encountered an unexpected error and needs to close.\nCheck the log for more details.\nIf you report this issue, please include the relevant log files.",
   "exit_warning.exception.countdown": "Exiting in {value:second} seconds",
-  "exit_warning.exception.exit": "{key:exit_warning.tip_export_exit} Exit Now",
-  "exit_warning.write_failed": "Some data could not be saved. Check the log for details."
+  "exit_warning.exception.exit": "{key:exit_warning.exit_now} Exit Now"
 }

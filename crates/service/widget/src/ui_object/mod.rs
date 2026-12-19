@@ -20,9 +20,7 @@ use surfaces::scroll_box::{ScrollBoxEvent, ScrollBoxObjects};
 use surfaces::slice::SliceObjects;
 use surfaces::surface::SurfaceId;
 use surfaces::table::TableObjects;
-use tg_core_audio::AudioPoolId;
 use tg_core_input::InputActionEvent;
-use tg_service_audio::AudioObjectPool;
 
 static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -42,7 +40,6 @@ static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
 /// * `tables` - The tables.
 pub struct UiObjectPool {
   id: u64,
-  audio: AudioObjectPool,
   render_order: u64,
   next_pointer_scope: u64,
   next_embedded_slice: u64,
@@ -152,7 +149,6 @@ impl UiObjectPool {
     let id = NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed);
     Self {
       id,
-      audio: AudioObjectPool::new(AudioPoolId(id)),
       render_order: 0,
       next_pointer_scope: 0,
       next_embedded_slice: 0,
@@ -177,16 +173,6 @@ impl UiObjectPool {
   /// Return the current id.
   pub fn id(&self) -> u64 {
     self.id
-  }
-
-  /// Return the current audio.
-  pub fn audio(&self) -> &AudioObjectPool {
-    &self.audio
-  }
-
-  /// Return mutable access to the owned audio.
-  pub fn audio_mut(&mut self) -> &mut AudioObjectPool {
-    &mut self.audio
   }
 
   /// Allocate the next drawing-order value for hit-test precedence.

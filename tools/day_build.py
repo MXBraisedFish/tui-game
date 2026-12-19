@@ -18,7 +18,7 @@ FOLDERS = ("assets", "scripts", "scripts/game", "scripts/screensaver", "system")
 REPORTS = {
     "clipboard_smoke": "system clipboard",
 }
-SMOKE_ARGS = {"ffmpeg_smoke", "dependency_smoke", "lua_official_tetris_smoke", "video_smoke"}
+SMOKE_ARGS = {"lua_official_tetris_smoke"}
 
 
 def sha256(path):
@@ -94,7 +94,7 @@ def manifest(root, files, directories, platform, sha, version):
     return {
         "schema_version": 1, "host_version": version, "platform": platform,
         "arch": PLATFORMS.get(platform, "all"), "channel": "day", "commit": sha,
-        "components": {"ffmpeg": any(name in {"system/ffmpeg.exe", "system/ffmpeg"} for name in files)},
+        "components": {},
         "files": [{"path": name, "required": True, "length": None, "sha256": None}
                   for name in sorted(directories)] + [
             {"path": name, "required": True, "length": (root / name).stat().st_size, "sha256": sha256(root / name)}
@@ -123,7 +123,7 @@ def verify_deployment(root, cwd, logs, platform):
         (["check", "--strict", "--json"], "integrity", 0),
         (["game", "list", "--json"], "games", 0),
         (["screensaver", "list", "--json"], "screensavers", 0),
-        (["check", "data", "--deep", "--json"], "data", 0),
+        (["check", "data", "--json"], "data", 0),
         (["build", "game"], "noninteractive-build", 2),
     ]
     checks = [command([exe, *args], cwd, logs / (name + ".txt"), expected)
@@ -216,7 +216,7 @@ def validate(args):
     ]:
         checks.append(command(cargo + invocation, repo, out / f"{name}.txt"))
     metadata = json.loads(read_command(cargo + ["metadata", "--no-deps", "--locked", "--format-version", "1"], repo))
-    excluded = {"desktop_capabilities": "interactive terminal, physical input and focus, IME, audio playback, GPU"}
+    excluded = {"desktop_capabilities": "interactive terminal, physical input and focus, IME, GPU"}
     for package in metadata["packages"]:
         for target in package["targets"]:
             name = target["name"]
@@ -232,14 +232,6 @@ def validate(args):
             if name in SMOKE_ARGS:
                 invocation.extend(["--", str(repo)])
             checks.append(command(invocation, repo, out / f"{package['name']}-{name}.txt"))
-    if args.ffmpeg is not None:
-        if not args.ffmpeg.is_file():
-            raise FileNotFoundError(args.ffmpeg)
-        env = dict(os.environ, TG_TEST_FFMPEG_PATH=str(args.ffmpeg.resolve()))
-        checks.append(command(
-            cargo + ["test", "--locked", "-p", "tg-service-video", "--", "--ignored", "--test-threads=1"],
-            repo, out / "ffmpeg-audio-cancel.txt", env=env,
-        ))
     (out / "validation.json").write_text(
         json.dumps({"rustc": rustc, "checks": checks, "uncovered": excluded}, indent=2), encoding="utf-8",
     )
@@ -251,7 +243,6 @@ def main():
     validate_parser = subparsers.add_parser("validate")
     validate_parser.add_argument("--repo", type=Path, required=True)
     validate_parser.add_argument("--output", type=Path, required=True)
-    validate_parser.add_argument("--ffmpeg", type=Path)
     bundle_parser = subparsers.add_parser("bundle")
     for name in ("repo", "binary", "output"):
         bundle_parser.add_argument(f"--{name}", type=Path, required=True)

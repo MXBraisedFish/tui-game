@@ -6,13 +6,11 @@ edition.workspace = true
 [dependencies]
 dunce = "1.0"
 pulldown-cmark = "0.13.4"
-tg-core-audio = { path = "../../core/audio" }
 tg-core-input = { path = "../../core/input" }
 tg-core-sandbox-path = { path = "../../core/sandbox_path" }
 tg-core-style = { path = "../../core/style" }
 tg-core-unicode = { path = "../../core/unicode" }
 tg-service-animation = { path = "../animation" }
-tg-service-audio = { path = "../audio" }
 tg-service-canvas = { path = "../canvas" }
 tg-service-clipboard = { path = "../clipboard" }
 tg-service-code-highlight = { path = "../code_highlight" }

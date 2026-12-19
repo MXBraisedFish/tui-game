@@ -119,8 +119,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y libasound2-dev libudev-dev libx11-dev libxi-dev libxtst-dev libxkbcommon-dev pkg-config ffmpeg
-          command -v ffmpeg
+          sudo apt-get install --no-install-recommends -y libudev-dev libx11-dev libxi-dev libxtst-dev libxkbcommon-dev pkg-config
       - if: matrix.platform == 'windows'
         shell: pwsh
         run: |
@@ -134,12 +133,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
-          set -- validate --repo source --output diagnostics
-          if [ "$PLATFORM" = linux ]; then
-            ffmpeg=$(command -v ffmpeg)
-            set -- "$@" --ffmpeg "$ffmpeg"
-          fi
-          python automation/tools/day_build.py "$@"
+          python automation/tools/day_build.py validate --repo source --output diagnostics
       - name: Package and verify the unpacked deployment from a separate working directory
         shell: bash
         env:

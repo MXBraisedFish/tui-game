@@ -3,15 +3,11 @@
 use std::collections::VecDeque;
 
 use super::async_runtime::EngineEvent;
-use crate::host_engine::services::{
-  ExportAsyncEvent, MouseEventKind, ScreenshotAsyncEvent, SystemEvent, TaskId, VideoAsyncEvent,
-};
+use crate::host_engine::services::{ExportAsyncEvent, MouseEventKind, SystemEvent, TaskId};
 
 fn progress_task(event: &EngineEvent) -> Option<TaskId> {
   match event {
-    EngineEvent::Video(VideoAsyncEvent::Progress { task_id, .. })
-    | EngineEvent::Export(ExportAsyncEvent::Progress { task_id, .. })
-    | EngineEvent::Screenshot(ScreenshotAsyncEvent::Progress { task_id, .. }) => Some(*task_id),
+    EngineEvent::Export(ExportAsyncEvent::Progress { task_id, .. }) => Some(*task_id),
     _ => None,
   }
 }

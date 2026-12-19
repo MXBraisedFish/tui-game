@@ -1,0 +1,9 @@
+{
+  "copy_mode.guide": "f%Copy Mode. Drag to select cells or right-click for options. Press {key:host_key.copy_mode} to exit.",
+  "copy_mode.menu.copy": "Copy plain text {key:copy_mode.copy}",
+  "copy_mode.menu.copy_rich_text": "Copy rich text {key:copy_mode.copy_rich_text}",
+  "copy_mode.menu.select_all": "Select all {key:copy_mode.select_all}",
+  "copy_mode.menu.exit": "Exit Copy Mode {key:copy_mode.exit}",
+  "copy_mode.copied": "Copied to clipboard",
+  "copy_mode.copy_failed": "Could not copy to clipboard"
+}

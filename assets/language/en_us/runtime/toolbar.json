@@ -4,12 +4,5 @@
   "toolbar.system_info.net": "<fg:bright_cyan>NET</fg>",
   "toolbar.system_info.net.upload": "<fg:bright_green>↑</fg> {upload}",
   "toolbar.system_info.net.download": "<fg:bright_red>↓</fg> {download}",
-  "toolbar.system_info.net.fps":"<fg:bright_magenta>FPS</fg> {fps}",
-  "toolbar.save_image.no": "No Image Export Tasks",
-  "toolbar.save_image.queue": "Queue: <fg:bright_red>{value:done}</fg>",
-  "toolbar.save_video.no": "No Video Export Tasks",
-  "toolbar.save_video.queue": "Queue: <fg:bright_red>{value:done}</fg>",
-  "toolbar.recording.stop": "Recording Stopped",
-  "toolbar.recording.pause": "<fg:yellow>▶ Recording Paused</fg>",
-  "toolbar.recording.active": "Recording"
+  "toolbar.system_info.net.fps":"<fg:bright_magenta>FPS</fg> {fps}"
 }

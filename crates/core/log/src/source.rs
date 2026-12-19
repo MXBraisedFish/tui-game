@@ -21,8 +21,6 @@ pub enum LogSource {
   Input,
   /// Content originating from storage.
   Storage,
-  /// Content originating from audio.
-  Audio,
   /// Content originating from pack.
   Pack,
   /// Content originating from lua.
@@ -63,7 +61,6 @@ impl LogSource {
       Self::Render => "log.service.render",
       Self::Input => "log.service.input",
       Self::Storage => "log.service.storage",
-      Self::Audio => "log.service.audio",
       Self::Pack => "log.service.package",
       Self::Lua => "log.service.lua",
       Self::Game => "log.service.game",
@@ -86,7 +83,6 @@ impl LogSource {
       Self::Render => "Render",
       Self::Input => "Input",
       Self::Storage => "Storage",
-      Self::Audio => "Audio",
       Self::Pack => "Package",
       Self::Lua => "Lua",
       Self::Game => "Game",

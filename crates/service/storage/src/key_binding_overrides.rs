@@ -400,7 +400,7 @@ mod tests {
     profile
       .user
       .global
-      .insert("host_key.screenshot".into(), keys(&["f9"]));
+      .insert("host_key.copy_mode".into(), keys(&["f9"]));
     profile
       .user
       .games
@@ -652,7 +652,7 @@ mod tests {
     profile
       .user
       .global
-      .insert("host_key.screenshot".into(), keys(&["f9"]));
+      .insert("host_key.copy_mode".into(), keys(&["f9"]));
     storage
       .write_key_bindings_profile(&profile, &mut log)
       .unwrap();
@@ -681,7 +681,7 @@ mod tests {
     global_edit
       .user
       .global
-      .insert("host_key.screenshot".into(), keys(&["f8"]));
+      .insert("host_key.copy_mode".into(), keys(&["f8"]));
     storage
       .write_key_bindings_profile(&global_edit, &mut log)
       .unwrap();

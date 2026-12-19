@@ -55,10 +55,6 @@ pub enum ExportType {
   Mod,
   /// The profile setting for export type.
   Profile,
-  /// The screenshot setting for export type.
-  Screenshot,
-  /// The recording setting for export type.
-  Recording,
   /// The data setting for export type.
   Data,
 }
@@ -70,8 +66,6 @@ impl ExportType {
       Self::Log => "log",
       Self::Mod => "mod",
       Self::Profile => "profile",
-      Self::Screenshot => "screenshot",
-      Self::Recording => "recording",
       Self::Data => "data",
     }
   }

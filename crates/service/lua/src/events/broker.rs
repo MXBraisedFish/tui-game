@@ -2,41 +2,28 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use tg_core_audio::{AudioAsyncEvent, AudioErrorCode, AudioId};
 use tg_service_async::TaskId;
 use tg_service_file::{FileErrorCode, FileEvent};
 use tg_service_image::{ImageErrorCode, ImageEvent};
-use tg_service_network::{
-  NetworkError, NetworkErrorCode, NetworkEvent, NetworkMethod, NetworkResponseBody,
-  NetworkResponseMode,
-};
 use tg_service_time::TimeAsyncEvent;
 
 use super::super::LuaSessionKind;
 use super::super::path::SafeRelativePath;
 use super::{
-  LuaAsyncErrorCode, LuaAsyncErrorEvent, LuaAsyncErrorSource, LuaAudioEvent, LuaAudioEventKind,
-  LuaEventData, LuaEventError, LuaEventErrorCode, LuaFileEntry, LuaFileEvent, LuaFileOperation,
-  LuaFileOutcome, LuaI18nEvent, LuaI18nEventKind, LuaImageEvent, LuaImageOutcome, LuaNetworkBody,
-  LuaNetworkEvent, LuaNetworkOutcome, LuaRuntimeEvent, LuaTimerEvent, LuaTimerEventKind,
-  LuaTimerKind, sanitize_network_error,
+  LuaAsyncErrorCode, LuaAsyncErrorEvent, LuaAsyncErrorSource, LuaEventData, LuaFileEntry,
+  LuaFileEvent, LuaFileOperation, LuaFileOutcome, LuaI18nEvent, LuaI18nEventKind, LuaImageEvent,
+  LuaImageOutcome, LuaRuntimeEvent, LuaTimerEvent, LuaTimerEventKind, LuaTimerKind,
 };
 
 /// A borrowed service event that can be routed without depending on the application aggregate
 /// event type.
 #[derive(Clone, Copy, Debug)]
 pub enum LuaRoutableEvent<'a> {
-  /// A audio notification delivered to the owning consumer.
-  Audio(&'a AudioAsyncEvent),
-
   /// A file notification delivered to the owning consumer.
   File(&'a FileEvent),
 
   /// A image notification delivered to the owning consumer.
   Image(&'a ImageEvent),
-
-  /// A network notification delivered to the owning consumer.
-  Network(&'a NetworkEvent),
 
   /// A time notification delivered to the owning consumer.
   Time(&'a TimeAsyncEvent),
@@ -46,8 +33,6 @@ pub enum LuaRoutableEvent<'a> {
 pub const MAX_LUA_EVENTS_PER_FRAME: usize = 128;
 /// The max Lua pending events used by this module.
 pub const MAX_LUA_PENDING_EVENTS: usize = 1_024;
-/// The max Lua network tasks per session used by this module.
-pub const MAX_LUA_NETWORK_TASKS_PER_SESSION: usize = 4;
 
 /// A session kind and generation that reject completions from replaced sessions.
 ///
@@ -129,17 +114,6 @@ pub enum LuaTaskOperation {
     /// The identifier of the request.
     request_id: u64,
   },
-  /// The network setting for Lua task operation.
-  Network {
-    /// The identifier of the request.
-    request_id: u64,
-    /// The method.
-    method: NetworkMethod,
-    /// The original url.
-    original_url: String,
-    /// The response mode.
-    response_mode: NetworkResponseMode,
-  },
   /// The sleep setting for Lua task operation.
   Sleep {
     /// The identifier of the owned object.
@@ -152,13 +126,6 @@ struct LuaTaskRoute {
   token: LuaSessionToken,
   route: LuaEventRoute,
   operation: LuaTaskOperation,
-}
-
-#[derive(Clone, Debug)]
-struct LuaAudioRoute {
-  token: LuaSessionToken,
-  local_id: u64,
-  route: LuaEventRoute,
 }
 
 /// Failures reported by Lua enqueue operations.
@@ -179,16 +146,10 @@ pub enum LuaEnqueueError {
   QueueOverflow(LuaSessionToken),
   /// The task already registered failure condition.
   TaskAlreadyRegistered(TaskId),
-  /// The audio already registered failure condition.
-  AudioAlreadyRegistered(AudioId),
-  /// The network task limit failure condition.
-  NetworkTaskLimit(LuaSessionToken),
   /// The invalid virtual path failure condition.
   InvalidVirtualPath,
   /// The stale task completion failure condition.
   StaleTaskCompletion(TaskId),
-  /// The stale audio event failure condition.
-  StaleAudioEvent(AudioId),
 }
 
 #[derive(Default)]
@@ -244,11 +205,8 @@ pub struct LuaEventBroker {
   game: SessionQueue,
   screensaver: SessionQueue,
   tasks: HashMap<TaskId, LuaTaskRoute>,
-  audio: HashMap<AudioId, LuaAudioRoute>,
   discarded_tasks: HashSet<TaskId>,
-  discarded_audio: HashSet<AudioId>,
   orphaned_tasks: Vec<TaskId>,
-  orphaned_audio: Vec<AudioId>,
   next_sequence: u64,
   current_frame: u64,
 }
@@ -260,11 +218,8 @@ impl LuaEventBroker {
       game: SessionQueue::default(),
       screensaver: SessionQueue::default(),
       tasks: HashMap::new(),
-      audio: HashMap::new(),
       discarded_tasks: HashSet::new(),
-      discarded_audio: HashSet::new(),
       orphaned_tasks: Vec::new(),
-      orphaned_audio: Vec::new(),
       next_sequence: 1,
       current_frame: 0,
     }
@@ -296,22 +251,6 @@ impl LuaEventBroker {
         self.tasks.remove(&task_id);
         self.discarded_tasks.insert(task_id);
         self.orphaned_tasks.push(task_id);
-      }
-      let discarded: Vec<AudioId> = self
-        .audio
-        .iter()
-        .filter_map(|(audio_id, route)| {
-          let active = match route.token.kind {
-            LuaSessionKind::Game => game_token,
-            LuaSessionKind::Screensaver => screensaver_token,
-          };
-          (!active.is_some_and(|active| active == route.token)).then_some(*audio_id)
-        })
-        .collect();
-      for audio_id in discarded {
-        self.audio.remove(&audio_id);
-        self.discarded_audio.insert(audio_id);
-        self.orphaned_audio.push(audio_id);
       }
     }
   }
@@ -447,21 +386,7 @@ impl LuaEventBroker {
         });
       }
     }
-    if matches!(operation, LuaTaskOperation::Network { .. })
-      && self
-        .tasks
-        .values()
-        .filter(|task| {
-          task.token == token && matches!(task.operation, LuaTaskOperation::Network { .. })
-        })
-        .count()
-        >= MAX_LUA_NETWORK_TASKS_PER_SESSION
-    {
-      return Err(LuaEnqueueError::NetworkTaskLimit(token));
-    }
-    if self.tasks.contains_key(&task_id) {
-      return Err(LuaEnqueueError::TaskAlreadyRegistered(task_id));
-    }
+
     self.tasks.insert(
       task_id,
       LuaTaskRoute {
@@ -482,63 +407,9 @@ impl LuaEventBroker {
     removed
   }
 
-  /// Register the live session and callback owning an audio object.
-  ///
-  /// # Arguments
-  ///
-  /// * `audio_id` - The playback object identifier.
-  /// * `token` - The token.
-  /// * `local_id` - The identifier of the local.
-  /// * `route` - The route.
-  ///
-  /// # Errors
-  ///
-  /// Return a broker error when audio ownership conflicts with an existing registration or the
-  /// session is no longer valid.
-  pub fn register_audio(
-    &mut self,
-    audio_id: AudioId,
-    token: LuaSessionToken,
-    local_id: u64,
-    route: LuaEventRoute,
-  ) -> Result<(), LuaEnqueueError> {
-    let Some(active) = self.active_token(token.kind) else {
-      return Err(LuaEnqueueError::InactiveSession(token.kind));
-    };
-    if active != token {
-      return Err(LuaEnqueueError::StaleSession(token));
-    }
-    if self.audio.contains_key(&audio_id) {
-      return Err(LuaEnqueueError::AudioAlreadyRegistered(audio_id));
-    }
-    self.audio.insert(
-      audio_id,
-      LuaAudioRoute {
-        token,
-        local_id,
-        route,
-      },
-    );
-    Ok(())
-  }
-
-  /// Remove ownership routing for an audio object.
-  pub fn unregister_audio(&mut self, audio_id: AudioId) -> bool {
-    let removed = self.audio.remove(&audio_id).is_some();
-    if removed {
-      self.discarded_audio.insert(audio_id);
-    }
-    removed
-  }
-
   /// Drain tasks detached from sessions so the host can cancel them.
   pub fn take_orphaned_tasks(&mut self) -> Vec<TaskId> {
     std::mem::take(&mut self.orphaned_tasks)
-  }
-
-  /// Drain audio identities detached from sessions so the host can release them.
-  pub fn take_orphaned_audio(&mut self) -> Vec<AudioId> {
-    std::mem::take(&mut self.orphaned_audio)
   }
 
   /// Resolve scheduler failures once, ignoring already settled business events.
@@ -587,24 +458,6 @@ impl LuaEventBroker {
     frame: u64,
     event: LuaRoutableEvent<'_>,
   ) -> Result<Option<u64>, LuaEnqueueError> {
-    if let LuaRoutableEvent::Audio(event) = event {
-      if !event.has_valid_identity() {
-        return Ok(None);
-      }
-      let Some(audio_id) = event.audio_id() else {
-        return Ok(None);
-      };
-      let Some(owner) = self.audio.get(&audio_id).cloned() else {
-        if self.discarded_audio.remove(&audio_id) {
-          return Err(LuaEnqueueError::StaleAudioEvent(audio_id));
-        }
-        return Ok(None);
-      };
-      let Some(data) = translate_audio_event(owner.local_id, event) else {
-        return Ok(None);
-      };
-      return self.push_owned(owner.token, frame, data, owner.route);
-    }
     let Some(task_id) = service_event_task_id(event) else {
       return Ok(None);
     };
@@ -795,68 +648,6 @@ impl LuaEventBroker {
   }
 }
 
-fn translate_audio_event(local_id: u64, event: &AudioAsyncEvent) -> Option<LuaEventData> {
-  let (kind, duration, position, error) = match event {
-    AudioAsyncEvent::Ready { duration, .. } => {
-      (LuaAudioEventKind::Ready, Some(*duration), None, None)
-    }
-    AudioAsyncEvent::Started { position, .. } => {
-      (LuaAudioEventKind::Started, None, Some(*position), None)
-    }
-    AudioAsyncEvent::Paused { position, .. } => {
-      (LuaAudioEventKind::Paused, None, Some(*position), None)
-    }
-    AudioAsyncEvent::Resumed { position, .. } => {
-      (LuaAudioEventKind::Resumed, None, Some(*position), None)
-    }
-    AudioAsyncEvent::Stopped { .. } => (LuaAudioEventKind::Stopped, None, None, None),
-    AudioAsyncEvent::Finished { duration, .. } => (
-      LuaAudioEventKind::Finished,
-      Some(*duration),
-      Some(*duration),
-      None,
-    ),
-    AudioAsyncEvent::Failed { error, .. } => (
-      LuaAudioEventKind::Failed,
-      None,
-      None,
-      Some(sanitize_audio_error(error.code)),
-    ),
-    AudioAsyncEvent::BackendFailed { .. }
-    | AudioAsyncEvent::CaptureSaved { .. }
-    | AudioAsyncEvent::CaptureFailed { .. } => return None,
-  };
-  Some(LuaEventData::Audio(LuaAudioEvent {
-    id: local_id,
-    kind,
-    duration_ms: duration.map(duration_millis),
-    position_ms: position.map(duration_millis),
-    error,
-  }))
-}
-
-fn duration_millis(duration: std::time::Duration) -> u64 {
-  duration.as_millis().min(u64::MAX as u128) as u64
-}
-
-fn sanitize_audio_error(code: AudioErrorCode) -> LuaEventError {
-  let code = match code {
-    AudioErrorCode::InvalidId
-    | AudioErrorCode::InvalidVolume
-    | AudioErrorCode::InvalidState
-    | AudioErrorCode::TypeInUse
-    | AudioErrorCode::InvalidPath => LuaEventErrorCode::InvalidRequest,
-    AudioErrorCode::NotFound => LuaEventErrorCode::NotFound,
-    AudioErrorCode::PermissionDenied => LuaEventErrorCode::PermissionDenied,
-    AudioErrorCode::TooLarge => LuaEventErrorCode::TooLarge,
-    AudioErrorCode::Unsupported => LuaEventErrorCode::Unsupported,
-    AudioErrorCode::Decode => LuaEventErrorCode::Decode,
-    AudioErrorCode::BackendUnavailable => LuaEventErrorCode::BackendUnavailable,
-    AudioErrorCode::RuntimeClosed | AudioErrorCode::Internal => LuaEventErrorCode::Internal,
-  };
-  LuaEventError::sanitized(code)
-}
-
 impl Default for LuaEventBroker {
   fn default() -> Self {
     Self::new()
@@ -885,14 +676,7 @@ fn service_event_task_id(event: LuaRoutableEvent<'_>) -> Option<TaskId> {
     LuaRoutableEvent::Image(event) => Some(match event {
       ImageEvent::ConvertFinished { task_id, .. } | ImageEvent::Failed { task_id, .. } => *task_id,
     }),
-    LuaRoutableEvent::Network(event) => match event {
-      NetworkEvent::Started { .. } => None,
-      NetworkEvent::Finished { task_id, .. }
-      | NetworkEvent::Failed { task_id, .. }
-      | NetworkEvent::Cancelled { task_id, .. } => Some(*task_id),
-    },
     LuaRoutableEvent::Time(TimeAsyncEvent::SleepFinished { task_id, .. }) => Some(*task_id),
-    _ => None,
   }
 }
 
@@ -1058,73 +842,6 @@ fn translate_task_event(
       None,
     ),
     (
-      LuaTaskOperation::Network {
-        request_id,
-        method,
-        original_url,
-        response_mode,
-      },
-      LuaRoutableEvent::Network(NetworkEvent::Finished { response, .. }),
-    ) => Some(LuaEventData::Network(LuaNetworkEvent {
-      request_id: *request_id,
-      method: *method,
-      url: original_url.clone(),
-      outcome: LuaNetworkOutcome::Response {
-        final_url: response.final_url.clone(),
-        status: response.status,
-        headers: response.headers.clone(),
-        body: match (&response.body, response_mode) {
-          (NetworkResponseBody::Text(text), NetworkResponseMode::Text) => {
-            LuaNetworkBody::Text(text.clone())
-          }
-          (NetworkResponseBody::Bytes(bytes), NetworkResponseMode::Bytes) => {
-            LuaNetworkBody::Bytes(bytes.clone())
-          }
-          _ => {
-            return Some(LuaEventData::Network(LuaNetworkEvent {
-              request_id: *request_id,
-              method: *method,
-              url: original_url.clone(),
-              outcome: LuaNetworkOutcome::Failed(LuaEventError::sanitized(
-                LuaEventErrorCode::Internal,
-              )),
-            }));
-          }
-        },
-      },
-    })),
-    (
-      LuaTaskOperation::Network {
-        request_id,
-        method,
-        original_url,
-        ..
-      },
-      LuaRoutableEvent::Network(NetworkEvent::Failed { error, .. }),
-    ) => Some(LuaEventData::Network(LuaNetworkEvent {
-      request_id: *request_id,
-      method: *method,
-      url: original_url.clone(),
-      outcome: LuaNetworkOutcome::Failed(sanitize_network_error(error)),
-    })),
-    (
-      LuaTaskOperation::Network {
-        request_id,
-        method,
-        original_url,
-        ..
-      },
-      LuaRoutableEvent::Network(NetworkEvent::Cancelled { .. }),
-    ) => Some(LuaEventData::Network(LuaNetworkEvent {
-      request_id: *request_id,
-      method: *method,
-      url: original_url.clone(),
-      outcome: LuaNetworkOutcome::Failed(sanitize_network_error(&NetworkError::at(
-        NetworkErrorCode::Cancelled,
-        "cancel",
-      ))),
-    })),
-    (
       LuaTaskOperation::Sleep { id },
       LuaRoutableEvent::Time(TimeAsyncEvent::SleepFinished { .. }),
     ) => Some(LuaEventData::Timer(LuaTimerEvent {
@@ -1145,7 +862,6 @@ mod tests {
 
   use super::*;
   use crate::{LuaActionState, LuaSessionKind};
-  use tg_core_audio::{AudioError, AudioPoolId};
   use tg_core_input::{KeyState, MouseEvent, MouseEventKind};
 
   fn token(kind: LuaSessionKind, generation: u64) -> LuaSessionToken {
@@ -1427,16 +1143,11 @@ mod tests {
       .push_owned(
         game,
         1,
-        LuaEventData::Network(LuaNetworkEvent {
+        LuaEventData::File(LuaFileEvent {
           request_id: 3,
-          method: NetworkMethod::Get,
-          url: "https://example.invalid".to_string(),
-          outcome: LuaNetworkOutcome::Response {
-            final_url: "https://example.invalid".to_string(),
-            status: 200,
-            headers: std::collections::BTreeMap::new(),
-            body: LuaNetworkBody::Text("background".to_string()),
-          },
+          kind: LuaFileOperation::ReadText,
+          path: "assets/game.txt".to_string(),
+          outcome: LuaFileOutcome::Text("background".to_string()),
         }),
         LuaEventRoute::HandleEvent,
       )
@@ -1933,308 +1644,6 @@ mod tests {
         ..
       })
     ));
-  }
-
-  fn network_operation(request_id: u64, response_mode: NetworkResponseMode) -> LuaTaskOperation {
-    LuaTaskOperation::Network {
-      request_id,
-      method: NetworkMethod::Get,
-      original_url: format!("https://example.com/{request_id}"),
-      response_mode,
-    }
-  }
-
-  #[test]
-  fn network_task_limit_is_scoped_to_each_session() {
-    let game = token(LuaSessionKind::Game, 1);
-    let screen = token(LuaSessionKind::Screensaver, 1);
-    let mut broker = LuaEventBroker::new();
-    broker.synchronize_sessions(Some(game), Some(screen));
-
-    for index in 0..MAX_LUA_NETWORK_TASKS_PER_SESSION {
-      broker
-        .register_task(
-          TaskId(index as u64),
-          game,
-          network_operation(index as u64, NetworkResponseMode::Text),
-          LuaEventRoute::HandleEvent,
-        )
-        .unwrap();
-      broker
-        .register_task(
-          TaskId(100 + index as u64),
-          screen,
-          network_operation(index as u64, NetworkResponseMode::Text),
-          LuaEventRoute::HandleEvent,
-        )
-        .unwrap();
-    }
-    assert!(matches!(
-      broker.register_task(
-        TaskId(999),
-        game,
-        network_operation(999, NetworkResponseMode::Text),
-        LuaEventRoute::HandleEvent,
-      ),
-      Err(LuaEnqueueError::NetworkTaskLimit(actual)) if actual == game
-    ));
-  }
-
-  #[test]
-  fn network_terminal_event_preserves_callback_and_is_delivered_once() {
-    let game = token(LuaSessionKind::Game, 2);
-    let callback = LuaEventCallbackId(17);
-    let mut broker = LuaEventBroker::new();
-    broker.synchronize_sessions(Some(game), None);
-    broker
-      .register_task(
-        TaskId(61),
-        game,
-        network_operation(8, NetworkResponseMode::Text),
-        LuaEventRoute::Callback(callback),
-      )
-      .unwrap();
-    let finished = NetworkEvent::Finished {
-      task_id: TaskId(61),
-      method: NetworkMethod::Get,
-      response: tg_service_network::NetworkResponse {
-        original_url: "https://example.com/8".to_string(),
-        final_url: "https://example.com/final".to_string(),
-        status: 404,
-        headers: std::collections::BTreeMap::from([(
-          "content-type".to_string(),
-          "text/plain".to_string(),
-        )]),
-        body: NetworkResponseBody::Text("missing".to_string()),
-      },
-    };
-
-    assert!(
-      broker
-        .route_service_event(3, LuaRoutableEvent::Network(&finished))
-        .unwrap()
-        .is_some()
-    );
-    assert!(
-      broker
-        .route_service_event(3, LuaRoutableEvent::Network(&finished))
-        .unwrap()
-        .is_none()
-    );
-    let delivery = broker.drain_frame(LuaSessionKind::Game).pop().unwrap();
-    assert_eq!(delivery.route, LuaEventRoute::Callback(callback));
-    assert!(matches!(
-      delivery.event.data,
-      LuaEventData::Network(LuaNetworkEvent {
-        request_id: 8,
-        outcome: LuaNetworkOutcome::Response {
-          status: 404,
-          body: LuaNetworkBody::Text(ref text),
-          ..
-        },
-        ..
-      }) if text == "missing"
-    ));
-  }
-
-  #[test]
-  fn network_failures_and_cancellation_are_sanitized_terminal_events() {
-    let game = token(LuaSessionKind::Game, 3);
-    let mut broker = LuaEventBroker::new();
-    broker.synchronize_sessions(Some(game), None);
-    broker
-      .register_task(
-        TaskId(71),
-        game,
-        network_operation(1, NetworkResponseMode::Text),
-        LuaEventRoute::HandleEvent,
-      )
-      .unwrap();
-    broker
-      .register_task(
-        TaskId(72),
-        game,
-        network_operation(2, NetworkResponseMode::Bytes),
-        LuaEventRoute::HandleEvent,
-      )
-      .unwrap();
-
-    broker
-      .route_service_event(
-        4,
-        LuaRoutableEvent::Network(&NetworkEvent::Failed {
-          task_id: TaskId(71),
-          method: NetworkMethod::Get,
-          url: "https://example.com/1".to_string(),
-          error: NetworkError::at(NetworkErrorCode::PermissionDenied, "address_validation"),
-        }),
-      )
-      .unwrap();
-    broker
-      .route_service_event(
-        4,
-        LuaRoutableEvent::Network(&NetworkEvent::Cancelled {
-          task_id: TaskId(72),
-          method: NetworkMethod::Get,
-          url: "https://example.com/2".to_string(),
-        }),
-      )
-      .unwrap();
-
-    let deliveries = broker.drain_frame(LuaSessionKind::Game);
-    assert!(matches!(
-      deliveries[0].event.data,
-      LuaEventData::Network(LuaNetworkEvent {
-        outcome: LuaNetworkOutcome::Failed(LuaEventError {
-          code: LuaEventErrorCode::PermissionDenied,
-          ..
-        }),
-        ..
-      })
-    ));
-    assert!(matches!(
-      deliveries[1].event.data,
-      LuaEventData::Network(LuaNetworkEvent {
-        outcome: LuaNetworkOutcome::Failed(LuaEventError {
-          code: LuaEventErrorCode::Cancelled,
-          ..
-        }),
-        ..
-      })
-    ));
-  }
-
-  fn audio_id(index: u32, generation: u32) -> AudioId {
-    AudioId {
-      pool_id: AudioPoolId(7),
-      index,
-      generation,
-    }
-  }
-
-  #[test]
-  fn audio_events_keep_the_persistent_callback_and_hide_host_ids() {
-    let game = token(LuaSessionKind::Game, 4);
-    let host_id = audio_id(3, 8);
-    let callback = LuaEventCallbackId(29);
-    let mut broker = LuaEventBroker::new();
-    broker.synchronize_sessions(Some(game), None);
-    broker
-      .register_audio(host_id, game, 12, LuaEventRoute::Callback(callback))
-      .unwrap();
-
-    for event in [
-      AudioAsyncEvent::Ready {
-        pool_id: host_id.pool_id,
-        audio_id: host_id,
-        duration: std::time::Duration::from_millis(1_250),
-      },
-      AudioAsyncEvent::Finished {
-        pool_id: host_id.pool_id,
-        audio_id: host_id,
-        duration: std::time::Duration::from_millis(1_250),
-      },
-      AudioAsyncEvent::Started {
-        pool_id: host_id.pool_id,
-        audio_id: host_id,
-        position: std::time::Duration::from_millis(25),
-      },
-    ] {
-      broker
-        .route_service_event(10, LuaRoutableEvent::Audio(&event))
-        .unwrap();
-    }
-
-    let deliveries = broker.drain_frame(LuaSessionKind::Game);
-    assert_eq!(deliveries.len(), 3);
-    assert!(
-      deliveries
-        .iter()
-        .all(|delivery| delivery.route == LuaEventRoute::Callback(callback))
-    );
-    assert!(matches!(
-      deliveries[0].event.data,
-      LuaEventData::Audio(LuaAudioEvent {
-        id: 12,
-        kind: LuaAudioEventKind::Ready,
-        duration_ms: Some(1_250),
-        ..
-      })
-    ));
-    assert!(matches!(
-      deliveries[2].event.data,
-      LuaEventData::Audio(LuaAudioEvent {
-        id: 12,
-        kind: LuaAudioEventKind::Started,
-        position_ms: Some(25),
-        ..
-      })
-    ));
-  }
-
-  #[test]
-  fn audio_failures_are_sanitized_and_stale_generations_are_removed() {
-    let first = token(LuaSessionKind::Screensaver, 1);
-    let second = token(LuaSessionKind::Screensaver, 2);
-    let host_id = audio_id(4, 1);
-    let mut broker = LuaEventBroker::new();
-    broker.synchronize_sessions(None, Some(first));
-    broker
-      .register_audio(host_id, first, 5, LuaEventRoute::HandleEvent)
-      .unwrap();
-    broker
-      .route_service_event(
-        11,
-        LuaRoutableEvent::Audio(&AudioAsyncEvent::Failed {
-          pool_id: host_id.pool_id,
-          audio_id: host_id,
-          error: AudioError::new(
-            AudioErrorCode::Decode,
-            r#"decoder failed at C:\private\secret.wav"#,
-          ),
-        }),
-      )
-      .unwrap();
-    let delivery = broker
-      .drain_frame(LuaSessionKind::Screensaver)
-      .pop()
-      .unwrap();
-    assert!(matches!(
-      delivery.event.data,
-      LuaEventData::Audio(LuaAudioEvent {
-        id: 5,
-        kind: LuaAudioEventKind::Failed,
-        error: Some(LuaEventError {
-          code: LuaEventErrorCode::Decode,
-          ref message,
-        }),
-        ..
-      }) if !message.contains("private") && !message.contains("C:\\")
-    ));
-
-    broker.synchronize_sessions(None, Some(second));
-    assert_eq!(broker.take_orphaned_audio(), vec![host_id]);
-    assert!(matches!(
-      broker.route_service_event(
-        12,
-        LuaRoutableEvent::Audio(&AudioAsyncEvent::Stopped {
-          pool_id: host_id.pool_id,
-          audio_id: host_id,
-        }),
-      ),
-      Err(LuaEnqueueError::StaleAudioEvent(actual)) if actual == host_id
-    ));
-    assert!(
-      broker
-        .route_service_event(
-          12,
-          LuaRoutableEvent::Audio(&AudioAsyncEvent::BackendFailed {
-            error: AudioError::sanitized(AudioErrorCode::BackendUnavailable),
-          }),
-        )
-        .unwrap()
-        .is_none()
-    );
   }
 
   #[test]
