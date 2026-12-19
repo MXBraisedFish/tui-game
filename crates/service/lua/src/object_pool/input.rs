@@ -61,17 +61,16 @@ impl LuaObjectPool {
     position: (i32, i32),
     canvas: &mut tg_service_canvas::CanvasService,
   ) {
-    let Some(binding) = self.inputs.get(&id) else {
+    let Some(layer) = self.resolve_target_layer(target) else {
       return;
     };
-    let slice = match target {
-      crate::LuaDrawTarget::Base => None,
-      crate::LuaDrawTarget::Slice(id) => Some(id),
+    let Some(binding) = self.inputs.get(&id) else {
+      return;
     };
     self.text_input.render_at(
       &mut self.ui,
       TextInputId(id),
-      slice,
+      layer,
       position,
       &binding.params,
       canvas,

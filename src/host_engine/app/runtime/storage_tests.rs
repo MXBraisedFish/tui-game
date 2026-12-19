@@ -18,15 +18,23 @@ fn failed_toolbar_submit_can_retry() {
   world.state.enter_runtime();
   let mut display = DisplaySettingsUi::init(
     &services.hit_area,
-    &services.text_input,
     services.storage.display_settings_profile().clone(),
+  );
+  let mut toolbar_custom = ToolbarCustomUi::init(
+    &services.text_input,
+    services
+      .storage
+      .display_settings_profile()
+      .top_toolbar_custom_text
+      .clone(),
   );
   let path = services.storage.profile_display_settings_path();
   fs::write(&path, b"{").unwrap();
   world.state.enter_ui_node(UiNodeState::toolbar_custom());
   apply_toolbar_custom_command(
     ToolbarCustomCommand::Submit("draft".into()),
-    &mut display,
+    Some(&mut display),
+    &mut toolbar_custom,
     &mut services,
     &mut world,
   );
@@ -43,7 +51,8 @@ fn failed_toolbar_submit_can_retry() {
   fs::remove_file(&path).unwrap();
   apply_toolbar_custom_command(
     ToolbarCustomCommand::Submit("draft".into()),
-    &mut display,
+    Some(&mut display),
+    &mut toolbar_custom,
     &mut services,
     &mut world,
   );
@@ -148,15 +157,8 @@ fn unavailable_language_does_not_replace_the_active_session() {
   world.state.enter_runtime();
   let mut loading = LanguageLoadingRuntime::default();
   let mut ui = LanguageLoadingUi::init(&services.progress_bar, &services.time);
-  let mut select = LanguageSelectUi::init(
-    vec![],
-    &services.storage,
-    &mut services.log,
-    &services.hit_area,
-  );
   apply_language_select_command(
     LanguageSelectCommand::ConfirmAndApply("missing".into()),
-    &mut select,
     &mut services,
     &mut world,
     &mut ui,
@@ -190,7 +192,7 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
   services.i18n.load_embedded_fallback();
   let mut world = RuntimeWorld::new();
   world.state.enter_runtime();
-  let mut settings = SettingsUi::init(
+  let mut game_bindings = GameKeyBindingsUi::init(
     &services.hit_area,
     &services.text_input,
     &services.scroll_box,
@@ -213,25 +215,25 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
       fs::remove_file(&path).unwrap();
     }
     fs::create_dir_all(&path).unwrap();
-    let submit =
-      |services: &mut EngineServices, world: &mut RuntimeWorld, settings: &mut SettingsUi| {
-        if global {
-          apply_global_key_bindings_command(
-            GlobalKeyBindingsCommand::Back(profile.clone()),
-            settings,
-            services,
-            world,
-          );
-        } else {
-          apply_game_key_bindings_command(
-            GameKeyBindingsCommand::Back(profile.clone(), Default::default()),
-            settings,
-            services,
-            world,
-          );
-        }
-      };
-    submit(&mut services, &mut world, &mut settings);
+    let submit = |services: &mut EngineServices,
+                  world: &mut RuntimeWorld,
+                  game_bindings: &mut GameKeyBindingsUi| {
+      if global {
+        apply_global_key_bindings_command(
+          GlobalKeyBindingsCommand::Back(profile.clone()),
+          services,
+          world,
+        );
+      } else {
+        apply_game_key_bindings_command(
+          GameKeyBindingsCommand::Back(profile.clone(), Default::default()),
+          game_bindings,
+          services,
+          world,
+        );
+      }
+    };
+    submit(&mut services, &mut world, &mut game_bindings);
     assert_eq!(world.state.current_ui_kind(), editor);
     assert!(services.popup.view().is_some());
     services.popup.clear();
@@ -239,7 +241,7 @@ fn failed_binding_writes_keep_the_editor_open_until_retry() {
     if let Some(previous) = previous {
       fs::write(&path, previous).unwrap();
     }
-    submit(&mut services, &mut world, &mut settings);
+    submit(&mut services, &mut world, &mut game_bindings);
     assert_ne!(world.state.current_ui_kind(), editor);
     assert_eq!(
       services

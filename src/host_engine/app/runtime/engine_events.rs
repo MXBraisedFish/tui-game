@@ -72,7 +72,12 @@ pub(super) fn drain_engine_events(
         package_events.push(event);
       }
       EngineEvent::Export(event) => export_events.push(event),
-      EngineEvent::File(_) | EngineEvent::Image(_) | EngineEvent::Time(_) => {}
+      EngineEvent::Image(event) => {
+        if services.package_previews.handle_image_event(&event) {
+          services.canvas.request_render();
+        }
+      }
+      EngineEvent::File(_) | EngineEvent::Time(_) => {}
       EngineEvent::Task(status) => {
         use tg_service_async::TaskStatusEvent::*;
         use tg_service_lua::LuaAsyncErrorCode as Code;
@@ -84,6 +89,7 @@ pub(super) fn drain_engine_events(
         };
         if !matches!(status, Finished { .. }) {
           services.package.scan_aborted(id);
+          services.package_previews.handle_task_aborted(id);
           let reason = format!("{status:?}");
           // A scheduler rejection or panic can preempt the service completion.
           if export == Some(id) && !export_events.iter().any(|event|matches!(event,ExportAsyncEvent::Failed{task_id,..}|ExportAsyncEvent::Finished{task_id,..} if *task_id==id)) {

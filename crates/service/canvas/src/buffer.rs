@@ -5,13 +5,14 @@ use crate::{CellSource, CellSurface};
 use tg_core_style::{CanvasCell, TextColor, TextStyle};
 
 /// A terminal-cell buffer retaining explicit writes, wide-grapheme continuation state,
-/// and O(1) dirty-row tracking.
+/// row-written masks, and O(1) dirty-row tracking.
 #[derive(Clone, Debug)]
 pub struct CanvasBuffer {
   width: u16,
   height: u16,
   cells: Vec<CanvasCell>,
   written: Vec<bool>,
+  written_rows: Vec<u64>,
   sources: Option<BufferCellSources>,
   dirty_rows: Vec<u64>,
 }
@@ -38,6 +39,7 @@ impl CanvasBuffer {
       height,
       cells: vec![CanvasCell::blank(); size],
       written: vec![false; size],
+      written_rows: vec![0; dirty_words],
       sources: None,
       dirty_rows: vec![0; dirty_words],
     }
@@ -59,8 +61,12 @@ impl CanvasBuffer {
   #[inline]
   pub fn mark_dirty_row(&mut self, y: u16) {
     let idx = usize::from(y);
+    let bit = 1u64 << (idx & 63);
     if let Some(word) = self.dirty_rows.get_mut(idx >> 6) {
-      *word |= 1u64 << (idx & 63);
+      *word |= bit;
+    }
+    if let Some(word) = self.written_rows.get_mut(idx >> 6) {
+      *word |= bit;
     }
   }
 
@@ -74,6 +80,34 @@ impl CanvasBuffer {
       .is_some_and(|word| (*word & (1u64 << (idx & 63))) != 0)
   }
 
+  /// Report whether row `y` may contain any written cell in this buffer.
+  #[inline]
+  pub fn is_row_written(&self, y: u16) -> bool {
+    let idx = usize::from(y);
+    self
+      .written_rows
+      .get(idx >> 6)
+      .is_some_and(|word| (*word & (1u64 << (idx & 63))) != 0)
+  }
+
+  /// Report whether any row in this buffer has been written since the last clear.
+  #[inline]
+  pub fn any_written_row(&self) -> bool {
+    self.written_rows.iter().any(|&word| word != 0)
+  }
+
+  /// Report whether any row in this buffer is currently marked dirty.
+  #[inline]
+  pub fn any_dirty_row(&self) -> bool {
+    self.dirty_rows.iter().any(|&word| word != 0)
+  }
+
+  /// Return the packed 64-row dirty bitmask for this buffer.
+  #[inline]
+  pub fn dirty_row_mask(&self) -> &[u64] {
+    &self.dirty_rows
+  }
+
   /// Clear all dirty-row bits.
   #[inline]
   pub fn clear_dirty_rows(&mut self) {
@@ -85,10 +119,12 @@ impl CanvasBuffer {
     self.width = width;
     self.height = height;
     let size = width as usize * height as usize;
+    let words = usize::from(height).div_ceil(64);
     self.cells = vec![CanvasCell::blank(); size];
     self.written = vec![false; size];
+    self.written_rows = vec![0; words];
     self.sources = None;
-    self.dirty_rows = vec![u64::MAX; usize::from(height).div_ceil(64)];
+    self.dirty_rows = vec![u64::MAX; words];
   }
 
   /// Discard the previously retained canvas contents with zero heap allocations.
@@ -96,6 +132,7 @@ impl CanvasBuffer {
     self.sources = None;
     self.cells.fill(CanvasCell::blank());
     self.written.fill(false);
+    self.written_rows.fill(0);
     self.dirty_rows.fill(u64::MAX);
   }
 
@@ -308,6 +345,7 @@ impl CanvasBuffer {
       height: self.height,
       cells: self.cells.clone(),
       written: self.written.clone(),
+      written_rows: self.written_rows.clone(),
       sources: None,
       dirty_rows: self.dirty_rows.clone(),
     }

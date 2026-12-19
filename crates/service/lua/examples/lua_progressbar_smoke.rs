@@ -113,7 +113,16 @@ impl Harness {
       .unwrap()
   }
   fn cell(&self, x: u16, y: u16) -> String {
-    self.canvas.cell_at(x, y - 2).unwrap().text.to_string()
+    let primary = self
+      .canvas
+      .primary_layer(tg_service_canvas::LayerGroupId::DEFAULT_SESSION)
+      .unwrap();
+    self
+      .canvas
+      .layer_cell(primary, x, y - 2)
+      .unwrap()
+      .text
+      .to_string()
   }
   fn update(&mut self) {
     self.session.update().unwrap();
@@ -180,13 +189,15 @@ pub(crate) fn main() {
     (0..8).map(|x| harness.cell(x, 2)).collect::<String>(),
     "XPPPRRRR"
   );
+  let primary = harness
+    .canvas
+    .primary_layer(tg_service_canvas::LayerGroupId::DEFAULT_SESSION);
   let slice_text = harness
     .canvas
-    .prepared_surfaces()
-    .find_map(|surface| match surface {
-      tg_service_canvas::PreparedSurface::Slice(slice) => Some(slice.buffer.row_text(0)),
-      _ => None,
-    })
+    .ordered_group_layers(tg_service_canvas::LayerGroupId::DEFAULT_SESSION)
+    .into_iter()
+    .find(|layer| layer.spec.visible && Some(layer.id) != primary)
+    .map(|layer| layer.buffer.row_text(0))
     .unwrap();
   assert_eq!(slice_text, "CPPP");
   // A simple drawing component registers no pointer region or events.

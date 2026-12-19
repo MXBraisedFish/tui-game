@@ -4,12 +4,13 @@ mod state;
 mod types;
 
 pub(crate) use self::state::HitAreaObjects;
-use self::state::{HitAreaState, HitSnapshot, PressState};
+use self::state::{HitAreaState, PressState};
 pub use self::types::{HitAreaEvent, HitAreaId, HitAreaOptions};
+use super::pointer::{PointerHit, top_hits_sorted};
+use crate::TextInputService;
 use crate::UiObjectPool;
-use crate::{ScrollBoxId, SliceId, TextInputService};
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_layout::Rect;
 
 /// The public entry point for hit area operations.
@@ -69,47 +70,27 @@ impl HitAreaService {
     true
   }
 
-  /// Register a signed base-surface region, clipping negative coordinates before hit testing.
+  /// Register a signed layer-local region, clipping negative coordinates before hit testing.
   ///
   /// # Arguments
   ///
   /// * `pool` - The pool owning the region.
   /// * `id` - The region to submit for this frame.
-  /// * `position` - The signed column and row in the base surface.
+  /// * `layer` - The target unified layer slice.
+  /// * `position` - The signed column and row in `layer`.
   /// * `size` - The width and height in terminal cells.
-  /// * `canvas` - The canvas providing the current viewport and clipping bounds.
+  /// * `canvas` - The canvas providing layer geometry and clipping bounds.
   pub fn render_at(
     &self,
     pool: &mut UiObjectPool,
     id: HitAreaId,
+    layer: LayerId,
     position: (i32, i32),
     size: tg_service_layout::Size,
     canvas: &CanvasService,
   ) -> bool {
-    let resolved = canvas.base_hit_rect_at(position, size);
+    let resolved = canvas.layer_hit_rect_at(layer, position, size);
     self.render_resolved(pool, id, resolved)
-  }
-
-  /// Register a signed hit region clipped to its owning slice.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The owning UI pool.
-  /// * `id` - The hit region identity.
-  /// * `slice` - The owning slice identity.
-  /// * `position` - Coordinates in the original slice.
-  /// * `size` - The original region dimensions.
-  /// * `canvas` - The prepared surfaces and viewport.
-  pub fn render_at_on(
-    &self,
-    pool: &mut UiObjectPool,
-    id: HitAreaId,
-    slice: SliceId,
-    position: (i32, i32),
-    size: tg_service_layout::Size,
-    canvas: &CanvasService,
-  ) -> bool {
-    self.render_resolved(pool, id, canvas.slice_hit_rect_at(slice, position, size))
   }
 
   /// Report whether the addressed object is hovered.
@@ -147,80 +128,24 @@ impl HitAreaService {
       .then(|| (x - hit.rect.x, y - hit.rect.y))
   }
 
-  /// Render the hit area service into its requested terminal-cell surface.
+  /// Register a hit region in `layer` and update its clipped interaction geometry.
   ///
   /// # Arguments
   ///
   /// * `pool` - The object pool that owns the component.
   /// * `id` - The identifier of the owned object.
-  /// * `rect` - The rectangular region in terminal cells.
-  /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The target unified layer slice.
+  /// * `rect` - The rectangular region in layer-local terminal cells.
+  /// * `canvas` - The canvas providing layer geometry and clipping bounds.
   pub fn render(
     &self,
     pool: &mut UiObjectPool,
     id: HitAreaId,
+    layer: LayerId,
     rect: Rect,
     canvas: &CanvasService,
   ) -> bool {
-    self.render_resolved(pool, id, canvas.base_hit_rect(rect))
-  }
-
-  /// Render the component into the identified clipped slice and update its interaction geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `slice` - The slice.
-  /// * `rect` - The rectangular region in terminal cells.
-  /// * `canvas` - The clipped canvas used for drawing.
-  pub fn render_on(
-    &self,
-    pool: &mut UiObjectPool,
-    id: HitAreaId,
-    slice: SliceId,
-    rect: Rect,
-    canvas: &CanvasService,
-  ) -> bool {
-    self.render_resolved(pool, id, canvas.slice_hit_rect(slice, rect))
-  }
-
-  /// Register a hit region in scroll-box content coordinates, clipped to its viewport.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The owning UI pool.
-  /// * `id` - The region to submit for this frame.
-  /// * `scroll_box` - The prepared scroll box containing the region.
-  /// * `rect` - The region in unscrolled content coordinates.
-  /// * `canvas` - The prepared canvas providing viewport clipping and surface order.
-  pub fn render_in_scroll_box(
-    &self,
-    pool: &mut UiObjectPool,
-    id: HitAreaId,
-    scroll_box: ScrollBoxId,
-    rect: Rect,
-    canvas: &CanvasService,
-  ) -> bool {
-    self.render_resolved(pool, id, canvas.scroll_box_hit_rect(scroll_box, rect))
-  }
-
-  /// Render the component into the physical host surface and update its interaction geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `rect` - The rectangular region in terminal cells.
-  /// * `canvas` - The clipped canvas used for drawing.
-  pub fn render_host(
-    &self,
-    pool: &mut UiObjectPool,
-    id: HitAreaId,
-    rect: Rect,
-    canvas: &CanvasService,
-  ) -> bool {
-    self.render_resolved(pool, id, canvas.host_hit_rect(rect))
+    self.render_resolved(pool, id, canvas.layer_hit_rect(layer, rect))
   }
 
   fn render_resolved(
@@ -234,12 +159,7 @@ impl HitAreaService {
     }
     let order = pool.next_render_order();
     let state = pool.hit_areas.areas.get_mut(&id).unwrap();
-    state.hit = resolved.map(|(rect, origin, surface_rank)| HitSnapshot {
-      rect,
-      order,
-      origin,
-      surface_rank,
-    });
+    state.hit = resolved.map(|geom| PointerHit::from_resolved(geom, order));
     true
   }
 
@@ -298,24 +218,24 @@ impl HitAreaService {
       });
       return text_input.route_mouse_event(pool, event) || captured || blocked;
     }
-    let mut hits = pool
-      .hit_areas
-      .areas
-      .iter()
-      .filter_map(|(id, state)| {
-        let hit = state.hit?;
-        (hit.rect.contains(event.x, event.y)
-          && pool.pointer_region_is_top(hit.surface_rank, hit.order, event.x, event.y))
-        .then_some((*id, (hit.surface_rank, hit.order)))
-      })
-      .collect::<Vec<_>>();
-    hits.sort_by_key(|(_, order)| std::cmp::Reverse(*order));
-    let ids = hits.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let ids = top_hits_sorted(
+      pool,
+      event.x,
+      event.y,
+      pool
+        .hit_areas
+        .areas
+        .iter()
+        .filter_map(|(id, state)| Some((*id, state.hit?))),
+    );
     let consumes = ids
       .iter()
       .any(|id| !pool.hit_areas.areas[id].options.event_passthrough);
     let text_order = text_input.mouse_hit_order(pool, event.x, event.y);
-    pool.hit_areas.pointer = canvas.viewport_point(event.x, event.y);
+    let viewport = canvas.group_viewport(pool.layer_group());
+    pool.hit_areas.pointer = viewport
+      .contains(event.x, event.y)
+      .then(|| (event.x - viewport.x, event.y - viewport.y));
     pool.hit_areas.physical_pointer = Some((event.x, event.y));
     if !matches!(event.kind, MouseEventKind::Hold | MouseEventKind::Scroll) {
       self.update_hover(pool, ids.clone(), event.x, event.y);
@@ -381,9 +301,7 @@ impl HitAreaService {
           let Some(hit) = state.hit else {
             continue;
           };
-          if !pool.pointer_parent_contains(hit.surface_rank, hit.order, event.x, event.y)
-            || pointer_order.is_some_and(|top| top.0 > hit.surface_rank)
-          {
+          if !hit.capture_valid_at(pool, event.x, event.y) {
             continue;
           }
           captured_consumes |= !options.event_passthrough;
@@ -487,16 +405,7 @@ impl HitAreaService {
 fn event_point(pool: &UiObjectPool, id: HitAreaId, x: u16, y: u16) -> (u16, u16) {
   pool.hit_areas.areas[&id]
     .hit
-    .map(|hit| {
-      (
-        i32::from(x)
-          .saturating_sub(hit.origin.0)
-          .clamp(0, i32::from(u16::MAX)) as u16,
-        i32::from(y)
-          .saturating_sub(hit.origin.1)
-          .clamp(0, i32::from(u16::MAX)) as u16,
-      )
-    })
+    .map(|hit| hit.local_point(x, y))
     .unwrap_or((x, y))
 }
 
@@ -533,11 +442,20 @@ mod tests {
     }
   }
 
+  fn test_canvas(pool: &UiObjectPool) -> (CanvasService, LayerId) {
+    let mut layout = LayoutService::new();
+    layout.resize_physical(80, 24);
+    let mut canvas = CanvasService::new();
+    canvas.begin_frame(&layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
+    (canvas, primary)
+  }
+
   #[test]
   fn omitted_region_releases_capture_before_dragging() {
     let service = HitAreaService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let mut input = TextInputService::new();
     let id = service.create(
       &mut pool,
@@ -547,7 +465,7 @@ mod tests {
         event_passthrough: false,
       },
     );
-    service.render(&mut pool, id, rect(0, 0, 3, 2), &canvas);
+    service.render(&mut pool, id, primary, rect(0, 0, 3, 2), &canvas);
     service.route_mouse_event(
       &mut pool,
       &mut input,
@@ -574,14 +492,14 @@ mod tests {
   fn signed_regions_clip_without_overflow_and_options_can_change() {
     let service = HitAreaService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let mut input = TextInputService::new();
     let id = service.create(&mut pool, HitAreaOptions::default());
     let size = tg_service_layout::Size {
       width: 4,
       height: 3,
     };
-    assert!(service.render_at(&mut pool, id, (-2, -1), size, &canvas));
+    assert!(service.render_at(&mut pool, id, primary, (-2, -1), size, &canvas));
     assert!(service.route_mouse_event(
       &mut pool,
       &mut input,
@@ -612,7 +530,7 @@ mod tests {
       }
     );
     for position in [(i32::MIN, 0), (i32::MAX, i32::MAX)] {
-      assert!(service.render_at(&mut pool, id, position, size, &canvas));
+      assert!(service.render_at(&mut pool, id, primary, position, size, &canvas));
       assert!(!service.route_mouse_event(
         &mut pool,
         &mut input,
@@ -628,12 +546,12 @@ mod tests {
     let service = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let first = service.create(&mut pool, HitAreaOptions::default());
     let second = service.create(&mut pool, HitAreaOptions::default());
     assert_eq!((first, second), (HitAreaId(1), HitAreaId(2)));
     assert!(service.exists(&pool, first));
-    assert!(service.render(&mut pool, first, rect(0, 0, 0, 2), &canvas));
+    assert!(service.render(&mut pool, first, primary, rect(0, 0, 0, 2), &canvas));
     assert!(!service.route_mouse_event(
       &mut pool,
       &mut text_input,
@@ -641,7 +559,7 @@ mod tests {
       mouse(MouseEventKind::Move, None, 0, 0),
     ));
 
-    service.render(&mut pool, first, rect(0, 0, 3, 2), &canvas);
+    service.render(&mut pool, first, primary, rect(0, 0, 3, 2), &canvas);
     assert!(service.route_mouse_event(
       &mut pool,
       &mut text_input,
@@ -664,11 +582,11 @@ mod tests {
     let service = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let a = service.create(&mut pool, HitAreaOptions::default());
     let b = service.create(&mut pool, HitAreaOptions::default());
-    service.render(&mut pool, a, rect(0, 0, 4, 4), &canvas);
-    service.render(&mut pool, b, rect(2, 0, 4, 4), &canvas);
+    service.render(&mut pool, a, primary, rect(0, 0, 4, 4), &canvas);
+    service.render(&mut pool, b, primary, rect(2, 0, 4, 4), &canvas);
 
     service.route_mouse_event(
       &mut pool,
@@ -741,10 +659,17 @@ mod tests {
     let base_area = service.create(&mut pool, HitAreaOptions::default());
     let mut canvas = CanvasService::new();
     canvas.begin_frame(&layout);
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
+    let slice_layer = pool.slice_layer(slice).unwrap();
 
-    service.render_on(&mut pool, slice_area, slice, rect(1, 1, 2, 1), &canvas);
-    service.render(&mut pool, base_area, rect(3, 2, 2, 1), &canvas);
+    service.render(
+      &mut pool,
+      slice_area,
+      slice_layer,
+      rect(1, 1, 2, 1),
+      &canvas,
+    );
+    service.render(&mut pool, base_area, primary, rect(3, 2, 2, 1), &canvas);
     service.route_mouse_event(
       &mut pool,
       &mut text_input,
@@ -794,7 +719,8 @@ mod tests {
     let mut canvas = CanvasService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
-    service.render_on(&mut pool, area, slice, rect(0, 0, 10, 2), &canvas);
+    let slice_layer = pool.slice_layer(slice).unwrap();
+    service.render(&mut pool, area, slice_layer, rect(0, 0, 10, 2), &canvas);
 
     service.route_mouse_event(
       &mut pool,
@@ -819,9 +745,9 @@ mod tests {
     let service = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let id = service.create(&mut pool, HitAreaOptions::default());
-    service.render(&mut pool, id, rect(10, 5, 4, 3), &canvas);
+    service.render(&mut pool, id, primary, rect(10, 5, 4, 3), &canvas);
 
     assert_eq!(service.pointer_position(&pool), None);
     service.route_mouse_event(
@@ -884,7 +810,7 @@ mod tests {
     let service = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let id = service.create(
       &mut pool,
       HitAreaOptions {
@@ -893,7 +819,7 @@ mod tests {
         event_passthrough: false,
       },
     );
-    service.render(&mut pool, id, rect(0, 0, 3, 3), &canvas);
+    service.render(&mut pool, id, primary, rect(0, 0, 3, 3), &canvas);
     service.route_mouse_event(
       &mut pool,
       &mut text_input,
@@ -919,9 +845,9 @@ mod tests {
       let service = HitAreaService::new();
       let mut text_input = TextInputService::new();
       let mut pool = UiObjectPool::new();
-      let canvas = CanvasService::new();
+      let (canvas, primary) = test_canvas(&pool);
       let id = service.create(&mut pool, HitAreaOptions::default());
-      service.render(&mut pool, id, rect(0, 0, 3, 3), &canvas);
+      service.render(&mut pool, id, primary, rect(0, 0, 3, 3), &canvas);
       service.route_mouse_event(
         &mut pool,
         &mut text_input,
@@ -959,7 +885,7 @@ mod tests {
     let service = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let a = service.create(
       &mut pool,
       HitAreaOptions {
@@ -969,8 +895,8 @@ mod tests {
       },
     );
     let b = service.create(&mut pool, HitAreaOptions::default());
-    service.render(&mut pool, a, rect(0, 0, 3, 3), &canvas);
-    service.render(&mut pool, b, rect(5, 0, 3, 3), &canvas);
+    service.render(&mut pool, a, primary, rect(0, 0, 3, 3), &canvas);
+    service.render(&mut pool, b, primary, rect(5, 0, 3, 3), &canvas);
     service.route_mouse_event(
       &mut pool,
       &mut text_input,
@@ -1024,7 +950,7 @@ mod tests {
     let hit_area = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let mut canvas = CanvasService::new();
+    let (mut canvas, primary) = test_canvas(&pool);
     let area = hit_area.create(&mut pool, HitAreaOptions::default());
     let input = text_input.create(
       &mut pool,
@@ -1034,10 +960,11 @@ mod tests {
         ..Default::default()
       },
     );
-    hit_area.render(&mut pool, area, rect(0, 0, 5, 1), &canvas);
+    hit_area.render(&mut pool, area, primary, rect(0, 0, 5, 1), &canvas);
     text_input.render(
       &mut pool,
       input,
+      primary,
       &TextInputRenderParams {
         rect: rect(0, 0, 5, 1),
         ..Default::default()
@@ -1062,13 +989,14 @@ mod tests {
     text_input.render(
       &mut pool,
       input,
+      primary,
       &TextInputRenderParams {
         rect: rect(0, 0, 5, 1),
         ..Default::default()
       },
       &mut canvas,
     );
-    hit_area.render(&mut pool, area, rect(0, 0, 5, 1), &canvas);
+    hit_area.render(&mut pool, area, primary, rect(0, 0, 5, 1), &canvas);
     text_input.focus(&mut pool, input);
     events(&mut pool);
     hit_area.route_mouse_event(
@@ -1097,9 +1025,9 @@ mod tests {
     let service = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let id = service.create(&mut pool, HitAreaOptions::default());
-    service.render(&mut pool, id, rect(0, 0, 3, 3), &canvas);
+    service.render(&mut pool, id, primary, rect(0, 0, 3, 3), &canvas);
     service.route_mouse_event(
       &mut pool,
       &mut text_input,
@@ -1131,9 +1059,9 @@ mod tests {
     let service = HitAreaService::new();
     let mut text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
-    let canvas = CanvasService::new();
+    let (canvas, primary) = test_canvas(&pool);
     let id = service.create(&mut pool, HitAreaOptions::default());
-    service.render(&mut pool, id, rect(0, 0, 3, 3), &canvas);
+    service.render(&mut pool, id, primary, rect(0, 0, 3, 3), &canvas);
     service.route_mouse_event(
       &mut pool,
       &mut text_input,

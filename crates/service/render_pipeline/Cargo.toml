@@ -7,6 +7,7 @@ edition.workspace = true
 crossterm = { workspace = true }
 once_cell = "1.19"
 palette = "0.7"
+tg-core-geometry = { path = "../../core/geometry" }
 tg-core-style = { path = "../../core/style" }
 tg-core-unicode = { path = "../../core/unicode" }
 tg-service-canvas = { path = "../canvas" }

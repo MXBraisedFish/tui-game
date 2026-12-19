@@ -185,6 +185,31 @@ impl LuaObjectPool {
     &mut self.runtime
   }
 
+  /// Resolve a Lua draw target to the unified [`tg_service_canvas::LayerId`] bound in this pool.
+  pub(crate) fn resolve_target_layer(
+    &self,
+    target: crate::LuaDrawTarget,
+  ) -> Option<tg_service_canvas::LayerId> {
+    match target {
+      crate::LuaDrawTarget::Base => self.ui.primary_layer(),
+      crate::LuaDrawTarget::Slice(id) => self.ui.slice_layer(id),
+    }
+  }
+
+  /// Snapshot all active `LuaDrawTarget -> LayerId` bindings for completed-frame cell queries.
+  pub(crate) fn snapshot_target_layers(
+    &self,
+  ) -> HashMap<crate::LuaDrawTarget, tg_service_canvas::LayerId> {
+    let mut map = HashMap::new();
+    if let Some(primary) = self.ui.primary_layer() {
+      map.insert(crate::LuaDrawTarget::Base, primary);
+    }
+    for (slice, layer) in self.ui.slice_layer_bindings() {
+      map.insert(crate::LuaDrawTarget::Slice(slice), layer);
+    }
+    map
+  }
+
   /// Register an existing hitbox in its owning surface for the current frame.
   ///
   /// # Arguments
@@ -200,30 +225,17 @@ impl LuaObjectPool {
     position: (i32, i32),
     canvas: &tg_service_canvas::CanvasService,
   ) {
+    let layer = self.resolve_target_layer(target);
     if let Some(binding) = self.hitboxes.get_mut(&id) {
       let size = tg_service_layout::Size {
         width: binding.width,
         height: binding.height,
       };
-      let origin = match target {
-        crate::LuaDrawTarget::Base => {
-          HitAreaService::new().render_at(&mut self.ui, HitAreaId(id), position, size, canvas);
-          Some((
-            i32::from(canvas.viewport().x),
-            i32::from(canvas.viewport().y),
-          ))
-        }
-        crate::LuaDrawTarget::Slice(slice) => {
-          HitAreaService::new().render_at_on(
-            &mut self.ui,
-            HitAreaId(id),
-            slice,
-            position,
-            size,
-            canvas,
-          );
-          canvas.slice_origin(slice)
-        }
+      let origin = if let Some(layer) = layer {
+        HitAreaService::new().render_at(&mut self.ui, HitAreaId(id), layer, position, size, canvas);
+        canvas.layer_geometry(layer).map(|geom| geom.content_origin)
+      } else {
+        None
       };
       binding.placement = origin.map(|surface_origin| LuaHitboxPlacement {
         surface_origin,
@@ -281,15 +293,32 @@ impl LuaObjectPool {
       }
       _ => None,
     };
-    let Some(base) = canvas.viewport_point(event.x, event.y) else {
+    let group = self.ui.layer_group();
+    let viewport = canvas.group_viewport(group);
+    let Some(base) = viewport
+      .contains(event.x, event.y)
+      .then(|| (event.x - viewport.x, event.y - viewport.y))
+    else {
       return Vec::new();
     };
     let slices = SliceService::new();
+    let primary = self.ui.primary_layer();
     let mut events = Vec::new();
-    for (id, local, passthrough) in canvas.pointer_slices_at(event.x, event.y) {
+    for layer in canvas.pointer_layers().into_iter().rev() {
+      if layer.group != group || Some(layer.id) == primary || !layer.rect.contains(event.x, event.y)
+      {
+        continue;
+      }
+      let Some(id) = self.ui.slice_for_layer(layer.id) else {
+        continue;
+      };
       if !slices.exists(&self.ui, id) {
         continue;
       }
+      let local = (
+        i32::from(event.x) - layer.origin.0,
+        i32::from(event.y) - layer.origin.1,
+      );
       events.push(LuaEventData::mouse_on_slice(
         event,
         format!("slice_{:03}", id.0),
@@ -297,7 +326,7 @@ impl LuaObjectPool {
         base,
         delta,
       ));
-      if !passthrough {
+      if !layer.event_passthrough {
         return events;
       }
     }

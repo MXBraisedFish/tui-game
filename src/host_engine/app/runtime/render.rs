@@ -1,9 +1,45 @@
 //! Visible page and overlay rendering according to application composition order.
 
+use super::host_viewport::apply_host_viewport;
 use super::*;
-use super::{host_viewport::apply_host_viewport, router::current_objects_mut};
-use crate::host_engine::services::UiObjectPoolOwner;
+use crate::host_engine::services::{
+  CanvasService, LayerBand, LayerGroupId, LayerId, UiObjectPoolOwner,
+};
 use tg_service_popup::{PopupPriority, PopupSpec};
+
+const OVERLAY_PRIORITY_ORDINARY: u16 = 20;
+const OVERLAY_PRIORITY_SCREENSAVER: u16 = 25;
+const OVERLAY_PRIORITY_WINDOW_SIZE: u16 = 30;
+const OVERLAY_PRIORITY_COPY_MODE: u16 = 40;
+
+pub(crate) fn ensure_host_page_layer(canvas: &mut CanvasService) -> LayerId {
+  let layer = canvas.ensure_primary_layer(
+    LayerGroupId::HOST_CHROME,
+    LayerBand::HostChrome,
+    0,
+    false,
+    None,
+  );
+  if let Some(slice) = canvas.layer_mut(layer) {
+    slice.spec.hit_rank = usize::MAX;
+    slice.spec.event_passthrough = true;
+  }
+  layer
+}
+
+pub(crate) fn ensure_overlay_layer(canvas: &mut CanvasService, priority: u16) -> LayerId {
+  let layer = canvas.ensure_primary_layer(
+    LayerGroupId::OVERLAY,
+    LayerBand::Overlay,
+    priority,
+    true,
+    None,
+  );
+  if let Some(slice) = canvas.layer_mut(layer) {
+    slice.spec.hit_rank = usize::MAX;
+  }
+  layer
+}
 
 /// Draw the active page and visible overlays in composition order, returning any requested
 /// terminal cursor.
@@ -17,88 +53,81 @@ use tg_service_popup::{PopupPriority, PopupSpec};
 pub(super) fn route_render(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  context: &mut RuntimeUiContext<'_>,
+  sessions: &mut HostSessionHost,
   game_warning_seconds_left: u8,
 ) -> Option<(u16, u16)> {
-  let RuntimeUiContext {
-    home_ui,
-    settings_ui,
-    display_settings_ui,
-    screensaver_list_ui,
-    security_settings_ui,
-    storage_management_ui,
-    storage_management_clear_ui,
-    storage_management_export_ui,
-    storage_management_view_ui,
-    language_select_ui,
-    terminal_check_ui,
-    mods_ui,
-    game_list_ui,
-    game_package_ui,
-    screensaver_package_ui,
-    about_ui,
-    window_size_ui,
-    game_warning_ui,
-    clear_warning_ui,
-    cover_continue_ui,
-    export_settings_ui,
-    copy_mode_ui,
-    screensaver_overlay_ui,
-    export_loading_ui,
-    language_loading_ui,
-    top_toolbar,
-    ..
-  } = context;
+  sessions.sync_sessions(world, services);
+
   if let Some(OverlayKind::WindowSizeWarning) = world.state.current_overlay_kind() {
     apply_host_viewport(services, false);
     let runtime = world.state.runtime().unwrap();
     let overlay = runtime.overlays().top().unwrap();
     let req_w = overlay.render.required_width;
     let req_h = overlay.render.required_height;
-    let term = services.layout.physical_size();
+    let screensaver_active = runtime.overlays().get(OverlayKind::Screensaver).is_some();
+    let ctx = services.session_render_context();
+    let term = ctx.layout.physical_size();
+    let window_size_ui = sessions.window_size.as_mut().unwrap();
 
+    window_size_ui.objects_mut().set_layer_binding(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      OVERLAY_PRIORITY_WINDOW_SIZE,
+    );
     window_size_ui.objects_mut().begin_render();
     window_size_ui
       .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
+      .prepare_canvas(ctx.canvas, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_WINDOW_SIZE);
     window_size_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
-      &services.hit_area,
+      ctx.render,
+      ctx.canvas,
+      layer,
+      ctx.layout,
+      ctx.i18n,
+      ctx.hit_area,
       req_w,
       req_h,
       term.width,
       term.height,
       world.state.is_host_mode(),
-      runtime.overlays().get(OverlayKind::Screensaver).is_some(),
+      screensaver_active,
     );
     return None;
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::CopyMode) {
     apply_host_viewport(services, false);
-    copy_mode_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
-    );
+    let ctx = services.session_render_context();
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_COPY_MODE);
+    sessions
+      .copy_mode
+      .as_mut()
+      .unwrap()
+      .render(ctx.render, ctx.canvas, layer, ctx.layout, ctx.i18n);
     return None;
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::GameWarning) {
     apply_host_viewport(services, false);
+    let ctx = services.session_render_context();
+    let game_warning_ui = sessions.game_warning.as_mut().unwrap();
+    game_warning_ui.objects_mut().set_layer_binding(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      OVERLAY_PRIORITY_ORDINARY,
+    );
     game_warning_ui.objects_mut().begin_render();
     game_warning_ui
       .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
+      .prepare_canvas(ctx.canvas, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
     game_warning_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
+      ctx.render,
+      ctx.canvas,
+      layer,
+      ctx.layout,
+      ctx.i18n,
       game_warning_seconds_left,
     );
     return None;
@@ -108,6 +137,11 @@ pub(super) fn route_render(
     apply_host_viewport(services, false);
     if services.screensaver.has_objects() {
       services.screensaver.with_objects_mut(|objects| {
+        objects.ui_mut().set_layer_binding(
+          LayerGroupId::OVERLAY,
+          LayerBand::Overlay,
+          OVERLAY_PRIORITY_SCREENSAVER,
+        );
         objects.ui_mut().begin_render();
         objects
           .ui()
@@ -120,115 +154,157 @@ pub(super) fn route_render(
         handle_lua_fault(services, world, error);
       }
     } else {
+      let ctx = services.session_render_context();
+      let screensaver_overlay_ui = sessions.screensaver_overlay.as_mut().unwrap();
+      screensaver_overlay_ui.objects_mut().set_layer_binding(
+        LayerGroupId::OVERLAY,
+        LayerBand::Overlay,
+        OVERLAY_PRIORITY_SCREENSAVER,
+      );
       screensaver_overlay_ui.objects_mut().begin_render();
       screensaver_overlay_ui
         .objects()
-        .prepare_canvas(&mut services.canvas, &services.layout);
-      screensaver_overlay_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-      );
+        .prepare_canvas(ctx.canvas, ctx.layout);
+      let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_SCREENSAVER);
+      screensaver_overlay_ui.render(ctx.render, ctx.canvas, layer, ctx.layout, ctx.i18n);
     }
     return None;
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::LanguageLoading) {
     apply_host_viewport(services, false);
+    let ctx = services.session_render_context();
+    let language_loading_ui = sessions.language_loading.as_mut().unwrap();
+    language_loading_ui.objects_mut().set_layer_binding(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      OVERLAY_PRIORITY_ORDINARY,
+    );
     language_loading_ui.objects_mut().begin_render();
     language_loading_ui
       .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
+      .prepare_canvas(ctx.canvas, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
     language_loading_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
-      &services.progress_bar,
-      &services.time,
+      ctx.render,
+      ctx.canvas,
+      layer,
+      ctx.layout,
+      ctx.i18n,
+      ctx.progress_bar,
+      ctx.time,
     );
     return None;
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::ExportLoading) {
     apply_host_viewport(services, false);
+    let ctx = services.session_render_context();
+    let export_loading_ui = sessions.export_loading.as_mut().unwrap();
+    export_loading_ui.objects_mut().set_layer_binding(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      OVERLAY_PRIORITY_ORDINARY,
+    );
     export_loading_ui.objects_mut().begin_render();
     export_loading_ui
       .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
+      .prepare_canvas(ctx.canvas, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
     export_loading_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
-      &services.progress_bar,
-      &services.time,
+      ctx.render,
+      ctx.canvas,
+      layer,
+      ctx.layout,
+      ctx.i18n,
+      ctx.progress_bar,
+      ctx.time,
     );
     return None;
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::ClearWarning) {
     apply_host_viewport(services, false);
+    let ctx = services.session_render_context();
+    let clear_warning_ui = sessions.clear_warning.as_mut().unwrap();
+    clear_warning_ui.objects_mut().set_layer_binding(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      OVERLAY_PRIORITY_ORDINARY,
+    );
     clear_warning_ui.objects_mut().begin_render();
     clear_warning_ui
       .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
+      .prepare_canvas(ctx.canvas, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
     clear_warning_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
-      &services.hit_area,
+      ctx.render,
+      ctx.canvas,
+      layer,
+      ctx.layout,
+      ctx.i18n,
+      ctx.hit_area,
     );
     return None;
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::CoverContinue) {
     apply_host_viewport(services, false);
-    let continue_game = services
+    let ctx = services.session_render_context();
+    let continue_game = ctx
       .storage
       .continue_package_id()
-      .and_then(|slot| services.package.find_by_id(&slot))
+      .and_then(|slot| ctx.package.find_by_id(&slot))
       .and_then(|package| package.game.map(|game| game.name))
-      .map(|name| services.rich_text.visible_text(&name, None))
-      .or_else(|| {
-        services
-          .storage
-          .continue_package_id()
-          .map(|slot| slot.mod_id)
-      })
+      .map(|name| ctx.rich_text.visible_text(&name, None))
+      .or_else(|| ctx.storage.continue_package_id().map(|slot| slot.mod_id))
       .unwrap_or_default();
+    let cover_continue_ui = sessions.cover_continue.as_mut().unwrap();
     cover_continue_ui.start(continue_game);
+    cover_continue_ui.objects_mut().set_layer_binding(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      OVERLAY_PRIORITY_ORDINARY,
+    );
     cover_continue_ui.objects_mut().begin_render();
     cover_continue_ui
       .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
+      .prepare_canvas(ctx.canvas, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
     cover_continue_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
-      &services.hit_area,
+      ctx.render,
+      ctx.canvas,
+      layer,
+      ctx.layout,
+      ctx.i18n,
+      ctx.hit_area,
     );
     return None;
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::ExportSettings) {
     apply_host_viewport(services, false);
+    let ctx = services.session_render_context();
+    let export_settings_ui = sessions.export_settings.as_mut().unwrap();
+    export_settings_ui.objects_mut().set_layer_binding(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      OVERLAY_PRIORITY_ORDINARY,
+    );
     export_settings_ui.objects_mut().begin_render();
     export_settings_ui
       .objects()
-      .prepare_canvas(&mut services.canvas, &services.layout);
-    let input_cursor = export_settings_ui.render(
-      &mut services.render,
-      &mut services.canvas,
-      &services.layout,
-      &services.i18n,
-      &services.hit_area,
-      &services.text_input,
+      .prepare_canvas(ctx.canvas, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
+    return export_settings_ui.render(
+      ctx.render,
+      ctx.canvas,
+      layer,
+      ctx.layout,
+      ctx.i18n,
+      ctx.hit_area,
+      ctx.text_input,
     );
-    return input_cursor;
   }
 
   let show_top_toolbar = services.storage.display_settings_profile().top_toolbar;
@@ -251,283 +327,342 @@ pub(super) fn route_render(
     }
   }
 
-  if world.state.current_ui_kind() == Some(UiNodeKind::ScreensaverList) {
-    screensaver_list_ui.prepare_surfaces(
-      &services.layout,
-      &services.i18n,
-      &services.text_input,
-      &services.scroll_box,
-      &services.package,
-      &services.storage,
-      &mut services.log,
-    );
-  }
-  if world.state.current_ui_kind() == Some(UiNodeKind::GameKeyBindings) {
-    settings_ui.key_bindings_mut().game_mut().prepare_surfaces(
-      &services.layout,
-      &services.i18n,
-      &services.text_input,
-      &services.scroll_box,
-    );
-  }
-  if !lua_game_prepared
-    && let Some(objects) = current_objects_mut(
-      world,
-      home_ui,
-      settings_ui,
-      display_settings_ui,
-      screensaver_list_ui,
-      security_settings_ui,
-      storage_management_ui,
-      storage_management_clear_ui,
-      storage_management_export_ui,
-      storage_management_view_ui,
-      language_select_ui.as_deref_mut(),
-      terminal_check_ui,
-      mods_ui,
-      game_list_ui,
-      game_package_ui,
-      screensaver_package_ui,
-      about_ui,
-    )
-  {
-    objects.begin_render();
-    objects.prepare_canvas(&mut services.canvas, &services.layout);
+  let mut submitted_previews = false;
+  let mut input_cursor = None;
+
+  if !lua_game_prepared {
+    let ctx = services.session_render_context();
+    if world.state.current_ui_kind() == Some(UiNodeKind::ScreensaverList)
+      && let Some(ui) = sessions.screensaver_list.as_mut()
+    {
+      ui.prepare_surfaces(
+        ctx.layout,
+        ctx.i18n,
+        ctx.text_input,
+        ctx.scroll_box,
+        ctx.package,
+        ctx.storage,
+        ctx.log,
+      );
+    }
+    if world.state.current_ui_kind() == Some(UiNodeKind::GameKeyBindings)
+      && let Some(ui) = sessions.game_key_bindings.as_mut()
+    {
+      ui.prepare_surfaces(ctx.layout, ctx.i18n, ctx.text_input, ctx.scroll_box);
+    }
+    if let Some(objects) = sessions.active_page_pool_mut(world) {
+      objects.begin_render();
+      objects.prepare_canvas(ctx.canvas, ctx.layout);
+    }
+
+    let host_layer = ensure_host_page_layer(ctx.canvas);
+    match world.state.current_ui_kind() {
+      Some(UiNodeKind::Home) => {
+        if let Some(home_ui) = sessions.home.as_mut() {
+          refresh_continue(
+            ctx.storage,
+            ctx.package,
+            ctx.i18n,
+            ctx.rich_text,
+            ctx.popup,
+            home_ui,
+            world.state.current_overlay_kind().is_none(),
+          );
+          home_ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::Settings) => {
+        if let Some(ui) = sessions.settings.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::KeyBindings) => {
+        if let Some(ui) = sessions.key_bindings.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::GlobalKeyBindings) => {
+        if let Some(ui) = sessions.global_key_bindings.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::GameKeyBindings) => {
+        if let Some(ui) = sessions.game_key_bindings.as_mut() {
+          input_cursor = ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+            ctx.text_input,
+            ctx.scroll_box,
+          );
+        }
+      }
+      Some(UiNodeKind::DisplaySettings) => {
+        if let Some(ui) = sessions.display_settings.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::ToolbarCustom) => {
+        if let Some(ui) = sessions.toolbar_custom.as_mut() {
+          input_cursor = ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.text_input,
+          );
+        }
+      }
+      Some(UiNodeKind::ScreensaverList) => {
+        if let Some(ui) = sessions.screensaver_list.as_mut() {
+          input_cursor = ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+            ctx.text_input,
+            ctx.scroll_box,
+          );
+        }
+      }
+      Some(UiNodeKind::SecuritySettings) => {
+        if let Some(ui) = sessions.security_settings.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::StorageManagement) => {
+        if let Some(ui) = sessions.storage_management.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::StorageManagementClear) => {
+        if let Some(ui) = sessions.storage_management_clear.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::StorageManagementExport) => {
+        if let Some(ui) = sessions.storage_management_export.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::StorageManagementView) => {
+        if let Some(ui) = sessions.storage_management_view.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+            ctx.table,
+          );
+        }
+      }
+      Some(UiNodeKind::LanguageSelect) => {
+        if let Some(ui) = sessions.language_select.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::Mods) => {
+        if let Some(ui) = sessions.mods.as_mut() {
+          ui.render(
+            ctx.render,
+            ctx.canvas,
+            host_layer,
+            ctx.layout,
+            ctx.i18n,
+            ctx.hit_area,
+          );
+        }
+      }
+      Some(UiNodeKind::GameList) => {
+        if let Some(ui) = sessions.game_list.as_mut() {
+          input_cursor = ui.render(&mut GameListRenderContext {
+            render: ctx.render,
+            canvas: ctx.canvas,
+            layer: host_layer,
+            layout: ctx.layout,
+            i18n: ctx.i18n,
+            hit_area: ctx.hit_area,
+            text_input: ctx.text_input,
+            scroll_box: ctx.scroll_box,
+            package: ctx.package,
+            storage: ctx.storage,
+            log: ctx.log,
+            mouse_supported: ctx.mouse_supported,
+            truecolor_supported: ctx.truecolor_supported,
+            top_toolbar: ctx.storage.display_settings_profile().top_toolbar,
+          });
+        }
+      }
+      Some(UiNodeKind::GamePackage) => {
+        if let Some(ui) = sessions.game_package.as_mut() {
+          input_cursor = ui.render(&mut PackageListRenderContext {
+            render: ctx.render,
+            canvas: ctx.canvas,
+            layer: host_layer,
+            layout: ctx.layout,
+            i18n: ctx.i18n,
+            hit_area: ctx.hit_area,
+            text_input: ctx.text_input,
+            scroll_box: ctx.scroll_box,
+            package: ctx.package,
+            storage: ctx.storage,
+            log: ctx.log,
+            previews: ctx.previews,
+            mouse_supported: ctx.mouse_supported,
+            truecolor_supported: ctx.truecolor_supported,
+          });
+          submitted_previews = true;
+        }
+      }
+      Some(UiNodeKind::ScreensaverPackage) => {
+        if let Some(ui) = sessions.screensaver_package.as_mut() {
+          input_cursor = ui.render(&mut PackageListRenderContext {
+            render: ctx.render,
+            canvas: ctx.canvas,
+            layer: host_layer,
+            layout: ctx.layout,
+            i18n: ctx.i18n,
+            hit_area: ctx.hit_area,
+            text_input: ctx.text_input,
+            scroll_box: ctx.scroll_box,
+            package: ctx.package,
+            storage: ctx.storage,
+            log: ctx.log,
+            previews: ctx.previews,
+            mouse_supported: ctx.mouse_supported,
+            truecolor_supported: ctx.truecolor_supported,
+          });
+          submitted_previews = true;
+        }
+      }
+      Some(UiNodeKind::TerminalCheck) => {
+        if let Some(ui) = sessions.terminal_check.as_mut() {
+          ui.render(ctx.render, ctx.canvas, host_layer, ctx.layout, ctx.i18n);
+        }
+      }
+      Some(UiNodeKind::About) => {}
+      _ => {}
+    }
   }
 
-  let mut input_cursor = None;
-  match world.state.current_ui_kind() {
-    Some(UiNodeKind::Home) => {
-      refresh_continue(
-        services,
-        home_ui,
-        world.state.current_overlay_kind().is_none(),
-      );
-      home_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::Settings) => {
-      settings_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::KeyBindings) => {
-      settings_ui.key_bindings_mut().render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::GlobalKeyBindings) => {
-      settings_ui.key_bindings_mut().global_mut().render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::GameKeyBindings) => {
-      input_cursor = settings_ui.key_bindings_mut().game_mut().render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-        &services.text_input,
-        &services.scroll_box,
-      );
-    }
-    Some(UiNodeKind::DisplaySettings) => {
-      display_settings_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::ToolbarCustom) => {
-      input_cursor = display_settings_ui.custom_mut().render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.text_input,
-      );
-    }
-    Some(UiNodeKind::ScreensaverList) => {
-      input_cursor = screensaver_list_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-        &services.text_input,
-        &services.scroll_box,
-      );
-    }
-    Some(UiNodeKind::SecuritySettings) => {
-      security_settings_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::StorageManagement) => {
-      storage_management_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::StorageManagementClear) => {
-      storage_management_clear_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::StorageManagementExport) => {
-      storage_management_export_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::StorageManagementView) => {
-      storage_management_view_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-        &services.table,
-      );
-    }
-    Some(UiNodeKind::LanguageSelect) => {
-      if let Some(ui) = language_select_ui {
-        ui.render(
-          &mut services.render,
-          &mut services.canvas,
-          &services.layout,
-          &services.i18n,
-          &services.hit_area,
-        );
-      }
-    }
-    Some(UiNodeKind::Mods) => {
-      mods_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-        &services.hit_area,
-      );
-    }
-    Some(UiNodeKind::GameList) => {
-      let capabilities = services.terminal.capabilities();
-      input_cursor = game_list_ui.render(&mut GameListRenderContext {
-        render: &mut services.render,
-        canvas: &mut services.canvas,
-        layout: &services.layout,
-        i18n: &services.i18n,
-        hit_area: &services.hit_area,
-        text_input: &services.text_input,
-        scroll_box: &services.scroll_box,
-        package: &services.package,
-        storage: &services.storage,
-        log: &mut services.log,
-        mouse_supported: capabilities.mouse,
-        truecolor_supported: capabilities.truecolor,
-        top_toolbar: services.storage.display_settings_profile().top_toolbar,
-      });
-    }
-    Some(UiNodeKind::GamePackage) => {
-      let capabilities = services.terminal.capabilities();
-      input_cursor = game_package_ui.render(&mut PackageListRenderContext {
-        render: &mut services.render,
-        canvas: &mut services.canvas,
-        layout: &services.layout,
-        i18n: &services.i18n,
-        hit_area: &services.hit_area,
-        text_input: &services.text_input,
-        scroll_box: &services.scroll_box,
-        package: &services.package,
-        storage: &services.storage,
-        log: &mut services.log,
-        image: &mut services.image,
-        mouse_supported: capabilities.mouse,
-        truecolor_supported: capabilities.truecolor,
-      });
-    }
-    Some(UiNodeKind::ScreensaverPackage) => {
-      let capabilities = services.terminal.capabilities();
-      input_cursor = screensaver_package_ui.render(&mut PackageListRenderContext {
-        render: &mut services.render,
-        canvas: &mut services.canvas,
-        layout: &services.layout,
-        i18n: &services.i18n,
-        hit_area: &services.hit_area,
-        text_input: &services.text_input,
-        scroll_box: &services.scroll_box,
-        package: &services.package,
-        storage: &services.storage,
-        log: &mut services.log,
-        image: &mut services.image,
-        mouse_supported: capabilities.mouse,
-        truecolor_supported: capabilities.truecolor,
-      });
-    }
-    Some(UiNodeKind::TerminalCheck) => {
-      terminal_check_ui.render(
-        &mut services.render,
-        &mut services.canvas,
-        &services.layout,
-        &services.i18n,
-      );
-    }
-    Some(UiNodeKind::About) => {}
-    _ => {}
+  if submitted_previews {
+    services
+      .package_previews
+      .submit_queued(&services.image, &services.async_runtime);
   }
 
   if show_top_toolbar {
     let custom_text = (world.state.current_ui_kind() == Some(UiNodeKind::ToolbarCustom))
-      .then(|| display_settings_ui.custom_text().to_string());
-    top_toolbar.render(services, custom_text.as_deref());
+      .then(|| {
+        sessions
+          .display_settings
+          .as_ref()
+          .map(|ui| ui.custom_text().to_string())
+      })
+      .flatten();
+    sessions
+      .top_toolbar
+      .render(services, custom_text.as_deref());
   }
 
   input_cursor
 }
 
-fn refresh_continue(services: &mut EngineServices, home: &mut HomeUi, visible: bool) {
-  let save = services.storage.save_revision();
+fn refresh_continue(
+  storage: &crate::host_engine::services::StorageService,
+  package: &crate::host_engine::services::PackageService,
+  i18n: &crate::host_engine::services::I18nService,
+  rich_text: &crate::host_engine::services::RichTextService,
+  popup: &mut crate::host_engine::services::PopupService,
+  home: &mut HomeUi,
+  visible: bool,
+) {
+  let save = storage.save_revision();
   let version = (
     save,
-    services.storage.package_revision(),
-    services.package.snapshot_revision(),
-    services.package.bindings_revision(),
-    services.i18n.current_language().to_owned(),
-    services.package.settled(),
+    storage.package_revision(),
+    package.snapshot_revision(),
+    package.bindings_revision(),
+    i18n.current_language().to_owned(),
+    package.settled(),
   );
   if home.continue_version.as_ref() != Some(&version)
     || home
@@ -537,28 +672,28 @@ fn refresh_continue(services: &mut EngineServices, home: &mut HomeUi, visible: b
     home.continue_retry = None;
     home.continue_version = Some(version);
     home.pending_notice = None;
-    services.popup.clear_source(CONTINUE_POPUP_SOURCE);
-    let Some(id) = services.storage.continue_package_id() else {
+    popup.clear_source(CONTINUE_POPUP_SOURCE);
+    let Some(id) = storage.continue_package_id() else {
       home.set_continue_game_name(None);
       home.continue_notice = None;
       return;
     };
-    if !services.package.settled() {
+    if !package.settled() {
       home.set_continue_game_name(None);
       return;
     }
-    let Ok(profile) = services.storage.launch_profile() else {
+    let Ok(profile) = storage.launch_profile() else {
       home.continue_retry = Some(std::time::Instant::now() + Duration::from_secs(1));
       home.set_continue_game_name(None);
       return;
     };
-    let reason = match services.package.find_by_id(&id) {
-      None if services.package.invalid_package(&id) => Some("broken"),
+    let reason = match package.find_by_id(&id) {
+      None if package.invalid_package(&id) => Some("broken"),
       None => Some("missing"),
       Some(_) if !profile.game_enabled(&id) => Some("disabled"),
       Some(info)
         if !info.game.as_ref().is_some_and(|game| game.save)
-          || services.package.validate_for_launch(&info).is_err() =>
+          || package.validate_for_launch(&info).is_err() =>
       {
         Some("broken")
       }
@@ -569,25 +704,24 @@ fn refresh_continue(services: &mut EngineServices, home: &mut HomeUi, visible: b
       if home.continue_notice != Some((save, reason)) {
         home.pending_notice = Some(reason);
       }
-    } else if let Some(entry) = services.package.entry_by_id(&id) {
+    } else if let Some(entry) = package.entry_by_id(&id) {
       home.continue_notice = None;
       let params = crate::host_engine::services::RichTextParams::from_key_action_maps(
         &entry.key_actions,
         &entry.key_default_actions,
       );
-      let title = services.rich_text.parse(&entry.game_name, Some(&params));
+      let title = rich_text.parse(&entry.game_name, Some(&params));
       home.set_continue_title(Some(entry.game_name), title.segments);
     }
   }
   if visible
     && let Some(reason) = home.pending_notice
-    && let Some(id) = services.storage.continue_package_id()
+    && let Some(id) = storage.continue_package_id()
   {
-    let text = services
-      .i18n
+    let text = i18n
       .get_runtime_text("home", &format!("home.continue_{reason}"))
       .replace("{value:mod_id}", &id.mod_id);
-    let popup = PopupSpec::plain(
+    let spec = PopupSpec::plain(
       text,
       TextColor::Rgb {
         r: 255,
@@ -602,7 +736,7 @@ fn refresh_continue(services: &mut EngineServices, home: &mut HomeUi, visible: b
     )
     .with_policy(PopupPriority::Normal, false)
     .with_source(CONTINUE_POPUP_SOURCE);
-    if services.popup.enqueue(popup).id().is_some() {
+    if popup.enqueue(spec).id().is_some() {
       home.continue_notice = Some((save, reason));
       home.pending_notice = None;
     }
@@ -1018,20 +1152,31 @@ mod tests {
       )
       .unwrap();
     };
-    refresh_continue(&mut services, &mut home, true);
+    let refresh = |services: &mut EngineServices, home: &mut HomeUi, active: bool| {
+      refresh_continue(
+        &services.storage,
+        &services.package,
+        &services.i18n,
+        &services.rich_text,
+        &mut services.popup,
+        home,
+        active,
+      );
+    };
+    refresh(&mut services, &mut home, true);
     assert!(services.popup.view().is_none());
     write("scripts/game", true);
     scan(&mut services);
-    refresh_continue(&mut services, &mut home, false);
+    refresh(&mut services, &mut home, false);
     assert!(services.popup.view().is_none());
-    refresh_continue(&mut services, &mut home, true);
+    refresh(&mut services, &mut home, true);
     assert!(services.popup.view().is_some());
     services.popup.clear();
-    refresh_continue(&mut services, &mut home, true);
+    refresh(&mut services, &mut home, true);
     assert!(services.popup.view().is_none());
     write("data/mod/game", false);
     scan(&mut services);
-    refresh_continue(&mut services, &mut home, true);
+    refresh(&mut services, &mut home, true);
     assert_eq!(home.continue_notice.unwrap().1, "broken");
     services.popup.clear();
     write("data/mod/game", true);
@@ -1040,23 +1185,23 @@ mod tests {
       .storage
       .update_game_package_state(&id, &mut services.log, |s| s.enabled = false)
       .unwrap();
-    refresh_continue(&mut services, &mut home, true);
+    refresh(&mut services, &mut home, true);
     assert_eq!(home.continue_notice.unwrap().1, "disabled");
     services
       .storage
       .update_game_package_state(&id, &mut services.log, |s| s.enabled = true)
       .unwrap();
-    refresh_continue(&mut services, &mut home, true);
+    refresh(&mut services, &mut home, true);
     assert!(home.continue_notice.is_none());
     let path = services.storage.profile_package_state_path();
     let valid = fs::read(&path).unwrap();
     fs::write(&path, "{").unwrap();
     home.continue_version = None;
-    refresh_continue(&mut services, &mut home, true);
+    refresh(&mut services, &mut home, true);
     assert!(home.continue_retry.is_some());
     fs::write(path, valid).unwrap();
     home.continue_retry = Some(std::time::Instant::now());
-    refresh_continue(&mut services, &mut home, true);
+    refresh(&mut services, &mut home, true);
     assert!(home.continue_retry.is_none());
     fs::remove_file(root.join("data/mod/game/probe/scripts/main.lua")).unwrap();
     apply_home_command(HomeUiCommand::ContinueGame, &mut services, &mut world);

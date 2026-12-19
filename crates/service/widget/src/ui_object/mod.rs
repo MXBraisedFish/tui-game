@@ -13,14 +13,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use interactives::hit_area::{HitAreaEvent, HitAreaId, HitAreaObjects};
 use interactives::hyperlink::{HyperlinkEvent, HyperlinkId, HyperlinkObjects};
+use interactives::pointer::max_hit_order_at;
 use interactives::text_input::{TextInputEvent, TextInputObjects};
 use surfaces::markdown_view::{MarkdownEvent, MarkdownViewId, MarkdownViewObjects};
 use surfaces::progress_bar::ProgressBarObjects;
 use surfaces::scroll_box::{ScrollBoxEvent, ScrollBoxObjects};
 use surfaces::slice::SliceObjects;
-use surfaces::surface::SurfaceId;
+use surfaces::surface::{SurfaceId, SurfaceLayerBindings};
 use surfaces::table::TableObjects;
 use tg_core_input::InputActionEvent;
+use tg_service_canvas::{LayerBand, LayerGroupId};
 
 static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -40,6 +42,11 @@ static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
 /// * `tables` - The tables.
 pub struct UiObjectPool {
   id: u64,
+  pub(crate) layer_group: LayerGroupId,
+  pub(crate) layer_band: LayerBand,
+  pub(crate) band_priority: u16,
+  pub(crate) primary_layer_opaque: bool,
+  pub(crate) layer_bindings: RefCell<SurfaceLayerBindings>,
   render_order: u64,
   next_pointer_scope: u64,
   next_embedded_slice: u64,
@@ -149,6 +156,11 @@ impl UiObjectPool {
     let id = NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed);
     Self {
       id,
+      layer_group: LayerGroupId::DEFAULT_SESSION,
+      layer_band: LayerBand::Session,
+      band_priority: 0,
+      primary_layer_opaque: true,
+      layer_bindings: RefCell::new(SurfaceLayerBindings::default()),
       render_order: 0,
       next_pointer_scope: 0,
       next_embedded_slice: 0,
@@ -173,6 +185,38 @@ impl UiObjectPool {
   /// Return the current id.
   pub fn id(&self) -> u64 {
     self.id
+  }
+
+  /// Assign the canvas layer group, compositing band, and within-band priority for this pool.
+  pub fn set_layer_binding(&mut self, group: LayerGroupId, band: LayerBand, band_priority: u16) {
+    self.layer_group = group;
+    self.layer_band = band;
+    self.band_priority = band_priority;
+  }
+
+  /// Configure whether this pool's primary `"base"` layer slice covers lower bands when empty.
+  pub fn set_primary_layer_opaque(&mut self, opaque: bool) {
+    self.primary_layer_opaque = opaque;
+  }
+
+  /// Return the layer group owned by this pool.
+  pub fn layer_group(&self) -> LayerGroupId {
+    self.layer_group
+  }
+
+  /// Return the host compositing band assigned to this pool.
+  pub fn layer_band(&self) -> LayerBand {
+    self.layer_band
+  }
+
+  /// Return the within-band compositing priority assigned to this pool.
+  pub fn band_priority(&self) -> u16 {
+    self.band_priority
+  }
+
+  /// Return this pool's ordered surfaces from bottom to top.
+  pub fn surface_order(&self) -> &[SurfaceId] {
+    &self.surfaces
   }
 
   /// Allocate the next drawing-order value for hit-test precedence.
@@ -241,34 +285,37 @@ impl UiObjectPool {
   /// Controls use their owning surface rank before their frame drawing order. New interactive
   /// components must participate here so lower controls stop at the first consuming control.
   pub(crate) fn pointer_order_at(&self, x: u16, y: u16) -> Option<(usize, u64)> {
-    let area = self
-      .hit_areas
-      .areas
-      .values()
-      .filter(|state| !state.options.event_passthrough)
-      .filter_map(|state| state.hit)
-      .filter(|hit| hit.rect.contains(x, y))
-      .map(|hit| (hit.surface_rank, hit.order))
-      .max();
-    let link = self
-      .hyperlinks
-      .links
-      .values()
-      .filter(|state| !state.options.event_passthrough)
-      .filter_map(|state| state.hit)
-      .filter(|hit| hit.rect.contains(x, y))
-      .map(|hit| (hit.surface_rank, hit.order))
-      .max();
+    let area = max_hit_order_at(
+      x,
+      y,
+      self
+        .hit_areas
+        .areas
+        .values()
+        .filter(|state| !state.options.event_passthrough)
+        .filter_map(|state| state.hit),
+    );
+    let link = max_hit_order_at(
+      x,
+      y,
+      self
+        .hyperlinks
+        .links
+        .values()
+        .filter(|state| !state.options.event_passthrough)
+        .filter_map(|state| state.hit),
+    );
     let input = self.text_inputs.pointer_order_at(x, y);
-    let markdown = self
-      .markdown_views
-      .views
-      .values()
-      .filter(|view| !view.options.event_passthrough)
-      .flat_map(|view| &view.hits)
-      .filter(|hit| hit.rect.contains(x, y))
-      .map(|hit| (hit.surface_rank, hit.order))
-      .max();
+    let markdown = max_hit_order_at(
+      x,
+      y,
+      self
+        .markdown_views
+        .views
+        .values()
+        .filter(|view| !view.options.event_passthrough)
+        .flat_map(|view| view.hits.iter().map(|hit| hit.pointer)),
+    );
     let surface = self.pointer_surface_rank(x, y);
     let region = self
       .pointer_regions

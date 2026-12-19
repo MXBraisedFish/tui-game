@@ -1,7 +1,8 @@
 //! Boot loading page state, user commands, and terminal-cell presentation.
 
 use crate::host_engine::services::{
-  CanvasService, DrawTextParams, I18nService, LayoutService, RenderService, TextColor, TextMode,
+  CanvasService, DrawTextParams, I18nService, LayerId, LayoutService, RenderService, TextColor,
+  TextMode,
 };
 
 const PENDING_COLOR: TextColor = TextColor::Rgb {
@@ -157,18 +158,29 @@ impl BootLoadingUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `progress` - The progress.
   pub fn render(
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     progress: BootProgress,
   ) {
     let title = localized(i18n, "boot_loading.title", "TUI GAME is starting");
-    draw_centered(render, canvas, layout, 1, title, ACTIVE_COLOR.clone(), true);
+    draw_centered(
+      render,
+      canvas,
+      layer,
+      layout,
+      1,
+      title,
+      ACTIVE_COLOR.clone(),
+      true,
+    );
 
     let list_height = BootStage::ALL.len() as u16;
     let list_y = layout
@@ -188,6 +200,7 @@ impl BootLoadingUi {
       draw_centered(
         render,
         canvas,
+        layer,
         layout,
         list_y.saturating_add(index as u16),
         text,
@@ -201,8 +214,9 @@ impl BootLoadingUi {
       let x = layout.resolve_host_x(LayoutService::ALIGN_CENTER, bar_width, 0);
       let y = list_y.saturating_add(list_height).saturating_add(2);
       let filled = ((bar_width as f32) * progress.total_progress()).round() as u16;
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &plain_text(
           x,
           y,
@@ -212,8 +226,9 @@ impl BootLoadingUi {
         ),
       );
       if filled > 0 {
-        render.draw_host_text(
+        render.draw_formatted_text(
           canvas,
+          layer,
           &plain_text(
             x,
             y,
@@ -240,9 +255,11 @@ fn localized(i18n: &I18nService, key: &str, english: &str) -> String {
   }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_centered(
   render: &mut RenderService,
   canvas: &mut CanvasService,
+  layer: LayerId,
   layout: &LayoutService,
   y: u16,
   text: String,
@@ -251,7 +268,7 @@ fn draw_centered(
 ) {
   let width = layout.get_text_width(&text, None);
   let x = layout.resolve_host_x(LayoutService::ALIGN_CENTER, width, 0);
-  render.draw_host_text(canvas, &plain_text(x, y, text, color, bold));
+  render.draw_formatted_text(canvas, layer, &plain_text(x, y, text, color, bold));
 }
 
 fn plain_text(

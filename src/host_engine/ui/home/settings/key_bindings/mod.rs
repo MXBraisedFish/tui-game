@@ -10,9 +10,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
-  RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxService,
-  TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner,
+  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent,
+  UiObjectPool, UiObjectPoolOwner,
 };
 
 const MENU_LEN: usize = 2;
@@ -36,8 +36,6 @@ pub struct KeyBindingsUi {
   runtime_objects: RuntimeObjectPool,
   back_area: HitAreaId,
   menu_areas: [HitAreaId; MENU_LEN],
-  global: GlobalKeyBindingsUi,
-  game: GameKeyBindingsUi,
 }
 
 impl UiObjectPoolOwner for KeyBindingsUi {
@@ -62,17 +60,7 @@ impl RuntimeObjectPoolOwner for KeyBindingsUi {
 
 impl KeyBindingsUi {
   /// Create the key bindings view and allocate its owned UI objects.
-  ///
-  /// # Arguments
-  ///
-  /// * `hit_area` - The hit area.
-  /// * `text_input` - The text input.
-  /// * `scroll_box` - The scroll box.
-  pub fn init(
-    hit_area: &HitAreaService,
-    text_input: &TextInputService,
-    scroll_box: &ScrollBoxService,
-  ) -> Self {
+  pub fn init(hit_area: &HitAreaService) -> Self {
     let mut objects = UiObjectPool::new();
     Self {
       selected: 0,
@@ -80,19 +68,7 @@ impl KeyBindingsUi {
       menu_areas: std::array::from_fn(|_| hit_area.create(&mut objects, HitAreaOptions::default())),
       objects,
       runtime_objects: RuntimeObjectPool::new(),
-      global: GlobalKeyBindingsUi::init(hit_area),
-      game: GameKeyBindingsUi::init(hit_area, text_input, scroll_box),
     }
-  }
-
-  /// Return mutable access to the owned global.
-  pub fn global_mut(&mut self) -> &mut GlobalKeyBindingsUi {
-    &mut self.global
-  }
-
-  /// Return mutable access to the owned game.
-  pub fn game_mut(&mut self) -> &mut GameKeyBindingsUi {
-    &mut self.game
   }
 
   /// Return the shortcuts currently enabled by the key bindings view.
@@ -167,6 +143,7 @@ impl KeyBindingsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -174,20 +151,22 @@ impl KeyBindingsUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
   ) {
     let viewport = layout.developer_viewport_rect();
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     let title = i18n.get_runtime_text("key_bindings", "key_bindings.title");
     let title_width = layout.get_text_width(&title, None);
     let title_x =
       viewport
         .x
         .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, title_width, 0));
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: title_x,
         y: viewport.y.saturating_add(1),
@@ -238,8 +217,9 @@ impl KeyBindingsUi {
         width,
         height: 1,
       };
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x,
           y: rect.y,
@@ -247,14 +227,21 @@ impl KeyBindingsUi {
           ..Default::default()
         },
       );
-      hit_area.render_host(&mut self.objects, self.menu_areas[index], rect, canvas);
+      hit_area.render(
+        &mut self.objects,
+        self.menu_areas[index],
+        layer,
+        rect,
+        canvas,
+      );
     }
 
     for (index, line) in hint_lines.iter().enumerate() {
       let text = format!("f%<fg:rgb(85,87,83)>{line}</fg>");
       let width = layout.get_text_width(&text, Some(&params));
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: viewport
             .x

@@ -55,17 +55,29 @@ pub(super) fn effect(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
           false,
         )?,
       };
-      let surface = if scope(&table, method, LuaEffectScope::Canvas)? == LuaEffectScope::Slice {
-        Some(match parse_draw_target(&table, method, &cells_state)? {
-          LuaDrawTarget::Base => tg_service_canvas::CellSurface::Base,
-          LuaDrawTarget::Slice(id) => tg_service_canvas::CellSurface::Slice(id),
-        })
-      } else {
-        None
+      let surface_target =
+        if scope(&table, method, LuaEffectScope::Canvas)? == LuaEffectScope::Slice {
+          Some(parse_draw_target(&table, method, &cells_state)?)
+        } else {
+          None
+        };
+      let (snapshot, surface) = {
+        let borrowed = cells_state.borrow();
+        let surface = surface_target.map(|target| {
+          borrowed
+            .completed_frame_layers
+            .get(&target)
+            .copied()
+            .map(tg_service_canvas::CellSurface)
+        });
+        (borrowed.completed_frame.clone(), surface)
       };
-      let snapshot = cells_state.borrow().completed_frame.clone();
       let result = lua.create_table()?;
-      let cells = snapshot.map_or_else(Vec::new, |snapshot| snapshot.cells(surface, region));
+      let cells = match (snapshot, surface) {
+        (Some(snapshot), None) => snapshot.cells(None, region),
+        (Some(snapshot), Some(Some(surface))) => snapshot.cells(Some(surface), region),
+        _ => Vec::new(),
+      };
       result.raw_set("n", cells.len())?;
       for (index, cell) in cells.iter().enumerate() {
         result.raw_set(index + 1, process::cell_table(lua, cell, (0, 0))?)?;

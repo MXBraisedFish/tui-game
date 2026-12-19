@@ -76,9 +76,9 @@ pub(crate) fn main() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.begin_render();
-  pool.prepare_canvas(&mut canvas, &layout);
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
   let view = widget
-    .begin_draw(&mut pool, &mut canvas, None, (-2, -1))
+    .begin_draw(&mut pool, &mut canvas, primary, (-2, -1))
     .unwrap();
   assert_eq!(
     view.clip,
@@ -89,17 +89,19 @@ pub(crate) fn main() {
       height: 4
     }
   );
-  let surface = pool.allocate_embedded_slice();
-  canvas.prepare_embedded_slice(surface, view.clip, view.origin, view.rank, None, false);
-  assert!(canvas.text_at_on(
-    surface,
+  let child = canvas
+    .create_embedded_layer(primary, view.clip, view.origin, view.rank, None, false)
+    .unwrap();
+  assert!(canvas.draw_text_at(
+    child,
     1,
     0,
     &tg_service_text_layout::DrawTextParams::new(0, 0, "OK")
   ));
-  canvas.composite_embedded_slice(surface, None);
+  canvas.flatten_layer_into(child, primary);
+  canvas.set_layer_visible(child, false);
   pool.end_pointer_scope();
-  assert_eq!(canvas.cell_at(0, 0).unwrap().text, "O");
+  assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "O");
   let wheel = MouseEvent {
     kind: MouseEventKind::Scroll,
     button: None,

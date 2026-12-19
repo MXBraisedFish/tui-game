@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::host_engine::services::{CanvasService, Rect};
+use crate::host_engine::services::{CanvasService, LayerId, Rect};
 use crate::host_engine::services::{
   DrawTextParams, I18nService, LayoutService, ProgressBarFillOrigin, ProgressBarId,
   ProgressBarOptions, ProgressBarSegmentStyle, ProgressBarService, RenderService,
@@ -68,14 +68,17 @@ impl ExportLoadingUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `progress_bar` - The progress bar.
   /// * `time` - The time.
+  #[allow(clippy::too_many_arguments)]
   pub fn render(
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     progress_bar: &ProgressBarService,
@@ -98,8 +101,9 @@ impl ExportLoadingUi {
 
     let start_y = size.height.saturating_sub(3) / 2;
     let tip_width = layout.get_text_width(&tip, None);
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, tip_width, 0),
         y: start_y,
@@ -113,9 +117,10 @@ impl ExportLoadingUi {
       return;
     }
 
-    let _ = progress_bar.render_host(
+    let _ = progress_bar.render(
       &self.objects,
       self.bar,
+      layer,
       Rect {
         x: 12,
         y: start_y.saturating_add(2),

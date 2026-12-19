@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  CanvasService, DrawTextParams, I18nService, LayoutService, ProgressBarFillOrigin, ProgressBarId,
-  ProgressBarOptions, ProgressBarSegmentStyle, ProgressBarService, Rect, RenderService,
-  RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle, TimeService,
-  TimerId, UiObjectPool, UiObjectPoolOwner,
+  CanvasService, DrawTextParams, I18nService, LayerId, LayoutService, ProgressBarFillOrigin,
+  ProgressBarId, ProgressBarOptions, ProgressBarSegmentStyle, ProgressBarService, Rect,
+  RenderService, RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle,
+  TimeService, TimerId, UiObjectPool, UiObjectPoolOwner,
 };
 
 /// The state and owned widgets of the language loading view.
@@ -67,14 +67,17 @@ impl LanguageLoadingUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `progress_bar` - The progress bar.
   /// * `time` - The time.
+  #[allow(clippy::too_many_arguments)]
   pub fn render(
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     progress_bar: &ProgressBarService,
@@ -91,8 +94,9 @@ impl LanguageLoadingUi {
     );
     let tip_w = layout.get_text_width(&tip, None);
     let start_y = size.height.saturating_sub(3) / 2;
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, tip_w, 0),
         y: start_y,
@@ -103,9 +107,10 @@ impl LanguageLoadingUi {
 
     let bar_w = size.width.saturating_sub(24);
     if bar_w > 0 {
-      let _ = progress_bar.render_host(
+      let _ = progress_bar.render(
         &self.objects,
         self.bar,
+        layer,
         Rect {
           x: 12,
           y: start_y.saturating_add(2),

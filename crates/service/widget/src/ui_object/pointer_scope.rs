@@ -57,24 +57,22 @@ impl UiObjectPool {
           .areas
           .get(&id)
           .and_then(|state| state.hit)
-          .map(|hit| (hit.surface_rank, hit.order))
+          .map(|hit| hit.z_key())
       } else if let Some(id) = event.hyperlink_id() {
         self
           .hyperlinks
           .links
           .get(&id)
           .and_then(|state| state.hit)
-          .map(|hit| (hit.surface_rank, hit.order))
+          .map(|hit| hit.z_key())
       } else if let Some(id) = event.text_input_id() {
         self.text_inputs.pointer_order(id)
       } else if let Some(id) = event.markdown_id() {
-        self.markdown_views.views.get(&id).and_then(|state| {
-          state
-            .hits
-            .iter()
-            .map(|hit| (hit.surface_rank, hit.order))
-            .max()
-        })
+        self
+          .markdown_views
+          .views
+          .get(&id)
+          .and_then(|state| state.hits.iter().map(|hit| hit.pointer.z_key()).max())
       } else {
         None
       };
@@ -114,7 +112,7 @@ impl UiObjectPool {
         .links
         .get(id)
         .and_then(|state| state.hit)
-        .is_some_and(|hit| self.pointer_rect_is_visible(hit.rect, hit.surface_rank, hit.order))
+        .is_some_and(|hit| hit.is_visible(self))
     });
     self.hyperlinks.pressed = pressed_links;
     text_input.release_hidden_focus(self);
@@ -132,10 +130,10 @@ impl UiObjectPool {
     self.next_pointer_scope += 1;
     PointerScopeId(self.next_pointer_scope)
   }
-  /// Allocate a private canvas identity outside the user slice identifier range.
-  pub fn allocate_embedded_slice(&mut self) -> tg_service_canvas::SliceId {
+  /// Allocate a private surface identity outside the user slice identifier range.
+  pub fn allocate_embedded_slice(&mut self) -> crate::SliceId {
     self.next_embedded_slice += 1;
-    tg_service_canvas::SliceId(u64::MAX - self.next_embedded_slice)
+    crate::SliceId(u64::MAX - self.next_embedded_slice)
   }
   /// Enter an ancestor-clipped pointer scope; reject cycles and nesting deeper than 32.
   pub fn begin_pointer_scope(&mut self, id: PointerScopeId, clip: Rect) -> bool {
@@ -166,7 +164,29 @@ impl UiObjectPool {
   }
   /// Refresh root-layer occlusion after detaching embedded surfaces from global composition.
   pub fn refresh_pointer_surfaces(&self, canvas: &tg_service_canvas::CanvasService) {
-    *self.pointer_surfaces.borrow_mut() = canvas.pointer_surfaces();
+    let mut surfaces = Vec::new();
+    for layer in canvas.pointer_layers() {
+      if layer.group == self.layer_group && layer.hit_rank > 0 {
+        surfaces.push((layer.rect, layer.hit_rank, layer.event_passthrough));
+      }
+    }
+    let viewport = canvas.group_viewport(self.layer_group);
+    let bindings = self.layer_bindings.borrow();
+    for binding in bindings.scroll_boxes.values() {
+      if !binding.visible {
+        continue;
+      }
+      let occupied = Rect {
+        x: viewport.x.saturating_add(binding.layout.occupied_rect.x),
+        y: viewport.y.saturating_add(binding.layout.occupied_rect.y),
+        width: binding.layout.occupied_rect.width,
+        height: binding.layout.occupied_rect.height,
+      };
+      if occupied.width > 0 && occupied.height > 0 {
+        surfaces.push((occupied, binding.rank, false));
+      }
+    }
+    *self.pointer_surfaces.borrow_mut() = surfaces;
   }
   pub(crate) fn scope_contains_order(&self, scope: PointerScopeId, order: u64) -> bool {
     let mut current = self.order_scopes.get(&order).copied();
@@ -210,10 +230,14 @@ impl UiObjectPool {
     }
     self.text_inputs.invalidate_orders(&orders);
     for view in self.markdown_views.views.values_mut() {
-      if view.hits.iter().any(|hit| orders.contains(&hit.order)) {
+      if view
+        .hits
+        .iter()
+        .any(|hit| orders.contains(&hit.pointer.order))
+      {
         view.pressed = None;
       }
-      view.hits.retain(|hit| !orders.contains(&hit.order));
+      view.hits.retain(|hit| !orders.contains(&hit.pointer.order));
     }
   }
 }

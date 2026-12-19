@@ -41,16 +41,17 @@ fn main() {
   });
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
-  pool.prepare_canvas(&mut canvas, &layout);
-  assert!(service.render_at(&pool, id, None, (-2, 0), 10, &mut canvas));
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
+  let slice_layer = pool.slice_layer(slice).unwrap();
+  assert!(service.render_at(&pool, id, primary, (-2, 0), 10, &mut canvas));
   let text = (0..8)
-    .map(|x| canvas.cell_at(x, 0).unwrap().text.as_str())
+    .map(|x| canvas.layer_cell(primary, x, 0).unwrap().text.as_str())
     .collect::<String>();
   assert_eq!(text, "CPPPRRRR");
-  assert!(service.render_at(&pool, id, Some(slice), (-2, 0), 10, &mut canvas));
+  assert!(service.render_at(&pool, id, slice_layer, (-2, 0), 10, &mut canvas));
   let hit = canvas
-    .slice_hit_rect(
-      slice,
+    .layer_hit_rect(
+      slice_layer,
       Rect {
         x: 0,
         y: 0,
@@ -60,18 +61,18 @@ fn main() {
     )
     .unwrap();
   assert_eq!(hit.0.y, 2);
-  assert!(!service.render_at(&pool, id, None, (i32::MIN, 0), 10, &mut canvas));
-  assert!(!service.render_at(&pool, id, None, (i32::MAX, 0), 10, &mut canvas));
+  assert!(!service.render_at(&pool, id, primary, (i32::MIN, 0), 10, &mut canvas));
+  assert!(!service.render_at(&pool, id, primary, (i32::MAX, 0), 10, &mut canvas));
   let mut invalid = options.clone();
   invalid.remaining.ch = '界';
   assert!(!service.set_options(&mut pool, id, invalid));
   options.origin = ProgressBarFillOrigin::Right;
   assert!(service.set_options(&mut pool, id, options));
-  assert!(service.render_at(&pool, id, None, (0, 1), 10, &mut canvas));
-  assert_eq!(canvas.cell_at(0, 1).unwrap().text, "R");
-  assert_eq!(canvas.cell_at(9, 1).unwrap().text, "C");
-  assert!(service.render_at(&pool, id, None, (-65530, 2), 65535, &mut canvas));
-  assert_eq!(canvas.cell_at(4, 2).unwrap().text, "C");
+  assert!(service.render_at(&pool, id, primary, (0, 1), 10, &mut canvas));
+  assert_eq!(canvas.layer_cell(primary, 0, 1).unwrap().text, "R");
+  assert_eq!(canvas.layer_cell(primary, 9, 1).unwrap().text, "C");
+  assert!(service.render_at(&pool, id, primary, (-65530, 2), 65535, &mut canvas));
+  assert_eq!(canvas.layer_cell(primary, 4, 2).unwrap().text, "C");
   assert!(service.remove(&mut pool, id));
-  assert!(!service.render_at(&pool, id, None, (0, 0), 10, &mut canvas));
+  assert!(!service.render_at(&pool, id, primary, (0, 0), 10, &mut canvas));
 }

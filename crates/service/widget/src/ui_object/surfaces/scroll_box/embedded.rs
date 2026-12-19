@@ -1,11 +1,16 @@
 //! Dynamic scrollbox geometry, frame ownership and scrollbar interaction.
 
-use super::{ScrollbarAxis, scrollbar_thumb_rect};
+use super::core::{
+  clip_rect, paint_scrollbars, resolve_scrollbar_visibility, scroll_offset_from_thumb_position,
+  scrollbar_style_chars_valid, scrollbar_thumb_rect, wheel_scroll_delta,
+};
+use super::{ScrollbarAxis, ScrollbarVisibility};
 use crate::{PointerScopeId, ScrollbarStyle, UiObjectPool};
-use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
+use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_core_style::{TextColor, TextStyle};
-use tg_service_canvas::{CanvasService, SliceId};
+use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_layout::{Rect, Size};
+use tg_service_render::RenderService;
 
 /// Configuration of a dynamically embedded scrollbox.
 ///
@@ -267,16 +272,18 @@ impl ScrollBoxWidget {
   ///
   /// * `pool` - The owning interaction pool.
   /// * `canvas` - The destination canvas.
-  /// * `parent` - The parent slice, or the base.
+  /// * `parent` - The parent layer slice.
   /// * `position` - The signed parent-local frame origin.
   pub fn begin_draw(
     &mut self,
     pool: &mut UiObjectPool,
     canvas: &mut CanvasService,
-    parent: Option<SliceId>,
+    parent: LayerId,
     position: (i32, i32),
   ) -> Option<ScrollBoxContentView> {
-    let (parent_clip, parent_origin, rank) = canvas.surface_geometry(parent)?;
+    let geom = canvas.layer_geometry(parent)?;
+    let (parent_clip, parent_origin, rank) =
+      (geom.physical_clip, geom.content_origin, geom.hit_rank);
     let origin = (
       i64::from(parent_origin.0) + i64::from(position.0),
       i64::from(parent_origin.1) + i64::from(position.1),
@@ -315,69 +322,30 @@ impl ScrollBoxWidget {
       rank,
       order,
     });
-    paint(
+    RenderService::new().draw_filled_rect_styled(
       canvas,
       parent,
-      clip,
-      parent_origin,
+      i32::from(clip.x) - parent_origin.0,
+      i32::from(clip.y) - parent_origin.1,
+      clip.width,
+      clip.height,
       ' ',
       TextStyle {
-        background: self.options.background.clone(),
+        background: self.options.background,
         ..Default::default()
       },
     );
-    for (track, thumb, vertical) in layout
-      .vertical
-      .map(|(a, b)| (a, b, true))
-      .into_iter()
-      .chain(layout.horizontal.map(|(a, b)| (a, b, false)))
-    {
-      let style = &self.options.style;
-      for (rect, ch, mut text_style) in [
-        (
-          track,
-          if vertical {
-            style.track_char
-          } else {
-            style.h_track_char
-          },
-          if vertical {
-            style.track_style.clone()
-          } else {
-            style.h_track_style.clone()
-          },
-        ),
-        (
-          thumb,
-          if vertical {
-            style.thumb_char
-          } else {
-            style.h_thumb_char
-          },
-          if vertical {
-            style.thumb_style.clone()
-          } else {
-            style.h_thumb_style.clone()
-          },
-        ),
-      ] {
-        if text_style.background.is_none() {
-          text_style.background.clone_from(&self.options.background);
-        }
-        let rect = clip_rect(
-          (
-            i64::from(origin.0) + i64::from(rect.x),
-            i64::from(origin.1) + i64::from(rect.y),
-          ),
-          Size {
-            width: rect.width,
-            height: rect.height,
-          },
-          clip,
-        );
-        paint(canvas, parent, rect, parent_origin, ch, text_style);
-      }
-    }
+    paint_scrollbars(
+      canvas,
+      parent,
+      origin,
+      parent_origin,
+      Some(clip),
+      layout.horizontal,
+      layout.vertical,
+      &self.options.style,
+      self.options.background,
+    );
     Some(ScrollBoxContentView {
       clip: content_clip,
       origin: (
@@ -431,22 +399,16 @@ impl ScrollBoxWidget {
     }
     if event.kind == MouseEventKind::Scroll {
       let layout = self.layout();
-      let (x, y) = match event.scroll {
-        Some(ScrollDirection::Up) if self.options.wheel_vertical && layout.maximum.1 > 0 => {
-          (0, -i64::from(self.options.wheel_step_vertical))
-        }
-        Some(ScrollDirection::Down) if self.options.wheel_vertical && layout.maximum.1 > 0 => {
-          (0, i64::from(self.options.wheel_step_vertical))
-        }
-        Some(ScrollDirection::Left) if self.options.wheel_horizontal && layout.maximum.0 > 0 => {
-          (-i64::from(self.options.wheel_step_horizontal), 0)
-        }
-        Some(ScrollDirection::Right) if self.options.wheel_horizontal && layout.maximum.0 > 0 => {
-          (i64::from(self.options.wheel_step_horizontal), 0)
-        }
-        _ => return false,
+      let Some((x, y)) = wheel_scroll_delta(
+        event.scroll,
+        self.options.wheel_step_vertical,
+        self.options.wheel_step_horizontal,
+        self.options.wheel_vertical && layout.maximum.1 > 0,
+        self.options.wheel_horizontal && layout.maximum.0 > 0,
+      ) else {
+        return false;
       };
-      self.scroll_by(x, y);
+      self.scroll_by(i64::from(x), i64::from(y));
       return true;
     }
     if event.kind == MouseEventKind::Press && event.button == Some(MouseButton::Left) {
@@ -496,22 +458,22 @@ impl ScrollBoxWidget {
       ScrollbarAxis::Vertical => (
         i64::from(event.y) - i64::from(frame.origin.1),
         i64::from(track.y),
-        i64::from(track.height.saturating_sub(thumb.height)),
+        track.height.saturating_sub(thumb.height),
         layout.maximum.1,
       ),
       ScrollbarAxis::Horizontal => (
         i64::from(event.x) - i64::from(frame.origin.0),
         i64::from(track.x),
-        i64::from(track.width.saturating_sub(thumb.width)),
+        track.width.saturating_sub(thumb.width),
         layout.maximum.0,
       ),
     };
-    let value = if travel == 0 {
-      0
-    } else {
-      ((point - start - i64::from(drag.anchor)).clamp(0, travel) * i64::from(max) + travel / 2)
-        / travel
-    };
+    let value = i64::from(scroll_offset_from_thumb_position(
+      point - start - i64::from(drag.anchor),
+      travel,
+      max,
+      true,
+    ));
     match drag.axis {
       ScrollbarAxis::Vertical => self.scroll_to(i64::from(self.offset.0), value),
       ScrollbarAxis::Horizontal => self.scroll_to(value, i64::from(self.offset.1)),
@@ -523,38 +485,36 @@ fn valid(options: &ScrollBoxWidgetOptions) -> bool {
     && options.height > 0
     && options.wheel_step_vertical > 0
     && options.wheel_step_horizontal > 0
-    && [
-      options.style.track_char,
-      options.style.thumb_char,
-      options.style.h_track_char,
-      options.style.h_thumb_char,
-    ]
-    .into_iter()
-    .all(|ch| tg_core_unicode::char_width(ch) == 1)
+    && scrollbar_style_chars_valid(&options.style)
 }
 fn resolve(
   options: &ScrollBoxWidgetOptions,
   extent: Size,
   offset: (u16, u16),
 ) -> ScrollBoxWidgetLayout {
-  let mut vertical = options.always_show_scrollbar;
-  let mut horizontal = vertical && options.horizontal;
-  for _ in 0..4 {
-    let width = options
-      .width
-      .saturating_sub(u16::from(options.include_scrollbar && vertical));
-    let height = options
-      .height
-      .saturating_sub(u16::from(options.include_scrollbar && horizontal));
-    let next = (
-      options.always_show_scrollbar || extent.height > height,
-      options.horizontal && (options.always_show_scrollbar || extent.width > width),
-    );
-    if next == (vertical, horizontal) {
-      break;
-    }
-    (vertical, horizontal) = next;
-  }
+  let vertical_policy = if options.always_show_scrollbar {
+    ScrollbarVisibility::Always
+  } else {
+    ScrollbarVisibility::Auto
+  };
+  let horizontal_policy = if !options.horizontal {
+    ScrollbarVisibility::Never
+  } else if options.always_show_scrollbar {
+    ScrollbarVisibility::Always
+  } else {
+    ScrollbarVisibility::Auto
+  };
+  let (vertical, horizontal) = resolve_scrollbar_visibility(
+    Size {
+      width: options.width,
+      height: options.height,
+    },
+    extent,
+    vertical_policy,
+    horizontal_policy,
+    options.include_scrollbar,
+    options.include_scrollbar,
+  );
   let view = Size {
     width: options
       .width
@@ -639,56 +599,6 @@ fn resolve(
     maximum,
   }
 }
-/// Intersect a signed logical rectangle with a physical ancestor clip.
-///
-/// # Arguments
-///
-/// * `origin` - The signed physical top-left position of the logical rectangle.
-/// * `size` - The logical dimensions in terminal cells.
-/// * `clip` - The physical ancestor rectangle.
-pub fn clip_rect(origin: (i64, i64), size: Size, clip: Rect) -> Rect {
-  let left = origin
-    .0
-    .max(i64::from(clip.x))
-    .min(i64::from(clip.x) + i64::from(clip.width));
-  let top = origin
-    .1
-    .max(i64::from(clip.y))
-    .min(i64::from(clip.y) + i64::from(clip.height));
-  let right = (origin.0 + i64::from(size.width))
-    .min(i64::from(clip.x) + i64::from(clip.width))
-    .max(left);
-  let bottom = (origin.1 + i64::from(size.height))
-    .min(i64::from(clip.y) + i64::from(clip.height))
-    .max(top);
-  Rect {
-    x: left as u16,
-    y: top as u16,
-    width: (right - left) as u16,
-    height: (bottom - top) as u16,
-  }
-}
-
-fn paint(
-  canvas: &mut CanvasService,
-  parent: Option<SliceId>,
-  rect: Rect,
-  origin: (i32, i32),
-  ch: char,
-  style: TextStyle,
-) {
-  let text = ch.to_string().repeat(rect.width as usize);
-  for y in 0..rect.height {
-    let x = i32::from(rect.x) - origin.0;
-    let y = i32::from(rect.y) + i32::from(y) - origin.1;
-    match parent {
-      None => canvas.styled_text(x, y, &text, style.clone()),
-      Some(id) => {
-        canvas.styled_text_on(id, x, y, &text, style.clone());
-      }
-    }
-  }
-}
 
 #[cfg(test)]
 mod tests {
@@ -755,9 +665,9 @@ mod tests {
     let mut canvas = CanvasService::new();
     canvas.begin_frame(&layout);
     pool.begin_render();
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     widget
-      .begin_draw(&mut pool, &mut canvas, None, (1, 1))
+      .begin_draw(&mut pool, &mut canvas, primary, (1, 1))
       .unwrap();
     pool.end_pointer_scope();
     let mouse = |kind, x, y| MouseEvent {

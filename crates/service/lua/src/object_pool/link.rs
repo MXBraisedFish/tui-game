@@ -50,11 +50,10 @@ impl LuaObjectPool {
     if !self.links.contains_key(&id) {
       return;
     }
-    let slice = match target {
-      crate::LuaDrawTarget::Base => None,
-      crate::LuaDrawTarget::Slice(id) => Some(id),
+    let Some(layer) = self.resolve_target_layer(target) else {
+      return;
     };
-    HyperlinkService::new().render_at(&mut self.ui, HyperlinkId(id), slice, position, canvas);
+    HyperlinkService::new().render_at(&mut self.ui, HyperlinkId(id), layer, position, canvas);
   }
   pub(crate) fn translate_link_event(&self, event: HyperlinkEvent) -> Option<LuaEventData> {
     let HyperlinkEvent::Clicked {

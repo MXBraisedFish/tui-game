@@ -4,6 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use tg_core_input::MouseButton;
 
+use super::core::scroll_offset_from_thumb_position;
 use super::types::{ScrollBoxEvent, ScrollBoxId, ScrollBoxOptions, ScrollbarAxis};
 
 /// The retained state of scroll box drag.
@@ -47,17 +48,11 @@ impl ScrollBoxDragState {
   /// Resolve an anchored scrollbar drag into a clamped content scroll position.
   pub(crate) fn scroll_from_mouse(&self, mouse_pos: u16) -> u16 {
     let travel = self.track_size.saturating_sub(self.thumb_size);
-    if travel == 0 {
-      return 0;
-    }
     // Calculate drag displacement from the initial pointer and thumb positions, not the previous
     // frame.
-
-    let thumb_pos = (mouse_pos as i32 - self.drag_start_mouse as i32
-      + self.drag_start_thumb_pos as i32)
-      .max(0)
-      .min(travel as i32) as u16;
-    (thumb_pos as u32 * self.max_scroll as u32 / travel as u32) as u16
+    let thumb_pos = i64::from(mouse_pos) - i64::from(self.drag_start_mouse)
+      + i64::from(self.drag_start_thumb_pos);
+    scroll_offset_from_thumb_position(thumb_pos, travel, self.max_scroll, false)
   }
 }
 

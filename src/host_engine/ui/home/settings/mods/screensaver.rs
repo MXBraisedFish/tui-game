@@ -10,9 +10,9 @@ use super::{
 #[cfg(test)]
 use crate::host_engine::services::I18nService;
 use crate::host_engine::services::{
-  ActionMapEntry, HitAreaService, LayoutService, LogService, RuntimeObjectPool,
-  RuntimeObjectPoolOwner, ScrollBoxService, StorageService, TextInputService, UiEvent,
-  UiObjectPool, UiObjectPoolOwner,
+  ActionMapEntry, HitAreaService, LayoutService, PackageId, RuntimeObjectPool,
+  RuntimeObjectPoolOwner, ScrollBoxService, TextInputService, UiEvent, UiObjectPool,
+  UiObjectPoolOwner,
 };
 
 /// An application request produced by screensaver package interactions.
@@ -34,10 +34,20 @@ pub enum ScreensaverPackageCommand {
   ScrollInfoDown,
   /// The submit jump setting for screensaver package command.
   SubmitJump(String),
-  /// A request to toggle enabled.
-  ToggleEnabled,
-  /// A request to toggle debug.
-  ToggleDebug,
+  /// A request to toggle enabled for the selected screensaver package.
+  ToggleEnabled {
+    /// The selected package identifier.
+    package_id: PackageId,
+    /// The target enabled state.
+    enabled: bool,
+  },
+  /// A request to toggle debug mode for the selected screensaver package.
+  ToggleDebug {
+    /// The selected package identifier.
+    package_id: PackageId,
+    /// The target debug state.
+    debug: bool,
+  },
 }
 
 impl From<PackageManagerCommand> for ScreensaverPackageCommand {
@@ -51,8 +61,16 @@ impl From<PackageManagerCommand> for ScreensaverPackageCommand {
       PackageManagerCommand::ScrollInfoUp => Self::ScrollInfoUp,
       PackageManagerCommand::ScrollInfoDown => Self::ScrollInfoDown,
       PackageManagerCommand::SubmitJump(value) => Self::SubmitJump(value),
-      PackageManagerCommand::ToggleEnabled => Self::ToggleEnabled,
-      PackageManagerCommand::ToggleDebug => Self::ToggleDebug,
+      PackageManagerCommand::ToggleEnabled {
+        package_id,
+        enabled,
+      } => Self::ToggleEnabled {
+        package_id,
+        enabled,
+      },
+      PackageManagerCommand::ToggleDebug { package_id, debug } => {
+        Self::ToggleDebug { package_id, debug }
+      }
     }
   }
 }
@@ -148,18 +166,14 @@ impl ScreensaverPackageUi {
     self.core.submit_jump(text_input, value);
   }
 
-  /// Toggle the selected package's enabled state and persist the package profile.
-  pub fn toggle_selected_enabled(
-    &mut self,
-    storage: &StorageService,
-    log: &mut LogService,
-  ) -> bool {
-    self.core.toggle_selected_enabled(storage, log)
+  /// Reflect a persisted enabled state update on the matching package entry.
+  pub fn apply_entry_enabled(&mut self, package_id: &PackageId, enabled: bool) {
+    self.core.apply_entry_enabled(package_id, enabled);
   }
 
-  /// Toggle the selected package's debug state and persist the package profile.
-  pub fn toggle_selected_debug(&mut self, storage: &StorageService, log: &mut LogService) -> bool {
-    self.core.toggle_selected_debug(storage, log)
+  /// Reflect a persisted debug state update on the matching package entry.
+  pub fn apply_entry_debug(&mut self, package_id: &PackageId, debug: bool) {
+    self.core.apply_entry_debug(package_id, debug);
   }
 
   /// Scroll the selected entry's detail viewport by the requested row delta.

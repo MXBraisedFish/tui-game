@@ -1,11 +1,14 @@
-//! Composition of clipped base, host, widget, and top-layer cells.
+//! Multi-band unified layer-slice composition over a non-drawable background base.
 
-use super::{ComposedCell, ComposedFrame};
-use tg_core_style::{CanvasCell, TextColor};
+use std::collections::HashSet;
+
+use tg_core_geometry::Rect;
+use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TextColor};
 use tg_core_unicode::graphemes;
-use tg_service_canvas::CanvasService;
 use tg_service_canvas::buffer::CanvasBuffer;
-use tg_service_canvas::{CellSource, CellSurface, PreparedScrollBox, PreparedSurface};
+use tg_service_canvas::{
+  CanvasService, CellSource, CellSurface, LayerBand, LayerGroupId, LayerId, LayerSlice,
+};
 
 trait CompositionTarget {
   fn background(&self, x: u16, y: u16) -> Option<Option<TextColor>>;
@@ -28,10 +31,11 @@ impl PresentationGrid<'_> {
 impl CompositionTarget for PresentationGrid<'_> {
   fn background(&self, x: u16, y: u16) -> Option<Option<TextColor>> {
     self.index(x, y).map(|index| match &self.cells[index] {
-      ComposedCell::Text(cell) => cell.style.background.clone(),
+      ComposedCell::Text(cell) => cell.style.background,
       ComposedCell::Empty => None,
     })
   }
+
   fn write(&mut self, x: u16, y: u16, mut cell: CanvasCell, _source: Option<CellSource>) {
     // Presentation needs a physical space; completed-frame queries retain logical empty text.
     if cell.text.is_empty() && !cell.is_continuation() {
@@ -45,120 +49,256 @@ impl CompositionTarget for PresentationGrid<'_> {
 
 impl CompositionTarget for CanvasBuffer {
   fn background(&self, x: u16, y: u16) -> Option<Option<TextColor>> {
-    self.get(x, y).map(|cell| cell.style.background.clone())
+    self.get(x, y).map(|cell| cell.style.background)
   }
+
   fn write(&mut self, x: u16, y: u16, cell: CanvasCell, source: Option<CellSource>) {
     self.set_composited(x, y, cell, source);
   }
 }
 
-/// The frame compositor representation used by this module.
+/// Stateless compositor turning unified multi-band layer slices into a [`ComposedFrame`].
+#[derive(Clone, Copy, Debug, Default)]
 pub struct FrameCompositor;
 
-impl Default for FrameCompositor {
-  fn default() -> Self {
-    Self::new()
-  }
-}
-
 impl FrameCompositor {
-  /// Create a frame compositor with its initial state.
+  /// Create a frame compositor instance.
   pub fn new() -> Self {
     Self
   }
 
-  /// Combine prepared drawing surfaces into the frame presented to the physical terminal.
+  /// Combine all visible layer slices over the non-drawable background base in strict host band
+  /// order: `Session < HostChrome < Overlay < SystemPopup`.
   pub fn compose(&self, canvas: &CanvasService) -> ComposedFrame {
-    let host = canvas.host_buffer();
-    let width = host.width();
-    let height = host.height();
+    let backdrop = canvas.background();
+    let width = backdrop.size.width;
+    let height = backdrop.size.height;
     let mut composed = ComposedFrame::new(width, height);
+    let mut blank = CanvasCell::blank();
+    blank.style.background = backdrop.background;
     let cells = composed.cells_mut();
-    cells.fill(ComposedCell::Text(CanvasCell::blank()));
+    cells.fill(ComposedCell::Text(blank));
+
     let mut frame = PresentationGrid {
       cells,
       width,
       height,
     };
 
-    let viewport = canvas.viewport();
-    if let Some(buffer) = canvas.composed_canvas() {
-      if viewport.x == 0 && viewport.y == 0 && buffer.width() == width && buffer.height() == height
+    let mut overridden_groups = HashSet::new();
+    let mut drew_any = false;
+
+    for layer in canvas.ordered_layers() {
+      if !layer.spec.visible {
+        continue;
+      }
+      if layer.spec.band == LayerBand::Session
+        && let Some(override_buf) = canvas.group_composed_override(layer.spec.group)
       {
-        blit_opaque_full(frame.cells, buffer);
-      } else {
-        overlay(&mut frame, buffer, viewport.x, viewport.y, true);
-      }
-    } else if viewport.x == 0
-      && viewport.y == 0
-      && canvas.base_buffer().width() == width
-      && canvas.base_buffer().height() == height
-    {
-      blit_opaque_full(frame.cells, canvas.base_buffer());
-      for surface in canvas.prepared_surfaces() {
-        match surface {
-          PreparedSurface::Slice(slice) if slice.visible => overlay_slice(
-            &mut frame,
-            slice,
-            viewport.x.saturating_add(slice.rect.x),
-            viewport.y.saturating_add(slice.rect.y),
-          ),
-          PreparedSurface::ScrollBox(scroll_box) if scroll_box.visible => {
-            overlay_scroll_box(&mut frame, scroll_box, viewport.x, viewport.y)
+        if overridden_groups.insert(layer.spec.group) {
+          let viewport = canvas.group_viewport(layer.spec.group);
+          if !drew_any
+            && viewport.x == 0
+            && viewport.y == 0
+            && override_buf.width() == width
+            && override_buf.height() == height
+            && backdrop.background.is_none()
+          {
+            blit_opaque_full(frame.cells, override_buf);
+          } else {
+            let opaque = canvas
+              .primary_layer(layer.spec.group)
+              .and_then(|id| canvas.layer(id))
+              .is_none_or(|primary| primary.spec.opaque);
+            overlay_buffer(&mut frame, override_buf, viewport.x, viewport.y, opaque);
           }
-          _ => {}
+          drew_any = true;
         }
+        continue;
       }
-    } else {
-      overlay(
-        &mut frame,
-        canvas.base_buffer(),
-        viewport.x,
-        viewport.y,
-        true,
-      );
-      for surface in canvas.prepared_surfaces() {
-        match surface {
-          PreparedSurface::Slice(slice) if slice.visible => overlay_slice(
-            &mut frame,
-            slice,
-            viewport.x.saturating_add(slice.rect.x),
-            viewport.y.saturating_add(slice.rect.y),
-          ),
-          PreparedSurface::ScrollBox(scroll_box) if scroll_box.visible => {
-            overlay_scroll_box(&mut frame, scroll_box, viewport.x, viewport.y)
-          }
-          _ => {}
-        }
+
+      let Some(clip) = canvas.resolved_layer_clip(layer.id) else {
+        continue;
+      };
+      let viewport = canvas.group_viewport(layer.spec.group);
+      let layer_origin_x = viewport.x.saturating_add(layer.spec.rect.x);
+      let layer_origin_y = viewport.y.saturating_add(layer.spec.rect.y);
+
+      if !drew_any
+        && layer.spec.opaque
+        && layer.spec.background.is_none()
+        && layer.spec.scroll_x == 0
+        && layer.spec.scroll_y == 0
+        && clip.x == 0
+        && clip.y == 0
+        && clip.width == width
+        && clip.height == height
+        && layer_origin_x == 0
+        && layer_origin_y == 0
+        && layer.buffer.width() == width
+        && layer.buffer.height() == height
+        && backdrop.background.is_none()
+      {
+        blit_opaque_full(frame.cells, &layer.buffer);
+        drew_any = true;
+        continue;
       }
+
+      composite_layer(&mut frame, layer, clip, layer_origin_x, layer_origin_y);
+      drew_any = true;
     }
-    overlay(&mut frame, host, 0, 0, false);
-    overlay(&mut frame, canvas.top_buffer(), 0, 0, false);
 
     composed
   }
 
-  /// Compose developer surfaces in base coordinates before host and top-layer overlays.
+  /// Compose only the visible layers belonging to `group` in group-local coordinates.
   ///
-  /// Preserve unwritten cells so character shaders can distinguish empty space from explicit
-  /// spaces. Retain the original surfaces for pointer routing and subsequent frame preparation.
-  pub fn compose_canvas(&self, canvas: &CanvasService) -> CanvasBuffer {
-    let viewport = canvas.viewport();
+  /// Preserves unwritten cells and original [`CellSource`] ownership so per-session shaders and
+  /// completed-frame queries remain isolated from other sessions and host bands.
+  pub fn compose_group(&self, canvas: &CanvasService, group: LayerGroupId) -> CanvasBuffer {
+    let viewport = canvas.group_viewport(group);
     let mut frame = CanvasBuffer::new(viewport.width, viewport.height);
-    frame.track_cell_sources(CellSurface::Base);
-    overlay(&mut frame, canvas.base_buffer(), 0, 0, false);
-    for surface in canvas.prepared_surfaces() {
-      match surface {
-        PreparedSurface::Slice(slice) if slice.visible => {
-          overlay_slice(&mut frame, slice, slice.rect.x, slice.rect.y)
-        }
-        PreparedSurface::ScrollBox(scroll_box) if scroll_box.visible => {
-          overlay_scroll_box(&mut frame, scroll_box, 0, 0)
-        }
-        _ => {}
+    if let Some(primary) = canvas.primary_layer(group) {
+      frame.track_cell_sources(CellSurface(primary));
+    }
+    for layer in canvas.ordered_group_layers(group) {
+      if !layer.spec.visible {
+        continue;
       }
+      let Some(phys_clip) = canvas.resolved_layer_clip(layer.id) else {
+        continue;
+      };
+      let local_clip = Rect {
+        x: phys_clip.x.saturating_sub(viewport.x),
+        y: phys_clip.y.saturating_sub(viewport.y),
+        width: phys_clip.width,
+        height: phys_clip.height,
+      };
+      composite_layer(
+        &mut frame,
+        layer,
+        local_clip,
+        layer.spec.rect.x,
+        layer.spec.rect.y,
+      );
     }
     frame
+  }
+
+  /// Temporarily compose `root` and all visible descendant layers into a root-local buffer while
+  /// keeping each underlying [`LayerSlice`] buffer independent.
+  ///
+  /// Preserves original [`CellSource`] ownership so parent-level slice shaders can read embedded
+  /// child characters and project updates back to each cell's original owning layer.
+  pub fn compose_layer_subtree(
+    &self,
+    canvas: &CanvasService,
+    root: LayerId,
+  ) -> Option<CanvasBuffer> {
+    let root_layer = canvas.layer(root)?;
+    if !root_layer.spec.visible {
+      return None;
+    }
+    let root_viewport = canvas.group_viewport(root_layer.spec.group);
+    let root_origin_x = i32::from(root_viewport.x) + i32::from(root_layer.spec.rect.x);
+    let root_origin_y = i32::from(root_viewport.y) + i32::from(root_layer.spec.rect.y);
+
+    let mut frame = CanvasBuffer::new(root_layer.buffer.width(), root_layer.buffer.height());
+    frame.track_cell_sources(CellSurface(root));
+
+    let root_clip = Rect {
+      x: 0,
+      y: 0,
+      width: root_layer.buffer.width(),
+      height: root_layer.buffer.height(),
+    };
+    composite_layer(&mut frame, root_layer, root_clip, 0, 0);
+
+    for child_id in canvas.layer_descendants(root) {
+      let Some(child) = canvas.layer(child_id) else {
+        continue;
+      };
+      let Some(child_phys_clip) = canvas.resolved_layer_clip(child_id) else {
+        continue;
+      };
+      let Some(root_phys_clip) = canvas.resolved_layer_clip(root) else {
+        continue;
+      };
+      let Some(overlap) = intersect_rects(child_phys_clip, root_phys_clip) else {
+        continue;
+      };
+      let child_viewport = canvas.group_viewport(child.spec.group);
+      let child_origin_x = i32::from(child_viewport.x) + i32::from(child.spec.rect.x);
+      let child_origin_y = i32::from(child_viewport.y) + i32::from(child.spec.rect.y);
+
+      for py in overlap.y..overlap.y.saturating_add(overlap.height) {
+        let src_y = (i32::from(py) - child_origin_y + i32::from(child.spec.scroll_y)) as u16;
+        if !child.spec.opaque && !child.buffer.is_row_written(src_y) {
+          continue;
+        }
+        let dst_y = (i32::from(py) - root_origin_y + i32::from(root_layer.spec.scroll_y)) as u16;
+        if dst_y >= frame.height() {
+          continue;
+        }
+        for px in overlap.x..overlap.x.saturating_add(overlap.width) {
+          let src_x = (i32::from(px) - child_origin_x + i32::from(child.spec.scroll_x)) as u16;
+          let written = child.buffer.is_written(src_x, src_y);
+          if !child.spec.opaque && !written {
+            continue;
+          }
+          let Some(src_cell) = child.buffer.get(src_x, src_y) else {
+            continue;
+          };
+          let dst_x = (i32::from(px) - root_origin_x + i32::from(root_layer.spec.scroll_x)) as u16;
+          if dst_x >= frame.width() {
+            continue;
+          }
+          let mut cell = src_cell.clone();
+          if !written {
+            cell.text.clear();
+          }
+          if cell.style.background.is_none() {
+            cell.style.background = child.spec.background;
+          }
+          let source = child.buffer.cell_source(src_x, src_y);
+          write_cell(&mut frame, dst_x, dst_y, &cell, source);
+        }
+      }
+    }
+    Some(frame)
+  }
+
+  /// Compute the packed 64-row physical dirty bitmask from topology state and every visible
+  /// layer's [`CanvasBuffer::is_row_dirty`] bits.
+  pub fn dirty_rows(&self, canvas: &CanvasService) -> Vec<u64> {
+    let height = usize::from(canvas.background().size.height);
+    let words = height.div_ceil(64);
+    if canvas.topology_dirty() {
+      return vec![u64::MAX; words];
+    }
+    let mut mask = vec![0u64; words];
+    for layer in canvas.ordered_layers() {
+      if !layer.spec.visible || !layer.buffer.any_dirty_row() {
+        continue;
+      }
+      let Some(clip) = canvas.resolved_layer_clip(layer.id) else {
+        continue;
+      };
+      let viewport = canvas.group_viewport(layer.spec.group);
+      let origin_y = viewport.y.saturating_add(layer.spec.rect.y);
+      for py in clip.y..clip.y.saturating_add(clip.height) {
+        let src_y = py
+          .saturating_sub(origin_y)
+          .saturating_add(layer.spec.scroll_y);
+        if layer.buffer.is_row_dirty(src_y) {
+          let idx = usize::from(py);
+          if let Some(word) = mask.get_mut(idx >> 6) {
+            *word |= 1u64 << (idx & 63);
+          }
+        }
+      }
+    }
+    mask
   }
 }
 
@@ -179,7 +319,7 @@ fn blit_opaque_full(dst: &mut [ComposedCell], buffer: &CanvasBuffer) {
   }
 }
 
-fn overlay(
+fn overlay_buffer(
   frame: &mut impl CompositionTarget,
   buffer: &CanvasBuffer,
   ox: u16,
@@ -190,10 +330,13 @@ fn overlay(
   let h = usize::from(buffer.height());
   let cells = buffer.cells_slice();
   let written = buffer.written_slice();
-  if !opaque && !written.iter().any(|&flag| flag) {
+  if !opaque && !buffer.any_written_row() {
     return;
   }
   for y in 0..h {
+    if !opaque && !buffer.is_row_written(y as u16) {
+      continue;
+    }
     let row_base = y * w;
     for x in 0..w {
       let idx = row_base + x;
@@ -227,161 +370,89 @@ fn overlay(
   }
 }
 
-fn overlay_slice(
+fn composite_layer(
   frame: &mut impl CompositionTarget,
-  slice: &tg_service_canvas::PreparedSlice,
-  ox: u16,
-  oy: u16,
+  layer: &LayerSlice,
+  clip: Rect,
+  origin_x: u16,
+  origin_y: u16,
 ) {
-  for y in 0..slice.rect.height {
-    for x in 0..slice.rect.width {
-      if !slice.opaque && !slice.buffer.is_written(x, y) {
+  if !layer.spec.opaque && !layer.buffer.any_written_row() {
+    return;
+  }
+  let buf_w = layer.buffer.width();
+  let buf_h = layer.buffer.height();
+  let clip_right = clip.x.saturating_add(clip.width);
+  let clip_bottom = clip.y.saturating_add(clip.height);
+
+  for py in clip.y..clip_bottom {
+    let src_y = py
+      .saturating_sub(origin_y)
+      .saturating_add(layer.spec.scroll_y);
+    if src_y >= buf_h {
+      if !layer.spec.opaque {
         continue;
       }
-      let Some(source) = slice.buffer.get(x, y) else {
+      let mut blank = CanvasCell::blank();
+      blank.text.clear();
+      blank.style.background = layer.spec.background;
+      for px in clip.x..clip_right {
+        write_cell(frame, px, py, &blank, None);
+      }
+      continue;
+    }
+    if !layer.spec.opaque && !layer.buffer.is_row_written(src_y) {
+      continue;
+    }
+
+    for px in clip.x..clip_right {
+      let src_x = px
+        .saturating_sub(origin_x)
+        .saturating_add(layer.spec.scroll_x);
+      if src_x >= buf_w {
+        if layer.spec.opaque {
+          let mut blank = CanvasCell::blank();
+          blank.text.clear();
+          blank.style.background = layer.spec.background;
+          write_cell(frame, px, py, &blank, None);
+        }
+        continue;
+      }
+      let is_written = layer.buffer.is_written(src_x, src_y);
+      if !layer.spec.opaque && !is_written {
+        continue;
+      }
+      let Some(raw) = layer.buffer.get(src_x, src_y) else {
         continue;
       };
-      let mut source = source.clone();
-      if !slice.buffer.is_written(x, y) {
-        source.text.clear();
+      let mut cell = raw.clone();
+      if !is_written {
+        cell.text.clear();
+      } else if cell.is_continuation() && px == clip.x {
+        // Clip a wide grapheme whose head sits left of the visible clip edge.
+        cell = CanvasCell::blank();
+        cell.text.clear();
+      } else if !cell.is_continuation() {
+        let width = grapheme_width(&cell.text);
+        if width > 1 && px.saturating_add(width as u16) > clip_right {
+          cell = CanvasCell::blank();
+          cell.text.clear();
+        }
       }
-      if source.style.background.is_none() {
-        source.style.background = slice.background.clone();
+      if cell.style.background.is_none() {
+        cell.style.background = layer.spec.background;
       }
-      write_cell(
-        frame,
-        ox.saturating_add(x),
-        oy.saturating_add(y),
-        &source,
-        slice.buffer.cell_source(x, y),
-      );
+      write_cell(frame, px, py, &cell, layer.buffer.cell_source(src_x, src_y));
     }
   }
 }
 
-fn overlay_scroll_box(
-  frame: &mut impl CompositionTarget,
-  scroll_box: &PreparedScrollBox,
-  ox: u16,
-  oy: u16,
-) {
-  let content = scroll_box.layout.content_viewport_rect;
-  let x0 = ox.saturating_add(content.x);
-  let y0 = oy.saturating_add(content.y);
-  let visible_width = content.width;
-  let visible_height = content.height;
-  for y in 0..visible_height {
-    for x in 0..visible_width {
-      let sx = scroll_box.scroll_x.saturating_add(x);
-      let sy = scroll_box.scroll_y.saturating_add(y);
-      let px = x0.saturating_add(x);
-      let py = y0.saturating_add(y);
-      if !scroll_box.opaque && !scroll_box.buffer.is_written(sx, sy) {
-        continue;
-      }
-      let Some(source) = scroll_box.buffer.get(sx, sy) else {
-        write_cell(frame, px, py, &CanvasCell::blank(), None);
-        continue;
-      };
-      if source.is_continuation() {
-        if x == 0 {
-          if scroll_box.opaque {
-            write_cell(frame, px, py, &CanvasCell::blank(), None);
-          }
-        } else {
-          write_cell(frame, px, py, source, scroll_box.buffer.cell_source(sx, sy));
-        }
-        continue;
-      }
-      if is_clipped_wide_cell(source, sx, scroll_box.scroll_x, visible_width) {
-        if scroll_box.opaque {
-          write_cell(frame, px, py, &CanvasCell::blank(), None);
-        }
-        continue;
-      }
-      write_cell(frame, px, py, source, scroll_box.buffer.cell_source(sx, sy));
-    }
-  }
-  draw_horizontal_scrollbar(frame, scroll_box, ox, oy);
-  draw_vertical_scrollbar(frame, scroll_box, ox, oy);
-}
-
-fn draw_vertical_scrollbar(
-  frame: &mut impl CompositionTarget,
-  scroll_box: &PreparedScrollBox,
-  ox: u16,
-  oy: u16,
-) {
-  let Some(track) = scroll_box.layout.vertical_track_rect else {
-    return;
-  };
-  let thumb = scroll_box.layout.vertical_thumb_rect;
-  for y in 0..track.height {
-    let cell_y = track.y.saturating_add(y);
-    let is_thumb =
-      thumb.is_some_and(|thumb| cell_y >= thumb.y && cell_y < thumb.y.saturating_add(thumb.height));
-    let (ch, style) = if is_thumb {
-      (
-        scroll_box.scrollbar_style.thumb_char,
-        scroll_box.scrollbar_style.thumb_style.clone(),
-      )
-    } else {
-      (
-        scroll_box.scrollbar_style.track_char,
-        scroll_box.scrollbar_style.track_style.clone(),
-      )
-    };
-    write_cell(
-      frame,
-      ox.saturating_add(track.x),
-      oy.saturating_add(cell_y),
-      &CanvasCell::styled(ch.to_string(), style),
-      None,
-    );
-  }
-}
-
-fn draw_horizontal_scrollbar(
-  frame: &mut impl CompositionTarget,
-  scroll_box: &PreparedScrollBox,
-  ox: u16,
-  oy: u16,
-) {
-  let Some(track) = scroll_box.layout.horizontal_track_rect else {
-    return;
-  };
-  let thumb = scroll_box.layout.horizontal_thumb_rect;
-  for x in 0..track.width {
-    let cell_x = track.x.saturating_add(x);
-    let is_thumb =
-      thumb.is_some_and(|thumb| cell_x >= thumb.x && cell_x < thumb.x.saturating_add(thumb.width));
-    let (ch, style) = if is_thumb {
-      (
-        scroll_box.scrollbar_style.h_thumb_char,
-        scroll_box.scrollbar_style.h_thumb_style.clone(),
-      )
-    } else {
-      (
-        scroll_box.scrollbar_style.h_track_char,
-        scroll_box.scrollbar_style.h_track_style.clone(),
-      )
-    };
-    write_cell(
-      frame,
-      ox.saturating_add(cell_x),
-      oy.saturating_add(track.y),
-      &CanvasCell::styled(ch.to_string(), style),
-      None,
-    );
-  }
-}
-
-fn is_clipped_wide_cell(cell: &CanvasCell, sx: u16, scroll_x: u16, visible_width: u16) -> bool {
-  let width = graphemes(&cell.text)
-    .first()
-    .map(|grapheme| grapheme.display_width)
-    .unwrap_or(1);
-  width > 1 && sx as usize + width > scroll_x as usize + visible_width as usize
+fn grapheme_width(text: &str) -> usize {
+  graphemes(text)
+    .into_iter()
+    .next()
+    .map(|g| g.display_width.max(1))
+    .unwrap_or(1)
 }
 
 fn write_cell(
@@ -389,155 +460,199 @@ fn write_cell(
   x: u16,
   y: u16,
   source: &CanvasCell,
-  origin: Option<CellSource>,
+  cell_source: Option<CellSource>,
 ) {
-  let Some(background) = frame.background(x, y) else {
+  let Some(existing_bg) = frame.background(x, y) else {
     return;
   };
   let mut cell = source.clone();
-  if cell.style.background == Some(TextColor::Transparent) {
-    cell.style.background = background;
+  if matches!(cell.style.background, Some(TextColor::Transparent)) {
+    cell.style.background = existing_bg;
   }
-  frame.write(x, y, cell, origin);
+  frame.write(x, y, cell, cell_source);
+}
+
+fn intersect_rects(a: Rect, b: Rect) -> Option<Rect> {
+  let x1 = a.x.max(b.x);
+  let y1 = a.y.max(b.y);
+  let x2 = a.x.saturating_add(a.width).min(b.x.saturating_add(b.width));
+  let y2 = a
+    .y
+    .saturating_add(a.height)
+    .min(b.y.saturating_add(b.height));
+  (x2 > x1 && y2 > y1).then_some(Rect {
+    x: x1,
+    y: y1,
+    width: x2 - x1,
+    height: y2 - y1,
+  })
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use tg_core_style::{TerminalColor, TextStyle};
+  use tg_service_canvas::LayerSpec;
 
-  #[test]
-  fn processed_canvas_preserves_host_overlays_geometry_and_frame_reset() {
-    use tg_service_layout::{LayoutService, Rect};
-    let mut layout = LayoutService::new();
-    layout.resize_physical(5, 4);
-    layout.set_developer_viewport(Rect {
-      x: 1,
-      y: 1,
-      width: 3,
-      height: 2,
-    });
-    let mut canvas = CanvasService::new();
-    canvas.begin_frame(&layout);
-    canvas.prepare(1, vec![], &layout);
-    canvas.styled_text(0, 0, "a", Default::default());
-    canvas.host_cell(2, 1, CanvasCell::new("H"));
-    let compositor = FrameCompositor::new();
-    let ordinary = compositor.compose(&canvas);
-    let mut processed = compositor.compose_canvas(&canvas);
-    assert!(!processed.is_written(2, 1));
-    assert!(canvas.set_composed_canvas(processed.clone()));
-    assert_eq!(compositor.compose(&canvas), ordinary);
-    processed.set(0, 0, CanvasCell::new("b"));
-    processed.set(1, 0, CanvasCell::new("c"));
-    assert!(canvas.set_composed_canvas(processed));
-    let frame = compositor.compose(&canvas);
-    assert!(matches!(frame.get(1, 1), Some(ComposedCell::Text(cell)) if cell.text == "b"));
-    assert!(matches!(frame.get(2, 1), Some(ComposedCell::Text(cell)) if cell.text == "H"));
-    assert_eq!(canvas.cell_at(0, 0).unwrap().text, "a");
-    assert!(!canvas.set_composed_canvas(CanvasBuffer::new(1, 1)));
-    canvas.begin_frame(&layout);
-    assert!(canvas.composed_canvas().is_none());
+  fn text_at(frame: &ComposedFrame, x: u16, y: u16) -> &str {
+    match frame.get(x, y) {
+      Some(ComposedCell::Text(cell)) => cell.text.as_str(),
+      _ => "",
+    }
   }
-  use tg_core_style::TextStyle;
-  use tg_service_canvas::{SliceFrame, SliceId, SurfaceFrame};
-  use tg_service_layout::{LayoutService, Rect};
 
   #[test]
-  fn compose_copies_text() {
+  fn concurrent_session_groups_compose_into_independent_viewports() {
     let mut canvas = CanvasService::new();
-    canvas.styled_text(1, 2, "a", TextStyle::default());
+    canvas.resize_physical(12, 4);
+
+    let left = canvas.create_group(
+      Rect {
+        x: 0,
+        y: 1,
+        width: 6,
+        height: 3,
+      },
+      0,
+    );
+    let right = canvas.create_group(
+      Rect {
+        x: 6,
+        y: 1,
+        width: 6,
+        height: 3,
+      },
+      1,
+    );
+
+    let left_primary = canvas.ensure_primary_layer(left, LayerBand::Session, 0, true, None);
+    let right_primary = canvas.ensure_primary_layer(right, LayerBand::Session, 0, true, None);
+    canvas.draw_styled_text(left_primary, 0, 0, "LEFT", TextStyle::default());
+    canvas.draw_styled_text(right_primary, 0, 0, "RIGHT", TextStyle::default());
+
+    let compositor = FrameCompositor::new();
+    let frame = compositor.compose(&canvas);
+    assert_eq!(text_at(&frame, 0, 1), "L");
+    assert_eq!(text_at(&frame, 3, 1), "T");
+    assert_eq!(text_at(&frame, 6, 1), "R");
+    assert_eq!(text_at(&frame, 10, 1), "T");
+
+    // Per-group composition isolates left from right.
+    let left_only = compositor.compose_group(&canvas, left);
+    assert_eq!(left_only.width(), 6);
+    assert_eq!(left_only.get(0, 0).unwrap().text, "L");
+  }
+
+  #[test]
+  fn host_bands_enforce_strict_preemption_over_session_layers() {
+    let mut canvas = CanvasService::new();
+    canvas.resize_physical(10, 3);
+    let rect = Rect {
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 3,
+    };
+
+    let mut session_spec = LayerSpec::new(LayerGroupId::DEFAULT_SESSION, LayerBand::Session, rect);
+    session_spec.layer_order = i32::MAX;
+    let session = canvas.create_layer(session_spec);
+    canvas.draw_styled_text(session, 0, 0, "SSSS", TextStyle::default());
+
+    let chrome = canvas.create_layer(LayerSpec::new(
+      LayerGroupId::HOST_CHROME,
+      LayerBand::HostChrome,
+      rect,
+    ));
+    canvas.draw_styled_text(chrome, 1, 0, "CCC", TextStyle::default());
+
+    let mut overlay_spec = LayerSpec::new(LayerGroupId::OVERLAY, LayerBand::Overlay, rect);
+    overlay_spec.band_priority = 40;
+    let overlay = canvas.create_layer(overlay_spec);
+    canvas.draw_styled_text(overlay, 2, 0, "OO", TextStyle::default());
+
+    let popup = canvas.create_layer(LayerSpec::new(
+      LayerGroupId::SYSTEM_POPUP,
+      LayerBand::SystemPopup,
+      rect,
+    ));
+    canvas.draw_styled_text(popup, 3, 0, "P", TextStyle::default());
 
     let frame = FrameCompositor::new().compose(&canvas);
-
-    assert!(matches!(
-      frame.get(1, 2),
-      Some(ComposedCell::Text(cell)) if cell.text == "a"
-    ));
+    assert_eq!(text_at(&frame, 0, 0), "S");
+    assert_eq!(text_at(&frame, 1, 0), "C");
+    assert_eq!(text_at(&frame, 2, 0), "O");
+    assert_eq!(text_at(&frame, 3, 0), "P");
   }
 
   #[test]
-  fn compose_keeps_full_frame_and_applies_slice_source_crop() {
-    let mut layout = LayoutService::new();
-    layout.resize_physical(12, 6);
+  fn parent_slice_subtree_shader_reads_embedded_child_and_projects_back_by_source() {
     let mut canvas = CanvasService::new();
-    canvas.begin_frame(&layout);
-    canvas.prepare(
-      1,
-      vec![SurfaceFrame::Slice(SliceFrame {
-        event_passthrough: false,
-        id: SliceId(1),
-        rect: Rect {
+    canvas.resize_physical(8, 2);
+    let parent = canvas.create_layer(LayerSpec::new(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 6,
+        height: 1,
+      },
+    ));
+    let mut child_spec = LayerSpec::new(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      Rect {
+        x: 1,
+        y: 0,
+        width: 2,
+        height: 1,
+      },
+    );
+    child_spec.parent = Some(parent);
+    child_spec.layer_order = 1;
+    let child = canvas.create_layer(child_spec);
+
+    canvas.begin_cell_source_tracking(LayerGroupId::DEFAULT_SESSION);
+    canvas.draw_styled_text(child, 0, 0, "A", TextStyle::default());
+
+    let compositor = FrameCompositor::new();
+    let mut subtree = compositor.compose_layer_subtree(&canvas, parent).unwrap();
+    let green = TextColor::Terminal(TerminalColor::Green);
+    let changes = subtree
+      .transform_region_with_sources(
+        tg_service_canvas::CellEffectRegion {
           x: 0,
           y: 0,
           width: 6,
           height: 1,
+          include_continuation: false,
         },
-        source_x: 4,
-        source_y: 0,
-        visible: true,
-        opaque: false,
-        background: None,
-      })],
-      &layout,
+        |mut cell| {
+          if cell.cell.text == "A" {
+            cell.cell.style.foreground = Some(green);
+          }
+          Ok::<_, ()>(cell)
+        },
+      )
+      .unwrap();
+    canvas.project_cell_changes(&changes, false);
+
+    // Parent buffer remained untouched and independent of child pixels.
+    assert!(!canvas.layer(parent).unwrap().buffer.is_written(1, 0));
+    let composed = compositor.compose_group(&canvas, LayerGroupId::DEFAULT_SESSION);
+    let snapshot = canvas.snapshot_cells(LayerGroupId::DEFAULT_SESSION, &composed);
+    let child_cells = snapshot.cells(
+      Some(CellSurface(child)),
+      tg_service_canvas::CellEffectRegion {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 1,
+        include_continuation: false,
+      },
     );
-    assert!(canvas.styled_text_on(SliceId(1), 0, 0, "abcdefghij", TextStyle::default(),));
-
-    let frame = FrameCompositor::new().compose(&canvas);
-
-    assert_eq!((frame.width(), frame.height()), (12, 6));
-    let row = (0..6)
-      .map(|x| match frame.get(x, 0).unwrap() {
-        ComposedCell::Text(cell) => cell.text.as_str(),
-        ComposedCell::Empty => " ",
-      })
-      .collect::<String>();
-    assert_eq!(row, "efghij");
-    assert!(matches!(
-      frame.get(6, 0),
-      Some(ComposedCell::Text(cell)) if cell.text == " "
-    ));
-  }
-
-  #[test]
-  fn switching_object_pools_drops_previous_slice_content_even_when_ids_match() {
-    let mut layout = LayoutService::new();
-    layout.resize_physical(4, 2);
-    let slice = SliceId(1);
-    let frame = || {
-      vec![SurfaceFrame::Slice(SliceFrame {
-        event_passthrough: false,
-        id: slice,
-        rect: Rect {
-          x: 0,
-          y: 0,
-          width: 4,
-          height: 2,
-        },
-        source_x: 0,
-        source_y: 0,
-        visible: true,
-        opaque: false,
-        background: None,
-      })]
-    };
-    let mut canvas = CanvasService::new();
-    canvas.begin_frame(&layout);
-    canvas.prepare(11, frame(), &layout);
-    assert!(canvas.styled_text_on(slice, 0, 0, "OLD!", TextStyle::default()));
-    assert!(matches!(
-      FrameCompositor::new().compose(&canvas).get(0, 0),
-      Some(ComposedCell::Text(cell)) if cell.text == "O"
-    ));
-
-    canvas.begin_frame(&layout);
-    canvas.prepare(22, frame(), &layout);
-    let composed = FrameCompositor::new().compose(&canvas);
-
-    assert_eq!(composed.width(), 4);
-    assert_eq!(composed.height(), 2);
-    assert!((0..4).all(|x| matches!(
-      composed.get(x, 0),
-      Some(ComposedCell::Text(cell)) if cell.text == " "
-    )));
+    assert_eq!(child_cells[0].cell.text, "A");
+    assert_eq!(child_cells[0].cell.style.foreground, Some(green));
   }
 }

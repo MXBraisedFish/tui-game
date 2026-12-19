@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
   HitAreaService, I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind, KeyState,
-  LayoutService, MouseButton, Rect, RenderService, RichTextParams, RichTextService,
+  LayerId, LayoutService, MouseButton, Rect, RenderService, RichTextParams, RichTextService,
   RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, UiEvent, UiObjectPool,
   UiObjectPoolOwner, format_key_display, key_token,
 };
@@ -438,6 +438,7 @@ impl GlobalKeyBindingsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -445,16 +446,18 @@ impl GlobalKeyBindingsUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
   ) {
     let viewport = layout.developer_viewport_rect();
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     let title = i18n.get_runtime_text("key_bindings_global", "key_bindings_global.title");
     draw_centered(
       render,
       canvas,
+      layer,
       layout,
       viewport.x,
       viewport.width,
@@ -486,10 +489,10 @@ impl GlobalKeyBindingsUi {
       width: table_width,
       height: table_height,
     };
-    self.draw_table(render, canvas, layout, i18n, hit_area, table);
-    self.draw_hint(render, canvas, layout, viewport, hint_y, &hint_lines);
+    self.draw_table(render, canvas, layer, layout, i18n, hit_area, table);
+    self.draw_hint(render, canvas, layer, layout, viewport, hint_y, &hint_lines);
     if self.show_color_doc {
-      self.draw_color_doc(render, canvas, layout, i18n, table);
+      self.draw_color_doc(render, canvas, layer, layout, i18n, table);
     }
   }
 
@@ -520,19 +523,22 @@ impl GlobalKeyBindingsUi {
       .min(viewport_width)
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn draw_table(
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
     table: Rect,
   ) {
-    render.draw_host_border_rect(
+    render.draw_border_rect(
       canvas,
-      table.x,
-      table.y,
+      layer,
+      i32::from(table.x),
+      i32::from(table.y),
       table.width,
       table.height,
       &crate::host_engine::services::BorderStyle::Line,
@@ -542,8 +548,9 @@ impl GlobalKeyBindingsUi {
       None,
     );
     if table.width > 1 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: table.x,
           y: table.y.saturating_add(2),
@@ -575,6 +582,7 @@ impl GlobalKeyBindingsUi {
       draw_centered(
         render,
         canvas,
+        layer,
         layout,
         x,
         width,
@@ -612,10 +620,11 @@ impl GlobalKeyBindingsUi {
           table.x.saturating_add(table.width.saturating_sub(3)),
           table.x.saturating_add(table.width.saturating_sub(4)),
         ] {
-          render.draw_host_filled_rect(
+          render.draw_filled_rect(
             canvas,
-            x,
-            y,
+            layer,
+            i32::from(x),
+            i32::from(y),
             1,
             1,
             Some(" ".to_string()),
@@ -633,10 +642,11 @@ impl GlobalKeyBindingsUi {
           table.x.saturating_add(1),
           table.x.saturating_add(table.width.saturating_sub(2)),
         ] {
-          render.draw_host_filled_rect(
+          render.draw_filled_rect(
             canvas,
-            x,
-            y,
+            layer,
+            i32::from(x),
+            i32::from(y),
             1,
             1,
             Some(" ".to_string()),
@@ -646,7 +656,15 @@ impl GlobalKeyBindingsUi {
         }
       }
 
-      draw_left(render, canvas, columns[0], y, &row.description, layout);
+      draw_left(
+        render,
+        canvas,
+        layer,
+        columns[0],
+        y,
+        &row.description,
+        layout,
+      );
       for slot in 0..2 {
         let text = row.keys.get(slot).map_or_else(String::new, |pattern| {
           format_key_display(std::slice::from_ref(pattern))
@@ -657,10 +675,11 @@ impl GlobalKeyBindingsUi {
             .as_ref()
             .is_some_and(|capture| capture.slot == slot);
         if capturing {
-          render.draw_host_filled_rect(
+          render.draw_filled_rect(
             canvas,
-            columns[slot + 1].0.saturating_add(3),
-            y,
+            layer,
+            i32::from(columns[slot + 1].0.saturating_add(3)),
+            i32::from(y),
             columns[slot + 1].1.saturating_sub(6),
             1,
             Some(" ".to_string()),
@@ -671,6 +690,7 @@ impl GlobalKeyBindingsUi {
         draw_centered(
           render,
           canvas,
+          layer,
           layout,
           columns[slot + 1].0.saturating_add(3),
           columns[slot + 1].1.saturating_sub(6),
@@ -683,9 +703,10 @@ impl GlobalKeyBindingsUi {
         );
       }
       for (column, (x, width)) in columns.iter().copied().enumerate() {
-        hit_area.render_host(
+        hit_area.render(
           &mut self.objects,
           self.cell_areas[index][column],
+          layer,
           Rect {
             x,
             y,
@@ -698,10 +719,12 @@ impl GlobalKeyBindingsUi {
     }
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn draw_hint(
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     viewport: Rect,
     y: u16,
@@ -711,8 +734,9 @@ impl GlobalKeyBindingsUi {
     for (index, line) in lines.iter().enumerate() {
       let text = format!("f%<fg:rgb(85,87,83)>{line}</fg>");
       let width = layout.get_text_width(&text, Some(&params));
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: viewport
             .x
@@ -763,6 +787,7 @@ impl GlobalKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     table: Rect,
@@ -793,10 +818,11 @@ impl GlobalKeyBindingsUi {
     let y = table
       .y
       .saturating_add((table.height.saturating_sub(height)) / 2);
-    render.draw_host_border_rect(
+    render.draw_border_rect(
       canvas,
-      x,
-      y,
+      layer,
+      i32::from(x),
+      i32::from(y),
       width,
       height,
       &crate::host_engine::services::BorderStyle::Line,
@@ -820,10 +846,11 @@ impl GlobalKeyBindingsUi {
             x.saturating_add(width.saturating_sub(2)),
             x.saturating_add(width.saturating_sub(3)),
           ] {
-            render.draw_host_filled_rect(
+            render.draw_filled_rect(
               canvas,
-              fill_x,
-              line_y,
+              layer,
+              i32::from(fill_x),
+              i32::from(line_y),
               1,
               1,
               Some(" ".into()),
@@ -833,10 +860,11 @@ impl GlobalKeyBindingsUi {
           }
         }
         2 if width > 2 => {
-          render.draw_host_filled_rect(
+          render.draw_filled_rect(
             canvas,
-            x.saturating_add(1),
-            line_y,
+            layer,
+            i32::from(x.saturating_add(1)),
+            i32::from(line_y),
             width.saturating_sub(2),
             1,
             Some(" ".into()),
@@ -849,6 +877,7 @@ impl GlobalKeyBindingsUi {
       draw_centered(
         render,
         canvas,
+        layer,
         layout,
         x.saturating_add(3),
         width.saturating_sub(6),
@@ -921,14 +950,16 @@ fn action(name: &str, key: &str, description: &str) -> ActionMapEntry {
 fn draw_left(
   render: &mut RenderService,
   canvas: &mut CanvasService,
+  layer: LayerId,
   column: (u16, u16),
   y: u16,
   text: &str,
   _layout: &LayoutService,
 ) {
   let width = column.1.saturating_sub(6);
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: column.0.saturating_add(3),
       y,
@@ -945,6 +976,7 @@ fn draw_left(
 fn draw_centered(
   render: &mut RenderService,
   canvas: &mut CanvasService,
+  layer: LayerId,
   layout: &LayoutService,
   x: u16,
   width: u16,
@@ -956,8 +988,9 @@ fn draw_centered(
   bold: bool,
 ) {
   let text_width = layout.get_text_width(text, params).min(width);
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: x.saturating_add(width.saturating_sub(text_width) / 2),
       y,
@@ -1272,17 +1305,20 @@ mod tests {
       ui.show_color_doc = true;
       canvas.begin_frame(&layout);
       ui.objects_mut().begin_render();
-      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+      let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+      ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
       ui.show_color_doc = false;
       canvas.begin_frame(&layout);
       ui.objects_mut().begin_render();
-      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+      let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+      ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
     }
 
     layout.resize_physical(80, 24);
     canvas.begin_frame(&layout);
     ui.objects_mut().begin_render();
-    ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+    ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
     let target_x = 40;
     let target_y = 11;
     let mouse = |kind| MouseEvent {

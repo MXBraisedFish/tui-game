@@ -1,8 +1,8 @@
 //! Toolbar custom page state, user commands, and terminal-cell presentation.
 
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, I18nService, LayoutService, Rect,
-  RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextColor,
+  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, I18nService, LayerId, LayoutService,
+  Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextColor,
   TextInputEvent, TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams,
   TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
@@ -94,6 +94,7 @@ impl ToolbarCustomUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `text_input` - The text input.
@@ -101,6 +102,7 @@ impl ToolbarCustomUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     text_input: &TextInputService,
@@ -143,8 +145,9 @@ impl ToolbarCustomUi {
       let width = layout
         .get_text_width(&text, Some(&tip_params))
         .min(viewport.width);
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: viewport
             .x
@@ -160,10 +163,11 @@ impl ToolbarCustomUi {
     }
 
     if border_width >= 2 && viewport.height >= 3 {
-      render.draw_host_border_rect(
+      render.draw_border_rect(
         canvas,
-        border_x,
-        border_y,
+        layer,
+        i32::from(border_x),
+        i32::from(border_y),
         border_width,
         3,
         &BorderStyle::Line,
@@ -175,9 +179,10 @@ impl ToolbarCustomUi {
     }
     let inner_width = border_width.saturating_sub(2);
     let cursor = if inner_width > 0 && viewport.height >= 2 {
-      text_input.render_host(
+      text_input.render(
         &mut self.objects,
         self.input,
+        layer,
         &TextInputRenderParams {
           rect: Rect {
             x: border_x.saturating_add(1),
@@ -215,8 +220,9 @@ impl ToolbarCustomUi {
     );
     let hint_width = layout.get_text_width(&hint, None).min(viewport.width);
     if viewport.width > 0 && viewport.height > 0 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: viewport
             .x
@@ -296,7 +302,8 @@ mod tests {
       layout.resize_physical(w, h);
       canvas.begin_frame(&layout);
       ui.objects_mut().begin_render();
-      let _ = ui.render(&mut render, &mut canvas, &layout, &i18n, &text_input);
+      let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+      let _ = ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &text_input);
     }
 
     ui.leave(&mut text_input);

@@ -19,7 +19,7 @@ pub use home::{
   SecuritySettingsUi, SettingsUi, SettingsUiCommand, StorageManagementClearCommand,
   StorageManagementClearUi, StorageManagementCommand, StorageManagementExportCommand,
   StorageManagementExportUi, StorageManagementUi, StorageManagementViewCommand,
-  StorageManagementViewUi, ToolbarCustomCommand,
+  StorageManagementViewUi, ToolbarCustomCommand, ToolbarCustomUi,
 };
 pub use overlay::{
   ClearWarningCommand, ClearWarningTarget, ClearWarningUi, CopyModeCommand, CopyModeUi,

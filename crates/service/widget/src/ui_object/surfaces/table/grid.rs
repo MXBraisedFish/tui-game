@@ -3,11 +3,12 @@
 use std::{collections::BTreeMap, num::NonZeroU16, ops::Range, time::Duration};
 
 use tg_core_style::TextStyle;
-use tg_service_canvas::{CanvasService, SliceId};
+use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_layout::Size;
+use tg_service_render::RenderService;
 use tg_service_text_layout::{DrawTextParams, LayoutLine, TextWrapMode, layout_text_lines};
 
-use super::{TableBorderStyle, TableStyle, border_chars};
+use super::{TableBorderStyle, table_box_glyphs};
 
 /// A single alignment setting, applied to the axes it addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,16 +313,17 @@ impl TableGrid {
   pub fn draw(
     &self,
     canvas: &mut CanvasService,
-    target: Option<SliceId>,
+    layer: LayerId,
     position: (i32, i32),
     elapsed: Duration,
   ) {
     if self.column_edges.len() <= 1 || self.row_edges.len() <= 1 {
       return;
     }
-    let Some((clip, origin, _)) = canvas.surface_geometry(target) else {
+    let Some(geom) = canvas.layer_geometry(layer) else {
       return;
     };
+    let (clip, origin) = (geom.physical_clip, geom.content_origin);
     let table_x = i64::from(origin.0) + i64::from(position.0);
     let table_y = i64::from(origin.1) + i64::from(position.1);
     let columns = visible_range(
@@ -339,6 +341,7 @@ impl TableGrid {
     if columns.is_empty() || rows.is_empty() {
       return;
     }
+    let mut render = RenderService::new();
     let mut paint = |x, y, text: &str, style| {
       let Ok(x) = i32::try_from(i64::from(position.0) + x as i64) else {
         return;
@@ -346,16 +349,9 @@ impl TableGrid {
       let Ok(y) = i32::try_from(i64::from(position.1) + y as i64) else {
         return;
       };
-      if let Some(id) = target {
-        canvas.styled_text_on(id, x, y, text, style);
-      } else {
-        canvas.styled_text(x, y, text, style);
-      }
+      render.draw_styled_text(canvas, layer, x, y, text, style);
     };
-    let border = border_chars(&TableStyle {
-      border_style: TableBorderStyle::Single,
-      ..Default::default()
-    });
+    let border = table_box_glyphs(TableBorderStyle::Single);
     let first_col = self
       .column_edges
       .partition_point(|edge| *edge < columns.start);

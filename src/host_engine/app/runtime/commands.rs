@@ -53,7 +53,6 @@ pub(super) fn apply_game_list_command(
   match command {
     GameListCommand::Back => {
       world.state.pop_ui_node();
-      reset_game_list_ui(game_list_ui, services);
     }
     GameListCommand::FocusSearch => game_list_ui.focus_search(&mut services.text_input),
     GameListCommand::BlurSearch => game_list_ui.blur_search(&mut services.text_input),
@@ -442,17 +441,10 @@ pub(super) fn log_package_start_error(
 /// * `security_settings_ui` - The security settings ui.
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `world` - The application-owned runtime state.
-pub(super) fn apply_settings_command(
-  command: SettingsUiCommand,
-  settings_ui: &mut SettingsUi,
-  security_settings_ui: &mut SecuritySettingsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
+pub(super) fn apply_settings_command(command: SettingsUiCommand, world: &mut RuntimeWorld) {
   match command {
     SettingsUiCommand::Back => {
       world.state.pop_ui_node();
-      reset_settings_ui(settings_ui, services);
     }
     SettingsUiCommand::OpenLanguageSelect => {
       world.state.enter_ui_node(UiNodeState::language_select())
@@ -463,11 +455,6 @@ pub(super) fn apply_settings_command(
       world.state.enter_ui_node(UiNodeState::storage_management())
     }
     SettingsUiCommand::OpenSecuritySettings => {
-      let defaults = services
-        .storage
-        .read_package_state_or_default(&mut services.log)
-        .defaults;
-      security_settings_ui.set_defaults(defaults.enabled, defaults.debug);
       world.state.enter_ui_node(UiNodeState::security_settings())
     }
     SettingsUiCommand::OpenDisplaySettings => {
@@ -479,49 +466,18 @@ pub(super) fn apply_settings_command(
   }
 }
 
-/// Apply the key bindings view command to application state and its services.
-///
-/// # Arguments
-///
-/// * `command` - The command.
-/// * `settings_ui` - The settings ui.
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-pub(super) fn apply_key_bindings_command(
-  command: KeyBindingsCommand,
-  settings_ui: &mut SettingsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
+/// Apply the key bindings view command to application navigation state.
+pub(super) fn apply_key_bindings_command(command: KeyBindingsCommand, world: &mut RuntimeWorld) {
   match command {
     KeyBindingsCommand::Back => {
       world.state.pop_ui_node();
-      let ui = settings_ui.key_bindings_mut();
-      clear_exiting_pool(ui.objects_mut(), services);
-      *ui = KeyBindingsUi::init(
-        &services.hit_area,
-        &services.text_input,
-        &services.scroll_box,
-      );
     }
     KeyBindingsCommand::OpenGlobal => {
-      let profile = synchronize_key_bindings_profile(services, false);
-      let entries = host_key_action_entries_from_profile(services, &profile);
-      settings_ui
-        .key_bindings_mut()
-        .global_mut()
-        .load(entries, profile);
       world
         .state
         .enter_ui_node(UiNodeState::global_key_bindings());
     }
     KeyBindingsCommand::OpenGame => {
-      let profile = synchronize_key_bindings_profile(services, false);
-      let games = services.package.games();
-      settings_ui
-        .key_bindings_mut()
-        .game_mut()
-        .load(games, profile);
       world.state.enter_ui_node(UiNodeState::game_key_bindings());
     }
   }
@@ -532,12 +488,10 @@ pub(super) fn apply_key_bindings_command(
 /// # Arguments
 ///
 /// * `command` - The command.
-/// * `_settings_ui` - The settings ui.
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_global_key_bindings_command(
   command: GlobalKeyBindingsCommand,
-  _settings_ui: &mut SettingsUi,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
@@ -592,7 +546,7 @@ pub(super) fn apply_global_key_bindings_command(
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_game_key_bindings_command(
   command: GameKeyBindingsCommand,
-  settings_ui: &mut SettingsUi,
+  game_key_bindings_ui: &mut GameKeyBindingsUi,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
@@ -637,7 +591,7 @@ pub(super) fn apply_game_key_bindings_command(
         {
           apply_game_key_bindings_command(
             GameKeyBindingsCommand::InvalidBindings,
-            settings_ui,
+            game_key_bindings_ui,
             services,
             world,
           );
@@ -660,13 +614,13 @@ pub(super) fn apply_game_key_bindings_command(
     }
 
     GameKeyBindingsCommand::FocusSearch => {
-      let ui = settings_ui.key_bindings_mut().game_mut();
-      let id = ui.search_input();
-      let _ = services.text_input.focus(ui.objects_mut(), id);
+      let id = game_key_bindings_ui.search_input();
+      let _ = services
+        .text_input
+        .focus(game_key_bindings_ui.objects_mut(), id);
     }
     GameKeyBindingsCommand::BlurSearch => {
-      let ui = settings_ui.key_bindings_mut().game_mut();
-      let _ = services.text_input.blur(ui.objects_mut());
+      let _ = services.text_input.blur(game_key_bindings_ui.objects_mut());
     }
     GameKeyBindingsCommand::InvalidBindings => {
       services.popup.show(PopupRequest {
@@ -688,11 +642,9 @@ pub(super) fn apply_game_key_bindings_command(
       let _ = services.input.enable_raw_key_capture();
       let _ = services.input.take_raw_key_events();
     }
-    GameKeyBindingsCommand::Scroll(dy) => settings_ui.key_bindings_mut().game_mut().scroll_active(
-      &services.scroll_box,
-      &services.layout,
-      dy,
-    ),
+    GameKeyBindingsCommand::Scroll(dy) => {
+      game_key_bindings_ui.scroll_active(&services.scroll_box, &services.layout, dy)
+    }
   }
 }
 
@@ -701,12 +653,10 @@ pub(super) fn apply_game_key_bindings_command(
 /// # Arguments
 ///
 /// * `command` - The command.
-/// * `display_settings_ui` - The display settings ui.
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_display_settings_command(
   command: DisplaySettingsCommand,
-  display_settings_ui: &mut DisplaySettingsUi,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
@@ -721,19 +671,10 @@ pub(super) fn apply_display_settings_command(
       }
     }
     DisplaySettingsCommand::OpenToolbarCustom => {
-      display_settings_ui
-        .custom_mut()
-        .enter(&mut services.text_input);
       world.state.enter_ui_node(UiNodeState::toolbar_custom());
     }
     DisplaySettingsCommand::Back => {
       world.state.pop_ui_node();
-      clear_exiting_pool(display_settings_ui.objects_mut(), services);
-      *display_settings_ui = DisplaySettingsUi::init(
-        &services.hit_area,
-        &services.text_input,
-        services.storage.display_settings_profile().clone(),
-      );
     }
   }
 }
@@ -743,19 +684,27 @@ pub(super) fn apply_display_settings_command(
 /// # Arguments
 ///
 /// * `command` - The command.
-/// * `display_settings_ui` - The display settings ui.
+/// * `display_settings_ui` - Optional display settings session retaining live toolbar preview text.
+/// * `toolbar_custom_ui` - Active toolbar custom editor session.
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_toolbar_custom_command(
   command: ToolbarCustomCommand,
-  display_settings_ui: &mut DisplaySettingsUi,
+  display_settings_ui: Option<&mut DisplaySettingsUi>,
+  toolbar_custom_ui: &mut ToolbarCustomUi,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
   match command {
-    ToolbarCustomCommand::Changed(text) => display_settings_ui.set_custom_text(text),
+    ToolbarCustomCommand::Changed(text) => {
+      if let Some(ui) = display_settings_ui {
+        ui.set_custom_text(text);
+      }
+    }
     ToolbarCustomCommand::Submit(text) => {
-      display_settings_ui.set_custom_text(text.clone());
+      if let Some(ui) = display_settings_ui {
+        ui.set_custom_text(text.clone());
+      }
       let mut profile = services.storage.display_settings_profile().clone();
       profile.top_toolbar_custom_text = text;
       if services
@@ -766,9 +715,7 @@ pub(super) fn apply_toolbar_custom_command(
         storage_notice(services, "save_failed");
         return;
       }
-      display_settings_ui
-        .custom_mut()
-        .leave(&mut services.text_input);
+      toolbar_custom_ui.leave(&mut services.text_input);
       world.state.pop_ui_node();
     }
   }
@@ -791,7 +738,6 @@ pub(super) fn apply_screensaver_list_command(
   match command {
     ScreensaverListCommand::Back => {
       world.state.pop_ui_node();
-      reset_screensaver_list_ui(ui, services);
     }
     ScreensaverListCommand::FocusSearch => ui.focus_search(&mut services.text_input),
     ScreensaverListCommand::BlurSearch => ui.blur_search(&mut services.text_input),
@@ -878,8 +824,6 @@ pub(super) fn apply_security_settings_command(
   match command {
     SecuritySettingsCommand::Back => {
       world.state.pop_ui_node();
-      clear_exiting_pool(security_settings_ui.objects_mut(), services);
-      *security_settings_ui = SecuritySettingsUi::init(&services.hit_area);
     }
     SecuritySettingsCommand::ResetTerminal => {
       let success = services
@@ -1024,14 +968,11 @@ fn show_security_reset_popup(services: &mut EngineServices, success: bool, termi
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_storage_management_command(
   command: StorageManagementCommand,
-  storage_management_ui: &mut StorageManagementUi,
-  services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
   match command {
     StorageManagementCommand::Back => {
       world.state.pop_ui_node();
-      reset_storage_management_ui(storage_management_ui, services);
     }
     StorageManagementCommand::OpenView => {
       world
@@ -1062,15 +1003,13 @@ pub(super) fn apply_storage_management_command(
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_storage_management_clear_command(
   command: StorageManagementClearCommand,
-  storage_management_clear_ui: &mut StorageManagementClearUi,
-  clear_warning_ui: &mut ClearWarningUi,
+  sessions: &mut HostSessionHost,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
   match command {
     StorageManagementClearCommand::Back => {
       world.state.pop_ui_node();
-      reset_storage_management_clear_ui(storage_management_clear_ui, services);
     }
     StorageManagementClearCommand::ClearCache
     | StorageManagementClearCommand::ClearLog
@@ -1096,7 +1035,9 @@ pub(super) fn apply_storage_management_clear_command(
         }
         StorageManagementClearCommand::Back => unreachable!(),
       };
-      clear_warning_ui.start(target, path);
+      sessions
+        .ensure_clear_warning_mut(services)
+        .start(target, path);
       world.state.push_clear_warning_overlay();
     }
   }
@@ -1196,15 +1137,13 @@ pub(super) fn apply_clear_warning_command(
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_storage_management_export_command(
   command: StorageManagementExportCommand,
-  storage_management_export_ui: &mut StorageManagementExportUi,
-  export_settings_ui: &mut ExportSettingsUi,
+  sessions: &mut HostSessionHost,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
   match command {
     StorageManagementExportCommand::Back => {
       world.state.pop_ui_node();
-      reset_storage_management_export_ui(storage_management_export_ui, services);
     }
     StorageManagementExportCommand::ExportCache
     | StorageManagementExportCommand::ExportLog
@@ -1219,7 +1158,7 @@ pub(super) fn apply_storage_management_export_command(
         StorageManagementExportCommand::ExportData => ExportType::Data,
         StorageManagementExportCommand::Back => unreachable!(),
       };
-      export_settings_ui.start(
+      sessions.ensure_export_settings_mut(services).start(
         export_type,
         services.storage.root_dir().to_path_buf(),
         &services.text_input,
@@ -1234,19 +1173,16 @@ pub(super) fn apply_storage_management_export_command(
 /// # Arguments
 ///
 /// * `command` - The command.
-/// * `storage_management_view_ui` - The storage management view ui.
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `world` - The application-owned runtime state.
 pub(super) fn apply_storage_management_view_command(
   command: StorageManagementViewCommand,
-  storage_management_view_ui: &mut StorageManagementViewUi,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
 ) {
   match command {
     StorageManagementViewCommand::Back => {
       world.state.pop_ui_node();
-      reset_storage_management_view_ui(storage_management_view_ui, services);
     }
     StorageManagementViewCommand::CopyAll(text) | StorageManagementViewCommand::CopyPath(text) => {
       if !services.clipboard.borrow_mut().write_text(&text) {
@@ -1269,16 +1205,10 @@ pub(super) fn apply_storage_management_view_command(
 /// * `mods_ui` - The mods ui.
 /// * `services` - The application services supplied by the lifecycle phase.
 /// * `world` - The application-owned runtime state.
-pub(super) fn apply_mods_command(
-  command: ModsCommand,
-  mods_ui: &mut ModsUi,
-  services: &mut EngineServices,
-  world: &mut RuntimeWorld,
-) {
+pub(super) fn apply_mods_command(command: ModsCommand, world: &mut RuntimeWorld) {
   match command {
     ModsCommand::Back => {
       world.state.pop_ui_node();
-      reset_mods_ui(mods_ui, services);
     }
     ModsCommand::OpenGame => world.state.enter_ui_node(UiNodeState::game_package()),
     ModsCommand::OpenScreensaver => world
@@ -1304,7 +1234,6 @@ pub(super) fn apply_game_package_command(
   match command {
     GamePackageCommand::Back => {
       world.state.pop_ui_node();
-      reset_game_package_ui(game_package_ui, services);
     }
     GamePackageCommand::FocusSearch => game_package_ui.focus_search(&mut services.text_input),
     GamePackageCommand::BlurSearch => game_package_ui.blur_search(&mut services.text_input),
@@ -1319,13 +1248,28 @@ pub(super) fn apply_game_package_command(
     GamePackageCommand::SubmitJump(value) => {
       game_package_ui.submit_jump(&mut services.text_input, value);
     }
-    GamePackageCommand::ToggleEnabled => {
-      if !game_package_ui.toggle_selected_enabled(&services.storage, &mut services.log) {
+    GamePackageCommand::ToggleEnabled {
+      package_id,
+      enabled,
+    } => {
+      if services
+        .storage
+        .set_game_package_enabled(&package_id, enabled, &mut services.log)
+        .is_ok()
+      {
+        game_package_ui.apply_entry_enabled(&package_id, enabled);
+      } else {
         storage_notice(services, "save_failed");
       }
     }
-    GamePackageCommand::ToggleDebug => {
-      if !game_package_ui.toggle_selected_debug(&services.storage, &mut services.log) {
+    GamePackageCommand::ToggleDebug { package_id, debug } => {
+      if services
+        .storage
+        .set_game_package_debug(&package_id, debug, &mut services.log)
+        .is_ok()
+      {
+        game_package_ui.apply_entry_debug(&package_id, debug);
+      } else {
         storage_notice(services, "save_failed");
       }
     }
@@ -1349,7 +1293,6 @@ pub(super) fn apply_screensaver_package_command(
   match command {
     ScreensaverPackageCommand::Back => {
       world.state.pop_ui_node();
-      reset_screensaver_package_ui(screensaver_package_ui, services);
     }
     ScreensaverPackageCommand::FocusSearch => {
       screensaver_package_ui.focus_search(&mut services.text_input);
@@ -1372,13 +1315,28 @@ pub(super) fn apply_screensaver_package_command(
     ScreensaverPackageCommand::SubmitJump(value) => {
       screensaver_package_ui.submit_jump(&mut services.text_input, value);
     }
-    ScreensaverPackageCommand::ToggleEnabled => {
-      if !screensaver_package_ui.toggle_selected_enabled(&services.storage, &mut services.log) {
+    ScreensaverPackageCommand::ToggleEnabled {
+      package_id,
+      enabled,
+    } => {
+      if services
+        .storage
+        .set_screensaver_package_enabled(&package_id, enabled, &mut services.log)
+        .is_ok()
+      {
+        screensaver_package_ui.apply_entry_enabled(&package_id, enabled);
+      } else {
         storage_notice(services, "save_failed");
       }
     }
-    ScreensaverPackageCommand::ToggleDebug => {
-      if !screensaver_package_ui.toggle_selected_debug(&services.storage, &mut services.log) {
+    ScreensaverPackageCommand::ToggleDebug { package_id, debug } => {
+      if services
+        .storage
+        .set_screensaver_package_debug(&package_id, debug, &mut services.log)
+        .is_ok()
+      {
+        screensaver_package_ui.apply_entry_debug(&package_id, debug);
+      } else {
         storage_notice(services, "save_failed");
       }
     }
@@ -1397,7 +1355,6 @@ pub(super) fn apply_screensaver_package_command(
 /// * `language_loading` - The language loading.
 pub(super) fn apply_language_select_command(
   command: LanguageSelectCommand,
-  language_select_ui: &mut LanguageSelectUi,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
   language_loading_ui: &mut LanguageLoadingUi,
@@ -1420,10 +1377,6 @@ pub(super) fn apply_language_select_command(
         services,
         world,
       );
-      if !language_loading.active {
-        return;
-      }
-      reset_language_select_ui(language_select_ui, services);
     }
     LanguageSelectCommand::Back => {
       let pending_language = language_loading.pending_language.take();
@@ -1442,15 +1395,8 @@ pub(super) fn apply_language_select_command(
           services,
           world,
         );
-        if !language_loading.active {
-          return;
-        }
-        reset_language_select_ui(language_select_ui, services);
       } else if enter_terminal_check_after_finish {
-        reset_language_select_ui(language_select_ui, services);
         world.state.enter_ui_node(UiNodeState::terminal_check());
-      } else {
-        reset_language_select_ui(language_select_ui, services);
       }
     }
     LanguageSelectCommand::Exit => {
@@ -1643,95 +1589,6 @@ pub(super) fn clear_exiting_pool(pool: &mut UiObjectPool, services: &mut EngineS
   let _ = services.text_input.blur(pool);
   services.text_input.deactivate_pool(pool);
   services.hit_area.deactivate(pool);
-}
-
-fn reset_settings_ui(ui: &mut SettingsUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = SettingsUi::init(
-    &services.hit_area,
-    &services.text_input,
-    &services.scroll_box,
-  );
-}
-
-fn reset_storage_management_ui(ui: &mut StorageManagementUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = StorageManagementUi::init(&services.hit_area);
-}
-
-fn reset_storage_management_clear_ui(
-  ui: &mut StorageManagementClearUi,
-  services: &mut EngineServices,
-) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = StorageManagementClearUi::init(&services.hit_area);
-}
-
-fn reset_storage_management_export_ui(
-  ui: &mut StorageManagementExportUi,
-  services: &mut EngineServices,
-) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = StorageManagementExportUi::init(&services.hit_area);
-}
-
-fn reset_storage_management_view_ui(
-  ui: &mut StorageManagementViewUi,
-  services: &mut EngineServices,
-) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = StorageManagementViewUi::init(&services.hit_area, &services.table);
-}
-
-fn reset_mods_ui(ui: &mut ModsUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = ModsUi::init(&services.hit_area);
-}
-
-fn reset_game_list_ui(ui: &mut GameListUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = GameListUi::init(
-    &services.hit_area,
-    &services.text_input,
-    &services.scroll_box,
-  );
-}
-
-fn reset_game_package_ui(ui: &mut GamePackageUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = GamePackageUi::init(
-    &services.hit_area,
-    &services.text_input,
-    &services.scroll_box,
-  );
-}
-
-fn reset_screensaver_list_ui(ui: &mut ScreensaverListUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = ScreensaverListUi::init(
-    &services.hit_area,
-    &services.text_input,
-    &services.scroll_box,
-  );
-}
-
-fn reset_screensaver_package_ui(ui: &mut ScreensaverPackageUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = ScreensaverPackageUi::init(
-    &services.hit_area,
-    &services.text_input,
-    &services.scroll_box,
-  );
-}
-
-fn reset_language_select_ui(ui: &mut LanguageSelectUi, services: &mut EngineServices) {
-  clear_exiting_pool(ui.objects_mut(), services);
-  *ui = LanguageSelectUi::init(
-    services.i18n.language_registry().to_vec(),
-    &services.storage,
-    &mut services.log,
-    &services.hit_area,
-  );
 }
 
 /// Apply the export settings view command to application state and its services.

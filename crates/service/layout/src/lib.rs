@@ -34,5 +34,5 @@ mod position;
 mod service;
 use tg_core_geometry as types;
 
-pub use service::LayoutService;
-pub use types::{Rect, Size};
+pub use service::{LayoutService, ViewportId};
+pub use types::{Position, Rect, Size};

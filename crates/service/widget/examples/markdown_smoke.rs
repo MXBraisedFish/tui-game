@@ -37,16 +37,18 @@ fn main() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&geometry);
   pool.begin_render();
-  pool.prepare_canvas(&mut canvas, &geometry);
+  let primary = pool.prepare_canvas(&mut canvas, &geometry);
   let view = scroll
-    .begin_draw(&mut pool, &mut canvas, None, (1, 1))
+    .begin_draw(&mut pool, &mut canvas, primary, (1, 1))
     .unwrap();
-  let surface = pool.allocate_embedded_slice();
-  canvas.prepare_embedded_slice(surface, view.clip, view.origin, view.rank, None, false);
-  assert!(service.render_layout_on(&mut pool, id, surface, &layout, &mut canvas));
-  canvas.composite_embedded_slice(surface, None);
+  let child = canvas
+    .create_embedded_layer(primary, view.clip, view.origin, view.rank, None, false)
+    .unwrap();
+  assert!(service.render_layout(&mut pool, id, child, &layout, &mut canvas));
+  canvas.flatten_layer_into(child, primary);
+  canvas.set_layer_visible(child, false);
   pool.end_pointer_scope();
-  assert_eq!(canvas.cell_at(1, 1).unwrap().text, "O");
+  assert_eq!(canvas.layer_cell(primary, 1, 1).unwrap().text, "O");
   let input = TextInputService::new();
   let event = |kind| MouseEvent {
     kind,
@@ -69,6 +71,9 @@ fn main() {
   assert!(service.remove(&mut pool, id));
   assert!(!service.exists(&pool, id));
   let rich = service.markdown_to_rich_text("**bold**");
-  canvas.text(&tg_service_text_layout::DrawTextParams::new(0, 8, rich));
-  assert!(canvas.cell_at(0, 8).unwrap().style.bold);
+  canvas.draw_text(
+    primary,
+    &tg_service_text_layout::DrawTextParams::new(0, 8, rich),
+  );
+  assert!(canvas.layer_cell(primary, 0, 8).unwrap().style.bold);
 }

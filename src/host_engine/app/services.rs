@@ -86,6 +86,8 @@ pub struct EngineServices {
   pub game: GameService,
   /// The image service instance used by this owner.
   pub image: ImageService,
+  /// Non-blocking package icon/banner preview cache fed by asynchronous image tasks.
+  pub package_previews: PackagePreviewCache,
   /// The screensaver service instance used by this owner.
   pub screensaver: ScreensaverService,
   /// The storage service instance used by this owner.
@@ -177,6 +179,7 @@ impl EngineServices {
       previous_lua_frame: [None; 2],
       game: GameService::new(),
       image: ImageService::new(Some(image_cache_dir)),
+      package_previews: PackagePreviewCache::new(),
       screensaver: ScreensaverService::new(),
       storage,
       export: ExportService::new(),

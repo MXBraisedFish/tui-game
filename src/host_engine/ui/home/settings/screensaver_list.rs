@@ -6,9 +6,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
   ActionMapEntry, BorderStyle, CanvasService, DisplaySourceMode, DrawTextParams, HitAreaEvent,
-  HitAreaId, HitAreaOptions, HitAreaService, I18nService, KeyState, LayoutService, LogService,
-  MouseButton, Overflow, PackageId, PackageListEntry, PackageService, PackageSource, Rect,
-  RenderService, RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner,
+  HitAreaId, HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayoutService,
+  LogService, MouseButton, Overflow, PackageId, PackageListEntry, PackageService, PackageSource,
+  Rect, RenderService, RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner,
   ScrollBoxId, ScrollBoxOptions, ScrollBoxService, ScrollbarLayout, ScrollbarPolicy,
   ScrollbarVisibility, StorageService, TerminalColor, TextColor, TextInputEvent, TextInputId,
   TextInputMode, TextInputOptions, TextInputRenderParams, TextInputService, UiEvent, UiObjectPool,
@@ -433,6 +433,7 @@ impl ScreensaverListUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -443,6 +444,7 @@ impl ScreensaverListUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -450,11 +452,11 @@ impl ScreensaverListUi {
     scroll_box: &ScrollBoxService,
   ) -> Option<(u16, u16)> {
     let pos = self.compute_layout(layout, i18n, text_input);
-    self.draw_frame(render, canvas, i18n, &pos);
-    let input_cursor = self.draw_search(text_input, canvas, i18n, &pos);
-    self.draw_lists(render, canvas, layout, i18n, &pos);
-    self.draw_hints(render, canvas, layout, i18n, text_input, &pos);
-    self.register_hit_areas(hit_area, scroll_box, canvas, &pos);
+    self.draw_frame(render, canvas, layer, i18n, &pos);
+    let input_cursor = self.draw_search(text_input, canvas, layer, i18n, &pos);
+    self.draw_lists(render, canvas, layer, layout, i18n, &pos);
+    self.draw_hints(render, canvas, layer, layout, i18n, text_input, &pos);
+    self.register_hit_areas(hit_area, scroll_box, canvas, layer, &pos);
     input_cursor
   }
 
@@ -887,11 +889,13 @@ impl ScreensaverListUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     i18n: &I18nService,
     pos: &ScreensaverListLayout,
   ) {
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: pos.title_x,
         y: pos.title_y,
@@ -906,10 +910,11 @@ impl ScreensaverListUi {
       (pos.left, self.active == ActiveList::Disabled),
       (pos.right, self.active == ActiveList::Enabled),
     ] {
-      render.draw_host_border_rect(
+      render.draw_border_rect(
         canvas,
-        rect.x,
-        rect.y,
+        layer,
+        i32::from(rect.x),
+        i32::from(rect.y),
         rect.width,
         rect.height,
         &BorderStyle::Line,
@@ -926,12 +931,14 @@ impl ScreensaverListUi {
     self.draw_panel_title(
       render,
       canvas,
+      layer,
       pos.left,
       i18n.get_runtime_text("screensaver_list", "screensaver_list.left.title"),
     );
     self.draw_panel_title(
       render,
       canvas,
+      layer,
       pos.right,
       i18n.get_runtime_text("screensaver_list", "screensaver_list.right.title"),
     );
@@ -951,7 +958,7 @@ impl ScreensaverListUi {
     } else {
       "bright_white"
     };
-    render.draw_host_text(canvas, &DrawTextParams {
+    render.draw_formatted_text(canvas, layer, &DrawTextParams {
       x: pos.left.x,
       y: pos.left_sort_y,
       text: format!("f%<fg:{line_color}>├[</fg><fg:bright_yellow>{}</fg><fg:{line_color}>]</fg><fg:bright_green>{}</fg><fg:{line_color}>{}┤</fg>", order, sort, "─".repeat(line_w as usize)),
@@ -964,11 +971,13 @@ impl ScreensaverListUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     rect: Rect,
     title: String,
   ) {
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: rect.x.saturating_add(1),
         y: rect.y,
@@ -983,12 +992,14 @@ impl ScreensaverListUi {
     &mut self,
     text_input: &TextInputService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     i18n: &I18nService,
     pos: &ScreensaverListLayout,
   ) -> Option<(u16, u16)> {
-    text_input.render_host(
+    text_input.render(
       &mut self.objects,
       self.search_input,
+      layer,
       &TextInputRenderParams {
         rect: pos.left_search,
         placeholder: i18n
@@ -1010,44 +1021,50 @@ impl ScreensaverListUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     pos: &ScreensaverListLayout,
   ) {
     let left = self.disabled_entries();
     let right = self.enabled_entries();
-    for (index, entry) in left.iter().enumerate() {
-      self.draw_entry(
-        render,
-        canvas,
-        self.left_scroll,
-        entry,
-        index,
-        None,
-        index == self.left_selected,
-        false,
-        pos.left_list.width.saturating_sub(1),
-        i18n,
-      );
+    if let Some(left_layer) = self.objects.scroll_box_layer(self.left_scroll) {
+      for (index, entry) in left.iter().enumerate() {
+        self.draw_entry(
+          render,
+          canvas,
+          left_layer,
+          entry,
+          index,
+          None,
+          index == self.left_selected,
+          false,
+          pos.left_list.width.saturating_sub(1),
+          i18n,
+        );
+      }
     }
-    for (index, entry) in right.iter().enumerate() {
-      self.draw_entry(
-        render,
-        canvas,
-        self.right_scroll,
-        entry,
-        index,
-        Some(index + 1),
-        index == self.right_selected,
-        self.right_locked,
-        pos.right_list.width.saturating_sub(1),
-        i18n,
-      );
+    if let Some(right_layer) = self.objects.scroll_box_layer(self.right_scroll) {
+      for (index, entry) in right.iter().enumerate() {
+        self.draw_entry(
+          render,
+          canvas,
+          right_layer,
+          entry,
+          index,
+          Some(index + 1),
+          index == self.right_selected,
+          self.right_locked,
+          pos.right_list.width.saturating_sub(1),
+          i18n,
+        );
+      }
     }
     if left.is_empty() {
       self.draw_empty(
         render,
         canvas,
+        layer,
         layout,
         Rect {
           width: pos.left_list.width.saturating_sub(1),
@@ -1060,6 +1077,7 @@ impl ScreensaverListUi {
       self.draw_empty(
         render,
         canvas,
+        layer,
         layout,
         Rect {
           width: pos.right_list.width.saturating_sub(1),
@@ -1075,7 +1093,7 @@ impl ScreensaverListUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
-    scroll: ScrollBoxId,
+    scroll_layer: LayerId,
     entry: &PackageListEntry,
     y: usize,
     number: Option<usize>,
@@ -1109,9 +1127,9 @@ impl ScreensaverListUi {
     let name_x = number_w + 2;
     let name_w = width.saturating_sub(name_x + source_w);
     if number.is_some() {
-      render.draw_text_in_scroll_box(
+      render.draw_text(
         canvas,
-        scroll,
+        scroll_layer,
         &DrawTextParams {
           x: 0,
           y: y as u16,
@@ -1127,9 +1145,9 @@ impl ScreensaverListUi {
     }
     if selected {
       let color = if locked { "bright_red" } else { "bright_cyan" };
-      render.draw_text_in_scroll_box(
+      render.draw_text(
         canvas,
-        scroll,
+        scroll_layer,
         &DrawTextParams {
           x: number_w,
           y: y as u16,
@@ -1138,9 +1156,9 @@ impl ScreensaverListUi {
         },
       );
     }
-    render.draw_text_in_scroll_box(
+    render.draw_text(
       canvas,
-      scroll,
+      scroll_layer,
       &DrawTextParams {
         x: name_x,
         y: y as u16,
@@ -1153,9 +1171,9 @@ impl ScreensaverListUi {
       },
     );
     if show_source {
-      render.draw_text_in_scroll_box(
+      render.draw_text(
         canvas,
-        scroll,
+        scroll_layer,
         &DrawTextParams {
           x: width.saturating_sub(source_w),
           y: y as u16,
@@ -1171,13 +1189,15 @@ impl ScreensaverListUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     rect: Rect,
     text: String,
   ) {
     let width = layout.get_text_width(&text, None).min(rect.width);
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: rect.x.saturating_add(rect.width.saturating_sub(width) / 2),
         y: rect.y.saturating_add(rect.height.saturating_sub(1) / 2),
@@ -1188,10 +1208,12 @@ impl ScreensaverListUi {
     );
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn draw_hints(
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     _i18n: &I18nService,
     _text_input: &TextInputService,
@@ -1202,8 +1224,9 @@ impl ScreensaverListUi {
       let visible = RichTextService::new().visible_text(line, Some(&params));
       let width = UnicodeWidthStr::width(visible.as_str()) as u16;
       let viewport = layout.developer_viewport_rect();
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: viewport
             .x
@@ -1283,6 +1306,7 @@ impl ScreensaverListUi {
     hit_area: &HitAreaService,
     scroll_box: &ScrollBoxService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     pos: &ScreensaverListLayout,
   ) {
     let left_len = self.disabled_entries().len();
@@ -1294,9 +1318,10 @@ impl ScreensaverListUi {
       &mut self.right_areas,
       right_len,
     );
-    hit_area.render_host(
+    hit_area.render(
       &mut self.objects,
       self.back_area,
+      layer,
       Rect {
         x: pos.left.x,
         y: pos.left.y,
@@ -1305,13 +1330,32 @@ impl ScreensaverListUi {
       },
       canvas,
     );
-    hit_area.render_host(&mut self.objects, self.left_panel_area, pos.left, canvas);
-    hit_area.render_host(&mut self.objects, self.right_panel_area, pos.right, canvas);
-    hit_area.render_host(&mut self.objects, self.search_area, pos.left_search, canvas);
+    hit_area.render(
+      &mut self.objects,
+      self.left_panel_area,
+      layer,
+      pos.left,
+      canvas,
+    );
+    hit_area.render(
+      &mut self.objects,
+      self.right_panel_area,
+      layer,
+      pos.right,
+      canvas,
+    );
+    hit_area.render(
+      &mut self.objects,
+      self.search_area,
+      layer,
+      pos.left_search,
+      canvas,
+    );
     let order_width = 12.min(pos.left.width.saturating_sub(2));
-    hit_area.render_host(
+    hit_area.render(
       &mut self.objects,
       self.order_area,
+      layer,
       Rect {
         x: pos.left.x.saturating_add(1),
         y: pos.left_sort_y,
@@ -1320,9 +1364,10 @@ impl ScreensaverListUi {
       },
       canvas,
     );
-    hit_area.render_host(
+    hit_area.render(
       &mut self.objects,
       self.sort_area,
+      layer,
       Rect {
         x: pos.left.x.saturating_add(1 + order_width),
         y: pos.left_sort_y,
@@ -1344,9 +1389,10 @@ impl ScreensaverListUi {
       .skip(left_top)
       .take(pos.left_list.height as usize)
     {
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         *id,
+        layer,
         Rect {
           x: pos.left_list.x,
           y: pos.left_list.y.saturating_add((index - left_top) as u16),
@@ -1363,9 +1409,10 @@ impl ScreensaverListUi {
       .skip(right_top)
       .take(pos.right_list.height as usize)
     {
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         *id,
+        layer,
         Rect {
           x: pos.right_list.x,
           y: pos.right_list.y.saturating_add((index - right_top) as u16),

@@ -64,12 +64,59 @@ impl FramePresenter {
     let truecolor = terminal.capabilities().truecolor;
 
     let Some(writer) = terminal.writer_mut() else {
-      // Without a terminal writer, retain the composed state but skip physical output.
-
+      // Without a terminal writer, keep the latest composed frame cached while preserving
+      // `force_full_redraw` so a later attached writer flushes the entire screen.
+      self.previous = Some(frame.clone());
       return Ok(());
     };
 
-    self.present_to_writer(frame, writer, text_force_redraw, final_cursor, truecolor)
+    self.present_to_writer(
+      frame,
+      writer,
+      text_force_redraw,
+      final_cursor,
+      truecolor,
+      None,
+    )
+  }
+
+  /// Write only the rows marked dirty in `dirty_rows` (or the entire frame when full redraw is
+  /// required), skipping clean rows in O(1) while preserving cell-exact output equivalence.
+  ///
+  /// # Arguments
+  ///
+  /// * `frame` - The composed terminal-cell frame.
+  /// * `dirty_rows` - Packed 64-row dirty bitmask produced by [`crate::FrameCompositor::dirty_rows`].
+  /// * `terminal` - The terminal service that owns output and terminal mode.
+  /// * `text_force_redraw` - Whether the caller requested a full redraw.
+  /// * `final_cursor` - Optional terminal cursor position after flushing.
+  ///
+  /// # Errors
+  ///
+  /// Propagate terminal I/O errors from cursor movement, style changes, cell output, or flushing.
+  pub fn present_with_dirty_rows(
+    &mut self,
+    frame: &ComposedFrame,
+    dirty_rows: &[u64],
+    terminal: &mut TerminalService,
+    text_force_redraw: bool,
+    final_cursor: Option<(u16, u16)>,
+  ) -> io::Result<()> {
+    let truecolor = terminal.capabilities().truecolor;
+
+    let Some(writer) = terminal.writer_mut() else {
+      self.previous = Some(frame.clone());
+      return Ok(());
+    };
+
+    self.present_to_writer(
+      frame,
+      writer,
+      text_force_redraw,
+      final_cursor,
+      truecolor,
+      Some(dirty_rows),
+    )
   }
 
   /// Restore a previously presented frame when presentation has been invalidated.
@@ -108,6 +155,7 @@ impl FramePresenter {
     text_force_redraw: bool,
     final_cursor: Option<(u16, u16)>,
     truecolor: bool,
+    dirty_rows: Option<&[u64]>,
   ) -> io::Result<()> {
     let full_redraw = self.force_full_redraw
       || text_force_redraw
@@ -118,7 +166,7 @@ impl FramePresenter {
     let mut output = std::mem::take(&mut self.output_buffer);
     output.clear();
     let encode_result = (|| {
-      self.present_cells(&mut output, frame, full_redraw, truecolor)?;
+      self.present_cells(&mut output, frame, full_redraw, truecolor, dirty_rows)?;
       output.queue(ResetColor)?;
       if let Some((x, y)) = final_cursor {
         output.queue(MoveTo(x, y))?;
@@ -149,11 +197,28 @@ impl FramePresenter {
     frame: &ComposedFrame,
     full_redraw: bool,
     truecolor: bool,
+    dirty_rows: Option<&[u64]>,
   ) -> io::Result<()> {
     let mut active_style: Option<TextStyle> = None;
     let mut cursor_pos: Option<(u16, u16)> = None;
 
     for y in 0..frame.height() {
+      if !full_redraw {
+        if let Some(mask) = dirty_rows {
+          let idx = usize::from(y);
+          let is_dirty = mask
+            .get(idx >> 6)
+            .is_some_and(|word| (*word & (1u64 << (idx & 63))) != 0);
+          if !is_dirty {
+            continue;
+          }
+        }
+        if let Some(previous) = self.previous.as_ref()
+          && previous.row(y) == frame.row(y)
+        {
+          continue;
+        }
+      }
       let mut run: Option<(u16, TextStyle)> = None;
 
       for x in 0..frame.width() {
@@ -630,7 +695,7 @@ mod tests {
     let mut writer = TrackingWriter::default();
 
     presenter
-      .present_to_writer(&frame, &mut writer, false, None, true)
+      .present_to_writer(&frame, &mut writer, false, None, true, None)
       .unwrap();
 
     assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m");
@@ -646,7 +711,7 @@ mod tests {
     let mut writer = TrackingWriter::default();
 
     presenter
-      .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true)
+      .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true, None)
       .unwrap();
 
     assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m\x1b[1;2H");
@@ -665,7 +730,7 @@ mod tests {
     };
 
     presenter
-      .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true)
+      .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true, None)
       .unwrap();
 
     assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m\x1b[1;2H");
@@ -680,7 +745,14 @@ mod tests {
     let previous = text_frame("AB");
     let frame = text_frame("AC");
     presenter
-      .present_to_writer(&previous, &mut TrackingWriter::default(), false, None, true)
+      .present_to_writer(
+        &previous,
+        &mut TrackingWriter::default(),
+        false,
+        None,
+        true,
+        None,
+      )
       .unwrap();
     let mut failing_writer = ShortWriter {
       write_limit: 3,
@@ -690,7 +762,7 @@ mod tests {
 
     assert!(
       presenter
-        .present_to_writer(&frame, &mut failing_writer, false, Some((1, 0)), true)
+        .present_to_writer(&frame, &mut failing_writer, false, Some((1, 0)), true, None)
         .is_err()
     );
     assert_eq!(failing_writer.bytes.len(), 6);
@@ -699,7 +771,7 @@ mod tests {
 
     let mut retry_writer = TrackingWriter::default();
     presenter
-      .present_to_writer(&frame, &mut retry_writer, false, Some((1, 0)), true)
+      .present_to_writer(&frame, &mut retry_writer, false, Some((1, 0)), true, None)
       .unwrap();
 
     assert!(
@@ -716,22 +788,29 @@ mod tests {
     let changed = text_frame("AC");
     let mut presenter = FramePresenter::new();
     presenter
-      .present_to_writer(&first, &mut TrackingWriter::default(), false, None, true)
+      .present_to_writer(
+        &first,
+        &mut TrackingWriter::default(),
+        false,
+        None,
+        true,
+        None,
+      )
       .unwrap();
 
     let mut static_writer = TrackingWriter::default();
     presenter
-      .present_to_writer(&first, &mut static_writer, false, Some((1, 0)), true)
+      .present_to_writer(&first, &mut static_writer, false, Some((1, 0)), true, None)
       .unwrap();
 
     let mut local_writer = TrackingWriter::default();
     presenter
-      .present_to_writer(&changed, &mut local_writer, false, Some((1, 0)), true)
+      .present_to_writer(&changed, &mut local_writer, false, Some((1, 0)), true, None)
       .unwrap();
 
     let mut full_writer = TrackingWriter::default();
     presenter
-      .present_to_writer(&changed, &mut full_writer, true, Some((1, 0)), true)
+      .present_to_writer(&changed, &mut full_writer, true, Some((1, 0)), true, None)
       .unwrap();
 
     let measurements = [
@@ -770,7 +849,7 @@ mod tests {
 
     assert!(
       presenter
-        .present_to_writer(&frame, &mut failing_writer, false, None, true)
+        .present_to_writer(&frame, &mut failing_writer, false, None, true, None)
         .is_err()
     );
     assert!(presenter.previous.is_none());
@@ -778,7 +857,7 @@ mod tests {
 
     let mut retry_writer = TrackingWriter::default();
     presenter
-      .present_to_writer(&frame, &mut retry_writer, false, None, true)
+      .present_to_writer(&frame, &mut retry_writer, false, None, true, None)
       .unwrap();
     assert_eq!(presenter.previous.as_ref(), Some(&frame));
     assert!(
@@ -794,7 +873,14 @@ mod tests {
     let first = text_frame("A");
     let second = text_frame("B");
     presenter
-      .present_to_writer(&first, &mut TrackingWriter::default(), false, None, true)
+      .present_to_writer(
+        &first,
+        &mut TrackingWriter::default(),
+        false,
+        None,
+        true,
+        None,
+      )
       .unwrap();
 
     let mut failing_writer = TrackingWriter {
@@ -803,7 +889,7 @@ mod tests {
     };
     assert!(
       presenter
-        .present_to_writer(&second, &mut failing_writer, false, None, true)
+        .present_to_writer(&second, &mut failing_writer, false, None, true, None)
         .is_err()
     );
     assert_eq!(presenter.previous.as_ref(), Some(&first));
@@ -811,7 +897,7 @@ mod tests {
 
     let mut retry_writer = TrackingWriter::default();
     presenter
-      .present_to_writer(&second, &mut retry_writer, false, None, true)
+      .present_to_writer(&second, &mut retry_writer, false, None, true, None)
       .unwrap();
     assert_eq!(presenter.previous.as_ref(), Some(&second));
     assert!(String::from_utf8(retry_writer.bytes).unwrap().contains("B"));
@@ -820,9 +906,18 @@ mod tests {
 
   #[test]
   fn compositor_clear_changes_text_to_a_printed_blank_cell() {
+    use tg_service_canvas::{LayerBand, LayerGroupId};
+
     let mut canvas = CanvasService::new();
-    canvas.resize(1, 1);
-    canvas.styled_text(0, 0, "A", TextStyle::default());
+    canvas.resize_physical(1, 1);
+    let layer = canvas.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    canvas.draw_styled_text(layer, 0, 0, "A", TextStyle::default());
     let compositor = crate::FrameCompositor::new();
     let first = compositor.compose(&canvas);
     assert!(matches!(
@@ -832,10 +927,17 @@ mod tests {
 
     let mut presenter = FramePresenter::new();
     presenter
-      .present_to_writer(&first, &mut TrackingWriter::default(), false, None, true)
+      .present_to_writer(
+        &first,
+        &mut TrackingWriter::default(),
+        false,
+        None,
+        true,
+        None,
+      )
       .unwrap();
 
-    canvas.clear();
+    canvas.clear_layer(layer);
     let cleared = compositor.compose(&canvas);
     assert!(matches!(
       cleared.get(0, 0),
@@ -843,7 +945,7 @@ mod tests {
     ));
     let mut writer = TrackingWriter::default();
     presenter
-      .present_to_writer(&cleared, &mut writer, false, None, true)
+      .present_to_writer(&cleared, &mut writer, false, None, true, None)
       .unwrap();
 
     assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m \x1b[0m");
@@ -861,12 +963,19 @@ mod tests {
     let narrow = text_frame("A ");
     let mut presenter = FramePresenter::new();
     presenter
-      .present_to_writer(&wide, &mut TrackingWriter::default(), false, None, true)
+      .present_to_writer(
+        &wide,
+        &mut TrackingWriter::default(),
+        false,
+        None,
+        true,
+        None,
+      )
       .unwrap();
     let mut writer = TrackingWriter::default();
 
     presenter
-      .present_to_writer(&narrow, &mut writer, false, None, true)
+      .present_to_writer(&narrow, &mut writer, false, None, true, None)
       .unwrap();
 
     assert!(
@@ -899,7 +1008,7 @@ mod tests {
     let mut writer = TrackingWriter::default();
 
     presenter
-      .present_to_writer(&frame, &mut writer, false, None, true)
+      .present_to_writer(&frame, &mut writer, false, None, true, None)
       .unwrap();
 
     let output = String::from_utf8(writer.bytes).unwrap();
@@ -913,17 +1022,169 @@ mod tests {
     let resized = text_frame("BC");
     let mut presenter = FramePresenter::new();
     presenter
-      .present_to_writer(&first, &mut TrackingWriter::default(), false, None, true)
+      .present_to_writer(
+        &first,
+        &mut TrackingWriter::default(),
+        false,
+        None,
+        true,
+        None,
+      )
       .unwrap();
     let mut writer = TrackingWriter::default();
 
     presenter
-      .present_to_writer(&resized, &mut writer, false, Some((1, 0)), true)
+      .present_to_writer(&resized, &mut writer, false, Some((1, 0)), true, None)
       .unwrap();
 
     let output = String::from_utf8(writer.bytes).unwrap();
     assert!(output.contains("BC"));
     assert!(output.ends_with("\x1b[0m\x1b[1;2H"));
+  }
+
+  #[test]
+  fn dirty_rows_presentation_matches_full_diff_across_partial_overlay_wide_and_resize() {
+    use tg_core_geometry::Rect;
+    use tg_service_canvas::{LayerBand, LayerGroupId, LayerSpec};
+
+    let compositor = crate::FrameCompositor::new();
+    let mut canvas = CanvasService::new();
+    canvas.resize_physical(8, 4);
+    let base = canvas.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    canvas.draw_styled_text(base, 0, 0, "ROW0", TextStyle::default());
+    canvas.draw_styled_text(base, 0, 1, "界X", TextStyle::default());
+    canvas.draw_styled_text(base, 0, 2, "ROW2", TextStyle::default());
+    canvas.draw_styled_text(base, 0, 3, "ROW3", TextStyle::default());
+
+    let mut full_presenter = FramePresenter::new();
+    let mut dirty_presenter = FramePresenter::new();
+
+    let assert_equivalent = |canvas: &mut CanvasService,
+                             full: &mut FramePresenter,
+                             dirty: &mut FramePresenter,
+                             force_redraw: bool| {
+      let frame = compositor.compose(canvas);
+      let mask = compositor.dirty_rows(canvas);
+      canvas.clear_dirty_tracking();
+      let mut full_out = TrackingWriter::default();
+      let mut dirty_out = TrackingWriter::default();
+      full
+        .present_to_writer(&frame, &mut full_out, force_redraw, None, true, None)
+        .unwrap();
+      dirty
+        .present_to_writer(
+          &frame,
+          &mut dirty_out,
+          force_redraw,
+          None,
+          true,
+          Some(&mask),
+        )
+        .unwrap();
+      assert_eq!(dirty_out.bytes, full_out.bytes);
+    };
+
+    // Initial full frame.
+    assert_equivalent(
+      &mut canvas,
+      &mut full_presenter,
+      &mut dirty_presenter,
+      false,
+    );
+
+    // Static frame (zero dirty rows).
+    assert_equivalent(
+      &mut canvas,
+      &mut full_presenter,
+      &mut dirty_presenter,
+      false,
+    );
+
+    // Partial single-row edit including wide-char narrowing on row 1.
+    canvas.draw_styled_text(base, 0, 1, "AB", TextStyle::default());
+    assert_equivalent(
+      &mut canvas,
+      &mut full_presenter,
+      &mut dirty_presenter,
+      false,
+    );
+
+    // Overlay added on row 2, then removed (uncovering underlying row).
+    let overlay = canvas.create_layer(LayerSpec::new(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      Rect {
+        x: 0,
+        y: 2,
+        width: 8,
+        height: 1,
+      },
+    ));
+    canvas.draw_styled_text(overlay, 0, 0, "OVER", TextStyle::default());
+    assert_equivalent(
+      &mut canvas,
+      &mut full_presenter,
+      &mut dirty_presenter,
+      false,
+    );
+
+    assert!(canvas.remove_layer(overlay));
+    assert_equivalent(
+      &mut canvas,
+      &mut full_presenter,
+      &mut dirty_presenter,
+      false,
+    );
+
+    // Explicit force redraw with empty dirty mask still redraws everything.
+    assert_equivalent(&mut canvas, &mut full_presenter, &mut dirty_presenter, true);
+
+    // Resize forces full redraw even if caller passes an empty mask.
+    canvas.resize_physical(10, 4);
+    let resized_frame = compositor.compose(&canvas);
+    let empty_mask = vec![0u64; 1];
+    let mut full_out = TrackingWriter::default();
+    let mut dirty_out = TrackingWriter::default();
+    full_presenter
+      .present_to_writer(&resized_frame, &mut full_out, false, None, true, None)
+      .unwrap();
+    dirty_presenter
+      .present_to_writer(
+        &resized_frame,
+        &mut dirty_out,
+        false,
+        None,
+        true,
+        Some(&empty_mask),
+      )
+      .unwrap();
+    assert_eq!(dirty_out.bytes, full_out.bytes);
+  }
+
+  #[test]
+  fn writerless_present_caches_frame_while_preserving_full_redraw_for_attached_writer() {
+    let mut presenter = FramePresenter::new();
+    let mut terminal = TerminalService::new();
+    let frame = text_frame("HI");
+
+    presenter
+      .present(&frame, &mut terminal, false, None)
+      .unwrap();
+    assert_eq!(presenter.previous.as_ref(), Some(&frame));
+    assert!(presenter.force_full_redraw);
+
+    let mut writer = TrackingWriter::default();
+    presenter
+      .present_to_writer(&frame, &mut writer, false, None, true, None)
+      .unwrap();
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mHI\x1b[0m");
+    assert!(!presenter.force_full_redraw);
   }
 
   #[test]
@@ -1185,7 +1446,7 @@ mod tests {
           let mut frame = benchmark_frame(width, height);
           let mut presenter = FramePresenter::new();
           presenter
-            .present_to_writer(&frame, &mut measured, true, None, truecolor)
+            .present_to_writer(&frame, &mut measured, true, None, truecolor, None)
             .expect("initial benchmark frame should render");
 
           for target_fps in [30u64, 60, 120] {
@@ -1214,6 +1475,7 @@ mod tests {
                   matches!(mode, BenchmarkMode::Full),
                   None,
                   truecolor,
+                  None,
                 )
                 .expect("benchmark frame should render");
               let draw_time = draw_start.elapsed();
@@ -1297,7 +1559,7 @@ mod tests {
       let mut frame = benchmark_frame(80, 24);
       let mut presenter = FramePresenter::new();
       presenter
-        .present_to_writer(&frame, &mut measured, true, Some((40, 12)), truecolor)
+        .present_to_writer(&frame, &mut measured, true, Some((40, 12)), truecolor, None)
         .expect("initial cursor benchmark frame should render");
 
       for mode in [
@@ -1331,6 +1593,7 @@ mod tests {
                 matches!(mode, BenchmarkMode::Full),
                 Some((40, 12)),
                 truecolor,
+                None,
               )
               .expect("cursor benchmark frame should render");
             let draw_time = draw_start.elapsed();

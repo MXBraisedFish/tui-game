@@ -2,38 +2,20 @@
 
 use std::collections::HashMap;
 
-use tg_service_layout::Rect;
-
+use super::super::pointer::PointerHit;
 use super::types::{HyperlinkId, HyperlinkOptions};
-
-/// The hyperlink hit representation used by this module.
-///
-/// # Fields
-///
-/// * `rect` - The rectangular region in terminal cells.
-/// * `order` - The order.
-/// * `surface_rank` - The surface rank.
-#[derive(Clone, Copy)]
-pub(crate) struct HyperlinkHit {
-  /// The rectangular region in terminal cells.
-  pub rect: Rect,
-  /// The order.
-  pub order: u64,
-  /// The surface rank.
-  pub surface_rank: usize,
-}
 
 /// The retained state of hyperlink.
 ///
 /// # Fields
 ///
 /// * `options` - The hyperlink options carried by this hyperlink state.
-/// * `hit` - The hit.
+/// * `hit` - The clipped pointer hit geometry from the current frame.
 pub(crate) struct HyperlinkState {
   /// The hyperlink options carried by this hyperlink state.
   pub options: HyperlinkOptions,
-  /// The hit.
-  pub hit: Option<HyperlinkHit>,
+  /// The clipped pointer hit geometry from the current frame.
+  pub hit: Option<PointerHit>,
 }
 
 /// The collection of owned hyperlink instances and their queued events.

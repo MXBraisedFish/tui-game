@@ -175,8 +175,8 @@ impl DrawTextParams {
     }
   }
 
-  /// Return the current to text style.
-  pub(crate) fn to_text_style(&self) -> TextStyle {
+  /// Return the base text style configured by these draw parameters.
+  pub fn text_style(&self) -> TextStyle {
     TextStyle {
       foreground: self.fg.clone(),
       background: self.bg.clone(),
@@ -191,18 +191,21 @@ impl DrawTextParams {
     }
   }
 
+  /// Return literal text directly when no rich-text parsing is required.
+  pub fn direct_plain_text(&self) -> Option<&str> {
+    RichTextService::resolve_plain_text(&self.text, self.text_mode)
+  }
+
   /// Create draw parameters that explicitly enable host text formatting.
   pub fn host_formatted(&self) -> Cow<'_, Self> {
-    if self.params.is_none()
-      || self.text_mode != TextMode::Auto
-      || self.text.starts_with("f%")
-      || self.text.starts_with(r"\f")
-    {
+    let resolved_mode =
+      RichTextService::resolve_host_mode(&self.text, self.text_mode, self.params.is_some());
+    if resolved_mode == self.text_mode {
       return Cow::Borrowed(self);
     }
 
     let mut formatted = self.clone();
-    formatted.text_mode = TextMode::Rich;
+    formatted.text_mode = resolved_mode;
     Cow::Owned(formatted)
   }
 }
@@ -256,7 +259,7 @@ enum TextToken {
 
 /// Lay out text into styled terminal lines using the requested wrapping and clipping.
 pub fn layout_text_lines(params: &DrawTextParams) -> Vec<LayoutLine> {
-  let default_style = params.to_text_style();
+  let default_style = params.text_style();
   let tokens = build_text_tokens(params, &default_style);
   layout_tokens(&tokens, params, &default_style)
 }
@@ -266,7 +269,7 @@ pub fn layout_rich_text_segments(
   segments: &[RichTextSegment],
   params: &DrawTextParams,
 ) -> Vec<LayoutLine> {
-  let default_style = params.to_text_style();
+  let default_style = params.text_style();
   let tokens = build_segment_tokens(segments, &default_style);
   layout_tokens(&tokens, params, &default_style)
 }

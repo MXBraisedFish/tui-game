@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
+  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, StorageScan, StorageService,
   TableBorderMode, TableColumn, TableDrawParams, TableId, TableOptions, TableOverflow, TableRow,
   TableService, TableStyle, USAGE_PATHS, UiEvent, UiObjectPool, UiObjectPoolOwner,
@@ -254,6 +254,7 @@ impl StorageManagementViewUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -263,16 +264,17 @@ impl StorageManagementViewUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
     table: &TableService,
   ) {
     let positions = self.compute_positions(layout, i18n);
-    self.draw_content(render, canvas, &positions, i18n, table);
+    self.draw_content(render, canvas, layer, &positions, i18n, table);
 
     let viewport = layout.developer_viewport_rect();
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     let path_x = positions
       .table
       .x
@@ -282,9 +284,10 @@ impl StorageManagementViewUi {
       .saturating_add(positions.size_col)
       .saturating_add(1);
     for (index, id) in self.path_areas.into_iter().enumerate() {
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         id,
+        layer,
         Rect {
           x: path_x,
           y: positions
@@ -458,10 +461,12 @@ impl StorageManagementViewUi {
     }
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn draw_content(
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     positions: &StorageManagementViewLayout,
     i18n: &I18nService,
     table: &TableService,
@@ -469,6 +474,7 @@ impl StorageManagementViewUi {
     self.draw_text(
       render,
       canvas,
+      layer,
       positions.title_x,
       positions.title_y,
       format!(
@@ -476,10 +482,11 @@ impl StorageManagementViewUi {
         i18n.get_runtime_text(NS, "storage_management_view.title")
       ),
     );
-    self.draw_table(canvas, positions, i18n, table);
+    self.draw_table(canvas, layer, positions, i18n, table);
     self.draw_text(
       render,
       canvas,
+      layer,
       positions.tip_x,
       positions.tip_y,
       format!(
@@ -490,6 +497,7 @@ impl StorageManagementViewUi {
     self.draw_text_with_params(
       render,
       canvas,
+      layer,
       positions.hint_x,
       positions.hint_y,
       self.hint(i18n),
@@ -500,6 +508,7 @@ impl StorageManagementViewUi {
   fn draw_table(
     &mut self,
     canvas: &mut CanvasService,
+    layer: LayerId,
     positions: &StorageManagementViewLayout,
     i18n: &I18nService,
     table: &TableService,
@@ -528,9 +537,10 @@ impl StorageManagementViewUi {
         ])
       })
       .collect::<Vec<_>>();
-    let _ = table.draw_host(
+    let _ = table.draw(
       &self.objects,
       canvas,
+      layer,
       TableDrawParams {
         id: self.table,
         x: positions.table.x,
@@ -609,24 +619,28 @@ impl StorageManagementViewUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     x: u16,
     y: u16,
     text: impl Into<String>,
   ) {
-    self.draw_text_with_params(render, canvas, x, y, text, None);
+    self.draw_text_with_params(render, canvas, layer, x, y, text, None);
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn draw_text_with_params(
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     x: u16,
     y: u16,
     text: impl Into<String>,
     params: Option<RichTextParams>,
   ) {
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x,
         y,

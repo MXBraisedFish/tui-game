@@ -1,31 +1,33 @@
-//! Cell ownership and immutable completed-frame views of source surfaces.
+//! Cell ownership and immutable completed-frame views of source layers.
 
 use std::collections::HashMap;
 
-use crate::{CellEffectCell, CellEffectRegion, SliceId, buffer::CanvasBuffer};
+use crate::{CellEffectCell, CellEffectRegion, LayerId, buffer::CanvasBuffer};
 
-/// The original surface owning a rendered cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CellSurface {
-  /// The developer base surface before other surfaces cover it.
-  Base,
-  /// A user slice or embedded component content surface.
-  Slice(SliceId),
-}
-
-/// A rendered cell's current coordinates within its owning surface.
+/// The original drawable layer slice owning a rendered cell.
 ///
 /// # Fields
 ///
-/// * `surface` - The surface owning the character.
-/// * `x`, `y` - The character's current logical surface coordinates.
+/// * `0` - The owning layer slice identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CellSurface(
+  /// The owning layer slice identity.
+  pub LayerId,
+);
+
+/// A rendered cell's current coordinates within its owning layer slice.
+///
+/// # Fields
+///
+/// * `surface` - The layer slice owning the character.
+/// * `x`, `y` - The character's current logical layer coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellSource {
-  /// The original owning surface.
+  /// The original owning layer slice.
   pub surface: CellSurface,
-  /// The logical column within the owning surface.
+  /// The logical column within the owning layer slice.
   pub x: i32,
-  /// The logical row within the owning surface.
+  /// The logical row within the owning layer slice.
   pub y: i32,
 }
 
@@ -42,20 +44,20 @@ pub(crate) struct OwnedCellBuffer {
   pub buffer: Box<CanvasBuffer>,
 }
 
-/// A completed developer frame with independent, occlusion-preserving source-surface views.
+/// A completed session frame with independent, occlusion-preserving source-layer views.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellFrameSnapshot {
   pub(crate) canvas: CanvasBuffer,
-  pub(crate) base_is_canvas: bool,
+  pub(crate) primary_only: Option<CellSurface>,
   pub(crate) surfaces: HashMap<CellSurface, OwnedCellBuffer>,
 }
 
 impl CellFrameSnapshot {
-  /// Select final cells in row order, using `None` for the composed canvas.
+  /// Select final cells in row order, using `None` for the composed session canvas.
   ///
-  /// Use `Some(CellSurface::Base)` to inspect base contributions underneath other surfaces.
-  /// Clip selection to the source surface's rendered bounds; returned positions remain logical
-  /// surface coordinates. Undrawn surfaces return an empty collection.
+  /// Pass `Some(CellSurface(layer_id))` to inspect one source layer's independent contribution
+  /// underneath covering layers. Clip selection to the source layer's rendered bounds; returned
+  /// positions remain logical layer coordinates. Undrawn layers return an empty collection.
   pub fn cells(
     &self,
     surface: Option<CellSurface>,
@@ -63,8 +65,8 @@ impl CellFrameSnapshot {
   ) -> Vec<CellEffectCell> {
     let (buffer, offset) = match surface {
       None => (&self.canvas, (0, 0)),
-      Some(CellSurface::Base) if self.base_is_canvas => (&self.canvas, (0, 0)),
-      Some(surface) => match self.surfaces.get(&surface) {
+      Some(requested) if self.primary_only == Some(requested) => (&self.canvas, (0, 0)),
+      Some(requested) => match self.surfaces.get(&requested) {
         Some(owned) => (&*owned.buffer, owned.offset),
         None => return Vec::new(),
       },

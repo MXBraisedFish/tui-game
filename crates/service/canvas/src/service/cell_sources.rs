@@ -1,4 +1,4 @@
-//! Per-frame source retention and projection of shader results back to their owning surfaces.
+//! Per-frame source retention and projection of shader results back to their owning layers.
 
 use super::*;
 use crate::{
@@ -6,28 +6,40 @@ use crate::{
 };
 
 impl CanvasService {
-  /// Retain independent source contributions while this prepared frame is drawn and composed.
+  /// Retain independent source contributions for all visible layers belonging to `group`.
   ///
-  /// Call once after preparing the frame and before replaying drawing submissions.
-  pub fn begin_cell_source_tracking(&mut self) {
+  /// Call once after provisioning the frame's layers and before replaying drawing submissions.
+  pub fn begin_cell_source_tracking(&mut self, group: LayerGroupId) {
     self.track_cell_sources = true;
     self.source_backgrounds_resolved = false;
-    self.base.track_surface(CellSurface::Base, (0, 0));
-    for (id, slice) in &mut self.slices {
-      if slice.visible {
-        slice.buffer.track_surface(
-          CellSurface::Slice(*id),
-          (i32::from(slice.source_x), i32::from(slice.source_y)),
+    for layer in self.layers.values_mut() {
+      if layer.spec.group == group && layer.spec.visible {
+        layer.buffer.track_surface(
+          CellSurface(layer.id),
+          (
+            i32::from(layer.spec.source_x),
+            i32::from(layer.spec.source_y),
+          ),
         );
       }
     }
   }
 
-  /// Project one atomic shader batch to its source surfaces without exposing occluded cells.
-  ///
-  /// Clear all original source positions before writing results in processing order. Clip
-  /// projected writes to the original source surface, even when the canvas result remains visible.
-  /// Set `final_canvas` for post-composition shaders so a cleared background stays cleared.
+  /// Borrow one visible layer's backing buffer and logical origin for in-place cell shaders.
+  pub fn cell_effect_buffer(&mut self, layer: LayerId) -> Option<(&mut CanvasBuffer, (i32, i32))> {
+    let slice = self.layers.get_mut(&layer)?;
+    if !slice.spec.visible {
+      return None;
+    }
+    let origin = (
+      i32::from(slice.spec.source_x),
+      i32::from(slice.spec.source_y),
+    );
+    Some((&mut slice.buffer, origin))
+  }
+
+  /// Project one atomic shader batch back to its original owning layers without exposing
+  /// occluded cells.
   pub fn project_cell_changes(&mut self, changes: &[CellEffectChange], final_canvas: bool) {
     if final_canvas {
       self.resolve_source_backgrounds();
@@ -50,62 +62,186 @@ impl CanvasService {
     }
   }
 
-  /// Report whether only the base developer surface is active (no visible slices or scrollboxes).
-  pub fn is_base_only(&self) -> bool {
-    self.slices.values().all(|slice| !slice.visible)
-      && self.scroll_boxes.values().all(|sb| !sb.visible)
-  }
-
-  /// Freeze a base-only frame with zero redundant mirror double-writes or full-screen projections.
-  ///
-  /// Safe for all character widths, unwritten holes, and transparent backgrounds whenever no
-  /// slice/scrollbox overlays or deferred cell shaders ran on this frame.
-  pub fn snapshot_base_only(&self) -> CellFrameSnapshot {
-    let mut canvas = self.base.without_cell_sources();
-    canvas.resolve_transparent_backgrounds_to_none();
-    CellFrameSnapshot {
-      canvas,
-      base_is_canvas: true,
-      surfaces: HashMap::new(),
+  /// Apply an atomic shader batch executed on a temporarily composited subtree buffer back to
+  /// each affected cell's owning live layer buffer and tracked source mirror without permanently
+  /// flattening child layers into `root`.
+  pub fn apply_subtree_cell_changes(&mut self, root: LayerId, changes: &[CellEffectChange]) {
+    if !self.layers.contains_key(&root) {
+      return;
+    }
+    self.project_cell_changes(changes, false);
+    for change in changes {
+      if let Some(source) = change.original.source {
+        if let Some(layer) = self.layers.get_mut(&source.surface.0)
+          && let (Ok(x), Ok(y)) = (
+            u16::try_from(source.x - i32::from(layer.spec.source_x)),
+            u16::try_from(source.y - i32::from(layer.spec.source_y)),
+          )
+        {
+          layer.buffer.erase_grapheme(x, y);
+        }
+      } else if let Some(layer) = self.layers.get_mut(&root)
+        && let (Ok(x), Ok(y)) = (
+          u16::try_from(change.original.x),
+          u16::try_from(change.original.y),
+        )
+      {
+        layer.buffer.erase_grapheme(x, y);
+      }
+    }
+    for change in changes {
+      let Some(output) = &change.output else {
+        continue;
+      };
+      let wrote_to_source = if let Some(source) = output.source
+        && let Some(layer) = self.layers.get_mut(&source.surface.0)
+      {
+        let lx = source.x.saturating_sub(i32::from(layer.spec.source_x));
+        let ly = source.y.saturating_sub(i32::from(layer.spec.source_y));
+        if lx >= 0
+          && ly >= 0
+          && lx < i32::from(layer.buffer.width())
+          && ly < i32::from(layer.buffer.height())
+        {
+          layer.buffer.write_effect_cell(CellEffectCell {
+            x: lx,
+            y: ly,
+            cell: output.cell.clone(),
+            written: output.written,
+            source: Some(source),
+          });
+          true
+        } else {
+          false
+        }
+      } else {
+        false
+      };
+      if !wrote_to_source && let Some(layer) = self.layers.get_mut(&root) {
+        layer.buffer.write_effect_cell(CellEffectCell {
+          x: output.x,
+          y: output.y,
+          cell: output.cell.clone(),
+          written: output.written,
+          source: output.source,
+        });
+      }
     }
   }
 
-  /// Freeze final composed cells and all independent source-surface contributions.
-  ///
-  /// Resolve visible cells' final composition styles back to their source views. Preserve
-  /// covered contributions in their original styles and discard mutable tracing metadata.
-  pub fn snapshot_cells(&mut self, canvas: &CanvasBuffer) -> CellFrameSnapshot {
+  /// Project cell-level mutations from a Rust-native or compiled shader executed on a temporary
+  /// subtree buffer back to each cell's original owning live layer and tracked source mirror.
+  pub fn apply_subtree_buffer_diff(
+    &mut self,
+    root: LayerId,
+    before: &CanvasBuffer,
+    after: &CanvasBuffer,
+  ) {
+    if !self.layers.contains_key(&root) {
+      return;
+    }
+    let width = before.width().min(after.width());
+    let height = before.height().min(after.height());
+    let mut changes = Vec::new();
+    for y in 0..height {
+      for x in 0..width {
+        let old_cell = before.get(x, y);
+        let new_cell = after.get(x, y);
+        let old_written = before.is_written(x, y);
+        let new_written = after.is_written(x, y);
+        if old_cell == new_cell && old_written == new_written {
+          continue;
+        }
+        let Some(old_cell) = old_cell else {
+          continue;
+        };
+        if old_cell.is_continuation() && new_cell.is_none_or(|c| c.is_continuation()) {
+          continue;
+        }
+        let bx = i32::from(x);
+        let by = i32::from(y);
+        let original = CellEffectCell {
+          x: bx,
+          y: by,
+          cell: old_cell.clone(),
+          written: old_written,
+          source: before.cell_source(x, y),
+        };
+        let output = new_cell.filter(|_| new_written).map(|cell| CellEffectCell {
+          x: bx,
+          y: by,
+          cell: cell.clone(),
+          written: true,
+          source: after.cell_source(x, y).or(original.source),
+        });
+        changes.push(CellEffectChange { original, output });
+      }
+    }
+    if !changes.is_empty() {
+      self.apply_subtree_cell_changes(root, &changes);
+    }
+  }
+
+  /// Report whether `group` has only its primary layer visible (no other visible layers).
+  pub fn is_primary_only(&self, group: LayerGroupId) -> bool {
+    let primary = self.primary_layer(group);
+    self
+      .layers
+      .values()
+      .filter(|layer| layer.spec.group == group && layer.spec.visible)
+      .all(|layer| Some(layer.id) == primary)
+  }
+
+  /// Freeze a primary-only session frame with zero redundant mirror double-writes.
+  pub fn snapshot_primary_only(&self, group: LayerGroupId) -> Option<CellFrameSnapshot> {
+    let primary = self.primary_layer(group)?;
+    let layer = self.layers.get(&primary)?;
+    let mut canvas = layer.buffer.without_cell_sources();
+    canvas.resolve_transparent_backgrounds_to_none();
+    Some(CellFrameSnapshot {
+      canvas,
+      primary_only: Some(CellSurface(primary)),
+      surfaces: HashMap::new(),
+    })
+  }
+
+  /// Freeze final composed session cells and all independent source-layer contributions for `group`.
+  pub fn snapshot_cells(
+    &mut self,
+    group: LayerGroupId,
+    composed: &CanvasBuffer,
+  ) -> CellFrameSnapshot {
     self.resolve_source_backgrounds();
-    if self.is_base_only() && !self.track_cell_sources {
-      let mut frozen = canvas.without_cell_sources();
+    let primary = self.primary_layer(group);
+    if self.is_primary_only(group) && !self.track_cell_sources {
+      let mut frozen = composed.without_cell_sources();
       frozen.resolve_transparent_backgrounds_to_none();
       return CellFrameSnapshot {
         canvas: frozen,
-        base_is_canvas: true,
+        primary_only: primary.map(CellSurface),
         surfaces: HashMap::new(),
       };
     }
-    for cell in canvas.select_region(CellEffectRegion {
+    for cell in composed.select_region(CellEffectRegion {
       x: 0,
       y: 0,
-      width: canvas.width(),
-      height: canvas.height(),
+      width: composed.width(),
+      height: composed.height(),
       include_continuation: false,
     }) {
       self.project_cell(&cell);
     }
     let mut surfaces = HashMap::new();
-    if let Some(owned) = self.base.owned_cells() {
-      surfaces.insert(CellSurface::Base, owned.clone());
-    }
-    for (id, slice) in &self.slices {
-      if let Some(owned) = slice.buffer.owned_cells() {
-        surfaces.insert(CellSurface::Slice(*id), owned.clone());
+    for layer in self.layers.values() {
+      if layer.spec.group == group
+        && let Some(owned) = layer.buffer.owned_cells()
+      {
+        surfaces.insert(CellSurface(layer.id), owned.clone());
       }
     }
     CellFrameSnapshot {
-      canvas: canvas.without_cell_sources(),
-      base_is_canvas: false,
+      canvas: composed.without_cell_sources(),
+      primary_only: None,
       surfaces,
     }
   }
@@ -114,21 +250,18 @@ impl CanvasService {
     &mut self,
     surface: CellSurface,
   ) -> Option<&mut crate::cell_source::OwnedCellBuffer> {
-    match surface {
-      CellSurface::Base => self.base.owned_cells_mut(),
-      CellSurface::Slice(id) => self.slices.get_mut(&id)?.buffer.owned_cells_mut(),
-    }
+    self.layers.get_mut(&surface.0)?.buffer.owned_cells_mut()
   }
 
   fn resolve_source_backgrounds(&mut self) {
     if self.source_backgrounds_resolved {
       return;
     }
-    for slice in self.slices.values_mut() {
-      if let Some(owned) = slice.buffer.owned_cells_mut() {
+    for layer in self.layers.values_mut() {
+      if let Some(owned) = layer.buffer.owned_cells_mut() {
         owned
           .buffer
-          .resolve_default_background(slice.background.clone());
+          .resolve_default_background(layer.spec.background);
       }
     }
     self.source_backgrounds_resolved = true;

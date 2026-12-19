@@ -7,7 +7,7 @@ use crate::UiObjectPool;
 use tg_core_style::TextColor;
 use tg_service_layout::{LayoutService, Rect, Size};
 
-pub use tg_service_canvas::SliceId;
+pub use super::surface::SliceId;
 
 /// A fixed or source-relative size of a slice dimension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

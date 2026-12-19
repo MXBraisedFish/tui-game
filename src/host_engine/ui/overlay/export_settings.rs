@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
   ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect,
+  HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect,
   RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextInputCursorShape,
   TextInputEvent, TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams, UiEvent,
   UiObjectPool, UiObjectPoolOwner,
@@ -512,14 +512,17 @@ impl ExportSettingsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
   /// * `text_input` - The text input.
+  #[allow(clippy::too_many_arguments)]
   pub fn render(
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -533,8 +536,9 @@ impl ExportSettingsUi {
     let title = i18n.get_runtime_text(NS, "export_settings.title");
     let title_w = layout.get_text_width(&title, None).min(size.width);
     if size.width > 0 && size.height > 1 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_w, 0),
           y: 1,
@@ -686,8 +690,9 @@ impl ExportSettingsUi {
     let name_focused = text_input.is_focused(&self.objects, self.name_input_id);
     let path_focused = text_input.is_focused(&self.objects, self.path_input_id);
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x,
         y: name_y,
@@ -701,10 +706,11 @@ impl ExportSettingsUi {
       },
     );
 
-    render.draw_host_border_rect(
+    render.draw_border_rect(
       canvas,
-      border_x,
-      name_y + 1,
+      layer,
+      i32::from(border_x),
+      i32::from(name_y + 1),
       border_w,
       BORDER_H,
       &BorderStyle::Line,
@@ -714,8 +720,9 @@ impl ExportSettingsUi {
       None,
     );
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x,
         y: name_y + 2,
@@ -724,9 +731,10 @@ impl ExportSettingsUi {
       },
     );
 
-    let name_cursor = text_input.render_host(
+    let name_cursor = text_input.render(
       &mut self.objects,
       self.name_input_id,
+      layer,
       &TextInputRenderParams {
         rect: name_input_rect,
         placeholder: name_placeholder,
@@ -740,8 +748,9 @@ impl ExportSettingsUi {
       canvas,
     );
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x + 2,
         y: name_y + 4,
@@ -753,8 +762,9 @@ impl ExportSettingsUi {
       },
     );
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x,
         y: path_y,
@@ -768,10 +778,11 @@ impl ExportSettingsUi {
       },
     );
 
-    render.draw_host_border_rect(
+    render.draw_border_rect(
       canvas,
-      border_x,
-      path_y + 1,
+      layer,
+      i32::from(border_x),
+      i32::from(path_y + 1),
       border_w,
       BORDER_H,
       &BorderStyle::Line,
@@ -781,8 +792,9 @@ impl ExportSettingsUi {
       None,
     );
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x,
         y: path_y + 2,
@@ -791,9 +803,10 @@ impl ExportSettingsUi {
       },
     );
 
-    let path_cursor = text_input.render_host(
+    let path_cursor = text_input.render(
       &mut self.objects,
       self.path_input_id,
+      layer,
       &TextInputRenderParams {
         rect: path_input_rect,
         placeholder: path_placeholder,
@@ -807,8 +820,9 @@ impl ExportSettingsUi {
       canvas,
     );
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x + 2,
         y: path_y + 4,
@@ -825,8 +839,9 @@ impl ExportSettingsUi {
     } else {
       "white"
     };
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x,
         y: type_y,
@@ -841,9 +856,10 @@ impl ExportSettingsUi {
     );
 
     if !self.input_active {
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         self.back_area,
+        layer,
         Rect {
           x: 0,
           y: 0,
@@ -852,9 +868,10 @@ impl ExportSettingsUi {
         },
         canvas,
       );
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         self.name_area,
+        layer,
         Rect {
           x: content_x,
           y: name_y,
@@ -863,9 +880,10 @@ impl ExportSettingsUi {
         },
         canvas,
       );
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         self.path_area,
+        layer,
         Rect {
           x: content_x,
           y: path_y,
@@ -874,9 +892,10 @@ impl ExportSettingsUi {
         },
         canvas,
       );
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         self.type_area,
+        layer,
         Rect {
           x: content_x,
           y: type_y,
@@ -892,8 +911,9 @@ impl ExportSettingsUi {
     let hint_x = size.width.saturating_sub(hint_w) / 2;
     let hint_y = size.height.saturating_sub(1);
     if size.width > 0 && size.height > 0 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: hint_x,
           y: hint_y,
@@ -1103,9 +1123,11 @@ mod tests {
       layout.resize_physical(w, h);
       canvas.begin_frame(&layout);
       ui.objects_mut().begin_render();
+      let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
       let _ = ui.render(
         &mut render,
         &mut canvas,
+        layer,
         &layout,
         &i18n,
         &hit_area,

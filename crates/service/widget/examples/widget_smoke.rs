@@ -32,10 +32,15 @@ fn main() {
       event_passthrough: false,
     }
   ));
+  let mut layout = tg_service_layout::LayoutService::new();
+  layout.resize_physical(40, 20);
   let mut canvas = tg_service_canvas::CanvasService::new();
+  canvas.begin_frame(&layout);
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
   assert!(hitboxes.render_at(
     &mut pool,
     id,
+    primary,
     (-1, 0),
     tg_service_layout::Size {
       width: 3,
@@ -61,15 +66,15 @@ fn main() {
   assert!(!hitboxes.is_pressed(&pool, id, tg_core_input::MouseButton::Left));
   let overlay = slices.create(&mut pool, SliceOptions::default()).unwrap();
   let lower = hitboxes.create(&mut pool, HitAreaOptions::default());
-  let layout = tg_service_layout::LayoutService::new();
   for passthrough in [false, true] {
     assert!(slices.set_event_passthrough(&mut pool, overlay, passthrough));
     assert_eq!(slices.event_passthrough(&pool, overlay), Some(passthrough));
     pool.begin_render();
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     hitboxes.render_at(
       &mut pool,
       lower,
+      primary,
       (0, 0),
       tg_service_layout::Size {
         width: 3,
@@ -119,7 +124,7 @@ fn main() {
   ));
   input.insert_text(&mut pool, "\nc");
   assert_eq!(input.get_text(&pool, edit), Some("ab\nc"));
-  pool.prepare_canvas(&mut canvas, &layout);
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
   let params = tg_service_widget::TextInputRenderParams {
     rect: tg_service_layout::Rect {
       x: 0,
@@ -131,8 +136,8 @@ fn main() {
     cursor_blink: false,
     ..Default::default()
   };
-  input.render_at(&mut pool, edit, None, (-1, 0), &params, &mut canvas);
-  assert_eq!(canvas.base_buffer().get(0, 0).unwrap().text, "b");
+  input.render_at(&mut pool, edit, primary, (-1, 0), &params, &mut canvas);
+  assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "b");
   assert!(input.blur(&mut pool));
   assert!(input.remove(&mut pool, edit));
   let scrolls = tg_service_widget::ScrollBoxService::new();
@@ -156,10 +161,11 @@ fn main() {
   pool.begin_render();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  assert!(hitboxes.render_in_scroll_box(
+  let scroll_layer = pool.scroll_box_layer(scroll).unwrap();
+  assert!(hitboxes.render(
     &mut pool,
     background,
-    scroll,
+    scroll_layer,
     tg_service_layout::Rect {
       x: 0,
       y: 0,
@@ -244,11 +250,19 @@ fn table_grid() {
   layout.resize_physical(12, 8);
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
-  grid.draw(&mut canvas, None, (-1, 0), Duration::ZERO);
-  assert_eq!(canvas.base_buffer().row_text(0).trim_end(), "────┬────┐");
-  assert_eq!(canvas.base_buffer().row_text(3).trim_end(), "────┼────┤");
-  assert_eq!(canvas.cell_at(2, 2).unwrap().text, "界");
-  let rich = canvas.cell_at(5, 1).unwrap();
+  let primary = canvas.ensure_primary_layer(
+    tg_service_canvas::LayerGroupId::DEFAULT_SESSION,
+    tg_service_canvas::LayerBand::Session,
+    0,
+    true,
+    None,
+  );
+  grid.draw(&mut canvas, primary, (-1, 0), Duration::ZERO);
+  let buffer = &canvas.layer(primary).unwrap().buffer;
+  assert_eq!(buffer.row_text(0).trim_end(), "────┬────┐");
+  assert_eq!(buffer.row_text(3).trim_end(), "────┼────┤");
+  assert_eq!(canvas.layer_cell(primary, 2, 2).unwrap().text, "界");
+  let rich = canvas.layer_cell(primary, 5, 1).unwrap();
   assert_eq!(rich.text, "A");
   assert_eq!(rich.style.foreground, parse_text_color("red"));
 }
@@ -258,7 +272,11 @@ fn pointer_passthrough() {
   use tg_service_widget::{HitAreaEvent, TextInputService, UiEvent};
 
   let mut pool = UiObjectPool::new();
-  let canvas = tg_service_canvas::CanvasService::new();
+  let mut layout = tg_service_layout::LayoutService::new();
+  layout.resize_physical(20, 10);
+  let mut canvas = tg_service_canvas::CanvasService::new();
+  canvas.begin_frame(&layout);
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
   let service = HitAreaService::new();
   let mut input = TextInputService::new();
   let lower = service.create(&mut pool, HitAreaOptions::default());
@@ -277,6 +295,7 @@ fn pointer_passthrough() {
       assert!(service.render_at(
         &mut pool,
         id,
+        primary,
         (0, 0),
         tg_service_layout::Size {
           width: 3,

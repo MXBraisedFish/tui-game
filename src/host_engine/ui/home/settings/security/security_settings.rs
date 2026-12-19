@@ -2,7 +2,7 @@
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
+  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -176,6 +176,7 @@ impl SecuritySettingsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -183,6 +184,7 @@ impl SecuritySettingsUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -217,8 +219,9 @@ impl SecuritySettingsUi {
     );
 
     if viewport.width > 0 && viewport.height > 0 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: title_x,
           y: title_y,
@@ -230,7 +233,7 @@ impl SecuritySettingsUi {
         },
       );
     }
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     for (index, row) in rows.iter().enumerate() {
       let width = if index >= DEFAULT_START {
         default_row_width
@@ -245,8 +248,9 @@ impl SecuritySettingsUi {
       if y >= hint_y || width == 0 {
         continue;
       }
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x,
           y,
@@ -257,9 +261,10 @@ impl SecuritySettingsUi {
         },
       );
       if let Some(id) = self.menu_areas.get(index).copied() {
-        hit_area.render_host(
+        hit_area.render(
           &mut self.objects,
           id,
+          layer,
           Rect {
             x,
             y,
@@ -271,8 +276,9 @@ impl SecuritySettingsUi {
       }
     }
     if viewport.width > 0 && viewport.height > 0 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: hint_x,
           y: hint_y,
@@ -527,7 +533,8 @@ mod tests {
       layout.resize_physical(w, h);
       canvas.begin_frame(&layout);
       ui.objects_mut().begin_render();
-      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+      let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+      ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
     }
   }
 }

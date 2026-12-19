@@ -253,6 +253,157 @@ impl BorderStyle {
   }
 }
 
+/// Box-drawing grid border preset for multi-column structures such as tables and panels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoxGridStyle {
+  /// Single-line box-drawing characters on both outer and inner dividers.
+  #[default]
+  Single,
+  /// Double-line box-drawing characters on both outer and inner dividers.
+  Double,
+  /// Double-line outer frame with single-line inner dividers.
+  DoubleOuterSingleInner,
+}
+
+/// Horizontal divider position within a box-drawing grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxGridEdge {
+  /// The topmost frame edge (`┌ ┬ ┐`).
+  Top,
+  /// An interior row separator (`├ ┼ ┤`).
+  Middle,
+  /// The bottommost frame edge (`└ ┴ ┘`).
+  Bottom,
+}
+
+/// Canonical box-drawing glyphs for corners, junctions, and outer/inner lines.
+///
+/// # Fields
+///
+/// * `top_left` - Top-left corner glyph.
+/// * `top_sep` - Top column-separator junction glyph.
+/// * `top_right` - Top-right corner glyph.
+/// * `mid_left` - Middle row-separator left junction glyph.
+/// * `mid_sep` - Interior cross junction glyph.
+/// * `mid_right` - Middle row-separator right junction glyph.
+/// * `bottom_left` - Bottom-left corner glyph.
+/// * `bottom_sep` - Bottom column-separator junction glyph.
+/// * `bottom_right` - Bottom-right corner glyph.
+/// * `outer_h` - Outer horizontal edge glyph.
+/// * `inner_h` - Inner horizontal divider glyph.
+/// * `outer_v` - Outer vertical edge glyph.
+/// * `inner_v` - Inner vertical divider glyph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxGridGlyphs {
+  /// Top-left corner glyph.
+  pub top_left: &'static str,
+  /// Top column-separator junction glyph.
+  pub top_sep: &'static str,
+  /// Top-right corner glyph.
+  pub top_right: &'static str,
+  /// Middle row-separator left junction glyph.
+  pub mid_left: &'static str,
+  /// Interior cross junction glyph.
+  pub mid_sep: &'static str,
+  /// Middle row-separator right junction glyph.
+  pub mid_right: &'static str,
+  /// Bottom-left corner glyph.
+  pub bottom_left: &'static str,
+  /// Bottom column-separator junction glyph.
+  pub bottom_sep: &'static str,
+  /// Bottom-right corner glyph.
+  pub bottom_right: &'static str,
+  /// Outer horizontal edge glyph.
+  pub outer_h: &'static str,
+  /// Inner horizontal divider glyph.
+  pub inner_h: &'static str,
+  /// Outer vertical edge glyph.
+  pub outer_v: &'static str,
+  /// Inner vertical divider glyph.
+  pub inner_v: &'static str,
+}
+
+impl BoxGridStyle {
+  /// Return the canonical box-drawing glyph table for this preset.
+  pub const fn glyphs(self) -> BoxGridGlyphs {
+    match self {
+      Self::Single => BoxGridGlyphs {
+        top_left: "┌",
+        top_sep: "┬",
+        top_right: "┐",
+        mid_left: "├",
+        mid_sep: "┼",
+        mid_right: "┤",
+        bottom_left: "└",
+        bottom_sep: "┴",
+        bottom_right: "┘",
+        outer_h: "─",
+        inner_h: "─",
+        outer_v: "│",
+        inner_v: "│",
+      },
+      Self::Double => BoxGridGlyphs {
+        top_left: "╔",
+        top_sep: "╦",
+        top_right: "╗",
+        mid_left: "╠",
+        mid_sep: "╬",
+        mid_right: "╣",
+        bottom_left: "╚",
+        bottom_sep: "╩",
+        bottom_right: "╝",
+        outer_h: "═",
+        inner_h: "═",
+        outer_v: "║",
+        inner_v: "║",
+      },
+      Self::DoubleOuterSingleInner => BoxGridGlyphs {
+        top_left: "╔",
+        top_sep: "╤",
+        top_right: "╗",
+        mid_left: "╟",
+        mid_sep: "┼",
+        mid_right: "╢",
+        bottom_left: "╚",
+        bottom_sep: "╧",
+        bottom_right: "╝",
+        outer_h: "═",
+        inner_h: "─",
+        outer_v: "║",
+        inner_v: "│",
+      },
+    }
+  }
+}
+
+impl BoxGridGlyphs {
+  /// Build a horizontal border or divider line across the given column widths.
+  pub fn horizontal_rule(&self, column_widths: &[u16], edge: BoxGridEdge) -> String {
+    let (left, sep, right, horiz) = match edge {
+      BoxGridEdge::Top => (self.top_left, self.top_sep, self.top_right, self.outer_h),
+      BoxGridEdge::Middle => (self.mid_left, self.mid_sep, self.mid_right, self.inner_h),
+      BoxGridEdge::Bottom => (
+        self.bottom_left,
+        self.bottom_sep,
+        self.bottom_right,
+        self.outer_h,
+      ),
+    };
+    let mut line = String::from(left);
+    for (index, &width) in column_widths.iter().enumerate() {
+      for _ in 0..width {
+        line.push_str(horiz);
+      }
+      line.push_str(if index + 1 == column_widths.len() {
+        right
+      } else {
+        sep
+      });
+    }
+    line
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -303,6 +454,34 @@ mod tests {
     assert_eq!(
       style.foreground,
       Some(TextColor::Terminal(tg_core_style::TerminalColor::Green))
+    );
+  }
+
+  #[test]
+  fn box_grid_glyphs_format_horizontal_rules() {
+    let single = BoxGridStyle::Single.glyphs();
+    assert_eq!(
+      single.horizontal_rule(&[2, 3], BoxGridEdge::Top),
+      "┌──┬───┐"
+    );
+    assert_eq!(
+      single.horizontal_rule(&[2, 3], BoxGridEdge::Middle),
+      "├──┼───┤"
+    );
+    assert_eq!(
+      single.horizontal_rule(&[2, 3], BoxGridEdge::Bottom),
+      "└──┴───┘"
+    );
+
+    let mixed = BoxGridStyle::DoubleOuterSingleInner.glyphs();
+    assert_eq!(mixed.horizontal_rule(&[1, 2], BoxGridEdge::Top), "╔═╤══╗");
+    assert_eq!(
+      mixed.horizontal_rule(&[1, 2], BoxGridEdge::Middle),
+      "╟─┼──╢"
+    );
+    assert_eq!(
+      mixed.horizontal_rule(&[1, 2], BoxGridEdge::Bottom),
+      "╚═╧══╝"
     );
   }
 }

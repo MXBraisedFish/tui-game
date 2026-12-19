@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::{LuaDrawCommand, LuaDrawTarget};
-use tg_service_canvas::{CanvasService, SliceId};
+use tg_service_canvas::CanvasService;
 use tg_service_layout::Size;
 use tg_service_render::RenderService;
 use tg_service_text_layout::{self as text_layout, LayoutLine, TextAlign};
-use tg_service_widget::{SliceLength, SliceService, clip_rect};
+use tg_service_widget::{SliceId, SliceLength, SliceService, clip_rect};
 
 type Commands = HashMap<LuaDrawTarget, Vec<SceneCommand>>;
 
@@ -154,35 +154,57 @@ impl LuaObjectPool {
           if effect.scope() == crate::LuaEffectScope::Canvas {
             canvas_rust_effects.push(effect);
           } else {
-            let target = match effect.target() {
-              LuaDrawTarget::Base => None,
-              LuaDrawTarget::Slice(id) => Some(id),
-            };
-            if let Some((buffer, offset)) = canvas.cell_effect_buffer(target) {
-              effect.apply_to_buffer(buffer, offset);
-            }
+            self.apply_rust_slice_effect(canvas, &effect);
           }
         }
         other => self.replay_step(render, canvas, other, &mut skipped),
       }
     }
+    let group = self.ui.layer_group();
     if !canvas_rust_effects.is_empty() {
-      if canvas.is_base_only() && canvas.composed_canvas().is_none() {
-        if let Some((buffer, offset)) = canvas.cell_effect_buffer(None) {
+      if canvas.is_primary_only(group) && canvas.group_composed_override(group).is_none() {
+        if let Some(primary) = self.ui.primary_layer()
+          && let Some((buffer, offset)) = canvas.cell_effect_buffer(primary)
+        {
           for effect in &canvas_rust_effects {
             effect.apply_to_buffer(buffer, offset);
           }
         }
       } else {
-        let mut buffer = tg_service_render_pipeline::FrameCompositor::new().compose_canvas(canvas);
+        let mut buffer =
+          tg_service_render_pipeline::FrameCompositor::new().compose_group(canvas, group);
         for effect in &canvas_rust_effects {
           effect.apply_to_buffer(&mut buffer, (0, 0));
         }
-        canvas.set_composed_canvas(buffer);
+        canvas.set_group_composed_override(group, buffer);
       }
     }
     self.finish_pointer_frame();
     Ok(())
+  }
+
+  /// Apply one Rust-native or compiled SLICE shader step while keeping embedded child layers
+  /// independent (compositing a temporary subtree buffer when descendants are present).
+  pub(crate) fn apply_rust_slice_effect(
+    &self,
+    canvas: &mut CanvasService,
+    effect: &RustEffectStep,
+  ) {
+    let Some(layer) = self.resolve_target_layer(effect.target()) else {
+      return;
+    };
+    if canvas.layer_descendants(layer).is_empty() {
+      if let Some((buffer, offset)) = canvas.cell_effect_buffer(layer) {
+        effect.apply_to_buffer(buffer, offset);
+      }
+    } else if let Some(mut subtree) =
+      tg_service_render_pipeline::FrameCompositor::new().compose_layer_subtree(canvas, layer)
+    {
+      let before = subtree.clone();
+      let offset = canvas.layer_source_origin(layer).unwrap_or((0, 0));
+      effect.apply_to_buffer(&mut subtree, offset);
+      canvas.apply_subtree_buffer_diff(layer, &before, &subtree);
+    }
   }
 
   pub(crate) fn prepare_draw_commands(
@@ -257,9 +279,10 @@ impl LuaObjectPool {
     for binding in self.scrollboxes.values_mut() {
       binding.widget.begin_frame();
     }
+    let viewport = canvas.group_viewport(self.ui.layer_group());
     let size = Size {
-      width: canvas.viewport().width,
-      height: canvas.viewport().height,
+      width: viewport.width,
+      height: viewport.height,
     };
     let mut measured = std::collections::HashSet::new();
     let mut layout_budget = MAX_RETAINED_LAYOUT_ITEMS;
@@ -288,8 +311,10 @@ impl LuaObjectPool {
       );
     }
     for (id, placement) in &self.surface_placements {
-      if placement.parent != LuaDrawTarget::Base {
-        canvas.detach_slice(*id);
+      if placement.parent != LuaDrawTarget::Base
+        && let Some(layer) = self.ui.unbind_slice_layer(*id)
+      {
+        canvas.remove_layer(layer);
       }
     }
     self.ui.refresh_pointer_surfaces(canvas);
@@ -707,64 +732,85 @@ impl LuaObjectPool {
         if *skipped > 0 {
           *skipped -= 1;
         } else {
-          let parent =
-            self
-              .surface_placements
-              .get(&id)
-              .and_then(|placement| match placement.parent {
-                LuaDrawTarget::Base => None,
-                LuaDrawTarget::Slice(id) => Some(id),
-              });
-          canvas.composite_embedded_slice(id, parent);
+          if self.is_scrollbox_or_scrollbox_descendant(id)
+            && let Some(placement) = self.surface_placements.get(&id).copied()
+            && let Some(child_layer) = self.ui.slice_layer(id)
+            && let Some(parent_layer) = self.resolve_target_layer(placement.parent)
+          {
+            canvas.flatten_layer_into(child_layer, parent_layer);
+            canvas.set_layer_visible(child_layer, false);
+          }
           self.ui.end_pointer_scope();
         }
       }
       ReplayStep::SliceText(id, origin, align, lines) if *skipped == 0 => {
-        canvas.text_layout_at_on(id, origin, align, || lines);
+        if let Some(layer) = self.ui.slice_layer(id) {
+          canvas.draw_layout_lines(layer, origin.0, origin.1, align, &lines);
+        }
       }
       ReplayStep::Draw(command) if *skipped == 0 => self.replay_command(render, canvas, command),
       _ => {}
     }
   }
 
+  fn is_scrollbox_or_scrollbox_descendant(&self, mut id: SliceId) -> bool {
+    for _ in 0..33 {
+      if self.scrollbox_id_for_surface(id).is_some() {
+        return true;
+      }
+      match self.surface_placements.get(&id).map(|p| p.parent) {
+        Some(LuaDrawTarget::Slice(parent)) => id = parent,
+        _ => return false,
+      }
+    }
+    false
+  }
+
   fn begin_embedded(&mut self, id: SliceId, canvas: &mut CanvasService) -> bool {
     let Some(placement) = self.surface_placements.get(&id).copied() else {
       return false;
     };
-    let parent = match placement.parent {
-      LuaDrawTarget::Base => None,
-      LuaDrawTarget::Slice(id) => Some(id),
+    let Some(parent_layer) = self.resolve_target_layer(placement.parent) else {
+      return false;
     };
-    if let Some(lua_id) = self.scrollbox_id_for_surface(id) {
+    let child_layer = if let Some(lua_id) = self.scrollbox_id_for_surface(id) {
       let binding = self.scrollboxes.get_mut(&lua_id).unwrap();
-      let Some(view) = binding
-        .widget
-        .begin_draw(&mut self.ui, canvas, parent, placement.position)
+      let Some(view) =
+        binding
+          .widget
+          .begin_draw(&mut self.ui, canvas, parent_layer, placement.position)
       else {
         return false;
       };
-      canvas.prepare_embedded_slice(id, view.clip, view.origin, view.rank, None, false);
+      let Some(child_layer) =
+        canvas.create_embedded_layer(parent_layer, view.clip, view.origin, view.rank, None, false)
+      else {
+        self.ui.end_pointer_scope();
+        return false;
+      };
+      child_layer
     } else {
       let service = SliceService::new();
       if !service.is_visible(&self.ui, id) {
         return false;
       }
-      let Some((parent_clip, parent_origin, rank)) = canvas.surface_geometry(parent) else {
+      let Some(parent_geom) = canvas.layer_geometry(parent_layer) else {
         return false;
       };
+      let viewport = canvas.group_viewport(self.ui.layer_group());
       let size = self.configured_surface_size(
         LuaDrawTarget::Slice(id),
         Size {
-          width: canvas.viewport().width,
-          height: canvas.viewport().height,
+          width: viewport.width,
+          height: viewport.height,
         },
         0,
       );
       let origin = (
-        i64::from(parent_origin.0) + i64::from(placement.position.0),
-        i64::from(parent_origin.1) + i64::from(placement.position.1),
+        i64::from(parent_geom.content_origin.0) + i64::from(placement.position.0),
+        i64::from(parent_geom.content_origin.1) + i64::from(placement.position.1),
       );
-      let clip = clip_rect(origin, size, parent_clip);
+      let clip = clip_rect(origin, size, parent_geom.physical_clip);
       if clip.width == 0 || clip.height == 0 {
         return false;
       }
@@ -778,27 +824,34 @@ impl LuaObjectPool {
       if !self.ui.begin_pointer_scope(scope, clip) {
         return false;
       }
-      if !service.event_passthrough(&self.ui, id).unwrap_or(false) {
-        self.ui.register_pointer_region(rank, clip);
+      let passthrough = service.event_passthrough(&self.ui, id).unwrap_or(false);
+      if !passthrough {
+        self.ui.register_pointer_region(parent_geom.hit_rank, clip);
       }
-      canvas.prepare_embedded_slice(
-        id,
+      let Some(child_layer) = canvas.create_embedded_layer(
+        parent_layer,
         clip,
         (origin.0 as i32, origin.1 as i32),
-        rank,
+        parent_geom.hit_rank,
         service.background(&self.ui, id).flatten(),
         service.is_opaque(&self.ui, id),
-      );
-    }
+      ) else {
+        self.ui.end_pointer_scope();
+        return false;
+      };
+      canvas.set_layer_event_passthrough(child_layer, passthrough);
+      child_layer
+    };
+    self.ui.bind_slice_layer(id, child_layer);
     if let Some(markdown) = self
       .scrollbox_id_for_surface(id)
       .and_then(|id| self.scrollboxes[&id].markdown)
     {
       let binding = &self.markdowns[&markdown];
-      tg_service_widget::MarkdownService::new().render_layout_on(
+      tg_service_widget::MarkdownService::new().render_layout(
         &mut self.ui,
         binding.native,
-        id,
+        child_layer,
         &binding.layout,
         canvas,
       );
@@ -818,13 +871,12 @@ impl LuaObjectPool {
       | LuaDrawCommand::NativeEffect { .. }
       | LuaDrawCommand::CompiledShader { .. } => {}
       LuaDrawCommand::Grid { target, x, y, runs } => {
-        let surface = match target {
-          LuaDrawTarget::Base => None,
-          LuaDrawTarget::Slice(id) => Some(id),
+        let Some(layer) = self.resolve_target_layer(target) else {
+          return;
         };
         for run in &runs {
-          canvas.styled_text_at(
-            surface,
+          canvas.draw_styled_text(
+            layer,
             x.saturating_add(run.dx),
             y.saturating_add(run.dy),
             &run.text,
@@ -836,14 +888,12 @@ impl LuaObjectPool {
         self.draw_progressbar(id, target, (x, y), canvas)
       }
       LuaDrawCommand::Table { id, target, x, y } => {
-        if let Some(binding) = self.tables.get(&id) {
-          let slice = match target {
-            LuaDrawTarget::Base => None,
-            LuaDrawTarget::Slice(id) => Some(id),
-          };
+        if let Some(layer) = self.resolve_target_layer(target)
+          && let Some(binding) = self.tables.get(&id)
+        {
           binding.grid.draw(
             canvas,
-            slice,
+            layer,
             (x, y),
             self.table_clock.saturating_sub(binding.started_at),
           );
@@ -857,12 +907,11 @@ impl LuaObjectPool {
         x,
         y,
         params,
-      } => match target {
-        LuaDrawTarget::Base => render.draw_text_at(canvas, x, y, &params),
-        LuaDrawTarget::Slice(id) => {
-          render.draw_text_at_on(canvas, id, x, y, &params);
+      } => {
+        if let Some(layer) = self.resolve_target_layer(target) {
+          render.draw_text_at(canvas, layer, x, y, &params);
         }
-      },
+      }
       LuaDrawCommand::FillRect {
         target,
         x,
@@ -872,14 +921,11 @@ impl LuaObjectPool {
         fill_char,
         fg,
         bg,
-      } => match target {
-        LuaDrawTarget::Base => {
-          render.draw_filled_rect(canvas, x, y, width, height, fill_char, fg, bg)
+      } => {
+        if let Some(layer) = self.resolve_target_layer(target) {
+          render.draw_filled_rect(canvas, layer, x, y, width, height, fill_char, fg, bg);
         }
-        LuaDrawTarget::Slice(id) => {
-          render.draw_filled_rect_on(canvas, id, x, y, width, height, fill_char, fg, bg);
-        }
-      },
+      }
       LuaDrawCommand::StrokeRect {
         target,
         x,
@@ -889,26 +935,24 @@ impl LuaObjectPool {
         border,
         fg,
         bg,
-      } => match target {
-        LuaDrawTarget::Base => {
-          render.draw_border_rect(canvas, x, y, width, height, &border, fg, bg, None, None)
+      } => {
+        if let Some(layer) = self.resolve_target_layer(target) {
+          render.draw_border_rect(
+            canvas, layer, x, y, width, height, &border, fg, bg, None, None,
+          );
         }
-        LuaDrawTarget::Slice(id) => {
-          render.draw_border_rect_on(canvas, id, x, y, width, height, &border, fg, bg, None, None);
-        }
-      },
+      }
       LuaDrawCommand::EraseRect {
         target,
         x,
         y,
         width,
         height,
-      } => match target {
-        LuaDrawTarget::Base => canvas.erase_rect(x, y, width, height),
-        LuaDrawTarget::Slice(id) => {
-          canvas.erase_rect_on(id, x, y, width, height);
+      } => {
+        if let Some(layer) = self.resolve_target_layer(target) {
+          render.erase_rect(canvas, layer, x, y, width, height);
         }
-      },
+      }
     }
   }
 }

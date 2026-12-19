@@ -4,15 +4,14 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use super::buffer::TextBuffer;
-use super::render::{fill_input_background, render_multi_line, render_single_line};
+use super::render::{LayerOrigin, fill_input_background, render_multi_line, render_single_line};
 use super::state::{ActiveTextInput, DragSelection, TextInputActive, TextInputState};
 use super::types::{
   TextInputCursorShape, TextInputEvent, TextInputId, TextInputMode, TextInputOptions,
-  TextInputRenderParams, TextSurface,
+  TextInputRenderParams,
 };
-use crate::SliceId;
 use crate::UiObjectPool;
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, LayerId};
 
 const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -77,87 +76,40 @@ impl TextInputService {
     removed
   }
 
-  /// Render the text input service into its requested terminal-cell surface.
+  /// Render the text input into `layer` at `params.rect` and update its interaction geometry.
   ///
   /// # Arguments
   ///
   /// * `pool` - The object pool that owns the component.
   /// * `id` - The identifier of the owned object.
+  /// * `layer` - The target unified layer slice.
   /// * `params` - The formatting or rendering parameters.
   /// * `canvas` - The clipped canvas used for drawing.
   pub fn render(
     &self,
     pool: &mut UiObjectPool,
     id: TextInputId,
+    layer: LayerId,
     params: &TextInputRenderParams,
     canvas: &mut CanvasService,
   ) -> Option<(u16, u16)> {
-    self.render_target(
+    self.render_at(
       pool,
       id,
+      layer,
+      (i32::from(params.rect.x), i32::from(params.rect.y)),
       params,
       canvas,
-      TextSurface::Base((i32::from(params.rect.x), i32::from(params.rect.y))),
     )
   }
 
-  /// Render the component into the identified clipped slice and update its interaction geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `slice` - The slice.
-  /// * `params` - The formatting or rendering parameters.
-  /// * `canvas` - The clipped canvas used for drawing.
-  pub fn render_on(
-    &self,
-    pool: &mut UiObjectPool,
-    id: TextInputId,
-    slice: SliceId,
-    params: &TextInputRenderParams,
-    canvas: &mut CanvasService,
-  ) -> Option<(u16, u16)> {
-    self.render_target(
-      pool,
-      id,
-      params,
-      canvas,
-      TextSurface::Slice(slice, (i32::from(params.rect.x), i32::from(params.rect.y))),
-    )
-  }
-
-  /// Render the component into the physical host surface and update its interaction geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `params` - The formatting or rendering parameters.
-  /// * `canvas` - The clipped canvas used for drawing.
-  pub fn render_host(
-    &self,
-    pool: &mut UiObjectPool,
-    id: TextInputId,
-    params: &TextInputRenderParams,
-    canvas: &mut CanvasService,
-  ) -> Option<(u16, u16)> {
-    self.render_target(
-      pool,
-      id,
-      params,
-      canvas,
-      TextSurface::Host((i32::from(params.rect.x), i32::from(params.rect.y))),
-    )
-  }
-
-  /// Render an input at signed coordinates in the base or specified slice without reflowing clipped content.
+  /// Render an input at signed coordinates in `layer` without reflowing clipped content.
   ///
   /// # Arguments
   ///
   /// * `pool` - The owning object pool.
   /// * `id` - The input identity.
-  /// * `slice` - The target slice, or `None` for the base.
+  /// * `layer` - The target unified layer slice.
   /// * `position` - The original signed column and row.
   /// * `params` - The input dimensions and presentation.
   /// * `canvas` - The destination canvas.
@@ -171,25 +123,33 @@ impl TextInputService {
   /// let mut pool = UiObjectPool::new();
   /// let input = TextInputService::new();
   /// let id = input.create(&mut pool, TextInputOptions { initial_text: "ab".into(), ..Default::default() });
+  /// let mut layout = LayoutService::new();
+  /// layout.resize_physical(20, 10);
   /// let mut canvas = CanvasService::new();
-  /// pool.prepare_canvas(&mut canvas, &LayoutService::new());
+  /// let primary = pool.prepare_canvas(&mut canvas, &layout);
   /// let params = TextInputRenderParams { rect: Rect { x: 0, y: 0, width: 4, height: 1 }, ..Default::default() };
-  /// input.render_at(&mut pool, id, None, (-1, 0), &params, &mut canvas);
-  /// assert_eq!(canvas.base_buffer().get(0, 0).unwrap().text, "b");
+  /// input.render_at(&mut pool, id, primary, (-1, 0), &params, &mut canvas);
+  /// assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "b");
   /// ```
   pub fn render_at(
     &self,
     pool: &mut UiObjectPool,
     id: TextInputId,
-    slice: Option<SliceId>,
+    layer: LayerId,
     position: (i32, i32),
     params: &TextInputRenderParams,
     canvas: &mut CanvasService,
   ) -> Option<(u16, u16)> {
-    let surface = slice.map_or(TextSurface::Base(position), |slice| {
-      TextSurface::Slice(slice, position)
-    });
-    self.render_target(pool, id, params, canvas, surface)
+    self.render_target(
+      pool,
+      id,
+      params,
+      canvas,
+      LayerOrigin {
+        layer,
+        origin: position,
+      },
+    )
   }
 
   /// Update editing behavior while retaining the input identity and focus.
@@ -285,7 +245,7 @@ impl TextInputService {
     id: TextInputId,
     params: &TextInputRenderParams,
     canvas: &mut CanvasService,
-    surface: TextSurface,
+    surface: LayerOrigin,
   ) -> Option<(u16, u16)> {
     if params.rect.width == 0 || params.rect.height == 0 {
       if let Some(state) = pool.text_inputs.inputs.get_mut(&id) {
@@ -297,29 +257,15 @@ impl TextInputService {
       width: params.rect.width,
       height: params.rect.height,
     };
-    let (resolved, position, parent_origin) = match surface {
-      TextSurface::Base(position) => (
-        canvas.base_hit_rect_at(position, size),
-        position,
-        Some((
-          i32::from(canvas.viewport().x),
-          i32::from(canvas.viewport().y),
-        )),
-      ),
-      TextSurface::Slice(slice, position) => (
-        canvas.slice_hit_rect_at(slice, position, size),
-        position,
-        canvas.slice_origin(slice),
-      ),
-      TextSurface::Host(position) => (canvas.host_hit_rect(params.rect), position, Some((0, 0))),
-    };
-    let Some((physical_rect, _, surface_rank)) = resolved else {
+    let position = surface.origin;
+    let Some((physical_rect, parent_origin, surface_rank)) =
+      canvas.layer_hit_rect_at(surface.layer, position, size)
+    else {
       if let Some(state) = pool.text_inputs.inputs.get_mut(&id) {
         state.hit = None;
       }
       return None;
     };
-    let parent_origin = parent_origin?;
     let input_origin = (
       parent_origin.0.saturating_add(position.0),
       parent_origin.1.saturating_add(position.1),
@@ -364,8 +310,9 @@ impl TextInputService {
     if let Some(hit) = state.hit.as_mut() {
       hit.content_origin.0 = hit.content_origin.0.saturating_add(input_origin.0);
       hit.content_origin.1 = hit.content_origin.1.saturating_add(input_origin.1);
-      hit.rect = physical_rect;
-      hit.surface_rank = surface_rank;
+      hit.pointer.rect = physical_rect;
+      hit.pointer.origin = parent_origin;
+      hit.pointer.surface_rank = surface_rank;
     }
     result.and_then(|(x, y)| {
       let x = u16::try_from(input_origin.0.saturating_add(i32::from(x))).ok()?;
@@ -423,7 +370,7 @@ impl TextInputService {
         .inputs
         .get(&active.input_id)
         .and_then(|state| state.hit)
-        .is_some_and(|hit| pool.pointer_rect_is_visible(hit.rect, hit.surface_rank, hit.order))
+        .is_some_and(|hit| hit.pointer.is_visible(pool))
     {
       self.blur(pool);
     }
@@ -526,11 +473,10 @@ impl TextInputService {
       .filter_map(|state| {
         state
           .mouse
-          .then_some(state.hit?)
-          .filter(|hit| hit.rect.contains(x, y))
-          .filter(|hit| pool.pointer_region_is_top(hit.surface_rank, hit.order, x, y))
+          .then_some(state.hit?.pointer)
+          .filter(|hit| hit.is_top_at(pool, x, y))
       })
-      .map(|hit| (hit.surface_rank, hit.order))
+      .map(|hit| hit.z_key())
       .max()
   }
 
@@ -573,7 +519,7 @@ mod tests {
     });
 
     let mut canvas = CanvasService::new();
-    canvas.resize(80, 24);
+    canvas.begin_frame(&layout);
     (canvas, layout)
   }
 
@@ -581,7 +527,7 @@ mod tests {
   fn base_cursor_uses_the_clipped_viewport_origin_and_wide_cell_width() {
     let (mut canvas, layout) = test_canvas();
     let mut pool = UiObjectPool::new();
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     let mut service = TextInputService::new();
     let input = service.create(
       &mut pool,
@@ -595,6 +541,7 @@ mod tests {
     let cursor = service.render(
       &mut pool,
       input,
+      primary,
       &TextInputRenderParams {
         rect: Rect {
           x: 2,
@@ -615,7 +562,7 @@ mod tests {
   fn multiline_cursor_tracks_the_visible_scrolled_line() {
     let (mut canvas, layout) = test_canvas();
     let mut pool = UiObjectPool::new();
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     let mut service = TextInputService::new();
     let input = service.create(
       &mut pool,
@@ -630,6 +577,7 @@ mod tests {
     let cursor = service.render(
       &mut pool,
       input,
+      primary,
       &TextInputRenderParams {
         rect: Rect {
           x: 3,
@@ -648,9 +596,18 @@ mod tests {
 
   #[test]
   fn host_cursor_stays_in_physical_coordinates_and_zero_rect_hides_it() {
+    use tg_service_canvas::{LayerBand, LayerGroupId};
+
     let (mut canvas, layout) = test_canvas();
     let mut pool = UiObjectPool::new();
     pool.prepare_canvas(&mut canvas, &layout);
+    let host_layer = canvas.ensure_primary_layer(
+      LayerGroupId::HOST_CHROME,
+      LayerBand::HostChrome,
+      0,
+      false,
+      None,
+    );
     let mut service = TextInputService::new();
     let input = service.create(
       &mut pool,
@@ -661,9 +618,10 @@ mod tests {
     );
     assert!(service.focus(&mut pool, input));
 
-    let host_cursor = service.render_host(
+    let host_cursor = service.render(
       &mut pool,
       input,
+      host_layer,
       &TextInputRenderParams {
         rect: Rect {
           x: 6,
@@ -676,9 +634,10 @@ mod tests {
       },
       &mut canvas,
     );
-    let hidden_cursor = service.render_host(
+    let hidden_cursor = service.render(
       &mut pool,
       input,
+      host_layer,
       &TextInputRenderParams {
         rect: Rect {
           x: 6,

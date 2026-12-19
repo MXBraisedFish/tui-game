@@ -7,10 +7,10 @@ use std::time::Duration;
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
   ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, KeyState, LanguageRegistryEntry, LayoutService,
-  LogService, LogSource, MouseButton, Rect, RenderService, RichTextParams, RuntimeObjectPool,
-  RuntimeObjectPoolOwner, StorageService, TerminalColor, TextColor, UiEvent, UiObjectPool,
-  UiObjectPoolOwner,
+  HitAreaOptions, HitAreaService, I18nService, KeyState, LanguageRegistryEntry, LayerId,
+  LayoutService, LogService, LogSource, MouseButton, Rect, RenderService, RichTextParams,
+  RuntimeObjectPool, RuntimeObjectPoolOwner, StorageService, TerminalColor, TextColor, UiEvent,
+  UiObjectPool, UiObjectPoolOwner,
 };
 
 const GRID_START_Y: u16 = 3;
@@ -109,9 +109,7 @@ impl LanguageSelectUi {
     registry.sort_by(|a, b| a.name.cmp(&b.name));
 
     let stored_code = storage.read_language_code(log);
-    let first_selection = stored_code
-      .as_deref()
-      .is_none_or(|code| !registry.iter().any(|entry| entry.code == code));
+    let first_selection = Self::is_missing_valid_selection(&registry, stored_code.as_deref());
     let active_code = if first_selection {
       String::new()
     } else {
@@ -157,7 +155,27 @@ impl LanguageSelectUi {
     ui
   }
 
-  /// Report whether this language select ui is first selection.
+  /// Report whether the player has not yet stored a valid language from `registry`.
+  pub fn needs_first_selection(
+    registry: &[LanguageRegistryEntry],
+    storage: &StorageService,
+    log: &mut LogService,
+  ) -> bool {
+    if registry.is_empty() {
+      return false;
+    }
+    let stored_code = storage.read_language_code(log);
+    Self::is_missing_valid_selection(registry, stored_code.as_deref())
+  }
+
+  fn is_missing_valid_selection(
+    registry: &[LanguageRegistryEntry],
+    stored_code: Option<&str>,
+  ) -> bool {
+    stored_code.is_none_or(|code| !registry.iter().any(|entry| entry.code == code))
+  }
+
+  #[cfg(test)]
   pub fn is_first_selection(&self) -> bool {
     self.first_selection
   }
@@ -417,6 +435,7 @@ impl LanguageSelectUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `_i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -424,20 +443,33 @@ impl LanguageSelectUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     _i18n: &I18nService,
     hit_area: &HitAreaService,
   ) {
     let positions = self.compute_positions(layout);
     self.page = positions.page;
-    self.draw_content(render, canvas, layout, &positions);
+    self.draw_content(render, canvas, layer, layout, &positions);
     let viewport = layout.developer_viewport_rect();
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     if let Some(rect) = self.flip_forward_rect(layout, &positions) {
-      hit_area.render_host(&mut self.objects, self.flip_forward_area, rect, canvas);
+      hit_area.render(
+        &mut self.objects,
+        self.flip_forward_area,
+        layer,
+        rect,
+        canvas,
+      );
     }
     if let Some(rect) = self.flip_backward_rect(layout, &positions) {
-      hit_area.render_host(&mut self.objects, self.flip_backward_area, rect, canvas);
+      hit_area.render(
+        &mut self.objects,
+        self.flip_backward_area,
+        layer,
+        rect,
+        canvas,
+      );
     }
     let start = positions.page_start;
     for (id, rect) in self.cell_areas[start..]
@@ -445,7 +477,7 @@ impl LanguageSelectUi {
       .copied()
       .zip(positions.cell_rects.iter().copied())
     {
-      hit_area.render_host(&mut self.objects, id, rect, canvas);
+      hit_area.render(&mut self.objects, id, layer, rect, canvas);
     }
   }
 
@@ -681,13 +713,15 @@ impl LanguageSelectUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     pos: &LanguageSelectLayout,
   ) {
     let key_params = self.build_key_params();
     let title = self.get_text("language.title");
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: pos.title_x,
         y: pos.title_y,
@@ -710,10 +744,11 @@ impl LanguageSelectUi {
       };
       let r = &pos.cell_rects[vi];
       if is_focused && r.width >= 2 {
-        render.draw_host_border_rect(
+        render.draw_border_rect(
           canvas,
-          r.x,
-          r.y,
+          layer,
+          i32::from(r.x),
+          i32::from(r.y),
           r.width,
           r.height,
           &BorderStyle::Line,
@@ -726,8 +761,9 @@ impl LanguageSelectUi {
 
       let inner_w = r.width.saturating_sub(2).min(MAX_NAME_LEN);
       if inner_w > 0 {
-        render.draw_host_text(
+        render.draw_formatted_text(
           canvas,
+          layer,
           &DrawTextParams {
             x: pos.cell_text_xs[vi],
             y: r.y + 1,
@@ -747,8 +783,9 @@ impl LanguageSelectUi {
     let sep_x = pos.page_center;
     let tot_x = pos.page_center + 1;
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: cur_x,
         y: pos.page_y,
@@ -756,8 +793,9 @@ impl LanguageSelectUi {
         ..Default::default()
       },
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: sep_x,
         y: pos.page_y,
@@ -765,8 +803,9 @@ impl LanguageSelectUi {
         ..Default::default()
       },
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: tot_x,
         y: pos.page_y,
@@ -776,8 +815,9 @@ impl LanguageSelectUi {
     );
     if let Some(rect) = self.flip_forward_rect(layout, pos) {
       let fwd = self.get_text("language.flip.forward");
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: rect.x,
           y: rect.y,
@@ -791,8 +831,9 @@ impl LanguageSelectUi {
     }
     if let Some(rect) = self.flip_backward_rect(layout, pos) {
       let bwd = self.get_text("language.flip.backward");
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: rect.x,
           y: rect.y,
@@ -811,8 +852,9 @@ impl LanguageSelectUi {
       self.get_text(self.confirm_hint_key()),
       self.get_text(self.back_hint_key()),
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: pos.hint_x,
         y: pos.hint_y,
@@ -925,7 +967,8 @@ mod tests {
     layout.resize_physical(12, 10);
     canvas.begin_frame(&layout);
     ui.objects_mut().begin_render();
-    ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+    ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
     let narrow_pos = ui.compute_positions(&layout);
     assert_eq!(narrow_pos.pages, 2);
     assert!(narrow_pos.cell_rects[0].width <= 12);
@@ -938,7 +981,8 @@ mod tests {
     layout.resize_physical(80, 24);
     canvas.begin_frame(&layout);
     ui.objects_mut().begin_render();
-    ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+    let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+    ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
     assert_eq!(ui.page, 1);
     let wide_pos = ui.compute_positions(&layout);
     assert_eq!(wide_pos.pages, 1);

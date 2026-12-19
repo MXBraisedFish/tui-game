@@ -49,14 +49,13 @@ impl LuaObjectPool {
     let Some(binding) = self.progressbars.get(&id) else {
       return;
     };
-    let target = match target {
-      crate::LuaDrawTarget::Base => None,
-      crate::LuaDrawTarget::Slice(id) => Some(id),
+    let Some(layer) = self.resolve_target_layer(target) else {
+      return;
     };
     ProgressBarService::new().render_at(
       &self.ui,
       ProgressBarId(id),
-      target,
+      layer,
       position,
       binding.width,
       canvas,

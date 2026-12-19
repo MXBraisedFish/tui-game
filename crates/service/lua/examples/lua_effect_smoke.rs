@@ -89,9 +89,16 @@ impl Harness {
         objects.ui().prepare_canvas(&mut self.canvas, &self.layout);
       })
       .unwrap();
+    let host_layer = self.canvas.ensure_primary_layer(
+      tg_service_canvas::LayerGroupId::HOST_CHROME,
+      tg_service_canvas::LayerBand::HostChrome,
+      0,
+      false,
+      None,
+    );
     self
       .canvas
-      .host_cell(0, 0, tg_core_style::CanvasCell::new("H"));
+      .set_cell(host_layer, 0, 0, tg_core_style::CanvasCell::new("H"));
     self
       .session
       .replay_draw_commands(&mut RenderService::new(), &mut self.canvas)?;

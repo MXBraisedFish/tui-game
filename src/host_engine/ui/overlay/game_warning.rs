@@ -1,7 +1,7 @@
 //! Game warning overlay state, owned interactions, and clipped terminal presentation.
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, I18nService, KeyState, LayoutService,
+  ActionMapEntry, CanvasService, DrawTextParams, I18nService, KeyState, LayerId, LayoutService,
   RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor,
   TextColor, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
@@ -53,6 +53,7 @@ impl GameWarningUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `seconds_left` - The seconds left.
@@ -60,6 +61,7 @@ impl GameWarningUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     seconds_left: u8,
@@ -73,7 +75,7 @@ impl GameWarningUi {
     let back = i18n.get_runtime_text(NS, "game_warning.back");
     let red = Some(TextColor::Terminal(TerminalColor::BrightRed));
 
-    draw_centered(render, canvas, layout, &title, 1, red.clone(), None);
+    draw_centered(render, canvas, layer, layout, &title, 1, red.clone(), None);
     let tip_lines = tip.lines().collect::<Vec<_>>();
     let block_height = (tip_lines.len() as u16).saturating_add(4);
     let block_y = size.height.saturating_sub(block_height) / 2;
@@ -81,6 +83,7 @@ impl GameWarningUi {
       draw_centered(
         render,
         canvas,
+        layer,
         layout,
         line,
         block_y.saturating_add(offset as u16),
@@ -94,6 +97,7 @@ impl GameWarningUi {
     draw_centered(
       render,
       canvas,
+      layer,
       layout,
       &countdown,
       countdown_y,
@@ -103,6 +107,7 @@ impl GameWarningUi {
     draw_centered(
       render,
       canvas,
+      layer,
       layout,
       &back,
       countdown_y.saturating_add(2),
@@ -112,9 +117,11 @@ impl GameWarningUi {
   }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_centered(
   render: &mut RenderService,
   canvas: &mut CanvasService,
+  layer: LayerId,
   layout: &LayoutService,
   text: &str,
   y: u16,
@@ -122,8 +129,9 @@ fn draw_centered(
   params: Option<RichTextParams>,
 ) {
   let width = layout.get_text_width(text, params.as_ref());
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, width, 0),
       y,

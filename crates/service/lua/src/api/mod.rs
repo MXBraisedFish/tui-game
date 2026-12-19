@@ -640,6 +640,8 @@ pub(crate) struct LuaApiState {
   pub draw_text_bytes: usize,
   /// The immutable cells from this session's most recently completed rendering frame.
   pub completed_frame: Option<Rc<tg_service_canvas::CellFrameSnapshot>>,
+  /// Mapping from Lua draw targets to the unified layer IDs captured in `completed_frame`.
+  pub completed_frame_layers: HashMap<LuaDrawTarget, tg_service_canvas::LayerId>,
   /// The ordered loader stack retained by this owner.
   pub loader_stack: Vec<PathBuf>,
   /// The loader source measured in bytes.
@@ -732,6 +734,7 @@ pub(crate) fn build_environment(
     draw_command_count: 0,
     draw_text_bytes: 0,
     completed_frame: None,
+    completed_frame_layers: HashMap::new(),
     loader_stack: Vec::new(),
     loader_source_bytes: 0,
     next_file_request_id: 1,

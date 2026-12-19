@@ -3,7 +3,7 @@
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
+  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextAlign, TextMode, UiEvent,
   UiObjectPool, UiObjectPoolOwner,
 };
@@ -97,6 +97,7 @@ impl CoverContinueUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -104,6 +105,7 @@ impl CoverContinueUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -112,8 +114,9 @@ impl CoverContinueUi {
     let title = i18n.get_runtime_text(NS, "cover_continue.title");
     let title_width = layout.get_text_width(&title, None).min(size.width);
     if size.width > 0 && size.height > 1 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_width, 0),
           y: 1,
@@ -165,8 +168,9 @@ impl CoverContinueUi {
       .max(min_y)
       .min(size.height.saturating_sub(1));
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x,
         y,
@@ -189,8 +193,9 @@ impl CoverContinueUi {
       .min(size.width.max(1));
     let start_x = size.width.saturating_sub(start_width) / 2;
     let back_x = size.width.saturating_sub(back_width) / 2;
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: start_x,
         y: start_y,
@@ -201,8 +206,9 @@ impl CoverContinueUi {
         ..Default::default()
       },
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: back_x,
         y: back_y,
@@ -217,26 +223,38 @@ impl CoverContinueUi {
     self.register_area(
       hit_area,
       canvas,
+      layer,
       self.start_area,
       start_x,
       start_y,
       start_width,
     );
-    self.register_area(hit_area, canvas, self.back_area, back_x, back_y, back_width);
+    self.register_area(
+      hit_area,
+      canvas,
+      layer,
+      self.back_area,
+      back_x,
+      back_y,
+      back_width,
+    );
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn register_area(
     &mut self,
     hit_area: &HitAreaService,
-    canvas: &mut CanvasService,
+    canvas: &CanvasService,
+    layer: LayerId,
     id: HitAreaId,
     x: u16,
     y: u16,
     width: u16,
   ) {
-    hit_area.render_host(
+    hit_area.render(
       &mut self.objects,
       id,
+      layer,
       Rect {
         x,
         y,
@@ -336,7 +354,8 @@ mod tests {
       layout.resize_physical(w, h);
       canvas.begin_frame(&layout);
       ui.objects_mut().begin_render();
-      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+      let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+      ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
     }
     ui.reset();
     assert!(ui.continue_game.is_empty());

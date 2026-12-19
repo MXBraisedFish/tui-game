@@ -3,8 +3,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use tg_service_layout::Rect;
-
+use super::super::pointer::{PointerHit, max_hit_order_at};
 use super::buffer::TextBuffer;
 use super::types::{TextInputId, TextInputMode};
 
@@ -12,23 +11,19 @@ use super::types::{TextInputId, TextInputMode};
 ///
 /// # Fields
 ///
-/// * `rect` - The rectangular region in terminal cells.
+/// * `pointer` - The clipped pointer hit geometry and frame render order.
 /// * `content_origin` - The unclipped physical text origin after alignment.
-/// * `surface_rank` - The surface rank.
 /// * `width` - The width in terminal columns.
 /// * `text_align` - The alignment applied to each displayed line.
 /// * `max_line_width` - The width of the longest displayed line.
 /// * `first_line` - The first line.
 /// * `single_start` - The single start.
-/// * `order` - The order.
 #[derive(Clone, Copy)]
 pub(super) struct HitSnapshot {
-  /// The rectangular region in terminal cells.
-  pub rect: Rect,
+  /// The clipped pointer hit geometry and frame render order.
+  pub pointer: PointerHit,
   /// The original physical input origin, including alignment and clipping offsets.
   pub content_origin: (i32, i32),
-  /// The surface rank.
-  pub surface_rank: usize,
   /// The width in terminal columns.
   pub width: usize,
   /// The alignment used to resolve pointer positions within rendered lines.
@@ -39,8 +34,6 @@ pub(super) struct HitSnapshot {
   pub first_line: usize,
   /// The single start.
   pub single_start: usize,
-  /// The order.
-  pub order: u64,
 }
 
 /// The retained state of text input.
@@ -89,7 +82,10 @@ pub(crate) struct TextInputObjects {
 impl TextInputObjects {
   pub(crate) fn invalidate_orders(&mut self, orders: &std::collections::HashSet<u64>) {
     for state in self.inputs.values_mut() {
-      if state.hit.is_some_and(|hit| orders.contains(&hit.order)) {
+      if state
+        .hit
+        .is_some_and(|hit| orders.contains(&hit.pointer.order))
+      {
         state.hit = None;
       }
     }
@@ -100,19 +96,17 @@ impl TextInputObjects {
       .inputs
       .get(&id)
       .and_then(|state| state.hit)
-      .map(|hit| (hit.surface_rank, hit.order))
+      .map(|hit| hit.pointer.z_key())
   }
   /// Return the foremost mouse-enabled input order at a physical point.
   pub(crate) fn pointer_order_at(&self, x: u16, y: u16) -> Option<(usize, u64)> {
-    self
-      .inputs
-      .values()
-      .filter_map(|state| {
-        let hit = state.hit?;
-        (state.mouse && !state.event_passthrough && hit.rect.contains(x, y))
-          .then_some((hit.surface_rank, hit.order))
-      })
-      .max()
+    max_hit_order_at(
+      x,
+      y,
+      self.inputs.values().filter_map(|state| {
+        (state.mouse && !state.event_passthrough).then_some(state.hit?.pointer)
+      }),
+    )
   }
   /// Create a text input objects with its initial state.
   pub(crate) fn new() -> Self {

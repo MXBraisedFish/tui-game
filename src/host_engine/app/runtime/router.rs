@@ -1,4 +1,4 @@
-//! Input, update, focus, and pointer ownership across visible application surfaces.
+//! Input, update, focus, and pointer ownership across dynamic host page and overlay sessions.
 
 use super::*;
 use crate::host_engine::services::{
@@ -6,257 +6,16 @@ use crate::host_engine::services::{
   UiObjectPoolOwner,
 };
 
-/// Return the owned UI object pool of the currently selected program page.
-///
-/// # Arguments
-///
-/// * `world` - The application-owned runtime state.
-/// * `home_ui` - The home ui.
-/// * `settings_ui` - The settings ui.
-/// * `display_settings_ui` - The display settings ui.
-/// * `screensaver_list_ui` - The screensaver list ui.
-/// * `security_settings_ui` - The security settings ui.
-/// * `storage_management_ui` - The storage management ui.
-/// * `storage_management_clear_ui` - The storage management clear ui.
-/// * `storage_management_export_ui` - The storage management export ui.
-/// * `storage_management_view_ui` - The storage management view ui.
-/// * `language_select_ui` - The language select ui.
-/// * `terminal_check_ui` - The terminal check ui.
-/// * `mods_ui` - The mods ui.
-/// * `game_list_ui` - The game list ui.
-/// * `game_package_ui` - The game package ui.
-/// * `screensaver_package_ui` - The screensaver package ui.
-/// * `about_ui` - The About ui.
-#[expect(
-  clippy::too_many_arguments,
-  reason = "The active page pool is selected from mutually exclusive UI states."
-)]
-pub(super) fn current_objects_mut<'a>(
-  world: &RuntimeWorld,
-  home_ui: &'a mut HomeUi,
-  settings_ui: &'a mut SettingsUi,
-  display_settings_ui: &'a mut DisplaySettingsUi,
-  screensaver_list_ui: &'a mut ScreensaverListUi,
-  security_settings_ui: &'a mut SecuritySettingsUi,
-  storage_management_ui: &'a mut StorageManagementUi,
-  storage_management_clear_ui: &'a mut StorageManagementClearUi,
-  storage_management_export_ui: &'a mut StorageManagementExportUi,
-  storage_management_view_ui: &'a mut StorageManagementViewUi,
-  language_select_ui: Option<&'a mut LanguageSelectUi>,
-  terminal_check_ui: &'a mut TerminalCheckUi,
-  mods_ui: &'a mut ModsUi,
-  game_list_ui: &'a mut GameListUi,
-  game_package_ui: &'a mut GamePackageUi,
-  screensaver_package_ui: &'a mut ScreensaverPackageUi,
-  about_ui: &'a mut AboutUi,
-) -> Option<&'a mut UiObjectPool> {
-  match world.state.current_ui_kind() {
-    Some(UiNodeKind::Home) => Some(home_ui.objects_mut()),
-    Some(UiNodeKind::Settings) => Some(settings_ui.objects_mut()),
-    Some(UiNodeKind::KeyBindings) => Some(settings_ui.key_bindings_mut().objects_mut()),
-    Some(UiNodeKind::GlobalKeyBindings) => {
-      Some(settings_ui.key_bindings_mut().global_mut().objects_mut())
-    }
-    Some(UiNodeKind::GameKeyBindings) => {
-      Some(settings_ui.key_bindings_mut().game_mut().objects_mut())
-    }
-    Some(UiNodeKind::DisplaySettings) => Some(display_settings_ui.objects_mut()),
-    Some(UiNodeKind::ToolbarCustom) => Some(display_settings_ui.custom_mut().objects_mut()),
-    Some(UiNodeKind::ScreensaverList) => Some(screensaver_list_ui.objects_mut()),
-    Some(UiNodeKind::SecuritySettings) => Some(security_settings_ui.objects_mut()),
-    Some(UiNodeKind::StorageManagement) => Some(storage_management_ui.objects_mut()),
-    Some(UiNodeKind::StorageManagementClear) => Some(storage_management_clear_ui.objects_mut()),
-    Some(UiNodeKind::StorageManagementExport) => Some(storage_management_export_ui.objects_mut()),
-    Some(UiNodeKind::StorageManagementView) => Some(storage_management_view_ui.objects_mut()),
-    Some(UiNodeKind::LanguageSelect) => language_select_ui.map(UiObjectPoolOwner::objects_mut),
-    Some(UiNodeKind::TerminalCheck) => Some(terminal_check_ui.objects_mut()),
-    Some(UiNodeKind::Mods) => Some(mods_ui.objects_mut()),
-    Some(UiNodeKind::GameList) => Some(game_list_ui.objects_mut()),
-    Some(UiNodeKind::GamePackage) => Some(game_package_ui.objects_mut()),
-    Some(UiNodeKind::ScreensaverPackage) => Some(screensaver_package_ui.objects_mut()),
-    Some(UiNodeKind::About) => Some(about_ui.objects_mut()),
-    _ => None,
-  }
-}
-
-/// Deactivate hidden view pools so their focused inputs cannot receive this frame's events.
-///
-/// # Arguments
-///
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-/// * `context` - The state and services needed for the operation.
-pub(super) fn deactivate_hidden_pools(
-  services: &mut EngineServices,
-  world: &RuntimeWorld,
-  context: &mut RuntimeUiContext<'_>,
-) {
-  let RuntimeUiContext {
-    home_ui,
-    settings_ui,
-    display_settings_ui,
-    screensaver_list_ui,
-    security_settings_ui,
-    storage_management_ui,
-    storage_management_clear_ui,
-    storage_management_export_ui,
-    storage_management_view_ui,
-    language_select_ui,
-    terminal_check_ui,
-    mods_ui,
-    game_list_ui,
-    game_package_ui,
-    screensaver_package_ui,
-    about_ui,
-    window_size_ui,
-    clear_warning_ui,
-    cover_continue_ui,
-    export_settings_ui,
-    export_loading_ui,
-    ..
-  } = context;
-  let active = world
-    .state
-    .current_overlay_kind()
-    .is_none()
-    .then(|| world.state.current_ui_kind())
-    .flatten();
-  let mut deactivate = |kind, pool: &mut UiObjectPool| {
-    if active != Some(kind) {
-      services.text_input.deactivate_pool(pool);
-      services.hit_area.deactivate(pool);
-    }
-  };
-  deactivate(UiNodeKind::Home, home_ui.objects_mut());
-  deactivate(UiNodeKind::Settings, settings_ui.objects_mut());
-  deactivate(
-    UiNodeKind::KeyBindings,
-    settings_ui.key_bindings_mut().objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::GlobalKeyBindings,
-    settings_ui.key_bindings_mut().global_mut().objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::GameKeyBindings,
-    settings_ui.key_bindings_mut().game_mut().objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::DisplaySettings,
-    display_settings_ui.objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::ToolbarCustom,
-    display_settings_ui.custom_mut().objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::ScreensaverList,
-    screensaver_list_ui.objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::SecuritySettings,
-    security_settings_ui.objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::StorageManagement,
-    storage_management_ui.objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::StorageManagementClear,
-    storage_management_clear_ui.objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::StorageManagementExport,
-    storage_management_export_ui.objects_mut(),
-  );
-  deactivate(
-    UiNodeKind::StorageManagementView,
-    storage_management_view_ui.objects_mut(),
-  );
-  if let Some(ui) = language_select_ui {
-    deactivate(UiNodeKind::LanguageSelect, ui.objects_mut());
-  }
-  deactivate(UiNodeKind::TerminalCheck, terminal_check_ui.objects_mut());
-  deactivate(UiNodeKind::Mods, mods_ui.objects_mut());
-  deactivate(UiNodeKind::GameList, game_list_ui.objects_mut());
-  deactivate(UiNodeKind::GamePackage, game_package_ui.objects_mut());
-  deactivate(
-    UiNodeKind::ScreensaverPackage,
-    screensaver_package_ui.objects_mut(),
-  );
-  deactivate(UiNodeKind::About, about_ui.objects_mut());
-  if world.state.current_overlay_kind() != Some(OverlayKind::WindowSizeWarning) {
-    services
-      .text_input
-      .deactivate_pool(window_size_ui.objects_mut());
-    services.hit_area.deactivate(window_size_ui.objects_mut());
-  }
-  if world.state.current_overlay_kind() != Some(OverlayKind::ClearWarning) {
-    services
-      .text_input
-      .deactivate_pool(clear_warning_ui.objects_mut());
-    services.hit_area.deactivate(clear_warning_ui.objects_mut());
-  }
-  if world.state.current_overlay_kind() != Some(OverlayKind::CoverContinue) {
-    services
-      .text_input
-      .deactivate_pool(cover_continue_ui.objects_mut());
-    services
-      .hit_area
-      .deactivate(cover_continue_ui.objects_mut());
-  }
-  if world.state.current_overlay_kind() != Some(OverlayKind::ExportSettings) {
-    services
-      .text_input
-      .deactivate_pool(export_settings_ui.objects_mut());
-    services
-      .hit_area
-      .deactivate(export_settings_ui.objects_mut());
-  }
-  if world.state.current_overlay_kind() != Some(OverlayKind::ExportLoading) {
-    services
-      .text_input
-      .deactivate_pool(export_loading_ui.objects_mut());
-    services
-      .hit_area
-      .deactivate(export_loading_ui.objects_mut());
-  }
-}
-
 /// Deliver terminal text-editing events to the current page's owned input pool.
-///
-/// # Arguments
-///
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-/// * `context` - The state and services needed for the operation.
 pub(super) fn route_text_input_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  context: &mut RuntimePageContext<'_>,
+  sessions: &mut HostSessionHost,
 ) {
   for event in services.input.drain_system_events() {
     match event {
       SystemEvent::TerminalKey(key) => {
-        if let Some(objects) = current_objects_mut(
-          world,
-          context.home_ui,
-          context.settings_ui,
-          context.display_settings_ui,
-          context.screensaver_list_ui,
-          context.security_settings_ui,
-          context.storage_management_ui,
-          context.storage_management_clear_ui,
-          context.storage_management_export_ui,
-          context.storage_management_view_ui,
-          context.language_select_ui.as_deref_mut(),
-          context.terminal_check_ui,
-          context.mods_ui,
-          context.game_list_ui,
-          context.game_package_ui,
-          context.screensaver_package_ui,
-          context.about_ui,
-        ) {
+        if let Some(objects) = sessions.active_page_pool_mut(world) {
           services.text_input.route_terminal_key(
             objects,
             &mut services.clipboard.borrow_mut(),
@@ -265,82 +24,56 @@ pub(super) fn route_text_input_events(
         }
       }
       SystemEvent::Mouse(mouse) => {
-        route_component_mouse(services, world, &mut context.reborrow(), mouse);
+        route_component_mouse(services, world, sessions, mouse);
       }
       SystemEvent::Focus(focus) if !focus.gained => {
-        if let Some(objects) = current_objects_mut(
-          world,
-          context.home_ui,
-          context.settings_ui,
-          context.display_settings_ui,
-          context.screensaver_list_ui,
-          context.security_settings_ui,
-          context.storage_management_ui,
-          context.storage_management_clear_ui,
-          context.storage_management_export_ui,
-          context.storage_management_view_ui,
-          context.language_select_ui.as_deref_mut(),
-          context.terminal_check_ui,
-          context.mods_ui,
-          context.game_list_ui,
-          context.game_package_ui,
-          context.screensaver_package_ui,
-          context.about_ui,
-        ) {
+        if let Some(objects) = sessions.active_page_pool_mut(world) {
           services.hit_area.focus_lost(objects);
         }
       }
       _ => {}
     }
-    route_component_events(services, world, &mut context.reborrow());
+    route_component_events(services, world, sessions);
   }
 }
 
 /// Deliver actions and pointer events to the active overlay or uncovered page.
-///
-/// # Arguments
-///
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-/// * `context` - The state and services needed for the operation.
 pub(super) fn route_input_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  context: &mut RuntimePageContext<'_>,
+  sessions: &mut HostSessionHost,
 ) {
   if world.state.current_overlay_kind().is_some() {
     world.navigation_repeat.clear();
     match world.state.current_overlay_kind() {
       Some(OverlayKind::WindowSizeWarning) => {
-        route_window_size_overlay_events(services, world, context.window_size_ui);
+        if let Some(ui) = sessions.window_size.as_mut() {
+          route_window_size_overlay_events(services, world, ui);
+        }
       }
       Some(OverlayKind::ClearWarning) => {
         let revision = services.storage.package_revision();
-        route_clear_warning_overlay_events(services, world, context.clear_warning_ui);
+        if let Some(ui) = sessions.clear_warning.as_mut() {
+          route_clear_warning_overlay_events(services, world, ui);
+        }
         if revision != services.storage.package_revision() {
-          context.home_ui.set_continue_game_name(None);
-          clear_exiting_pool(context.display_settings_ui.objects_mut(), services);
-          *context.display_settings_ui = DisplaySettingsUi::init(
-            &services.hit_area,
-            &services.text_input,
-            services.storage.display_settings_profile().clone(),
-          );
+          if let Some(home) = sessions.home.as_mut() {
+            home.set_continue_game_name(None);
+          }
+          sessions.reload_display_settings(services);
         }
       }
       Some(OverlayKind::CoverContinue) => {
-        route_cover_continue_overlay_events(services, world, context.cover_continue_ui);
+        if let Some(ui) = sessions.cover_continue.as_mut() {
+          route_cover_continue_overlay_events(services, world, ui);
+        }
       }
       Some(OverlayKind::ExportSettings) => {
-        route_export_settings_overlay_events(
-          services,
-          world,
-          context.export_settings_ui,
-          context.export_loading_ui,
-          context.export_loading,
-        );
+        route_export_settings_overlay_events(services, world, sessions);
       }
       _ => {}
     }
+    sessions.sync_sessions(world, services);
     return;
   }
 
@@ -358,13 +91,8 @@ pub(super) fn route_input_events(
       }
       continue;
     }
-    route_input_event(
-      &UiEvent::Action(event),
-      services,
-      world,
-      &mut context.reborrow(),
-    );
-    route_component_events(services, world, &mut context.reborrow());
+    route_input_event(&UiEvent::Action(event), services, world, sessions);
+    route_component_events(services, world, sessions);
 
     if world.is_stopped()
       || input_owner
@@ -375,16 +103,19 @@ pub(super) fn route_input_events(
     {
       world.navigation_repeat.clear();
       services.input.clear();
+      sessions.sync_sessions(world, services);
       return;
     }
   }
 
-  let terminal_positions =
-    (world.state.current_ui_kind() == Some(UiNodeKind::TerminalCheck)).then(|| {
-      context
-        .terminal_check_ui
-        .compute_positions(&services.layout, &services.i18n)
-    });
+  let terminal_positions = (world.state.current_ui_kind() == Some(UiNodeKind::TerminalCheck))
+    .then(|| {
+      sessions
+        .terminal_check
+        .as_ref()
+        .map(|ui| ui.compute_positions(&services.layout, &services.i18n))
+    })
+    .flatten();
   for event in services.input.drain_system_events() {
     match event {
       SystemEvent::Mouse(mouse) => {
@@ -395,44 +126,23 @@ pub(super) fn route_input_events(
         ) {
           world.navigation_repeat.clear();
         }
-        let consumed = route_mouse_and_events(services, world, &mut context.reborrow(), mouse);
+        let consumed = route_mouse_and_events(services, world, sessions, mouse);
         if consumed && mouse.kind == crate::host_engine::services::MouseEventKind::Move {
           world.navigation_repeat.clear();
         }
-        if !consumed && let Some(positions) = terminal_positions.as_ref() {
-          route_terminal_check_mouse_event(
-            &mouse,
-            positions,
-            services,
-            world,
-            context.terminal_check_ui,
-          );
+        if !consumed
+          && let Some(positions) = terminal_positions.as_ref()
+          && let Some(ui) = sessions.terminal_check.as_mut()
+        {
+          route_terminal_check_mouse_event(&mouse, positions, services, world, ui);
         }
       }
       SystemEvent::Focus(focus) if !focus.gained => {
         world.navigation_repeat.clear();
-        if let Some(pool) = current_objects_mut(
-          world,
-          context.home_ui,
-          context.settings_ui,
-          context.display_settings_ui,
-          context.screensaver_list_ui,
-          context.security_settings_ui,
-          context.storage_management_ui,
-          context.storage_management_clear_ui,
-          context.storage_management_export_ui,
-          context.storage_management_view_ui,
-          context.language_select_ui.as_deref_mut(),
-          context.terminal_check_ui,
-          context.mods_ui,
-          context.game_list_ui,
-          context.game_package_ui,
-          context.screensaver_package_ui,
-          context.about_ui,
-        ) {
+        if let Some(pool) = sessions.active_page_pool_mut(world) {
           services.hit_area.focus_lost(pool);
         }
-        route_component_events(services, world, &mut context.reborrow());
+        route_component_events(services, world, sessions);
       }
       _ => {}
     }
@@ -445,6 +155,7 @@ pub(super) fn route_input_events(
     {
       world.navigation_repeat.clear();
       services.input.clear();
+      sessions.sync_sessions(world, services);
       return;
     }
   }
@@ -455,123 +166,124 @@ pub(super) fn route_input_events(
         .navigation_repeat
         .next(input_owner.0, &services.input, Instant::now())
   {
-    route_input_event(
-      &UiEvent::Action(event),
-      services,
-      world,
-      &mut context.reborrow(),
-    );
-    route_component_events(services, world, &mut context.reborrow());
+    route_input_event(&UiEvent::Action(event), services, world, sessions);
+    route_component_events(services, world, sessions);
   }
+  sessions.sync_sessions(world, services);
 }
 
 /// Advance visible page and overlay state and apply resulting application transitions.
-///
-/// # Arguments
-///
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-/// * `context` - The state and services needed for the operation.
 pub(super) fn route_update(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  context: &mut RuntimeUiContext<'_>,
+  sessions: &mut HostSessionHost,
 ) {
-  let RuntimeUiContext {
-    home_ui,
-    settings_ui,
-    display_settings_ui,
-    screensaver_list_ui,
-    storage_management_ui,
-    storage_management_clear_ui,
-    storage_management_export_ui,
-    storage_management_view_ui,
-    language_select_ui,
-    terminal_check_ui,
-    mods_ui,
-    game_list_ui,
-    game_package_ui,
-    screensaver_package_ui,
-    clear_warning_ui,
-    export_loading_ui,
-    language_loading_ui,
-    ..
-  } = context;
-  if world.state.current_overlay_kind().is_some() {
-    if world.state.current_overlay_kind() == Some(OverlayKind::LanguageLoading) {
-      language_loading_ui.update(&services.time, world.clock.delta_time());
-    } else if world.state.current_overlay_kind() == Some(OverlayKind::ExportLoading) {
-      export_loading_ui.update(&services.time, world.clock.delta_time());
-    } else if world.state.current_overlay_kind() == Some(OverlayKind::ClearWarning) {
-      clear_warning_ui.update(world.clock.delta_time());
+  let dt = world.clock.delta_time();
+  if let Some(overlay) = world.state.current_overlay_kind() {
+    match overlay {
+      OverlayKind::LanguageLoading => {
+        if let Some(ui) = sessions.language_loading.as_mut() {
+          ui.update(&services.time, dt);
+        }
+      }
+      OverlayKind::ExportLoading => {
+        if let Some(ui) = sessions.export_loading.as_mut() {
+          ui.update(&services.time, dt);
+        }
+      }
+      OverlayKind::ClearWarning => {
+        if let Some(ui) = sessions.clear_warning.as_mut() {
+          ui.update(dt);
+        }
+      }
+      _ => {}
     }
-    if world.state.current_overlay_kind() != Some(OverlayKind::CopyMode) {
+    if overlay != OverlayKind::CopyMode {
       return;
     }
   }
 
   match world.state.current_ui_kind() {
     Some(UiNodeKind::Home) => {
-      if let Some(command) = home_ui.update(
-        world.clock.delta_time(),
-        &services.animation,
-        &services.random,
-      ) {
+      if let Some(ui) = sessions.home.as_mut()
+        && let Some(command) = ui.update(dt, &services.animation, &services.random)
+      {
         apply_home_command(command, services, world);
       }
     }
     Some(UiNodeKind::Settings) => {
-      let _ = settings_ui.update(world.clock.delta_time());
+      let _ = sessions.settings.as_mut().and_then(|ui| ui.update(dt));
     }
-    Some(UiNodeKind::GlobalKeyBindings) => {}
-    Some(UiNodeKind::GameKeyBindings) => {}
     Some(UiNodeKind::DisplaySettings) => {
-      let _ = display_settings_ui.update(world.clock.delta_time());
+      let _ = sessions
+        .display_settings
+        .as_mut()
+        .and_then(|ui| ui.update(dt));
     }
-    Some(UiNodeKind::ToolbarCustom) => {}
     Some(UiNodeKind::ScreensaverList) => {
-      let _ = screensaver_list_ui.update(world.clock.delta_time());
+      let _ = sessions
+        .screensaver_list
+        .as_mut()
+        .and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::StorageManagement) => {
-      let _ = storage_management_ui.update(world.clock.delta_time());
+      let _ = sessions
+        .storage_management
+        .as_mut()
+        .and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::StorageManagementClear) => {
-      let _ = storage_management_clear_ui.update(world.clock.delta_time());
+      let _ = sessions
+        .storage_management_clear
+        .as_mut()
+        .and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::StorageManagementExport) => {
-      let _ = storage_management_export_ui.update(world.clock.delta_time());
+      let _ = sessions
+        .storage_management_export
+        .as_mut()
+        .and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::StorageManagementView) => {
-      storage_management_view_ui.poll_usage(&services.storage, || {
-        services.storage.scan_usage(&services.async_runtime)
-      });
-      storage_management_view_ui.update(world.clock.delta_time(), &services.layout, &services.i18n);
+      if let Some(ui) = sessions.storage_management_view.as_mut() {
+        ui.poll_usage(&services.storage, || {
+          services.storage.scan_usage(&services.async_runtime)
+        });
+        ui.update(dt, &services.layout, &services.i18n);
+      }
     }
     Some(UiNodeKind::LanguageSelect) => {
-      let _ = language_select_ui
+      let _ = sessions
+        .language_select
         .as_mut()
-        .and_then(|ui| ui.update(world.clock.delta_time()));
+        .and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::Mods) => {
-      let _ = mods_ui.update(world.clock.delta_time());
+      let _ = sessions.mods.as_mut().and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::GameList) => {
-      let _ = game_list_ui.update(world.clock.delta_time());
+      let _ = sessions.game_list.as_mut().and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::GamePackage) => {
-      let _ = game_package_ui.update(world.clock.delta_time());
+      let _ = sessions.game_package.as_mut().and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::ScreensaverPackage) => {
-      let _ = screensaver_package_ui.update(world.clock.delta_time());
+      let _ = sessions
+        .screensaver_package
+        .as_mut()
+        .and_then(|ui| ui.update(dt));
     }
     Some(UiNodeKind::TerminalCheck) => {
-      if let Some(command) = terminal_check_ui.update(world.clock.delta_time()) {
-        apply_terminal_check_command(command, terminal_check_ui, services, world);
+      if let Some(ui) = sessions.terminal_check.as_mut()
+        && let Some(command) = ui.update(dt)
+      {
+        apply_terminal_check_command(command, ui, services, world);
       }
     }
     _ => {}
   }
-  route_component_events(services, world, &mut context.page_context());
+  route_component_events(services, world, sessions);
+  sessions.sync_sessions(world, services);
 }
 
 fn route_window_size_overlay_events(
@@ -704,28 +416,10 @@ fn route_cover_continue_overlay_events(
 fn route_component_mouse(
   services: &mut EngineServices,
   world: &RuntimeWorld,
-  context: &mut RuntimePageContext<'_>,
+  sessions: &mut HostSessionHost,
   event: MouseEvent,
 ) -> bool {
-  let Some(pool) = current_objects_mut(
-    world,
-    context.home_ui,
-    context.settings_ui,
-    context.display_settings_ui,
-    context.screensaver_list_ui,
-    context.security_settings_ui,
-    context.storage_management_ui,
-    context.storage_management_clear_ui,
-    context.storage_management_export_ui,
-    context.storage_management_view_ui,
-    context.language_select_ui.as_deref_mut(),
-    context.terminal_check_ui,
-    context.mods_ui,
-    context.game_list_ui,
-    context.game_package_ui,
-    context.screensaver_package_ui,
-    context.about_ui,
-  ) else {
+  let Some(pool) = sessions.active_page_pool_mut(world) else {
     return false;
   };
   if services
@@ -743,42 +437,25 @@ fn route_component_mouse(
 fn route_mouse_and_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  context: &mut RuntimePageContext<'_>,
+  sessions: &mut HostSessionHost,
   event: MouseEvent,
 ) -> bool {
-  let consumed = route_component_mouse(services, world, &mut context.reborrow(), event);
-  route_component_events(services, world, context);
+  let consumed = route_component_mouse(services, world, sessions, event);
+  route_component_events(services, world, sessions);
   consumed
 }
 
 fn route_component_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  context: &mut RuntimePageContext<'_>,
+  sessions: &mut HostSessionHost,
 ) {
   loop {
-    let event = current_objects_mut(
-      world,
-      context.home_ui,
-      context.settings_ui,
-      context.display_settings_ui,
-      context.screensaver_list_ui,
-      context.security_settings_ui,
-      context.storage_management_ui,
-      context.storage_management_clear_ui,
-      context.storage_management_export_ui,
-      context.storage_management_view_ui,
-      context.language_select_ui.as_deref_mut(),
-      context.terminal_check_ui,
-      context.mods_ui,
-      context.game_list_ui,
-      context.game_package_ui,
-      context.screensaver_package_ui,
-      context.about_ui,
-    )
-    .and_then(UiObjectPool::pop_event);
+    let event = sessions
+      .active_page_pool_mut(world)
+      .and_then(UiObjectPool::pop_event);
     let Some(event) = event else { break };
-    route_input_event(&event, services, world, &mut context.reborrow());
+    route_input_event(&event, services, world, sessions);
     if world.is_stopped() {
       break;
     }
@@ -789,31 +466,8 @@ fn route_input_event(
   event: &UiEvent,
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  context: &mut RuntimePageContext<'_>,
+  sessions: &mut HostSessionHost,
 ) {
-  let RuntimePageContext {
-    home_ui,
-    settings_ui,
-    display_settings_ui,
-    screensaver_list_ui,
-    security_settings_ui,
-    storage_management_ui,
-    storage_management_clear_ui,
-    storage_management_export_ui,
-    storage_management_view_ui,
-    language_select_ui,
-    terminal_check_ui,
-    mods_ui,
-    game_list_ui,
-    game_package_ui,
-    screensaver_package_ui,
-    about_ui,
-    clear_warning_ui,
-    export_settings_ui,
-    language_loading_ui,
-    language_loading,
-    ..
-  } = context;
   if matches!(
     event,
     UiEvent::Action(action) if action.state == KeyState::Pressed
@@ -832,147 +486,178 @@ fn route_input_event(
 
   match world.state.current_ui_kind() {
     Some(UiNodeKind::Home) => {
-      if let Some(command) = home_ui.handle_event(event) {
+      if let Some(command) = sessions.home.as_mut().and_then(|ui| ui.handle_event(event)) {
         apply_home_command(command, services, world);
       }
     }
     Some(UiNodeKind::Settings) => {
-      if let Some(command) = settings_ui.handle_event(event) {
-        apply_settings_command(command, settings_ui, security_settings_ui, services, world);
+      if let Some(command) = sessions
+        .settings
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
+      {
+        apply_settings_command(command, world);
       }
     }
     Some(UiNodeKind::KeyBindings) => {
-      if let Some(command) = settings_ui.key_bindings_mut().handle_event(event) {
-        apply_key_bindings_command(command, settings_ui, services, world);
+      if let Some(command) = sessions
+        .key_bindings
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
+      {
+        apply_key_bindings_command(command, world);
       }
     }
     Some(UiNodeKind::GlobalKeyBindings) => {
-      if let Some(command) = settings_ui
-        .key_bindings_mut()
-        .global_mut()
-        .handle_event(event)
+      if let Some(command) = sessions
+        .global_key_bindings
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
       {
-        apply_global_key_bindings_command(command, settings_ui, services, world);
+        apply_global_key_bindings_command(command, services, world);
       }
     }
     Some(UiNodeKind::GameKeyBindings) => {
-      if let Some(command) = settings_ui
-        .key_bindings_mut()
-        .game_mut()
-        .handle_event(event)
+      if let Some(ui) = sessions.game_key_bindings.as_mut()
+        && let Some(command) = ui.handle_event(event)
       {
-        apply_game_key_bindings_command(command, settings_ui, services, world);
+        apply_game_key_bindings_command(command, ui, services, world);
       }
     }
     Some(UiNodeKind::DisplaySettings) => {
-      if let Some(command) = display_settings_ui.handle_event(event) {
-        apply_display_settings_command(command, display_settings_ui, services, world);
+      if let Some(command) = sessions
+        .display_settings
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
+      {
+        apply_display_settings_command(command, services, world);
       }
     }
     Some(UiNodeKind::ToolbarCustom) => {
-      if let Some(command) = display_settings_ui.custom_mut().handle_event(event) {
-        apply_toolbar_custom_command(command, display_settings_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::ScreensaverList) => {
-      if let Some(command) = screensaver_list_ui.handle_event(event) {
-        apply_screensaver_list_command(command, screensaver_list_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::SecuritySettings) => {
-      if let Some(command) = security_settings_ui.handle_event(event) {
-        apply_security_settings_command(command, security_settings_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::StorageManagement) => {
-      if let Some(command) = storage_management_ui.handle_event(event) {
-        apply_storage_management_command(command, storage_management_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::StorageManagementClear) => {
-      if let Some(command) = storage_management_clear_ui.handle_event(event) {
-        apply_storage_management_clear_command(
-          command,
-          storage_management_clear_ui,
-          clear_warning_ui,
-          services,
-          world,
-        );
-      }
-    }
-    Some(UiNodeKind::StorageManagementExport) => {
-      if let Some(command) = storage_management_export_ui.handle_event(event) {
-        apply_storage_management_export_command(
-          command,
-          storage_management_export_ui,
-          export_settings_ui,
-          services,
-          world,
-        );
-      }
-    }
-    Some(UiNodeKind::StorageManagementView) => {
-      if let Some(command) = storage_management_view_ui.handle_event(event, &services.i18n) {
-        apply_storage_management_view_command(command, storage_management_view_ui, services, world);
-      }
-    }
-    Some(UiNodeKind::LanguageSelect) => {
-      if let Some(ui) = language_select_ui.as_deref_mut()
+      if let Some(ui) = sessions.toolbar_custom.as_mut()
         && let Some(command) = ui.handle_event(event)
       {
-        apply_language_select_command(
+        apply_toolbar_custom_command(
           command,
+          sessions.display_settings.as_mut(),
           ui,
           services,
           world,
-          language_loading_ui,
-          language_loading,
+        );
+      }
+    }
+    Some(UiNodeKind::ScreensaverList) => {
+      if let Some(ui) = sessions.screensaver_list.as_mut()
+        && let Some(command) = ui.handle_event(event)
+      {
+        apply_screensaver_list_command(command, ui, services, world);
+      }
+    }
+    Some(UiNodeKind::SecuritySettings) => {
+      if let Some(ui) = sessions.security_settings.as_mut()
+        && let Some(command) = ui.handle_event(event)
+      {
+        apply_security_settings_command(command, ui, services, world);
+      }
+    }
+    Some(UiNodeKind::StorageManagement) => {
+      if let Some(command) = sessions
+        .storage_management
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
+      {
+        apply_storage_management_command(command, world);
+      }
+    }
+    Some(UiNodeKind::StorageManagementClear) => {
+      if let Some(command) = sessions
+        .storage_management_clear
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
+      {
+        apply_storage_management_clear_command(command, sessions, services, world);
+      }
+    }
+    Some(UiNodeKind::StorageManagementExport) => {
+      if let Some(command) = sessions
+        .storage_management_export
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
+      {
+        apply_storage_management_export_command(command, sessions, services, world);
+      }
+    }
+    Some(UiNodeKind::StorageManagementView) => {
+      if let Some(command) = sessions
+        .storage_management_view
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event, &services.i18n))
+      {
+        apply_storage_management_view_command(command, services, world);
+      }
+    }
+    Some(UiNodeKind::LanguageSelect) => {
+      if let Some(command) = sessions
+        .language_select
+        .as_mut()
+        .and_then(|ui| ui.handle_event(event))
+      {
+        sessions.ensure_overlay(OverlayKind::LanguageLoading, services);
+        let loading_ui = sessions.language_loading.as_mut().unwrap();
+        apply_language_select_command(
+          command,
+          services,
+          world,
+          loading_ui,
+          &mut sessions.language_loading_state,
         );
       }
     }
     Some(UiNodeKind::Mods) => {
-      if let Some(command) = mods_ui.handle_event(event) {
-        apply_mods_command(command, mods_ui, services, world);
+      if let Some(command) = sessions.mods.as_mut().and_then(|ui| ui.handle_event(event)) {
+        apply_mods_command(command, world);
       }
     }
     Some(UiNodeKind::GameList) => {
-      if let Some(command) = game_list_ui.handle_event(event) {
-        apply_game_list_command(command, game_list_ui, services, world);
+      if let Some(ui) = sessions.game_list.as_mut()
+        && let Some(command) = ui.handle_event(event)
+      {
+        apply_game_list_command(command, ui, services, world);
       }
     }
     Some(UiNodeKind::GamePackage) => {
-      if let Some(command) = game_package_ui.handle_event(event) {
-        apply_game_package_command(command, game_package_ui, services, world);
+      if let Some(ui) = sessions.game_package.as_mut()
+        && let Some(command) = ui.handle_event(event)
+      {
+        apply_game_package_command(command, ui, services, world);
       }
     }
     Some(UiNodeKind::ScreensaverPackage) => {
-      if let Some(command) = screensaver_package_ui.handle_event(event) {
-        apply_screensaver_package_command(command, screensaver_package_ui, services, world);
+      if let Some(ui) = sessions.screensaver_package.as_mut()
+        && let Some(command) = ui.handle_event(event)
+      {
+        apply_screensaver_package_command(command, ui, services, world);
       }
     }
     Some(UiNodeKind::TerminalCheck) => {
-      if let Some(command) = terminal_check_ui.handle_event(event) {
-        apply_terminal_check_command(command, terminal_check_ui, services, world);
+      if let Some(ui) = sessions.terminal_check.as_mut()
+        && let Some(command) = ui.handle_event(event)
+      {
+        apply_terminal_check_command(command, ui, services, world);
       }
     }
     Some(UiNodeKind::About) => {
       if matches!(event, UiEvent::Action(action) if action.state == KeyState::Pressed && action.action == "about.back")
       {
-        clear_exiting_pool(about_ui.objects_mut(), services);
         world.state.pop_ui_node();
       }
     }
     _ => {}
   }
+  sessions.sync_sessions(world, services);
 }
 
 /// Apply a host shortcut to copy mode, toolbar, or application navigation state.
-///
-/// # Arguments
-///
-/// * `action` - The action.
-/// * `state` - The state.
-/// * `world` - The application-owned runtime state.
 pub(super) fn handle_host_key_action(
   action: &str,
   state: KeyState,
@@ -1008,20 +693,10 @@ fn route_terminal_check_mouse_event(
 }
 
 /// Dispatch export-settings interactions and apply confirmed or cancelled export commands.
-///
-/// # Arguments
-///
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-/// * `export_settings_ui` - The export settings ui.
-/// * `export_loading_ui` - The export loading ui.
-/// * `export_loading` - The export loading.
 pub(super) fn route_export_settings_overlay_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  export_settings_ui: &mut ExportSettingsUi,
-  export_loading_ui: &mut ExportLoadingUi,
-  export_loading: &mut ExportLoadingRuntime,
+  sessions: &mut HostSessionHost,
 ) {
   let was_active = services.text_input.is_active();
   while let Some(event) = services.input.next_action_event() {
@@ -1031,15 +706,12 @@ pub(super) fn route_export_settings_overlay_events(
       }
       continue;
     }
-    if let Some(command) = export_settings_ui.handle_event(&UiEvent::Action(event)) {
-      apply_export_settings_command(
-        command,
-        export_settings_ui,
-        export_loading_ui,
-        export_loading,
-        services,
-        world,
-      );
+    if let Some(command) = sessions
+      .export_settings
+      .as_mut()
+      .and_then(|ui| ui.handle_event(&UiEvent::Action(event)))
+    {
+      apply_export_settings_for_sessions(command, sessions, services, world);
     }
     if world.is_stopped() {
       break;
@@ -1050,6 +722,9 @@ pub(super) fn route_export_settings_overlay_events(
 
   let just_activated = !was_active && services.text_input.is_active();
   for sys_event in services.input.drain_system_events() {
+    let Some(export_settings_ui) = sessions.export_settings.as_mut() else {
+      break;
+    };
     match sys_event {
       SystemEvent::Mouse(mouse) => {
         services.hit_area.route_mouse_event(
@@ -1061,8 +736,7 @@ pub(super) fn route_export_settings_overlay_events(
       }
       SystemEvent::TerminalKey(key) => {
         if just_activated && key.code == TerminalKeyCode::Enter {
-          continue; // Skip the Enter that focused the input instead of submitting the newly activated
-          // editor.
+          continue;
         }
         services.text_input.route_terminal_key(
           export_settings_ui.objects_mut(),
@@ -1077,16 +751,20 @@ pub(super) fn route_export_settings_overlay_events(
       }
       _ => {}
     }
-    while let Some(event) = export_settings_ui.objects_mut().pop_event() {
-      if let Some(command) = export_settings_ui.handle_event(&event) {
-        apply_export_settings_command(
-          command,
-          export_settings_ui,
-          export_loading_ui,
-          export_loading,
-          services,
-          world,
-        );
+    loop {
+      let next_event = sessions
+        .export_settings
+        .as_mut()
+        .and_then(|ui| ui.objects_mut().pop_event());
+      let Some(event) = next_event else {
+        break;
+      };
+      if let Some(command) = sessions
+        .export_settings
+        .as_mut()
+        .and_then(|ui| ui.handle_event(&event))
+      {
+        apply_export_settings_for_sessions(command, sessions, services, world);
         return;
       }
     }
@@ -1097,22 +775,15 @@ pub(super) fn route_export_settings_overlay_events(
 }
 
 /// Deliver terminal editing events to the export-settings overlay input pool.
-///
-/// # Arguments
-///
-/// * `services` - The application services supplied by the lifecycle phase.
-/// * `world` - The application-owned runtime state.
-/// * `export_settings_ui` - The export settings ui.
-/// * `export_loading_ui` - The export loading ui.
-/// * `export_loading` - The export loading.
 pub(super) fn route_export_settings_text_input_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
-  export_settings_ui: &mut ExportSettingsUi,
-  export_loading_ui: &mut ExportLoadingUi,
-  export_loading: &mut ExportLoadingRuntime,
+  sessions: &mut HostSessionHost,
 ) {
   for sys_event in services.input.drain_system_events() {
+    let Some(export_settings_ui) = sessions.export_settings.as_mut() else {
+      break;
+    };
     match sys_event {
       SystemEvent::Mouse(mouse) => {
         services.hit_area.route_mouse_event(
@@ -1136,16 +807,20 @@ pub(super) fn route_export_settings_text_input_events(
       }
       _ => {}
     }
-    while let Some(event) = export_settings_ui.objects_mut().pop_event() {
-      if let Some(command) = export_settings_ui.handle_event(&event) {
-        apply_export_settings_command(
-          command,
-          export_settings_ui,
-          export_loading_ui,
-          export_loading,
-          services,
-          world,
-        );
+    loop {
+      let next_event = sessions
+        .export_settings
+        .as_mut()
+        .and_then(|ui| ui.objects_mut().pop_event());
+      let Some(event) = next_event else {
+        break;
+      };
+      if let Some(command) = sessions
+        .export_settings
+        .as_mut()
+        .and_then(|ui| ui.handle_event(&event))
+      {
+        apply_export_settings_for_sessions(command, sessions, services, world);
         return;
       }
     }
@@ -1153,4 +828,27 @@ pub(super) fn route_export_settings_text_input_events(
       break;
     }
   }
+}
+
+fn apply_export_settings_for_sessions(
+  command: ExportSettingsCommand,
+  sessions: &mut HostSessionHost,
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+) {
+  sessions.ensure_overlay(OverlayKind::ExportLoading, services);
+  if let (Some(settings_ui), Some(loading_ui)) = (
+    sessions.export_settings.as_mut(),
+    sessions.export_loading.as_mut(),
+  ) {
+    apply_export_settings_command(
+      command,
+      settings_ui,
+      loading_ui,
+      &mut sessions.export_loading_state,
+      services,
+      world,
+    );
+  }
+  sessions.sync_sessions(world, services);
 }

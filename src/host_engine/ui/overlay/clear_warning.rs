@@ -5,9 +5,9 @@ use std::{path::PathBuf, time::Duration};
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, InputService, Key, KeyEventKind, LayoutService, MouseButton, Rect,
-  RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
-  UiObjectPoolOwner,
+  HitAreaService, I18nService, InputService, Key, KeyEventKind, LayerId, LayoutService,
+  MouseButton, Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner,
+  UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
 const CONFIRM_DELAY: Duration = Duration::from_secs(3);
@@ -146,6 +146,7 @@ impl ClearWarningUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -153,6 +154,7 @@ impl ClearWarningUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -163,8 +165,9 @@ impl ClearWarningUi {
     let title = i18n.get_runtime_text(NS, "clear_warning.title");
     let title_w = layout.get_text_width(&title, None).min(size.width);
     if size.width > 0 && size.height > 1 {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, title_w, 0),
           y: 1,
@@ -221,8 +224,9 @@ impl ClearWarningUi {
       .max(min_y)
       .min(size.height.saturating_sub(1));
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: content_x,
         y: start_y,
@@ -238,16 +242,19 @@ impl ClearWarningUi {
     let no_y = path_y.saturating_add(2);
     let yes_y = no_y.saturating_add(1);
     Self::draw_line(
-      render, canvas, content_x, path_y, &path_text, block_w, &params,
+      render, canvas, layer, content_x, path_y, &path_text, block_w, &params,
     );
-    Self::draw_line(render, canvas, content_x, no_y, &no_text, block_w, &params);
     Self::draw_line(
-      render, canvas, content_x, yes_y, &yes_text, block_w, &params,
+      render, canvas, layer, content_x, no_y, &no_text, block_w, &params,
+    );
+    Self::draw_line(
+      render, canvas, layer, content_x, yes_y, &yes_text, block_w, &params,
     );
 
     self.register_area(
       hit_area,
       canvas,
+      layer,
       self.no_area,
       content_x,
       no_y,
@@ -256,6 +263,7 @@ impl ClearWarningUi {
     self.register_area(
       hit_area,
       canvas,
+      layer,
       self.yes_area,
       content_x,
       yes_y,
@@ -279,17 +287,20 @@ impl ClearWarningUi {
     )
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn draw_line(
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     x: u16,
     y: u16,
     text: &str,
     width: u16,
     params: &RichTextParams,
   ) {
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x,
         y,
@@ -301,18 +312,21 @@ impl ClearWarningUi {
     );
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn register_area(
     &mut self,
     hit_area: &HitAreaService,
     canvas: &CanvasService,
+    layer: LayerId,
     id: HitAreaId,
     x: u16,
     y: u16,
     width: u16,
   ) {
-    hit_area.render_host(
+    hit_area.render(
       &mut self.objects,
       id,
+      layer,
       Rect {
         x,
         y,
@@ -479,7 +493,8 @@ mod tests {
       layout.resize_physical(w, h);
       canvas.begin_frame(&layout);
       ui.objects_mut().begin_render();
-      ui.render(&mut render, &mut canvas, &layout, &i18n, &hit_area);
+      let layer = ui.objects().prepare_canvas(&mut canvas, &layout);
+      ui.render(&mut render, &mut canvas, layer, &layout, &i18n, &hit_area);
     }
   }
 }

@@ -2,7 +2,7 @@
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, I18nService, KeyState, LayoutService,
+  ActionMapEntry, CanvasService, DrawTextParams, I18nService, KeyState, LayerId, LayoutService,
   RenderService, RichTextParams, TerminalColor, TextAlign, UiEvent,
 };
 
@@ -61,6 +61,7 @@ impl ExitWarningUi {
   ///
   /// * `render` - The renderer for terminal cells.
   /// * `canvas` - The terminal canvas.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The current terminal dimensions.
   /// * `i18n` - The localized text source.
   /// * `mode` - The countdown state.
@@ -68,6 +69,7 @@ impl ExitWarningUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     mode: ExitWarningMode,
@@ -76,6 +78,7 @@ impl ExitWarningUi {
     self.draw_title(
       render,
       canvas,
+      layer,
       layout,
       i18n.get_runtime_text(NS, "exit_warning.title.exception"),
       TerminalColor::BrightRed,
@@ -91,20 +94,22 @@ impl ExitWarningUi {
       i18n.get_runtime_text(NS, "exit_warning.exception.exit"),
       TerminalColor::BrightRed,
     );
-    self.draw_centered_text_block(render, canvas, layout, &[tip, countdown, exit], 1);
+    self.draw_centered_text_block(render, canvas, layer, layout, &[tip, countdown, exit], 1);
   }
 
   fn draw_title(
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     text: String,
     color: TerminalColor,
   ) {
     let width = layout.get_text_width(&text, Some(&self.params));
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, width, 0),
         y: 1,
@@ -119,6 +124,7 @@ impl ExitWarningUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     lines: &[String],
     gap: u16,
@@ -145,8 +151,9 @@ impl ExitWarningUi {
         })
         .width
         .max(1);
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, line_width, 0),
           y,

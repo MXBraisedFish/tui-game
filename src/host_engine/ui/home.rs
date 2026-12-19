@@ -25,7 +25,7 @@ pub use settings::storage_management::{
   StorageManagementExportCommand, StorageManagementExportUi, StorageManagementUi,
   StorageManagementViewCommand, StorageManagementViewUi,
 };
-pub use settings::toolbar_custom::ToolbarCustomCommand;
+pub use settings::toolbar_custom::{ToolbarCustomCommand, ToolbarCustomUi};
 pub use settings::{SettingsUi, SettingsUiCommand};
 
 use std::time::Duration;
@@ -34,10 +34,10 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
   ActionMapEntry, AnimationService, CanvasService, DisplayLogoMode, DrawTextParams, HOST_VERSION,
-  HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService, KeyState, LayoutService, MouseButton,
-  RandomService, Rect, RenderService, RichTextParams, RichTextSegment, RichTextService,
-  RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle, UiEvent,
-  UiObjectPool, UiObjectPoolOwner,
+  HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService, KeyState, LayerId, LayoutService,
+  MouseButton, RandomService, Rect, RenderService, RichTextParams, RichTextSegment,
+  RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle,
+  UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
 use crate::host_engine::services::I18nService;
@@ -375,6 +375,7 @@ impl HomeUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -382,19 +383,20 @@ impl HomeUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
   ) {
     let positions = self.compute_positions(layout, i18n);
-    self.draw_content(render, canvas, &positions, i18n);
+    self.draw_content(render, canvas, layer, &positions, i18n);
     for (id, rect) in self.menu_areas.into_iter().zip(positions.menu_item_rects) {
       let rect = if id == self.menu_areas[1] && self.continue_game_name.is_none() {
         Rect::default()
       } else {
         rect
       };
-      hit_area.render_host(&mut self.objects, id, rect, canvas);
+      hit_area.render(&mut self.objects, id, layer, rect, canvas);
     }
   }
 
@@ -579,12 +581,14 @@ impl HomeUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     positions: &HomeLayout,
     i18n: &I18nService,
   ) {
     let logo = self.logo.render_text(|| style_logo(LOGO_LINES));
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.logo_x,
         y: self.logo.render_y(positions.logo_y),
@@ -601,18 +605,24 @@ impl HomeUi {
     let menu_items = self.menu_items(i18n);
     for (i, item) in menu_items.iter().enumerate() {
       if i == 1 && self.continue_game_name.is_some() {
-        canvas.host_rich_text_segments(
+        let params = DrawTextParams {
+          x: positions.menu_item_xs[i],
+          y: positions.menu_y.saturating_add(1),
+          ..Default::default()
+        };
+        render.draw_rich_text_segments_at(
+          canvas,
+          layer,
+          i32::from(params.x),
+          i32::from(params.y),
           &positions.continue_row,
-          &DrawTextParams {
-            x: positions.menu_item_xs[i],
-            y: positions.menu_y.saturating_add(1),
-            ..Default::default()
-          },
+          &params,
         );
         continue;
       }
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: positions.menu_item_xs[i],
           y: positions.menu_y.saturating_add(i as u16),
@@ -622,8 +632,9 @@ impl HomeUi {
       );
     }
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.version_x,
         y: positions.version_y,
@@ -638,8 +649,9 @@ impl HomeUi {
       i18n.get_runtime_text("home", "home.action.select"),
       i18n.get_runtime_text("home", "home.action.confirm"),
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.action_hint_x,
         y: positions.action_hint_y,

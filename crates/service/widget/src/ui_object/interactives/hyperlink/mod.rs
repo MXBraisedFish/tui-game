@@ -6,14 +6,16 @@ mod types;
 pub use target::{is_valid_link_target, open_link_target, resolve_link_target};
 
 pub(crate) use self::state::HyperlinkObjects;
-use self::state::{HyperlinkHit, HyperlinkState};
+use self::state::HyperlinkState;
 pub use self::types::{HyperlinkEvent, HyperlinkId, HyperlinkOptions};
+use super::pointer::{PointerHit, top_hits_sorted};
+use crate::TextInputService;
 use crate::UiObjectPool;
-use crate::{SliceId, TextInputService};
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_core_style::TextStyle;
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_layout::Rect;
+use tg_service_render::RenderService;
 use tg_service_text_layout::{self as text_layout, DrawTextParams, TextWrapMode};
 
 /// The public entry point for hyperlink operations.
@@ -101,62 +103,42 @@ impl HyperlinkService {
     true
   }
 
-  /// Render the hyperlink service into its requested terminal-cell surface.
+  /// Render the hyperlink into `layer` at unsigned layer-local coordinates.
   ///
   /// # Arguments
   ///
   /// * `pool` - The object pool that owns the component.
   /// * `id` - The identifier of the owned object.
+  /// * `layer` - The target unified layer slice.
   /// * `x` - The horizontal coordinate in terminal cells.
   /// * `y` - The vertical coordinate in terminal cells.
-  /// * `canvas` - The clipped canvas used for drawing.
+  /// * `canvas` - The destination canvas.
   pub fn render(
     &self,
     pool: &mut UiObjectPool,
     id: HyperlinkId,
+    layer: LayerId,
     x: u16,
     y: u16,
     canvas: &mut CanvasService,
   ) -> bool {
-    self.render_at(pool, id, None, (i32::from(x), i32::from(y)), canvas)
+    self.render_at(pool, id, layer, (i32::from(x), i32::from(y)), canvas)
   }
 
-  /// Render a link at unsigned coordinates in the specified slice.
+  /// Render a link at signed layer-local coordinates and clip its hit region.
   ///
   /// # Arguments
   ///
   /// * `pool` - The owning pool.
   /// * `id` - The link identity.
-  /// * `slice` - The parent slice.
-  /// * `x` - The local column.
-  /// * `y` - The local row.
-  /// * `canvas` - The destination canvas.
-  pub fn render_on(
-    &self,
-    pool: &mut UiObjectPool,
-    id: HyperlinkId,
-    slice: SliceId,
-    x: u16,
-    y: u16,
-    canvas: &mut CanvasService,
-  ) -> bool {
-    self.render_at(pool, id, Some(slice), (i32::from(x), i32::from(y)), canvas)
-  }
-
-  /// Render a link at its original signed base or slice coordinates and clip its hit region.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The owning pool.
-  /// * `id` - The link identity.
-  /// * `slice` - The parent slice, or `None` for the base.
+  /// * `layer` - The target unified layer slice.
   /// * `position` - The signed local column and row.
   /// * `canvas` - The destination canvas.
   pub fn render_at(
     &self,
     pool: &mut UiObjectPool,
     id: HyperlinkId,
-    slice: Option<SliceId>,
+    layer: LayerId,
     position: (i32, i32),
     canvas: &mut CanvasService,
   ) -> bool {
@@ -174,23 +156,14 @@ impl HyperlinkService {
       width: text_width(&params),
       height: 1,
     };
-    let resolved = match slice {
-      None => canvas.base_hit_rect_at(position, size),
-      Some(slice) => canvas.slice_hit_rect_at(slice, position, size),
-    };
+    let resolved = canvas.layer_hit_rect_at(layer, position, size);
     self.render_resolved(pool, id, resolved);
     if self.is_hovered(pool, id)
       && let Some(style) = hover_style
     {
       params = draw_params(0, 0, params.text, style);
     }
-    match slice {
-      None => {
-        canvas.text_at(position.0, position.1, &params);
-        true
-      }
-      Some(slice) => canvas.text_at_on(slice, position.0, position.1, &params),
-    }
+    RenderService::new().draw_text_at(canvas, layer, position.0, position.1, &params)
   }
 
   /// Replace a link's text, target and styles, retaining its identity.
@@ -248,9 +221,7 @@ impl HyperlinkService {
           .links
           .get(&id)
           .and_then(|state| state.hit)
-          .is_some_and(|hit| {
-            hit.rect.contains(x, y) && pool.pointer_region_is_top(hit.surface_rank, hit.order, x, y)
-          })
+          .is_some_and(|hit| hit.is_top_at(pool, x, y))
       })
   }
 
@@ -276,11 +247,7 @@ impl HyperlinkService {
     let state = pool.hyperlinks.links.get_mut(&id).unwrap();
     state.hit = resolved
       .filter(|_| state.options.mouse)
-      .map(|(rect, _, surface_rank)| HyperlinkHit {
-        rect,
-        order,
-        surface_rank,
-      });
+      .map(|geom| PointerHit::from_resolved(geom, order));
     true
   }
 
@@ -298,19 +265,16 @@ impl HyperlinkService {
     event: MouseEvent,
   ) -> bool {
     pool.hyperlinks.pointer = Some((event.x, event.y));
-    let mut hits = pool
-      .hyperlinks
-      .links
-      .iter()
-      .filter_map(|(id, state)| {
-        let hit = state.hit?;
-        (hit.rect.contains(event.x, event.y)
-          && pool.pointer_region_is_top(hit.surface_rank, hit.order, event.x, event.y))
-        .then_some((*id, (hit.surface_rank, hit.order)))
-      })
-      .collect::<Vec<_>>();
-    hits.sort_by_key(|(_, order)| std::cmp::Reverse(*order));
-    let ids = hits.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+    let ids = top_hits_sorted(
+      pool,
+      event.x,
+      event.y,
+      pool
+        .hyperlinks
+        .links
+        .iter()
+        .filter_map(|(id, state)| Some((*id, state.hit?))),
+    );
     let consumes = ids
       .iter()
       .any(|id| !pool.hyperlinks.links[id].options.event_passthrough);
@@ -387,7 +351,11 @@ mod tests {
     let service = HyperlinkService::new();
     let text_input = TextInputService::new();
     let mut pool = UiObjectPool::new();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(80, 24);
     let mut canvas = CanvasService::new();
+    canvas.begin_frame(&layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     let id = service
       .create(
         &mut pool,
@@ -395,7 +363,7 @@ mod tests {
       )
       .unwrap();
 
-    assert!(service.render(&mut pool, id, 1, 1, &mut canvas));
+    assert!(service.render(&mut pool, id, primary, 1, 1, &mut canvas));
     assert!(service.route_mouse_event(
       &mut pool,
       &text_input,
@@ -436,7 +404,11 @@ mod tests {
 
     let service = HyperlinkService::new();
     let mut pool = UiObjectPool::new();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(80, 24);
     let mut canvas = CanvasService::new();
+    canvas.begin_frame(&layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     let id = service
       .create(
         &mut pool,
@@ -445,10 +417,10 @@ mod tests {
       )
       .unwrap();
 
-    assert!(service.render(&mut pool, id, 0, 0, &mut canvas));
+    assert!(service.render(&mut pool, id, primary, 0, 0, &mut canvas));
 
-    let first = canvas.cell_at(0, 0).unwrap();
-    let plain = canvas.cell_at(4, 0).unwrap();
+    let first = canvas.layer_cell(primary, 0, 0).unwrap();
+    let plain = canvas.layer_cell(primary, 4, 0).unwrap();
     assert_eq!(first.text, "R");
     assert_eq!(
       first.style.foreground,

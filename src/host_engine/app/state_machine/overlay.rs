@@ -43,7 +43,7 @@ pub struct OverlayState {
 }
 
 /// The overlay category used to resolve priority and input ownership.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OverlayKind {
   /// The confirmation shown before continuing a covered game.
   CoverContinue,

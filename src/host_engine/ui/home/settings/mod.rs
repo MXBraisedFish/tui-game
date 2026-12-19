@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
-  RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxService, TextInputService,
-  UiEvent, UiObjectPool, UiObjectPoolOwner,
+  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
+  UiObjectPoolOwner,
 };
 
 pub mod display_settings;
@@ -19,8 +19,6 @@ pub mod storage_management;
 pub mod toolbar_custom;
 
 pub(crate) use mods::PackageListRenderContext;
-
-use key_bindings::KeyBindingsUi;
 
 const SETTINGS_MENU_LEN: usize = 7;
 
@@ -50,7 +48,6 @@ pub struct SettingsUi {
   runtime_objects: RuntimeObjectPool,
   back_area: HitAreaId,
   menu_areas: [HitAreaId; SETTINGS_MENU_LEN],
-  key_bindings: KeyBindingsUi,
 }
 
 impl UiObjectPoolOwner for SettingsUi {
@@ -96,17 +93,7 @@ pub enum SettingsUiCommand {
 
 impl SettingsUi {
   /// Create the settings view and allocate its owned UI objects.
-  ///
-  /// # Arguments
-  ///
-  /// * `hit_area` - The hit area.
-  /// * `text_input` - The text input.
-  /// * `scroll_box` - The scroll box.
-  pub fn init(
-    hit_area: &HitAreaService,
-    text_input: &TextInputService,
-    scroll_box: &ScrollBoxService,
-  ) -> Self {
+  pub fn init(hit_area: &HitAreaService) -> Self {
     let mut objects = UiObjectPool::new();
     Self {
       selected_index: 0,
@@ -114,13 +101,7 @@ impl SettingsUi {
       menu_areas: std::array::from_fn(|_| hit_area.create(&mut objects, HitAreaOptions::default())),
       objects,
       runtime_objects: RuntimeObjectPool::new(),
-      key_bindings: KeyBindingsUi::init(hit_area, text_input, scroll_box),
     }
-  }
-
-  /// Return mutable access to the owned key bindings.
-  pub fn key_bindings_mut(&mut self) -> &mut KeyBindingsUi {
-    &mut self.key_bindings
   }
 
   /// Return the shortcuts currently enabled by the settings view.
@@ -290,6 +271,7 @@ impl SettingsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -297,16 +279,17 @@ impl SettingsUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
   ) {
     let positions = self.compute_positions(layout, i18n);
-    self.draw_content(render, canvas, &positions, i18n);
+    self.draw_content(render, canvas, layer, &positions, i18n);
     let viewport = layout.developer_viewport_rect();
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     for (id, rect) in self.menu_areas.into_iter().zip(positions.menu_item_rects) {
-      hit_area.render_host(&mut self.objects, id, rect, canvas);
+      hit_area.render(&mut self.objects, id, layer, rect, canvas);
     }
   }
 
@@ -403,12 +386,14 @@ impl SettingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     positions: &SettingsLayout,
     i18n: &I18nService,
   ) {
     let title = i18n.get_runtime_text("settings", "settings.title");
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.title_x,
         y: positions.title_y,
@@ -419,8 +404,9 @@ impl SettingsUi {
     );
     let menu_items = self.menu_items(i18n);
     for (i, item) in menu_items.iter().enumerate() {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: positions.menu_item_rects[i].x,
           y: positions.menu_item_rects[i].y,
@@ -437,8 +423,9 @@ impl SettingsUi {
       i18n.get_runtime_text("settings", "settings.action.confirm"),
       i18n.get_runtime_text("settings", "settings.action.back"),
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.action_hint_x,
         y: positions.action_hint_y,

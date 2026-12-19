@@ -3,29 +3,9 @@
 use std::collections::HashMap;
 
 use tg_core_input::MouseButton;
-use tg_service_layout::Rect;
 
+use super::super::pointer::PointerHit;
 use super::types::{HitAreaId, HitAreaOptions};
-
-/// A retained copy of hit data for later inspection or replay.
-///
-/// # Fields
-///
-/// * `rect` - The rectangular region in terminal cells.
-/// * `order` - The order.
-/// * `origin` - The origin.
-/// * `surface_rank` - The surface rank.
-#[derive(Clone, Copy)]
-pub(crate) struct HitSnapshot {
-  /// The rectangular region in terminal cells.
-  pub rect: Rect,
-  /// The order.
-  pub order: u64,
-  /// The origin.
-  pub origin: (i32, i32),
-  /// The surface rank.
-  pub surface_rank: usize,
-}
 
 /// The retained state of press.
 ///
@@ -48,11 +28,11 @@ pub(crate) struct PressState {
 ///
 /// # Fields
 ///
-/// * `hit` - The hit.
+/// * `hit` - The clipped pointer hit geometry from the current frame.
 /// * `options` - The hit area options carried by this hit area state.
 pub(crate) struct HitAreaState {
-  /// The hit.
-  pub hit: Option<HitSnapshot>,
+  /// The clipped pointer hit geometry from the current frame.
+  pub hit: Option<PointerHit>,
   /// The hit area options carried by this hit area state.
   pub options: HitAreaOptions,
 }

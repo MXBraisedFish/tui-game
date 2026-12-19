@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, I18nService, KeyState, LayoutService,
-  LogService, MouseButton, MouseEvent, MouseEventKind, Rect, RenderService, RichTextParams,
-  RuntimeObjectPool, RuntimeObjectPoolOwner, StorageService, TextColor, TextStyle, UiEvent,
-  UiObjectPool, UiObjectPoolOwner,
+  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, I18nService, KeyState, LayerId,
+  LayoutService, LogService, MouseButton, MouseEvent, MouseEventKind, Rect, RenderService,
+  RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, StorageService, TextColor, TextStyle,
+  UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
 const STEP_UNICODE: usize = 0;
@@ -226,20 +226,22 @@ impl TerminalCheckUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   pub fn render(
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
   ) {
     match self.step {
-      STEP_UNICODE => self.render_unicode_step(render, canvas, layout, i18n),
-      STEP_COLOR => self.render_color_step(render, canvas, layout, i18n),
-      STEP_MOUSE => self.render_mouse_step(render, canvas, layout, i18n),
-      _ => self.render_placeholder(render, canvas, layout),
+      STEP_UNICODE => self.render_unicode_step(render, canvas, layer, layout, i18n),
+      STEP_COLOR => self.render_color_step(render, canvas, layer, layout, i18n),
+      STEP_MOUSE => self.render_mouse_step(render, canvas, layer, layout, i18n),
+      _ => self.render_placeholder(render, canvas, layer, layout),
     }
   }
 
@@ -337,6 +339,7 @@ impl TerminalCheckUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
   ) {
@@ -353,8 +356,9 @@ impl TerminalCheckUi {
       i18n.get_runtime_text("terminal", "terminal.action.confirm"),
       i18n.get_runtime_text("terminal", "terminal.action.exit"),
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.title_x,
         y: positions.title_y,
@@ -362,8 +366,9 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.tip_x,
         y: positions.tip_y,
@@ -371,8 +376,9 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.sample_x,
         y: positions.sample_y,
@@ -395,8 +401,9 @@ impl TerminalCheckUi {
       } else {
         option_text.clone()
       };
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: positions.option_xs[i],
           y: positions.option_rects[i].y,
@@ -405,8 +412,9 @@ impl TerminalCheckUi {
         },
       );
     }
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.hint_x,
         y: positions.hint_y,
@@ -500,6 +508,7 @@ impl TerminalCheckUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
   ) {
@@ -517,8 +526,9 @@ impl TerminalCheckUi {
       i18n.get_runtime_text("terminal", "terminal.action.confirm"),
       i18n.get_runtime_text("terminal", "terminal.action.exit"),
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.title_x,
         y: positions.title_y,
@@ -526,8 +536,9 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.tip_x,
         y: positions.tip_y,
@@ -549,9 +560,11 @@ impl TerminalCheckUi {
           0.0
         };
         let (r, g, b) = rainbow_at(t);
-        canvas.host_styled_text(
-          left + col,
-          y,
+        render.draw_styled_text(
+          canvas,
+          layer,
+          i32::from(left + col),
+          i32::from(y),
           " ",
           TextStyle {
             background: Some(TextColor::ForceRgb { r, g, b }),
@@ -575,8 +588,9 @@ impl TerminalCheckUi {
       } else {
         option_text.clone()
       };
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: positions.option_xs[i],
           y: positions.option_rects[i].y,
@@ -585,8 +599,9 @@ impl TerminalCheckUi {
         },
       );
     }
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.hint_x,
         y: positions.hint_y,
@@ -624,6 +639,7 @@ impl TerminalCheckUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout_svc: &LayoutService,
   ) {
     let positions = self.compute_placeholder_positions(layout_svc);
@@ -631,8 +647,9 @@ impl TerminalCheckUi {
     let title_w = layout_svc.get_text_width(&title, None);
     let title_x = centered_base_x(layout_svc, title_w);
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: title_x,
         y: positions.title_y,
@@ -641,8 +658,9 @@ impl TerminalCheckUi {
       },
     );
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.hint_x,
         y: positions.hint_y,
@@ -734,6 +752,7 @@ impl TerminalCheckUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
   ) {
@@ -748,8 +767,9 @@ impl TerminalCheckUi {
       i18n.get_runtime_text("terminal", "terminal.action.confirm"),
       i18n.get_runtime_text("terminal", "terminal.action.exit"),
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.title_x,
         y: positions.title_y,
@@ -770,10 +790,11 @@ impl TerminalCheckUi {
     } else {
       None
     };
-    render.draw_host_border_rect(
+    render.draw_border_rect(
       canvas,
-      positions.option_rects[0].x,
-      positions.option_rects[0].y,
+      layer,
+      i32::from(positions.option_rects[0].x),
+      i32::from(positions.option_rects[0].y),
       positions.option_rects[0].width,
       positions.option_rects[0].height,
       &BorderStyle::Line,
@@ -782,8 +803,9 @@ impl TerminalCheckUi {
       None,
       None,
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.tip_x,
         y: positions.tip_y,
@@ -802,8 +824,9 @@ impl TerminalCheckUi {
     } else {
       format!("f%<fg:white>{}</fg>", no_display)
     };
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.option_xs[1],
         y: positions.option_rects[1].y,
@@ -811,8 +834,9 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.hint_x,
         y: positions.hint_y,

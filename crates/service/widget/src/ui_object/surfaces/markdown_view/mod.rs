@@ -11,27 +11,20 @@ pub use self::types::{
   MarkdownEvent, MarkdownRenderParams, MarkdownTheme, MarkdownViewId, MarkdownViewOptions,
 };
 use crate::UiObjectPool;
-use crate::{ScrollBoxId, SliceId};
+use crate::ui_object::interactives::pointer::{PointerHit, top_hits_sorted};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_core_style::{RichTextSegment, TextColor, TextStyle};
 use tg_core_unicode::display_width;
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_code_highlight::CodeHighlightService;
 use tg_service_layout::{Rect, Size};
-use tg_service_text_layout::TextAlign;
-use tg_service_text_layout::{self as text_layout, DrawTextParams, TextWrapMode};
+use tg_service_render::{BoxGridEdge, RenderService};
+use tg_service_text_layout::{self as text_layout, DrawTextParams, TextAlign, TextWrapMode};
 
 /// The public entry point for markdown operations.
 #[derive(Default)]
 pub struct MarkdownService;
-
-#[derive(Clone, Copy)]
-enum MarkdownTarget {
-  Base,
-  Slice(SliceId),
-  ScrollBox(ScrollBoxId),
-}
 
 #[derive(Clone, Debug)]
 enum MdBlock {
@@ -240,89 +233,22 @@ impl MarkdownService {
   /// * `params` - The formatting or rendering parameters.
   /// * `canvas` - The clipped canvas used for drawing.
   /// * `code_highlight` - The code highlight.
+  /// Render the markdown view into `layer` and register clickable links.
+  ///
+  /// # Arguments
+  ///
+  /// * `pool` - The object pool that owns the component.
+  /// * `id` - The identifier of the owned object.
+  /// * `layer` - The target unified layer slice.
+  /// * `params` - The formatting or rendering parameters.
+  /// * `canvas` - The clipped canvas used for drawing.
+  /// * `code_highlight` - The code highlight service.
   pub fn render(
     &self,
     pool: &mut UiObjectPool,
     id: MarkdownViewId,
+    layer: LayerId,
     params: MarkdownRenderParams,
-    canvas: &mut CanvasService,
-    code_highlight: &CodeHighlightService,
-  ) -> bool {
-    self.render_to(
-      pool,
-      id,
-      params,
-      MarkdownTarget::Base,
-      canvas,
-      code_highlight,
-    )
-  }
-
-  /// Render the component into the identified clipped slice and update its interaction geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `slice` - The slice.
-  /// * `params` - The formatting or rendering parameters.
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `code_highlight` - The code highlight.
-  pub fn render_on(
-    &self,
-    pool: &mut UiObjectPool,
-    id: MarkdownViewId,
-    slice: SliceId,
-    params: MarkdownRenderParams,
-    canvas: &mut CanvasService,
-    code_highlight: &CodeHighlightService,
-  ) -> bool {
-    self.render_to(
-      pool,
-      id,
-      params,
-      MarkdownTarget::Slice(slice),
-      canvas,
-      code_highlight,
-    )
-  }
-
-  /// Render the component into the clipped scroll-box content viewport and update its interaction
-  /// geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `scroll_box` - The scroll box.
-  /// * `params` - The formatting or rendering parameters.
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `code_highlight` - The code highlight.
-  pub fn render_in_scroll_box(
-    &self,
-    pool: &mut UiObjectPool,
-    id: MarkdownViewId,
-    scroll_box: ScrollBoxId,
-    params: MarkdownRenderParams,
-    canvas: &mut CanvasService,
-    code_highlight: &CodeHighlightService,
-  ) -> bool {
-    self.render_to(
-      pool,
-      id,
-      params,
-      MarkdownTarget::ScrollBox(scroll_box),
-      canvas,
-      code_highlight,
-    )
-  }
-
-  fn render_to(
-    &self,
-    pool: &mut UiObjectPool,
-    id: MarkdownViewId,
-    params: MarkdownRenderParams,
-    target: MarkdownTarget,
     canvas: &mut CanvasService,
     code_highlight: &CodeHighlightService,
   ) -> bool {
@@ -338,7 +264,7 @@ impl MarkdownService {
       return false;
     };
     let layout = self.layout(&options, params.width, false, code_highlight);
-    layout::render_layout(pool, id, target, &layout, params, canvas)
+    layout::render_layout(pool, id, layer, &layout, params, canvas)
   }
 
   /// Cancel pending link activation when the owning surface loses interaction ownership.
@@ -369,17 +295,17 @@ impl MarkdownService {
     let hits = markdown_hits(pool, event.x, event.y);
     let consumes = hits
       .iter()
-      .any(|(id, _, _)| !pool.markdown_views.views[id].options.event_passthrough);
+      .any(|(id, _)| !pool.markdown_views.views[id].options.event_passthrough);
     if event.kind == MouseEventKind::Press {
       self.deactivate(pool);
-      for (id, index, _) in hits {
+      for (id, index) in hits {
         let state = pool.markdown_views.views.get_mut(&id).unwrap();
         let hit = &state.hits[index];
         state.pressed = Some((hit.href.clone(), hit.text.clone()));
       }
     } else {
       let mut clicked = Vec::new();
-      for (id, index, _) in hits {
+      for (id, index) in hits {
         let state = pool.markdown_views.views.get_mut(&id).unwrap();
         let hit = &state.hits[index];
         if state.pressed.take() == Some((hit.href.clone(), hit.text.clone())) {
@@ -625,7 +551,7 @@ fn register_links(
   links: &[LinkSpan],
   x: u16,
   y: u16,
-  target: MarkdownTarget,
+  layer: LayerId,
   canvas: &CanvasService,
 ) {
   for link in links {
@@ -642,20 +568,13 @@ fn register_links(
       width,
       height: 1,
     };
-    let resolved = match target {
-      MarkdownTarget::Base => canvas.base_hit_rect(rect),
-      MarkdownTarget::Slice(slice) => canvas.slice_hit_rect(slice, rect),
-      MarkdownTarget::ScrollBox(scroll_box) => canvas.scroll_box_hit_rect(scroll_box, rect),
-    };
-    let Some((rect, _, surface_rank)) = resolved else {
+    let Some(resolved) = canvas.layer_hit_rect(layer, rect) else {
       continue;
     };
     let order = pool.next_render_order();
     if let Some(state) = pool.markdown_views.views.get_mut(&id) {
       state.hits.push(MarkdownLinkHit {
-        rect,
-        order,
-        surface_rank,
+        pointer: PointerHit::from_resolved(resolved, order),
         href: link.href.clone(),
         text: link.text.clone(),
       });
@@ -663,50 +582,35 @@ fn register_links(
   }
 }
 
-fn markdown_hits(
-  pool: &UiObjectPool,
-  x: u16,
-  y: u16,
-) -> Vec<(MarkdownViewId, usize, (usize, u64))> {
-  let mut hits = pool
-    .markdown_views
-    .views
-    .iter()
-    .flat_map(|(id, state)| {
+fn markdown_hits(pool: &UiObjectPool, x: u16, y: u16) -> Vec<(MarkdownViewId, usize)> {
+  top_hits_sorted(
+    pool,
+    x,
+    y,
+    pool.markdown_views.views.iter().flat_map(|(id, state)| {
       state
         .hits
         .iter()
         .enumerate()
-        .filter_map(move |(index, hit)| {
-          hit
-            .rect
-            .contains(x, y)
-            .then_some(())
-            .filter(|_| pool.pointer_region_is_top(hit.surface_rank, hit.order, x, y))
-            .map(|_| (*id, index, (hit.surface_rank, hit.order)))
-        })
-    })
-    .collect::<Vec<_>>();
-  hits.sort_by_key(|(_, _, order)| std::cmp::Reverse(*order));
-  hits
+        .map(move |(index, hit)| ((*id, index), hit.pointer))
+    }),
+  )
 }
 
 fn draw_segments(
   canvas: &mut CanvasService,
-  target: MarkdownTarget,
+  layer: LayerId,
   segments: &[RichTextSegment],
   params: &DrawTextParams,
 ) -> bool {
-  match target {
-    MarkdownTarget::Base => {
-      canvas.rich_text_segments(segments, params);
-      true
-    }
-    MarkdownTarget::Slice(slice) => canvas.rich_text_segments_on(slice, segments, params),
-    MarkdownTarget::ScrollBox(scroll_box) => {
-      canvas.rich_text_segments_in_scroll_box(scroll_box, segments, params)
-    }
-  }
+  RenderService::new().draw_rich_text_segments_at(
+    canvas,
+    layer,
+    i32::from(params.x),
+    i32::from(params.y),
+    segments,
+    params,
+  )
 }
 
 fn finish_text(blocks: &mut Vec<MdBlock>, state: Option<InlineState>, blank_after: bool) {
@@ -852,92 +756,6 @@ fn markdown_table_align(align: Alignment) -> TextAlign {
   }
 }
 
-fn markdown_table_widths(rows: &[Vec<String>], width: u16, columns: usize) -> Vec<u16> {
-  if columns == 0 {
-    return Vec::new();
-  }
-  let available = (width as usize)
-    .saturating_sub(columns.saturating_add(1))
-    .max(columns);
-  let mut widths = (0..columns)
-    .map(|column| {
-      rows
-        .iter()
-        .filter_map(|row| row.get(column))
-        .map(|text| visible_width(text))
-        .max()
-        .unwrap_or(1)
-        .max(1)
-    })
-    .collect::<Vec<_>>();
-  let total = |values: &[u16]| values.iter().map(|value| *value as usize).sum::<usize>();
-  if total(&widths) > available {
-    let (mut low, mut high) = (1u16, *widths.iter().max().unwrap());
-    while low < high {
-      let middle = (u32::from(low) + u32::from(high)).div_ceil(2);
-      if widths
-        .iter()
-        .map(|value| usize::from((*value).min(middle as u16)))
-        .sum::<usize>()
-        <= available
-      {
-        low = middle as u16;
-      } else {
-        high = middle as u16 - 1;
-      }
-    }
-    for value in &mut widths {
-      *value = (*value).min(low);
-    }
-  }
-  let (mut low, mut high) = (1u16, width);
-  while low < high {
-    let middle = (u32::from(low) + u32::from(high)).div_ceil(2);
-    if widths
-      .iter()
-      .map(|value| usize::from((*value).max(middle as u16)))
-      .sum::<usize>()
-      <= available
-    {
-      low = middle as u16;
-    } else {
-      high = middle as u16 - 1;
-    }
-  }
-  for value in &mut widths {
-    *value = (*value).max(low);
-  }
-  let remainder = available.saturating_sub(total(&widths));
-  for value in widths.iter_mut().take(remainder) {
-    *value = value.saturating_add(1);
-  }
-  widths
-}
-
-fn visible_width(text: &str) -> u16 {
-  text_layout::measure_draw_text(&DrawTextParams {
-    text: text.to_string(),
-    max_height: Some(1),
-    wrap_mode: TextWrapMode::None,
-    ..Default::default()
-  })
-  .0
-}
-
-fn table_border(widths: &[u16], left: char, middle: char, right: char) -> String {
-  let mut line = String::new();
-  line.push(left);
-  for (index, width) in widths.iter().enumerate() {
-    line.push_str(&"─".repeat(*width as usize));
-    line.push(if index + 1 == widths.len() {
-      right
-    } else {
-      middle
-    });
-  }
-  line
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -969,12 +787,14 @@ mod tests {
       )
       .unwrap();
     let mut canvas = CanvasService::new();
-    let layout = tg_service_layout::LayoutService::new();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(40, 10);
     canvas.begin_frame(&layout);
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     assert!(service.render(
       &mut pool,
       id,
+      primary,
       MarkdownRenderParams {
         x: 0,
         y: 0,
@@ -1013,7 +833,8 @@ mod tests {
         MarkdownViewOptions::new("[Open](https://example.com)"),
       )
       .unwrap();
-    let layout = tg_service_layout::LayoutService::new();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(40, 10);
     let mut canvas = CanvasService::new();
     let params = MarkdownRenderParams {
       x: 0,
@@ -1032,16 +853,16 @@ mod tests {
     for replace in [false, true] {
       pool.begin_render();
       canvas.begin_frame(&layout);
-      pool.prepare_canvas(&mut canvas, &layout);
-      service.render(&mut pool, id, params, &mut canvas, &code);
+      let primary = pool.prepare_canvas(&mut canvas, &layout);
+      service.render(&mut pool, id, primary, params, &mut canvas, &code);
       assert!(service.route_mouse_event(&mut pool, &input, mouse(MouseEventKind::Press)));
       if replace {
         service.set_markdown(&mut pool, id, "[Other](https://example.org)".into());
       }
       pool.begin_render();
       canvas.begin_frame(&layout);
-      pool.prepare_canvas(&mut canvas, &layout);
-      service.render(&mut pool, id, params, &mut canvas, &code);
+      let primary = pool.prepare_canvas(&mut canvas, &layout);
+      service.render(&mut pool, id, primary, params, &mut canvas, &code);
       service.route_mouse_event(&mut pool, &input, mouse(MouseEventKind::Release));
       assert_eq!(pool.pop_event().is_some(), !replace);
     }
@@ -1088,12 +909,14 @@ mod tests {
       )
       .unwrap();
     let mut canvas = CanvasService::new();
-    let layout = tg_service_layout::LayoutService::new();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(40, 10);
     canvas.begin_frame(&layout);
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     assert!(service.render(
       &mut pool,
       id,
+      primary,
       MarkdownRenderParams {
         x: 0,
         y: 0,
@@ -1103,9 +926,24 @@ mod tests {
       &mut canvas,
       &code,
     ));
-    assert_style_color(&canvas.cell_at(0, 0).unwrap().style, 255, 255, 255);
-    assert_style_color(&canvas.cell_at(1, 1).unwrap().style, 86, 182, 194);
-    assert_style_color(&canvas.cell_at(0, 1).unwrap().style, 255, 255, 255);
+    assert_style_color(
+      &canvas.layer_cell(primary, 0, 0).unwrap().style,
+      255,
+      255,
+      255,
+    );
+    assert_style_color(
+      &canvas.layer_cell(primary, 1, 1).unwrap().style,
+      86,
+      182,
+      194,
+    );
+    assert_style_color(
+      &canvas.layer_cell(primary, 0, 1).unwrap().style,
+      255,
+      255,
+      255,
+    );
   }
 
   #[test]
@@ -1136,12 +974,14 @@ mod tests {
       .create(&mut pool, MarkdownViewOptions::new(source))
       .unwrap();
     let mut canvas = CanvasService::new();
-    let layout = tg_service_layout::LayoutService::new();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(60, 10);
     canvas.begin_frame(&layout);
-    pool.prepare_canvas(&mut canvas, &layout);
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     assert!(service.render(
       &mut pool,
       id,
+      primary,
       MarkdownRenderParams {
         x: 0,
         y: 0,
@@ -1155,7 +995,7 @@ mod tests {
     let mut rendered = String::new();
     for y in 0..4 {
       for x in 0..54 {
-        let Some(cell) = canvas.cell_at(x, y) else {
+        let Some(cell) = canvas.layer_cell(primary, x, y) else {
           continue;
         };
         if !cell.is_continuation() && cell.text != " " {

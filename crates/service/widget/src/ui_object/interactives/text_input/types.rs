@@ -2,7 +2,6 @@
 
 pub use tg_service_text_layout::TextAlign;
 
-use crate::SliceId;
 use tg_core_style::{TextColor, TextStyle};
 use tg_service_layout::Rect;
 
@@ -194,15 +193,4 @@ pub enum TextInputEvent {
     /// The input text when the pointer pressed outside the widget.
     value: String,
   },
-}
-
-/// The drawing surface used to resolve text-input position and clipping.
-#[derive(Clone, Copy)]
-pub(super) enum TextSurface {
-  /// The base setting for text surface.
-  Base((i32, i32)),
-  /// The slice setting for text surface.
-  Slice(SliceId, (i32, i32)),
-  /// The host setting for text surface.
-  Host((i32, i32)),
 }

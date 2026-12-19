@@ -3,13 +3,19 @@
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::super::pointer::PointerHit;
 use super::layout::VisualLayout;
 use super::state::{HitSnapshot, TextInputState};
-use super::types::{
-  TextAlign, TextInputCursorShape, TextInputRenderParams, TextSurface, VerticalAlign,
-};
+use super::types::{TextAlign, TextInputCursorShape, TextInputRenderParams, VerticalAlign};
 use tg_core_style::TextStyle;
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_render::RenderService;
+
+#[derive(Clone, Copy)]
+pub(super) struct LayerOrigin {
+  pub layer: LayerId,
+  pub origin: (i32, i32),
+}
 
 fn align_offset(align: TextAlign, container: u16, content: u16) -> u16 {
   let clamped = content.min(container);
@@ -37,7 +43,7 @@ pub(super) fn render_single_line(
   cursor_visible: bool,
   params: &TextInputRenderParams,
   canvas: &mut CanvasService,
-  surface: TextSurface,
+  surface: LayerOrigin,
   order: u64,
 ) -> Option<(u16, u16)> {
   let y = match params.vertical_align {
@@ -134,15 +140,18 @@ pub(super) fn render_single_line(
     );
   }
   state.hit = Some(HitSnapshot {
-    rect: params.rect,
+    pointer: PointerHit {
+      rect: params.rect,
+      origin: (0, 0),
+      surface_rank: 0,
+      order,
+    },
     content_origin: (i32::from(offset_x), i32::from(y)),
-    surface_rank: 0,
     width: params.rect.width as usize,
     text_align: params.text_align,
     max_line_width: params.rect.width,
     first_line: 0,
     single_start: start,
-    order,
   });
   active.then_some((params.rect.x + offset_x + cursor_x as u16, y))
 }
@@ -164,7 +173,7 @@ pub(super) fn render_multi_line(
   cursor_visible: bool,
   params: &TextInputRenderParams,
   canvas: &mut CanvasService,
-  surface: TextSurface,
+  surface: LayerOrigin,
   order: u64,
 ) -> Option<(u16, u16)> {
   let layout = VisualLayout::new(state.buffer.text(), params.rect.width as usize);
@@ -257,15 +266,18 @@ pub(super) fn render_multi_line(
     );
   }
   state.hit = Some(HitSnapshot {
-    rect: params.rect,
+    pointer: PointerHit {
+      rect: params.rect,
+      origin: (0, 0),
+      surface_rank: 0,
+      order,
+    },
     content_origin: (0, i32::from(offset_y)),
-    surface_rank: 0,
     width: params.rect.width as usize,
     text_align: params.text_align,
     max_line_width,
     first_line,
     single_start: 0,
-    order,
   });
   active.then_some((
     params.rect.x + cursor_offset_x + cursor_x as u16,
@@ -294,24 +306,22 @@ fn cursor_marker(params: &TextInputRenderParams) -> Option<&str> {
 /// * `params` - The formatting or rendering parameters.
 pub(super) fn fill_input_background(
   canvas: &mut CanvasService,
-  surface: TextSurface,
+  surface: LayerOrigin,
   params: &TextInputRenderParams,
 ) {
-  let line = " ".repeat(params.rect.width as usize);
-  let style = TextStyle {
-    background: params.bg.clone(),
-    ..Default::default()
-  };
-  for y in 0..params.rect.height {
-    draw_styled(
-      canvas,
-      surface,
-      params.rect.x,
-      params.rect.y + y,
-      &line,
-      style.clone(),
-    );
-  }
+  RenderService::new().draw_filled_rect_styled(
+    canvas,
+    surface.layer,
+    surface.origin.0.saturating_add(i32::from(params.rect.x)),
+    surface.origin.1.saturating_add(i32::from(params.rect.y)),
+    params.rect.width,
+    params.rect.height,
+    ' ',
+    TextStyle {
+      background: params.bg.clone(),
+      ..Default::default()
+    },
+  );
 }
 
 fn input_text_style(params: &TextInputRenderParams) -> TextStyle {
@@ -345,7 +355,7 @@ fn reversed_text_style(params: &TextInputRenderParams) -> TextStyle {
 
 fn draw_prefix(
   canvas: &mut CanvasService,
-  surface: TextSurface,
+  surface: LayerOrigin,
   x: u16,
   y: u16,
   text: &str,
@@ -370,7 +380,7 @@ fn draw_prefix(
 
 fn draw_placeholder(
   canvas: &mut CanvasService,
-  surface: TextSurface,
+  surface: LayerOrigin,
   y: u16,
   params: &TextInputRenderParams,
 ) {
@@ -393,33 +403,18 @@ fn draw_placeholder(
 
 fn draw_styled(
   canvas: &mut CanvasService,
-  surface: TextSurface,
+  surface: LayerOrigin,
   x: u16,
   y: u16,
   text: &str,
   style: TextStyle,
 ) {
-  match surface {
-    TextSurface::Base(position) => canvas.styled_text(
-      position.0.saturating_add(i32::from(x)),
-      position.1.saturating_add(i32::from(y)),
-      text,
-      style,
-    ),
-    TextSurface::Slice(id, position) => {
-      canvas.styled_text_on(
-        id,
-        position.0.saturating_add(i32::from(x)),
-        position.1.saturating_add(i32::from(y)),
-        text,
-        style,
-      );
-    }
-    TextSurface::Host(position) => canvas.host_styled_text(
-      position.0.saturating_add(i32::from(x)),
-      position.1.saturating_add(i32::from(y)),
-      text,
-      style,
-    ),
-  }
+  RenderService::new().draw_styled_text(
+    canvas,
+    surface.layer,
+    surface.origin.0.saturating_add(i32::from(x)),
+    surface.origin.1.saturating_add(i32::from(y)),
+    text,
+    style,
+  );
 }

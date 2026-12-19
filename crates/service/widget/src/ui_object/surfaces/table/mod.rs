@@ -12,22 +12,15 @@ pub use self::types::{
   TableAlign, TableBorderMode, TableBorderStyle, TableCell, TableColumn, TableDrawParams, TableId,
   TableOptions, TableOverflow, TableRow, TableStyle,
 };
-use crate::SliceId;
 use crate::UiObjectPool;
 pub use grid::{GridAlign, GridAlignment, GridLimit, TableGrid, TableGridOptions};
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_render::{BoxGridEdge, BoxGridGlyphs, BoxGridStyle, RenderService};
 use tg_service_text_layout::{self as text_layout, DrawTextParams, TextWrapMode};
 
 /// The public entry point for table operations.
 #[derive(Default)]
 pub struct TableService;
-
-#[derive(Clone, Copy)]
-enum TableTarget {
-  Base,
-  Slice(SliceId),
-  Host,
-}
 
 #[derive(Clone, Copy)]
 struct TablePosition {
@@ -108,61 +101,29 @@ impl TableService {
     Some(&pool.tables.tables.get(&id)?.options)
   }
 
-  /// Submit the component's configured drawing state to the current canvas frame.
+  /// Draw the configured table onto `layer`.
   ///
   /// # Arguments
   ///
   /// * `pool` - The object pool that owns the component.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The target unified layer slice.
   /// * `params` - The formatting or rendering parameters.
   pub fn draw(
     &self,
     pool: &UiObjectPool,
     canvas: &mut CanvasService,
+    layer: LayerId,
     params: TableDrawParams<'_>,
   ) -> bool {
-    self.draw_to(pool, canvas, TableTarget::Base, params)
-  }
-
-  /// Draw the configured table onto the identified clipped slice.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `slice` - The slice.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_on(
-    &self,
-    pool: &UiObjectPool,
-    canvas: &mut CanvasService,
-    slice: SliceId,
-    params: TableDrawParams<'_>,
-  ) -> bool {
-    self.draw_to(pool, canvas, TableTarget::Slice(slice), params)
-  }
-
-  /// Draw the configured table in physical host coordinates.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_host(
-    &self,
-    pool: &UiObjectPool,
-    canvas: &mut CanvasService,
-    params: TableDrawParams<'_>,
-  ) -> bool {
-    self.draw_to(pool, canvas, TableTarget::Host, params)
+    self.draw_to(pool, canvas, layer, params)
   }
 
   fn draw_to(
     &self,
     pool: &UiObjectPool,
     canvas: &mut CanvasService,
-    target: TableTarget,
+    target: LayerId,
     params: TableDrawParams<'_>,
   ) -> bool {
     if params.width == 0 || params.height == 0 {
@@ -195,7 +156,7 @@ impl TableService {
         TablePosition { x: params.x, y },
         &columns,
         &options.style,
-        BorderLine::Top,
+        BoxGridEdge::Top,
       );
       y = y.saturating_add(1);
     }
@@ -233,7 +194,7 @@ impl TableService {
             TablePosition { x: params.x, y },
             &columns,
             &options.style,
-            BorderLine::Middle,
+            BoxGridEdge::Middle,
           );
         }
         _ => self.draw_header_line(canvas, target, params.x, y, &columns, &options.style),
@@ -284,7 +245,7 @@ impl TableService {
         },
         &columns,
         &options.style,
-        BorderLine::Bottom,
+        BoxGridEdge::Bottom,
       );
     }
 
@@ -294,7 +255,7 @@ impl TableService {
   fn draw_row(
     &self,
     canvas: &mut CanvasService,
-    target: TableTarget,
+    target: LayerId,
     position: TablePosition,
     columns: &[EffectiveColumn],
     cells: &[TableCell],
@@ -310,7 +271,7 @@ impl TableService {
         cursor,
         y,
         row_height,
-        border_chars(style).outer_v,
+        table_box_glyphs(style.border_style).outer_v,
       );
       cursor = cursor.saturating_add(1);
     }
@@ -331,10 +292,11 @@ impl TableService {
       cursor = cursor.saturating_add(column.width);
 
       if style.border_mode == TableBorderMode::Full {
+        let glyphs = table_box_glyphs(style.border_style);
         let ch = if index + 1 == columns.len() {
-          border_chars(style).outer_v
+          glyphs.outer_v
         } else {
-          border_chars(style).inner_v
+          glyphs.inner_v
         };
         self.draw_vertical(canvas, target, cursor, y, row_height, ch);
         cursor = cursor.saturating_add(1);
@@ -348,7 +310,7 @@ impl TableService {
   fn draw_cell(
     &self,
     canvas: &mut CanvasService,
-    target: TableTarget,
+    target: LayerId,
     position: TablePosition,
     height: u16,
     column: &EffectiveColumn,
@@ -400,7 +362,7 @@ impl TableService {
   fn draw_vertical(
     &self,
     canvas: &mut CanvasService,
-    target: TableTarget,
+    target: LayerId,
     x: u16,
     y: u16,
     height: u16,
@@ -414,7 +376,7 @@ impl TableService {
   fn draw_header_line(
     &self,
     canvas: &mut CanvasService,
-    target: TableTarget,
+    target: LayerId,
     x: u16,
     y: u16,
     columns: &[EffectiveColumn],
@@ -426,61 +388,31 @@ impl TableService {
       target,
       x,
       y,
-      &border_chars(style).inner_h.repeat(width as usize),
+      &table_box_glyphs(style.border_style)
+        .inner_h
+        .repeat(width as usize),
     );
   }
 
   fn draw_full_border_line(
     &self,
     canvas: &mut CanvasService,
-    target: TableTarget,
+    target: LayerId,
     position: TablePosition,
     columns: &[EffectiveColumn],
     style: &TableStyle,
-    line_kind: BorderLine,
+    edge: BoxGridEdge,
   ) {
     let TablePosition { x, y } = position;
-    let chars = border_chars(style);
-    let (left, sep, right, h) = match line_kind {
-      BorderLine::Top => (
-        chars.top_left,
-        chars.top_sep,
-        chars.top_right,
-        chars.outer_h,
-      ),
-      BorderLine::Middle => (
-        chars.mid_left,
-        chars.mid_sep,
-        chars.mid_right,
-        chars.inner_h,
-      ),
-      BorderLine::Bottom => (
-        chars.bottom_left,
-        chars.bottom_sep,
-        chars.bottom_right,
-        chars.outer_h,
-      ),
-    };
-    let mut line = String::from(left);
-    for (index, column) in columns.iter().enumerate() {
-      line.push_str(&h.repeat(column.width as usize));
-      line.push_str(if index + 1 == columns.len() {
-        right
-      } else {
-        sep
-      });
-    }
+    let widths = columns
+      .iter()
+      .map(|column| column.width)
+      .collect::<Vec<_>>();
+    let line = format_table_border(style.border_style, &widths, edge);
     self.draw_plain(canvas, target, x, y, &line);
   }
 
-  fn draw_plain(
-    &self,
-    canvas: &mut CanvasService,
-    target: TableTarget,
-    x: u16,
-    y: u16,
-    text: &str,
-  ) {
+  fn draw_plain(&self, canvas: &mut CanvasService, target: LayerId, x: u16, y: u16, text: &str) {
     self.draw_text(
       canvas,
       target,
@@ -494,14 +426,8 @@ impl TableService {
     );
   }
 
-  fn draw_text(&self, canvas: &mut CanvasService, target: TableTarget, params: &DrawTextParams) {
-    match target {
-      TableTarget::Base => canvas.text(params),
-      TableTarget::Slice(id) => {
-        canvas.text_on(id, params);
-      }
-      TableTarget::Host => canvas.host_text(params),
-    }
+  fn draw_text(&self, canvas: &mut CanvasService, target: LayerId, params: &DrawTextParams) {
+    RenderService::new().draw_text(canvas, target, params);
   }
 }
 
@@ -513,77 +439,103 @@ struct EffectiveColumn {
   overflow: TableOverflow,
 }
 
-#[derive(Clone, Copy)]
-enum BorderLine {
-  Top,
-  Middle,
-  Bottom,
-}
-
-struct BorderChars {
-  top_left: &'static str,
-  top_sep: &'static str,
-  top_right: &'static str,
-  mid_left: &'static str,
-  mid_sep: &'static str,
-  mid_right: &'static str,
-  bottom_left: &'static str,
-  bottom_sep: &'static str,
-  bottom_right: &'static str,
-  outer_h: &'static str,
-  inner_h: &'static str,
-  outer_v: &'static str,
-  inner_v: &'static str,
-}
-
-fn border_chars(style: &TableStyle) -> BorderChars {
-  match style.border_style {
-    TableBorderStyle::Single => BorderChars {
-      top_left: "┌",
-      top_sep: "┬",
-      top_right: "┐",
-      mid_left: "├",
-      mid_sep: "┼",
-      mid_right: "┤",
-      bottom_left: "└",
-      bottom_sep: "┴",
-      bottom_right: "┘",
-      outer_h: "─",
-      inner_h: "─",
-      outer_v: "│",
-      inner_v: "│",
-    },
-    TableBorderStyle::Double => BorderChars {
-      top_left: "╔",
-      top_sep: "╦",
-      top_right: "╗",
-      mid_left: "╠",
-      mid_sep: "╬",
-      mid_right: "╣",
-      bottom_left: "╚",
-      bottom_sep: "╩",
-      bottom_right: "╝",
-      outer_h: "═",
-      inner_h: "═",
-      outer_v: "║",
-      inner_v: "║",
-    },
-    TableBorderStyle::DoubleOuterSingleInner => BorderChars {
-      top_left: "╔",
-      top_sep: "╤",
-      top_right: "╗",
-      mid_left: "╟",
-      mid_sep: "┼",
-      mid_right: "╢",
-      bottom_left: "╚",
-      bottom_sep: "╧",
-      bottom_right: "╝",
-      outer_h: "═",
-      inner_h: "─",
-      outer_v: "║",
-      inner_v: "│",
-    },
+/// Return the canonical box-drawing glyphs for a table border preset.
+pub(crate) const fn table_box_glyphs(style: TableBorderStyle) -> BoxGridGlyphs {
+  match style {
+    TableBorderStyle::Single => BoxGridStyle::Single.glyphs(),
+    TableBorderStyle::Double => BoxGridStyle::Double.glyphs(),
+    TableBorderStyle::DoubleOuterSingleInner => BoxGridStyle::DoubleOuterSingleInner.glyphs(),
   }
+}
+
+/// Format a horizontal table border or row divider line using canonical render glyphs.
+pub(crate) fn format_table_border(
+  style: TableBorderStyle,
+  widths: &[u16],
+  edge: BoxGridEdge,
+) -> String {
+  table_box_glyphs(style).horizontal_rule(widths, edge)
+}
+
+/// Compute balanced column widths for multi-column tabular text within `width`.
+pub(crate) fn resolve_balanced_column_widths(
+  rows: &[Vec<String>],
+  width: u16,
+  columns: usize,
+  allow_overflow: bool,
+) -> Vec<u16> {
+  if columns == 0 {
+    return Vec::new();
+  }
+  let mut widths = (0..columns)
+    .map(|column| {
+      rows
+        .iter()
+        .filter_map(|row| row.get(column))
+        .map(|text| single_line_width(text))
+        .max()
+        .unwrap_or(1)
+        .max(1)
+    })
+    .collect::<Vec<_>>();
+  if allow_overflow {
+    return widths;
+  }
+  let available = (width as usize)
+    .saturating_sub(columns.saturating_add(1))
+    .max(columns);
+  let total = |values: &[u16]| values.iter().map(|value| *value as usize).sum::<usize>();
+  if total(&widths) > available {
+    let (mut low, mut high) = (1u16, *widths.iter().max().unwrap());
+    while low < high {
+      let middle = (u32::from(low) + u32::from(high)).div_ceil(2);
+      if widths
+        .iter()
+        .map(|value| usize::from((*value).min(middle as u16)))
+        .sum::<usize>()
+        <= available
+      {
+        low = middle as u16;
+      } else {
+        high = middle as u16 - 1;
+      }
+    }
+    for value in &mut widths {
+      *value = (*value).min(low);
+    }
+  }
+  let (mut low, mut high) = (1u16, width);
+  while low < high {
+    let middle = (u32::from(low) + u32::from(high)).div_ceil(2);
+    if widths
+      .iter()
+      .map(|value| usize::from((*value).max(middle as u16)))
+      .sum::<usize>()
+      <= available
+    {
+      low = middle as u16;
+    } else {
+      high = middle as u16 - 1;
+    }
+  }
+  for value in &mut widths {
+    *value = (*value).max(low);
+  }
+  let remainder = available.saturating_sub(total(&widths));
+  for value in widths.iter_mut().take(remainder) {
+    *value = value.saturating_add(1);
+  }
+  widths
+}
+
+fn single_line_width(text: &str) -> u16 {
+  text_layout::measure_draw_text(&DrawTextParams {
+    text: text.to_string(),
+    max_height: Some(1),
+    wrap_mode: TextWrapMode::None,
+    ..Default::default()
+  })
+  .0
 }
 
 fn validate_options(options: &TableOptions) -> bool {
@@ -836,11 +788,15 @@ mod tests {
   #[test]
   fn draw_full_table_writes_cells() {
     let (service, pool, id) = table();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(20, 10);
     let mut canvas = CanvasService::new();
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     let rows = vec![TableRow::from_texts(["one", "two"])];
     assert!(service.draw(
       &pool,
       &mut canvas,
+      primary,
       TableDrawParams {
         id,
         x: 0,
@@ -851,17 +807,21 @@ mod tests {
         row_offset: 0,
       },
     ));
-    assert_eq!(canvas.cell_at(0, 0).unwrap().text, "┌");
-    assert_eq!(canvas.cell_at(2, 3).unwrap().text, "o");
+    assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "┌");
+    assert_eq!(canvas.layer_cell(primary, 2, 3).unwrap().text, "o");
   }
 
   #[test]
   fn double_border_uses_double_chars() {
     let (service, pool, id) = table_with_border_style(TableBorderStyle::Double);
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(20, 10);
     let mut canvas = CanvasService::new();
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     assert!(service.draw(
       &pool,
       &mut canvas,
+      primary,
       TableDrawParams {
         id,
         x: 0,
@@ -872,20 +832,24 @@ mod tests {
         row_offset: 0,
       },
     ));
-    assert_eq!(canvas.cell_at(0, 0).unwrap().text, "╔");
-    assert_eq!(canvas.cell_at(5, 0).unwrap().text, "╦");
-    assert_eq!(canvas.cell_at(0, 2).unwrap().text, "╠");
-    assert_eq!(canvas.cell_at(5, 2).unwrap().text, "╬");
-    assert_eq!(canvas.cell_at(0, 4).unwrap().text, "╚");
+    assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "╔");
+    assert_eq!(canvas.layer_cell(primary, 5, 0).unwrap().text, "╦");
+    assert_eq!(canvas.layer_cell(primary, 0, 2).unwrap().text, "╠");
+    assert_eq!(canvas.layer_cell(primary, 5, 2).unwrap().text, "╬");
+    assert_eq!(canvas.layer_cell(primary, 0, 4).unwrap().text, "╚");
   }
 
   #[test]
   fn double_outer_single_inner_border_uses_mixed_chars() {
     let (service, pool, id) = table_with_border_style(TableBorderStyle::DoubleOuterSingleInner);
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(20, 10);
     let mut canvas = CanvasService::new();
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
     assert!(service.draw(
       &pool,
       &mut canvas,
+      primary,
       TableDrawParams {
         id,
         x: 0,
@@ -896,11 +860,11 @@ mod tests {
         row_offset: 0,
       },
     ));
-    assert_eq!(canvas.cell_at(0, 0).unwrap().text, "╔");
-    assert_eq!(canvas.cell_at(5, 0).unwrap().text, "╤");
-    assert_eq!(canvas.cell_at(0, 2).unwrap().text, "╟");
-    assert_eq!(canvas.cell_at(5, 2).unwrap().text, "┼");
-    assert_eq!(canvas.cell_at(5, 4).unwrap().text, "╧");
+    assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "╔");
+    assert_eq!(canvas.layer_cell(primary, 5, 0).unwrap().text, "╤");
+    assert_eq!(canvas.layer_cell(primary, 0, 2).unwrap().text, "╟");
+    assert_eq!(canvas.layer_cell(primary, 5, 2).unwrap().text, "┼");
+    assert_eq!(canvas.layer_cell(primary, 5, 4).unwrap().text, "╧");
   }
 
   #[test]

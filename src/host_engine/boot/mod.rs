@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use crate::host_engine::app::{BootOutput, EngineEvent, EngineServices, RuntimeWorld};
 use crate::host_engine::core::{HostFault, HostFaultDomain, catch_host_fault, with_fault_domain};
-use crate::host_engine::services::{HOST_VERSION, HostLogMessage, LogSource, PackageEvent};
+use crate::host_engine::services::{
+  HOST_VERSION, HostLogMessage, LayerBand, LayerGroupId, LogSource, PackageEvent,
+};
 use crate::host_engine::ui::{BootLoadingUi, BootProgress, BootStage};
 
 /// Initialize deployment resources and services, then return the application state or retained
@@ -237,22 +239,46 @@ fn present_progress(
       && (width != services.layout.physical_width() || height != services.layout.physical_height())
     {
       services.layout.resize_physical(width, height);
-      services.canvas.resize(width, height);
+      services.canvas.resize_physical(width, height);
       services.presenter.request_render();
     }
     services.canvas.begin_frame(&services.layout);
+    services
+      .canvas
+      .clear_group_layers(LayerGroupId::DEFAULT_SESSION);
+    services
+      .canvas
+      .clear_group_layers(LayerGroupId::HOST_CHROME);
+    services.canvas.clear_group_layers(LayerGroupId::OVERLAY);
+    services
+      .canvas
+      .clear_group_layers(LayerGroupId::SYSTEM_POPUP);
+    let layer = services.canvas.ensure_primary_layer(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      50,
+      true,
+      None,
+    );
     BootLoadingUi::render(
       &mut services.render,
       &mut services.canvas,
+      layer,
       &services.layout,
       &services.i18n,
       progress,
     );
     let force_redraw = services.canvas.take_render_requested();
+    let dirty_rows = services.compositor.dirty_rows(&services.canvas);
     let composed = services.compositor.compose(&services.canvas);
-    services
-      .presenter
-      .present(&composed, &mut services.terminal, force_redraw, None)
+    services.canvas.clear_dirty_tracking();
+    services.presenter.present_with_dirty_rows(
+      &composed,
+      &dirty_rows,
+      &mut services.terminal,
+      force_redraw,
+      None,
+    )
   })
   .map_err(|error| {
     HostFault::error(

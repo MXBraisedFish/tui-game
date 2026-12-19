@@ -1,8 +1,7 @@
 //! Mods page state, user commands, shared package-manager core, and terminal-cell presentation.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use unicode_width::UnicodeWidthStr;
@@ -10,13 +9,14 @@ use unicode_width::UnicodeWidthStr;
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
   ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, ImageConvertMode, ImageConvertParams, ImageService,
-  KeyState, LayoutService, LogService, MouseButton, Overflow, PackageAsset, PackageId,
-  PackageImageMode, PackageListEntry, PackageService, Rect, RenderService, RichTextParams,
-  RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxId, ScrollBoxOptions,
-  ScrollBoxService, ScrollbarPolicy, ScrollbarVisibility, StorageService, TerminalColor, TextAlign,
-  TextColor, TextInputCursorShape, TextInputEvent, TextInputId, TextInputMode, TextInputOptions,
+  HitAreaOptions, HitAreaService, I18nService, ImageConvertParams, KeyState, LayerId,
+  LayoutService, LogService, MouseButton, Overflow, PackageAsset, PackageId, PackageListEntry,
+  PackagePreviewCache, PackageService, Rect, RenderService, RichTextParams, RichTextService,
+  RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxId, ScrollBoxOptions, ScrollBoxService,
+  ScrollbarPolicy, ScrollbarVisibility, StorageService, TerminalColor, TextAlign, TextColor,
+  TextInputCursorShape, TextInputEvent, TextInputId, TextInputMode, TextInputOptions,
   TextInputRenderParams, TextInputService, TextStyle, UiEvent, UiObjectPool, UiObjectPoolOwner,
+  package_image_convert_mode,
 };
 
 pub mod game;
@@ -41,6 +41,7 @@ pub(crate) struct ModsLayout {
 ///
 /// * `render` - The &'a mut render service instance used by this owner.
 /// * `canvas` - The &'a mut canvas service instance used by this owner.
+/// * `layer` - The destination host layer slice.
 /// * `layout` - The &'a layout service instance used by this owner.
 /// * `i18n` - The &'a i18n service instance used by this owner.
 /// * `hit_area` - The &'a hit area service instance used by this owner.
@@ -49,7 +50,7 @@ pub(crate) struct ModsLayout {
 /// * `package` - The &'a package service instance used by this owner.
 /// * `storage` - The &'a storage service instance used by this owner.
 /// * `log` - The &'a mut log service instance used by this owner.
-/// * `image` - The &'a mut image service instance used by this owner.
+/// * `previews` - Non-blocking asynchronous package icon/banner preview cache.
 /// * `mouse_supported` - The mouse supported.
 /// * `truecolor_supported` - The truecolor supported.
 pub(crate) struct PackageListRenderContext<'a> {
@@ -57,6 +58,8 @@ pub(crate) struct PackageListRenderContext<'a> {
   pub(crate) render: &'a mut RenderService,
   /// The &'a mut canvas service instance used by this owner.
   pub(crate) canvas: &'a mut CanvasService,
+  /// The destination host layer slice.
+  pub(crate) layer: LayerId,
   /// The &'a layout service instance used by this owner.
   pub(crate) layout: &'a LayoutService,
   /// The &'a i18n service instance used by this owner.
@@ -73,94 +76,12 @@ pub(crate) struct PackageListRenderContext<'a> {
   pub(crate) storage: &'a StorageService,
   /// The &'a mut log service instance used by this owner.
   pub(crate) log: &'a mut LogService,
-  /// The &'a mut image service instance used by this owner.
-  pub(crate) image: &'a mut ImageService,
+  /// Non-blocking asynchronous package icon/banner preview cache.
+  pub(crate) previews: &'a mut PackagePreviewCache,
   /// The mouse supported.
   pub(crate) mouse_supported: bool,
   /// The truecolor supported.
   pub(crate) truecolor_supported: bool,
-}
-
-const MAX_PACKAGE_IMAGE_CACHE_ENTRIES: usize = 64;
-
-fn package_image_convert_mode(mode: PackageImageMode) -> ImageConvertMode {
-  match mode {
-    PackageImageMode::HalfBlock => ImageConvertMode::HalfBlock,
-    PackageImageMode::MixBlock => ImageConvertMode::MixBlock,
-  }
-}
-
-#[derive(Clone, Hash, PartialEq, Eq)]
-struct PackageImageCacheKey {
-  image_path: String,
-  mode: ImageConvertMode,
-  background: [u8; 3],
-  output_width: Option<u32>,
-  output_height: Option<u32>,
-  crop_x: i32,
-  crop_y: i32,
-  crop_width: Option<u32>,
-  crop_height: Option<u32>,
-  square_crop: bool,
-  scale_bits: u64,
-  anti_alias_bits: u64,
-}
-
-impl PackageImageCacheKey {
-  fn from_params(params: &ImageConvertParams) -> Self {
-    Self {
-      image_path: params.image_path.clone(),
-      mode: params.mode,
-      background: params.background,
-      output_width: params.output_width,
-      output_height: params.output_height,
-      crop_x: params.crop_x,
-      crop_y: params.crop_y,
-      crop_width: params.crop_width,
-      crop_height: params.crop_height,
-      square_crop: params.square_crop,
-      scale_bits: params.scale.to_bits(),
-      anti_alias_bits: params.anti_alias.to_bits(),
-    }
-  }
-}
-
-/// The package image cache representation used by this module.
-#[derive(Default)]
-pub(crate) struct PackageImageCache {
-  snapshot_revision: Option<u64>,
-  rendered: HashMap<PackageImageCacheKey, Option<Arc<str>>>,
-  insertion_order: VecDeque<PackageImageCacheKey>,
-}
-
-impl PackageImageCache {
-  fn get_or_convert(
-    &mut self,
-    snapshot_revision: u64,
-    image_service: &mut ImageService,
-    params: ImageConvertParams,
-  ) -> Option<Arc<str>> {
-    if self.snapshot_revision != Some(snapshot_revision) {
-      self.rendered.clear();
-      self.insertion_order.clear();
-      self.snapshot_revision = Some(snapshot_revision);
-    }
-
-    let key = PackageImageCacheKey::from_params(&params);
-    if let Some(cached) = self.rendered.get(&key) {
-      return cached.clone();
-    }
-
-    let rendered = image_service.convert(params).ok().map(Arc::<str>::from);
-    if self.rendered.len() == MAX_PACKAGE_IMAGE_CACHE_ENTRIES
-      && let Some(oldest) = self.insertion_order.pop_front()
-    {
-      self.rendered.remove(&oldest);
-    }
-    self.insertion_order.push_back(key.clone());
-    self.rendered.insert(key, rendered.clone());
-    rendered
-  }
 }
 
 /// The package info render area representation used by this module.
@@ -342,6 +263,7 @@ impl ModsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -349,16 +271,17 @@ impl ModsUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
   ) {
     let positions = self.compute_positions(layout, i18n);
-    self.draw_content(render, canvas, &positions, i18n);
+    self.draw_content(render, canvas, layer, &positions, i18n);
     let viewport = layout.developer_viewport_rect();
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     for (id, rect) in self.menu_areas.into_iter().zip(positions.menu_item_rects) {
-      hit_area.render_host(&mut self.objects, id, rect, canvas);
+      hit_area.render(&mut self.objects, id, layer, rect, canvas);
     }
   }
 
@@ -482,12 +405,14 @@ impl ModsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     positions: &ModsLayout,
     i18n: &I18nService,
   ) {
     let title = i18n.get_runtime_text("mods", "mods.title");
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.title_x,
         y: positions.title_y,
@@ -498,8 +423,9 @@ impl ModsUi {
     );
     let menu_items = self.menu_items(i18n);
     for (i, item) in menu_items.iter().enumerate() {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: positions.menu_item_rects[i].x,
           y: positions.menu_item_rects[i].y,
@@ -516,8 +442,9 @@ impl ModsUi {
       i18n.get_runtime_text("mods", "mods.action.confirm"),
       i18n.get_runtime_text("mods", "mods.action.back"),
     );
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.hint_x,
         y: positions.hint_y,
@@ -609,8 +536,14 @@ pub(super) enum PackageManagerCommand {
   ScrollInfoUp,
   ScrollInfoDown,
   SubmitJump(String),
-  ToggleEnabled,
-  ToggleDebug,
+  ToggleEnabled {
+    package_id: PackageId,
+    enabled: bool,
+  },
+  ToggleDebug {
+    package_id: PackageId,
+    debug: bool,
+  },
 }
 
 /// Resolved geometry and positions shared by game and screensaver package manager views.
@@ -714,7 +647,6 @@ pub(super) struct PackageManagerCore {
   jump_text: String,
   simple_list: bool,
   needs_rebuild_areas: bool,
-  image_cache: PackageImageCache,
 }
 
 impl PackageManagerCore {
@@ -796,7 +728,6 @@ impl PackageManagerCore {
       jump_text: "1".to_string(),
       simple_list: false,
       needs_rebuild_areas: true,
-      image_cache: PackageImageCache::default(),
     }
   }
 
@@ -964,8 +895,14 @@ impl PackageManagerCore {
             self.toggle_list_style();
             None
           }
-          "confirm" => has_selected.then_some(PackageManagerCommand::ToggleEnabled),
-          "debug" => has_selected.then_some(PackageManagerCommand::ToggleDebug),
+          "confirm" => self.selected_entry_state(|entry| PackageManagerCommand::ToggleEnabled {
+            package_id: entry.id.clone(),
+            enabled: !entry.enabled,
+          }),
+          "debug" => self.selected_entry_state(|entry| PackageManagerCommand::ToggleDebug {
+            package_id: entry.id.clone(),
+            debug: !entry.debug,
+          }),
           "list.back" => Some(PackageManagerCommand::Back),
           _ => None,
         }
@@ -1009,62 +946,12 @@ impl PackageManagerCore {
     let _ = text_input.blur(&mut self.objects);
   }
 
-  pub(super) fn toggle_selected_enabled(
-    &mut self,
-    storage: &StorageService,
-    log: &mut LogService,
-  ) -> bool {
-    let Some((package_id, enabled)) =
-      self.selected_entry_state(|entry| (entry.id.clone(), !entry.enabled))
-    else {
-      return true;
-    };
-    let persisted = match self.kind {
-      PackageManagerKind::Game => {
-        storage.update_game_package_state(&package_id, log, |state| state.enabled = enabled)
-      }
-      PackageManagerKind::Screensaver => {
-        storage.update_screensaver_package_state(&package_id, log, |state| {
-          state.enabled = enabled;
-          if enabled {
-            // Re-enabling a package restores visibility but does not add it to the in-game
-            // screensaver rotation.
-            state.playlist_enabled = false;
-            state.order = None;
-          }
-        })
-      }
-    };
-    if persisted.is_err() {
-      return false;
-    }
-    self.update_entry(&package_id, |entry| entry.enabled = enabled);
-    true
+  pub(super) fn apply_entry_enabled(&mut self, package_id: &PackageId, enabled: bool) {
+    self.update_entry(package_id, |entry| entry.enabled = enabled);
   }
 
-  pub(super) fn toggle_selected_debug(
-    &mut self,
-    storage: &StorageService,
-    log: &mut LogService,
-  ) -> bool {
-    let Some((package_id, debug)) =
-      self.selected_entry_state(|entry| (entry.id.clone(), !entry.debug))
-    else {
-      return true;
-    };
-    let persisted = match self.kind {
-      PackageManagerKind::Game => {
-        storage.update_game_package_state(&package_id, log, |state| state.debug = debug)
-      }
-      PackageManagerKind::Screensaver => {
-        storage.update_screensaver_package_state(&package_id, log, |state| state.debug = debug)
-      }
-    };
-    if persisted.is_err() {
-      return false;
-    }
-    self.update_entry(&package_id, |entry| entry.debug = debug);
-    true
+  pub(super) fn apply_entry_debug(&mut self, package_id: &PackageId, debug: bool) {
+    self.update_entry(package_id, |entry| entry.debug = debug);
   }
 
   pub(super) fn scroll_info(
@@ -1105,9 +992,10 @@ impl PackageManagerCore {
       self.last_rendered_selected_id = current_selected;
     }
 
-    context.hit_area.render_host(
+    context.hit_area.render(
       &mut self.objects,
       self.page_area,
+      context.layer,
       context.layout.developer_viewport_rect(),
       context.canvas,
     );
@@ -1144,39 +1032,44 @@ impl PackageManagerCore {
     self.draw_action_hint(
       context.render,
       context.canvas,
+      context.layer,
       context.i18n,
       context.text_input,
       &positions,
     );
 
     if self.page > 1 && positions.flip_forward_rect.width > 0 {
-      context.hit_area.render_host(
+      context.hit_area.render(
         &mut self.objects,
         self.flip_forward_area,
+        context.layer,
         positions.flip_forward_rect,
         context.canvas,
       );
     }
     if self.page < self.total_pages() && positions.flip_backward_rect.width > 0 {
-      context.hit_area.render_host(
+      context.hit_area.render(
         &mut self.objects,
         self.flip_backward_area,
+        context.layer,
         positions.flip_backward_rect,
         context.canvas,
       );
     }
     if positions.order_rect.width > 0 {
-      context.hit_area.render_host(
+      context.hit_area.render(
         &mut self.objects,
         self.order_area,
+        context.layer,
         positions.order_rect,
         context.canvas,
       );
     }
     if positions.sort_rect.width > 0 {
-      context.hit_area.render_host(
+      context.hit_area.render(
         &mut self.objects,
         self.sort_area,
+        context.layer,
         positions.sort_rect,
         context.canvas,
       );
@@ -1195,9 +1088,10 @@ impl PackageManagerCore {
       let item_y = positions
         .list_start_y
         .saturating_add(i as u16 * (positions.list_item_height + positions.list_item_gap));
-      context.hit_area.render_host(
+      context.hit_area.render(
         &mut self.objects,
         *area_id,
+        context.layer,
         Rect {
           x: positions.left_inner.x,
           y: item_y,
@@ -1368,10 +1262,11 @@ impl PackageManagerCore {
     if pos.left_rect.width == 0 || pos.left_rect.height == 0 {
       return None;
     }
-    context.render.draw_host_border_rect(
+    context.render.draw_border_rect(
       context.canvas,
-      pos.left_rect.x,
-      pos.left_rect.y,
+      context.layer,
+      i32::from(pos.left_rect.x),
+      i32::from(pos.left_rect.y),
       pos.left_rect.width,
       pos.left_rect.height,
       &BorderStyle::Double,
@@ -1383,14 +1278,16 @@ impl PackageManagerCore {
     self.draw_panel_title(
       context.render,
       context.canvas,
+      context.layer,
       pos.left_rect,
       &context.i18n.get_runtime_text(ns, &self.kind.key("list")),
     );
 
     let search_cursor = if pos.search_rect.width > 0 && pos.search_rect.height > 0 {
-      context.text_input.render_host(
+      context.text_input.render(
         &mut self.objects,
         self.search_input,
+        context.layer,
         &TextInputRenderParams {
           rect: pos.search_rect,
           placeholder: context
@@ -1410,7 +1307,13 @@ impl PackageManagerCore {
     } else {
       None
     };
-    self.draw_sort_separator(context.render, context.canvas, context.i18n, pos);
+    self.draw_sort_separator(
+      context.render,
+      context.canvas,
+      context.layer,
+      context.i18n,
+      pos,
+    );
 
     let entries = self.page_entries();
     for (i, entry) in entries.iter().enumerate() {
@@ -1430,8 +1333,9 @@ impl PackageManagerCore {
         .layout
         .get_text_width(&text, None)
         .min(pos.left_inner.width);
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: pos
             .left_inner
@@ -1462,8 +1366,9 @@ impl PackageManagerCore {
     let key_params =
       RichTextParams::from_action_map(&Self::action_map(self.kind), self.kind.prefix());
     if self.page > 1 && pos.flip_forward_rect.width > 0 {
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: pos.flip_forward_rect.x,
           y: pos.flip_forward_rect.y,
@@ -1480,8 +1385,9 @@ impl PackageManagerCore {
       );
     }
     if self.page < total && pos.flip_backward_rect.width > 0 {
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: pos.flip_backward_rect.x,
           y: pos.flip_backward_rect.y,
@@ -1502,9 +1408,10 @@ impl PackageManagerCore {
       .text_input
       .is_focused(&self.objects, self.jump_input);
     let jump_cursor = if pos.jump_rect.width > 0 && pos.jump_rect.height > 0 {
-      context.text_input.render_host(
+      context.text_input.render(
         &mut self.objects,
         self.jump_input,
+        context.layer,
         &TextInputRenderParams {
           rect: pos.jump_rect,
           fg: Some(if jump_focused {
@@ -1528,8 +1435,9 @@ impl PackageManagerCore {
       None
     };
     if pos.left_inner.width > 0 && pos.left_inner.height > 0 {
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: pos.page_separator_x,
           y: pos.page_y,
@@ -1544,8 +1452,9 @@ impl PackageManagerCore {
         .saturating_add(pos.left_inner.width)
         .saturating_sub(pos.total_page_x);
       if total_max_w > 0 {
-        context.render.draw_host_text(
+        context.render.draw_formatted_text(
           context.canvas,
+          context.layer,
           &DrawTextParams {
             x: pos.total_page_x,
             y: pos.page_y,
@@ -1579,8 +1488,9 @@ impl PackageManagerCore {
     let text_width = right_edge_x.saturating_sub(text_x);
 
     for row in 0..4 {
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: marker_x,
           y: y.saturating_add(row),
@@ -1595,10 +1505,11 @@ impl PackageManagerCore {
     }
 
     if icon_w > 0 {
-      context.render.draw_host_filled_rect(
+      context.render.draw_filled_rect(
         context.canvas,
-        image_x,
-        y,
+        context.layer,
+        i32::from(image_x),
+        i32::from(y),
         icon_w,
         4,
         Some(" ".to_string()),
@@ -1666,8 +1577,9 @@ impl PackageManagerCore {
       ),
     ];
     for (row, text) in lines.into_iter().enumerate() {
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: text_x,
           y: y.saturating_add(row as u16),
@@ -1710,8 +1622,9 @@ impl PackageManagerCore {
       .saturating_add(pos.left_inner.width.saturating_sub(right_width));
     let text_width = right_x.saturating_sub(text_x);
 
-    context.render.draw_host_text(
+    context.render.draw_formatted_text(
       context.canvas,
+      context.layer,
       &DrawTextParams {
         x: marker_x,
         y,
@@ -1736,8 +1649,9 @@ impl PackageManagerCore {
       } else {
         entry.title.clone()
       };
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: text_x,
           y,
@@ -1757,8 +1671,9 @@ impl PackageManagerCore {
       } else {
         "bright_red"
       };
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: right_x,
           y,
@@ -1779,9 +1694,8 @@ impl PackageManagerCore {
     params: &RichTextParams,
   ) {
     if let PackageAsset::Image { path, mode } = asset
-      && let Some(text) = self.image_cache.get_or_convert(
+      && let Some(text) = context.previews.lookup_or_queue(
         context.package.snapshot_revision(),
-        context.image,
         ImageConvertParams {
           image_path: path.clone(),
           mode: package_image_convert_mode(*mode),
@@ -1794,8 +1708,9 @@ impl PackageManagerCore {
         },
       )
     {
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x,
           y,
@@ -1819,8 +1734,9 @@ impl PackageManagerCore {
     };
     for (row, line) in lines.iter().take(4).enumerate() {
       if line.trim_start().starts_with("f%") {
-        context.render.draw_host_text(
+        context.render.draw_formatted_text(
           context.canvas,
+          context.layer,
           &DrawTextParams {
             x,
             y: y.saturating_add(row as u16),
@@ -1833,9 +1749,11 @@ impl PackageManagerCore {
           },
         );
       } else {
-        context.canvas.host_styled_text(
-          x,
-          y.saturating_add(row as u16),
+        context.render.draw_styled_text(
+          context.canvas,
+          context.layer,
+          i32::from(x),
+          i32::from(y.saturating_add(row as u16)),
           line,
           TextStyle::default(),
         );
@@ -1853,10 +1771,11 @@ impl PackageManagerCore {
     if pos.right_rect.width == 0 || pos.right_rect.height == 0 {
       return;
     }
-    context.render.draw_host_border_rect(
+    context.render.draw_border_rect(
       context.canvas,
-      pos.right_rect.x,
-      pos.right_rect.y,
+      context.layer,
+      i32::from(pos.right_rect.x),
+      i32::from(pos.right_rect.y),
       pos.right_rect.width,
       pos.right_rect.height,
       &BorderStyle::Double,
@@ -1868,6 +1787,7 @@ impl PackageManagerCore {
     self.draw_panel_title(
       context.render,
       context.canvas,
+      context.layer,
       pos.right_rect,
       &context.i18n.get_runtime_text(ns, &self.kind.key("info")),
     );
@@ -1882,8 +1802,9 @@ impl PackageManagerCore {
         .layout
         .get_text_width(&text, None)
         .min(pos.right_inner.width);
-      context.render.draw_host_text(
+      context.render.draw_formatted_text(
         context.canvas,
+        context.layer,
         &DrawTextParams {
           x: pos
             .right_inner
@@ -2108,19 +2029,21 @@ impl PackageManagerCore {
       &self.kind.key("info.subtitle.description"),
     );
     y += 1;
-    let _ = context.render.draw_text_in_scroll_box(
-      context.canvas,
-      self.info_scroll,
-      &DrawTextParams {
-        x: 0,
-        y,
-        text: entry.description.clone(),
-        params: Some(package_params),
-        wrap_mode: TextWrapMode::Auto,
-        max_width: Some(rect.width),
-        ..Default::default()
-      },
-    );
+    if let Some(info_layer) = self.objects.scroll_box_layer(self.info_scroll) {
+      let _ = context.render.draw_text(
+        context.canvas,
+        info_layer,
+        &DrawTextParams {
+          x: 0,
+          y,
+          text: entry.description.clone(),
+          params: Some(package_params),
+          wrap_mode: TextWrapMode::Auto,
+          max_width: Some(rect.width),
+          ..Default::default()
+        },
+      );
+    }
   }
 
   fn draw_info_banner(
@@ -2137,9 +2060,8 @@ impl PackageManagerCore {
     let visible_width = BANNER_WIDTH.min(area.rect.width);
     let x = area.rect.width.saturating_sub(visible_width) / 2;
     if let PackageAsset::Image { path, mode } = asset
-      && let Some(text) = self.image_cache.get_or_convert(
+      && let Some(text) = context.previews.lookup_or_queue(
         context.package.snapshot_revision(),
-        context.image,
         ImageConvertParams {
           image_path: path.clone(),
           mode: package_image_convert_mode(*mode),
@@ -2356,8 +2278,9 @@ impl PackageManagerCore {
       return;
     }
     let max_width = area.rect.width.saturating_sub(position.x);
-    context.render.draw_host_text(
+    context.render.draw_formatted_text(
       context.canvas,
+      context.layer,
       &DrawTextParams {
         x: area.rect.x.saturating_add(position.x),
         y: area.rect.y.saturating_add(screen_y),
@@ -2399,8 +2322,9 @@ impl PackageManagerCore {
     let max_width = max_width
       .map(|limit| limit.min(clamped_width))
       .or(Some(clamped_width));
-    context.render.draw_host_text(
+    context.render.draw_formatted_text(
       context.canvas,
+      context.layer,
       &DrawTextParams {
         x: area.rect.x.saturating_add(position.x),
         y: area.rect.y.saturating_add(screen_y),
@@ -2436,14 +2360,16 @@ impl PackageManagerCore {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     rect: Rect,
     title: &str,
   ) {
     if rect.width < 3 {
       return;
     }
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: rect.x.saturating_add(1),
         y: rect.y,
@@ -2458,6 +2384,7 @@ impl PackageManagerCore {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     i18n: &I18nService,
     pos: &PackageManagerLayout,
   ) {
@@ -2471,8 +2398,9 @@ impl PackageManagerCore {
       .width()
       .min(pos.left_rect.width.saturating_sub(2) as usize);
     let line_w = pos.left_rect.width.saturating_sub(2 + label_w as u16) as usize;
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: pos.left_rect.x,
         y: pos.sort_bar_y,
@@ -2492,6 +2420,7 @@ impl PackageManagerCore {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     i18n: &I18nService,
     text_input: &TextInputService,
     pos: &PackageManagerLayout,
@@ -2511,8 +2440,9 @@ impl PackageManagerCore {
           .visible_text(line, Some(&params))
           .as_str(),
       ) as u16;
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: pos
             .hint_x
@@ -2991,166 +2921,6 @@ fn matching_titles<T>(entries: &[T], search: &str, title: impl Fn(&T) -> String)
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use image::{Rgb, RgbImage};
-  use std::time::{SystemTime, UNIX_EPOCH};
-
-  fn temp_dir(label: &str) -> std::path::PathBuf {
-    let nonce = SystemTime::now()
-      .duration_since(UNIX_EPOCH)
-      .expect("system clock should be after Unix epoch")
-      .as_nanos();
-    std::env::temp_dir().join(format!("tui-game-{label}-{}-{nonce}", std::process::id()))
-  }
-
-  fn write_solid_png(path: &std::path::Path, color: Rgb<u8>) {
-    RgbImage::from_pixel(8, 8, color)
-      .save(path)
-      .expect("test image should be saved");
-  }
-
-  fn params(image_path: &std::path::Path) -> ImageConvertParams {
-    ImageConvertParams {
-      image_path: image_path.to_string_lossy().into_owned(),
-      output_width: Some(2),
-      output_height: Some(2),
-      ..Default::default()
-    }
-  }
-
-  #[test]
-  fn package_image_cache_reuses_until_snapshot_changes() {
-    let dir = temp_dir("package-image-cache");
-    std::fs::create_dir_all(&dir).expect("test directory should be created");
-    let image_path = dir.join("icon.png");
-    write_solid_png(&image_path, Rgb([255, 0, 0]));
-
-    let mut cache = PackageImageCache::default();
-    let mut image_service = ImageService::new(None);
-    let original = cache
-      .get_or_convert(1, &mut image_service, params(&image_path))
-      .expect("first conversion should succeed");
-
-    write_solid_png(&image_path, Rgb([0, 0, 255]));
-    let same_revision = cache
-      .get_or_convert(1, &mut image_service, params(&image_path))
-      .expect("cached conversion should remain available");
-    assert_eq!(same_revision, original);
-
-    let refreshed = cache
-      .get_or_convert(2, &mut image_service, params(&image_path))
-      .expect("conversion after snapshot update should succeed");
-    assert_ne!(refreshed, original);
-
-    std::fs::remove_dir_all(dir).expect("test directory should be removed");
-  }
-
-  #[test]
-  fn package_image_cache_keeps_half_and_mix_block_outputs_separate() {
-    let dir = temp_dir("package-image-modes");
-    std::fs::create_dir_all(&dir).expect("test directory should be created");
-    let image_path = dir.join("icon.png");
-    write_solid_png(&image_path, Rgb([100, 140, 180]));
-
-    let mut cache = PackageImageCache::default();
-    let mut image_service = ImageService::new(None);
-    let half_block = cache
-      .get_or_convert(1, &mut image_service, params(&image_path))
-      .expect("half-block conversion should succeed");
-    let mix_block = cache
-      .get_or_convert(
-        1,
-        &mut image_service,
-        ImageConvertParams {
-          mode: package_image_convert_mode(PackageImageMode::MixBlock),
-          ..params(&image_path)
-        },
-      )
-      .expect("mix-block conversion should succeed");
-
-    assert_ne!(half_block, mix_block);
-    assert!(half_block.contains('▅'));
-    assert!(mix_block.contains('▀'));
-    std::fs::remove_dir_all(dir).expect("test directory should be removed");
-  }
-
-  #[test]
-  fn package_image_cache_distinguishes_smoothing_strength() {
-    let dir = temp_dir("package-image-smoothing");
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("icon.png");
-    RgbImage::from_fn(32, 16, |x, _| {
-      if x < 16 {
-        Rgb([240, 20, 40])
-      } else {
-        Rgb([20, 40, 240])
-      }
-    })
-    .save(&path)
-    .unwrap();
-    let sharp_params = ImageConvertParams {
-      anti_alias: 0.0,
-      ..params(&path)
-    };
-    let smooth_params = ImageConvertParams {
-      anti_alias: 0.8,
-      ..params(&path)
-    };
-    let mut cache = PackageImageCache::default();
-    let mut image_service = ImageService::new(None);
-    let sharp = cache
-      .get_or_convert(1, &mut image_service, sharp_params.clone())
-      .unwrap();
-    let smooth = cache
-      .get_or_convert(1, &mut image_service, smooth_params.clone())
-      .unwrap();
-    assert_ne!(sharp, smooth);
-    assert!(Arc::ptr_eq(
-      &sharp,
-      &cache
-        .get_or_convert(1, &mut image_service, sharp_params)
-        .unwrap()
-    ));
-    assert!(Arc::ptr_eq(
-      &smooth,
-      &cache
-        .get_or_convert(1, &mut image_service, smooth_params)
-        .unwrap()
-    ));
-    std::fs::remove_dir_all(dir).unwrap();
-  }
-
-  #[test]
-  fn package_image_cache_retries_missing_asset_after_snapshot_changes() {
-    let dir = temp_dir("package-missing-image");
-    std::fs::create_dir_all(&dir).expect("test directory should be created");
-    let image_path = dir.join("icon.png");
-    let mut cache = PackageImageCache::default();
-    let mut image_service = ImageService::new(None);
-
-    assert!(
-      cache
-        .get_or_convert(1, &mut image_service, params(&image_path))
-        .is_none()
-    );
-    write_solid_png(&image_path, Rgb([80, 120, 160]));
-    assert!(
-      cache
-        .get_or_convert(1, &mut image_service, params(&image_path))
-        .is_none()
-    );
-    assert!(
-      cache
-        .get_or_convert(2, &mut image_service, params(&image_path))
-        .is_some()
-    );
-
-    std::fs::remove_dir_all(dir).expect("test directory should be removed");
-  }
-}
-
-#[cfg(test)]
 mod shared_list_tests {
   use super::*;
   use crate::host_engine::services::{
@@ -3329,7 +3099,7 @@ mod shared_list_tests {
     let package = PackageService::new();
     let mut render = RenderService::new();
     let mut canvas = CanvasService::new();
-    let mut image = ImageService::new(None);
+    let mut previews = PackagePreviewCache::new();
 
     let mut game_ui = game::GamePackageUi::init(&hit_area, &text_input, &scroll_box);
     let mut ss_ui = screensaver::ScreensaverPackageUi::init(&hit_area, &text_input, &scroll_box);
@@ -3406,9 +3176,17 @@ mod shared_list_tests {
         }
 
         canvas.begin_frame(&layout);
+        let layer = canvas.ensure_primary_layer(
+          crate::host_engine::services::LayerGroupId::HOST_CHROME,
+          crate::host_engine::services::LayerBand::HostChrome,
+          0,
+          false,
+          None,
+        );
         let mut ctx = PackageListRenderContext {
           render: &mut render,
           canvas: &mut canvas,
+          layer,
           layout: &layout,
           i18n: &i18n,
           hit_area: &hit_area,
@@ -3417,15 +3195,23 @@ mod shared_list_tests {
           package: &package,
           storage: &storage,
           log: &mut log,
-          image: &mut image,
+          previews: &mut previews,
           mouse_supported: true,
           truecolor_supported: true,
         };
         let _ = game_ui.render(&mut ctx);
         canvas.begin_frame(&layout);
+        let layer = canvas.ensure_primary_layer(
+          crate::host_engine::services::LayerGroupId::HOST_CHROME,
+          crate::host_engine::services::LayerBand::HostChrome,
+          0,
+          false,
+          None,
+        );
         let mut ctx = PackageListRenderContext {
           render: &mut render,
           canvas: &mut canvas,
+          layer,
           layout: &layout,
           i18n: &i18n,
           hit_area: &hit_area,
@@ -3434,7 +3220,7 @@ mod shared_list_tests {
           package: &package,
           storage: &storage,
           log: &mut log,
-          image: &mut image,
+          previews: &mut previews,
           mouse_supported: false,
           truecolor_supported: false,
         };
@@ -3561,13 +3347,20 @@ mod shared_list_tests {
         true,
       ),
     ];
+    let expected_game_id = game_ui.core.entries[0].id.clone();
     assert_eq!(
       game_ui.handle_event(&press("game_pack.confirm")),
-      Some(game::GamePackageCommand::ToggleEnabled)
+      Some(game::GamePackageCommand::ToggleEnabled {
+        package_id: expected_game_id.clone(),
+        enabled: false,
+      })
     );
     assert_eq!(
       game_ui.handle_event(&press("game_pack.debug")),
-      Some(game::GamePackageCommand::ToggleDebug)
+      Some(game::GamePackageCommand::ToggleDebug {
+        package_id: expected_game_id,
+        debug: true,
+      })
     );
     assert_eq!(
       game_ui.handle_event(&press("game_pack.scroll_up")),
@@ -3628,13 +3421,20 @@ mod shared_list_tests {
         true,
       ),
     ];
+    let expected_ss_id = ss_ui.core.entries[0].id.clone();
     assert_eq!(
       ss_ui.handle_event(&press("screensaver_pack.confirm")),
-      Some(screensaver::ScreensaverPackageCommand::ToggleEnabled)
+      Some(screensaver::ScreensaverPackageCommand::ToggleEnabled {
+        package_id: expected_ss_id.clone(),
+        enabled: false,
+      })
     );
     assert_eq!(
       ss_ui.handle_event(&press("screensaver_pack.debug")),
-      Some(screensaver::ScreensaverPackageCommand::ToggleDebug)
+      Some(screensaver::ScreensaverPackageCommand::ToggleDebug {
+        package_id: expected_ss_id,
+        debug: true,
+      })
     );
     assert_eq!(
       ss_ui.handle_event(&press("screensaver_pack.scroll_up")),
@@ -3779,7 +3579,7 @@ mod shared_list_tests {
     let package = PackageService::new();
     let mut render = RenderService::new();
     let mut canvas = CanvasService::new();
-    let mut image = ImageService::new(None);
+    let mut previews = PackagePreviewCache::new();
 
     let mut game_ui = game::GamePackageUi::init(&hit_area, &text_input, &scroll_box);
     game_ui.core.per_page = 2;
@@ -3821,9 +3621,30 @@ mod shared_list_tests {
       Some(second.id.clone())
     );
 
-    // Toggling enabled and debug updates ONLY the full PackageId, not the same mod_id in other source.
-    assert!(game_ui.toggle_selected_enabled(&storage, &mut log));
-    assert!(game_ui.toggle_selected_debug(&storage, &mut log));
+    // Toggling enabled and debug emits typed commands for ONLY the full PackageId,
+    // and applying storage policy + UI reflection leaves the same mod_id in other source untouched.
+    assert_eq!(
+      game_ui.handle_event(&press("game_pack.confirm")),
+      Some(game::GamePackageCommand::ToggleEnabled {
+        package_id: second.id.clone(),
+        enabled: false,
+      })
+    );
+    storage
+      .set_game_package_enabled(&second.id, false, &mut log)
+      .unwrap();
+    game_ui.apply_entry_enabled(&second.id, false);
+    assert_eq!(
+      game_ui.handle_event(&press("game_pack.debug")),
+      Some(game::GamePackageCommand::ToggleDebug {
+        package_id: second.id.clone(),
+        debug: true,
+      })
+    );
+    storage
+      .set_game_package_debug(&second.id, true, &mut log)
+      .unwrap();
+    game_ui.apply_entry_debug(&second.id, true);
     let official_entry = game_ui
       .core
       .entries
@@ -3849,9 +3670,17 @@ mod shared_list_tests {
     game_ui.core.revision = Some(rev);
     canvas.begin_frame(&layout);
     {
+      let layer = canvas.ensure_primary_layer(
+        crate::host_engine::services::LayerGroupId::HOST_CHROME,
+        crate::host_engine::services::LayerBand::HostChrome,
+        0,
+        false,
+        None,
+      );
       let mut ctx = PackageListRenderContext {
         render: &mut render,
         canvas: &mut canvas,
+        layer,
         layout: &layout,
         i18n: &i18n,
         hit_area: &hit_area,
@@ -3860,7 +3689,7 @@ mod shared_list_tests {
         package: &package,
         storage: &storage,
         log: &mut log,
-        image: &mut image,
+        previews: &mut previews,
         mouse_supported: true,
         truecolor_supported: true,
       };
@@ -3876,9 +3705,17 @@ mod shared_list_tests {
     game_ui.handle_event(&press("game_pack.focus_up"));
     canvas.begin_frame(&layout);
     {
+      let layer = canvas.ensure_primary_layer(
+        crate::host_engine::services::LayerGroupId::HOST_CHROME,
+        crate::host_engine::services::LayerBand::HostChrome,
+        0,
+        false,
+        None,
+      );
       let mut ctx = PackageListRenderContext {
         render: &mut render,
         canvas: &mut canvas,
+        layer,
         layout: &layout,
         i18n: &i18n,
         hit_area: &hit_area,
@@ -3887,7 +3724,7 @@ mod shared_list_tests {
         package: &package,
         storage: &storage,
         log: &mut log,
-        image: &mut image,
+        previews: &mut previews,
         mouse_supported: true,
         truecolor_supported: true,
       };
@@ -4005,8 +3842,28 @@ mod shared_list_tests {
     ss_ui
       .core
       .sync_entries(vec![entry.clone()], &storage, &mut log);
-    assert!(ss_ui.toggle_selected_enabled(&storage, &mut log));
-    assert!(ss_ui.toggle_selected_debug(&storage, &mut log));
+    assert_eq!(
+      ss_ui.handle_event(&press("screensaver_pack.confirm")),
+      Some(screensaver::ScreensaverPackageCommand::ToggleEnabled {
+        package_id: entry.id.clone(),
+        enabled: true,
+      })
+    );
+    storage
+      .set_screensaver_package_enabled(&entry.id, true, &mut log)
+      .unwrap();
+    ss_ui.apply_entry_enabled(&entry.id, true);
+    assert_eq!(
+      ss_ui.handle_event(&press("screensaver_pack.debug")),
+      Some(screensaver::ScreensaverPackageCommand::ToggleDebug {
+        package_id: entry.id.clone(),
+        debug: true,
+      })
+    );
+    storage
+      .set_screensaver_package_debug(&entry.id, true, &mut log)
+      .unwrap();
+    ss_ui.apply_entry_debug(&entry.id, true);
 
     let profile = storage.read_package_state_or_default(&mut log);
     let saved = profile.screensaver(&entry.id).unwrap();
@@ -4037,10 +3894,10 @@ mod shared_list_tests {
         assert!(!text_input.is_focused(ui.objects(), ui.core.search_input));
 
         canvas.begin_frame(&layout);
-        ui.objects_mut().prepare_canvas(&mut canvas, &layout);
+        let layer = ui.objects_mut().prepare_canvas(&mut canvas, &layout);
         let pos = ui.compute_positions(&layout, &i18n, &text_input);
         let order_area = ui.core.order_area;
-        hit_area.render_host(ui.objects_mut(), order_area, pos.order_rect, &canvas);
+        hit_area.render(ui.objects_mut(), order_area, layer, pos.order_rect, &canvas);
         let mouse = |kind| MouseEvent {
           kind,
           button: Some(MouseButton::Left),
@@ -4098,10 +3955,10 @@ mod shared_list_tests {
         assert!(!text_input.is_focused(ui.objects(), ui.core.search_input));
 
         canvas.begin_frame(&layout);
-        ui.objects_mut().prepare_canvas(&mut canvas, &layout);
+        let layer = ui.objects_mut().prepare_canvas(&mut canvas, &layout);
         let pos = ui.compute_positions(&layout, &i18n, &text_input);
         let order_area = ui.core.order_area;
-        hit_area.render_host(ui.objects_mut(), order_area, pos.order_rect, &canvas);
+        hit_area.render(ui.objects_mut(), order_area, layer, pos.order_rect, &canvas);
         let mouse = |kind| MouseEvent {
           kind,
           button: Some(MouseButton::Left),

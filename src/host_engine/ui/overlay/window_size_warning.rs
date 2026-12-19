@@ -2,7 +2,7 @@
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
+  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -58,6 +58,7 @@ impl WindowSizeWarningUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -72,6 +73,7 @@ impl WindowSizeWarningUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -85,6 +87,7 @@ impl WindowSizeWarningUi {
     draw_content(
       render,
       canvas,
+      layer,
       layout,
       i18n,
       required_width,
@@ -94,9 +97,10 @@ impl WindowSizeWarningUi {
       is_host_mode,
       is_screensaver,
     );
-    hit_area.render_host(
+    hit_area.render(
       &mut self.objects,
       self.area,
+      layer,
       Rect {
         x: 0,
         y: 0,
@@ -245,6 +249,7 @@ pub fn compute_positions(
 fn draw_content(
   render: &mut RenderService,
   canvas: &mut CanvasService,
+  layer: LayerId,
   layout: &LayoutService,
   i18n: &I18nService,
   required_width: u64,
@@ -280,8 +285,9 @@ fn draw_content(
 
   let required_line = format!("{}{}×{}", required_prefix, required_width, required_height);
   let current_line = format!("{}{}×{}", current_prefix, current_width, current_height);
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: positions.title_x,
       y: positions.title_y,
@@ -289,8 +295,9 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: positions.tip_x,
       y: positions.tip_y,
@@ -298,8 +305,9 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: positions.required_x,
       y: positions.required_y,
@@ -307,8 +315,9 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: positions.current_x,
       y: positions.current_y,
@@ -316,8 +325,9 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: positions.hint_x,
       y: positions.hint_y,

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect, RenderService,
+  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -197,6 +197,7 @@ impl StorageManagementUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -204,16 +205,17 @@ impl StorageManagementUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
   ) {
     let positions = self.compute_positions(layout, i18n);
-    self.draw_content(render, canvas, &positions, i18n);
+    self.draw_content(render, canvas, layer, &positions, i18n);
     let viewport = layout.developer_viewport_rect();
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     for (id, rect) in self.menu_areas.into_iter().zip(positions.menu_item_rects) {
-      hit_area.render_host(&mut self.objects, id, rect, canvas);
+      hit_area.render(&mut self.objects, id, layer, rect, canvas);
     }
   }
 
@@ -325,12 +327,14 @@ impl StorageManagementUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     positions: &StorageManagementLayout,
     i18n: &I18nService,
   ) {
     let title = i18n.get_runtime_text("storage_management", "storage_management.title");
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.title_x,
         y: positions.title_y,
@@ -341,8 +345,9 @@ impl StorageManagementUi {
     );
 
     for (i, item) in self.menu_items(i18n).iter().enumerate() {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: positions.menu_item_rects[i].x,
           y: positions.menu_item_rects[i].y,
@@ -352,8 +357,9 @@ impl StorageManagementUi {
       );
     }
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: positions.hint_x,
         y: positions.hint_y,

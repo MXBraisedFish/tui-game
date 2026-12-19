@@ -50,6 +50,16 @@ impl ComposedFrame {
     self.cells.get(index)
   }
 
+  /// Return one complete row slice in left-to-right column order, or `None` outside the frame.
+  pub fn row(&self, y: u16) -> Option<&[ComposedCell]> {
+    if y >= self.height {
+      return None;
+    }
+    let width = usize::from(self.width);
+    let start = usize::from(y) * width;
+    self.cells.get(start..start + width)
+  }
+
   /// Write a cell only when its coordinates lie within the buffer bounds.
   ///
   /// # Arguments

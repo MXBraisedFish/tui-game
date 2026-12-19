@@ -2,13 +2,12 @@
 
 use std::time::Duration;
 
-use super::toolbar_custom::ToolbarCustomUi;
 use crate::host_engine::services::{
   ActionMapEntry, CanvasService, DisplayFpsLimit, DisplayLogoMode, DisplayOrderMode,
   DisplaySettingsProfile, DisplaySourceMode, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, KeyState, LayoutService, MouseButton, Rect,
-  RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextInputService,
-  UiEvent, UiObjectPool, UiObjectPoolOwner,
+  HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect,
+  RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
+  UiObjectPoolOwner,
 };
 
 const NS: &str = "display_settings";
@@ -41,7 +40,6 @@ pub struct DisplaySettingsUi {
   game_list_error: bool,
   game_list_fps: DisplayFpsLimit,
   top_toolbar_custom_text: String,
-  custom: ToolbarCustomUi,
 }
 
 /// An application request produced by display settings interactions.
@@ -77,19 +75,8 @@ impl RuntimeObjectPoolOwner for DisplaySettingsUi {
 
 impl DisplaySettingsUi {
   /// Create the display settings view and allocate its owned UI objects.
-  ///
-  /// # Arguments
-  ///
-  /// * `hit_area` - The hit area.
-  /// * `text_input` - The text input.
-  /// * `profile` - The user profile being read or updated.
-  pub fn init(
-    hit_area: &HitAreaService,
-    text_input: &TextInputService,
-    profile: DisplaySettingsProfile,
-  ) -> Self {
+  pub fn init(hit_area: &HitAreaService, profile: DisplaySettingsProfile) -> Self {
     let mut objects = UiObjectPool::new();
-    let custom = ToolbarCustomUi::init(text_input, profile.top_toolbar_custom_text.clone());
     Self {
       selected_index: 0,
       back_area: hit_area.create(&mut objects, HitAreaOptions::default()),
@@ -106,7 +93,6 @@ impl DisplaySettingsUi {
       game_list_error: profile.game_list_warnings,
       game_list_fps: profile.game_list_fps,
       top_toolbar_custom_text: profile.top_toolbar_custom_text,
-      custom,
     }
   }
 
@@ -265,6 +251,7 @@ impl DisplaySettingsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -272,6 +259,7 @@ impl DisplaySettingsUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -307,8 +295,9 @@ impl DisplaySettingsUi {
       title_y.saturating_add(1)
     };
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: title_x,
         y: title_y,
@@ -318,7 +307,7 @@ impl DisplaySettingsUi {
       },
     );
 
-    hit_area.render_host(&mut self.objects, self.back_area, viewport, canvas);
+    hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     for (index, row) in rows.iter().enumerate() {
       let draw_width = if index == 2 {
         layout.get_text_width(row, None)
@@ -330,8 +319,9 @@ impl DisplaySettingsUi {
           .x
           .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, draw_width, 0));
       let y = start_y.saturating_add(index as u16);
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x,
           y,
@@ -354,11 +344,18 @@ impl DisplaySettingsUi {
           height: 0,
         }
       };
-      hit_area.render_host(&mut self.objects, self.menu_areas[index], hit_rect, canvas);
+      hit_area.render(
+        &mut self.objects,
+        self.menu_areas[index],
+        layer,
+        hit_rect,
+        canvas,
+      );
     }
 
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: hint_x,
         y: hint_y,
@@ -397,11 +394,6 @@ impl DisplaySettingsUi {
       game_list_warnings: self.game_list_error,
       game_list_fps: self.game_list_fps,
     }
-  }
-
-  /// Return mutable access to the owned custom.
-  pub fn custom_mut(&mut self) -> &mut ToolbarCustomUi {
-    &mut self.custom
   }
 
   /// Return the current custom text.

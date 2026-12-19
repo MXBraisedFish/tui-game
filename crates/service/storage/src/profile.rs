@@ -905,6 +905,95 @@ impl StorageService {
       .or_insert(initial));
     self.write_package_state(&profile, log)
   }
+
+  /// Persist whether the identified game package is enabled.
+  ///
+  /// # Arguments
+  ///
+  /// * `package_id` - The stable source, type, and name of the game package.
+  /// * `enabled` - Whether the game package is enabled.
+  /// * `log` - The service receiving diagnostic records.
+  ///
+  /// # Errors
+  ///
+  /// Return an error when reading or atomically writing the package state profile fails.
+  pub fn set_game_package_enabled(
+    &self,
+    package_id: &PackageId,
+    enabled: bool,
+    log: &mut LogService,
+  ) -> std::io::Result<()> {
+    self.update_game_package_state(package_id, log, |state| state.enabled = enabled)
+  }
+
+  /// Persist whether debug mode is enabled for the identified game package.
+  ///
+  /// # Arguments
+  ///
+  /// * `package_id` - The stable source, type, and name of the game package.
+  /// * `debug` - Whether debug mode is enabled for the game package.
+  /// * `log` - The service receiving diagnostic records.
+  ///
+  /// # Errors
+  ///
+  /// Return an error when reading or atomically writing the package state profile fails.
+  pub fn set_game_package_debug(
+    &self,
+    package_id: &PackageId,
+    debug: bool,
+    log: &mut LogService,
+  ) -> std::io::Result<()> {
+    self.update_game_package_state(package_id, log, |state| state.debug = debug)
+  }
+
+  /// Persist whether the identified screensaver package is enabled.
+  ///
+  /// Re-enabling a screensaver package restores visibility in the screensaver list without
+  /// automatically enrolling it in the active rotation playlist.
+  ///
+  /// # Arguments
+  ///
+  /// * `package_id` - The stable source, type, and name of the screensaver package.
+  /// * `enabled` - Whether the screensaver package is enabled.
+  /// * `log` - The service receiving diagnostic records.
+  ///
+  /// # Errors
+  ///
+  /// Return an error when reading or atomically writing the package state profile fails.
+  pub fn set_screensaver_package_enabled(
+    &self,
+    package_id: &PackageId,
+    enabled: bool,
+    log: &mut LogService,
+  ) -> std::io::Result<()> {
+    self.update_screensaver_package_state(package_id, log, |state| {
+      state.enabled = enabled;
+      if enabled {
+        state.playlist_enabled = false;
+        state.order = None;
+      }
+    })
+  }
+
+  /// Persist whether debug mode is enabled for the identified screensaver package.
+  ///
+  /// # Arguments
+  ///
+  /// * `package_id` - The stable source, type, and name of the screensaver package.
+  /// * `debug` - Whether debug mode is enabled for the screensaver package.
+  /// * `log` - The service receiving diagnostic records.
+  ///
+  /// # Errors
+  ///
+  /// Return an error when reading or atomically writing the package state profile fails.
+  pub fn set_screensaver_package_debug(
+    &self,
+    package_id: &PackageId,
+    debug: bool,
+    log: &mut LogService,
+  ) -> std::io::Result<()> {
+    self.update_screensaver_package_state(package_id, log, |state| state.debug = debug)
+  }
 }
 
 pub(super) fn changed_profile_fields(path: &Path, next_json: &str) -> Option<String> {

@@ -2,7 +2,7 @@
 
 use tg_service_layout::Rect;
 
-pub use tg_service_canvas::{ScrollBoxId, ScrollbarSide, ScrollbarStyle};
+pub use super::super::surface::{ScrollBoxId, ScrollbarSide, ScrollbarStyle};
 
 /// The allowed scrolling directions for content outside its viewport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

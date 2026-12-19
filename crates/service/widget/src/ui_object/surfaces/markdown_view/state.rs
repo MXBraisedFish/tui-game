@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 
-use tg_service_layout::Rect;
-
 use super::types::{MarkdownViewId, MarkdownViewOptions};
+use crate::ui_object::interactives::pointer::PointerHit;
 
 /// The retained state of markdown view.
 ///
@@ -27,19 +26,13 @@ pub(crate) struct MarkdownViewState {
 ///
 /// # Fields
 ///
-/// * `rect` - The rectangular region in terminal cells.
-/// * `order` - The order.
-/// * `surface_rank` - The surface rank.
+/// * `pointer` - The clipped pointer hit geometry for this link span.
 /// * `href` - The href.
 /// * `text` - The text to process or display.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MarkdownLinkHit {
-  /// The rectangular region in terminal cells.
-  pub rect: Rect,
-  /// The order.
-  pub order: u64,
-  /// The surface rank.
-  pub surface_rank: usize,
+  /// The clipped pointer hit geometry for this link span.
+  pub pointer: PointerHit,
   /// The href.
   pub href: String,
   /// The text to process or display.

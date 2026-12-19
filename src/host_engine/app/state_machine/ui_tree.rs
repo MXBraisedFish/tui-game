@@ -29,7 +29,7 @@ pub struct UiNodeState {
 }
 
 /// The page category selected by program navigation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiNodeKind {
   /// The home setting for UI node kind.
   Home,

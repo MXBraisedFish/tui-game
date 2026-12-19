@@ -109,11 +109,12 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
     ..Default::default()
   });
   let id = service.create(&mut pool, options.clone()).unwrap();
-  let layout = LayoutService::new();
+  let mut layout = LayoutService::new();
+  layout.resize_physical(20, 4);
   let mut canvas = CanvasService::new();
-  pool.prepare_canvas(&mut canvas, &layout);
-  assert!(service.render_at(&mut pool, id, None, (-1, 0), &mut canvas));
-  assert_eq!(canvas.base_buffer().get(0, 0).unwrap().text, "b");
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
+  assert!(service.render_at(&mut pool, id, primary, (-1, 0), &mut canvas));
+  assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "b");
   let mouse = |kind, button| MouseEvent {
     kind,
     button,
@@ -124,10 +125,10 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
   service.route_mouse_event(&mut pool, &input, mouse(MouseEventKind::Move, None));
   assert!(service.is_hovered(&pool, id));
   pool.begin_render();
-  pool.prepare_canvas(&mut canvas, &layout);
-  service.render_at(&mut pool, id, None, (-1, 0), &mut canvas);
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
+  service.render_at(&mut pool, id, primary, (-1, 0), &mut canvas);
   assert_eq!(
-    canvas.base_buffer().get(0, 0).unwrap().style.foreground,
+    canvas.layer_cell(primary, 0, 0).unwrap().style.foreground,
     Some(TextColor::Terminal(TerminalColor::Red))
   );
   for kind in [MouseEventKind::Press, MouseEventKind::Release] {
@@ -149,10 +150,10 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
   );
   options.mouse = false;
   assert!(service.set_options(&mut pool, id, options.clone()));
-  service.render_at(&mut pool, id, None, (-1, 0), &mut canvas);
+  service.render_at(&mut pool, id, primary, (-1, 0), &mut canvas);
   assert!(!service.is_hovered(&pool, id));
   assert_eq!(
-    canvas.base_buffer().get(0, 0).unwrap().style.foreground,
+    canvas.layer_cell(primary, 0, 0).unwrap().style.foreground,
     options.style.foreground
   );
   for kind in [
@@ -173,7 +174,7 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
   ));
   options.mouse = true;
   assert!(service.set_options(&mut pool, id, options.clone()));
-  service.render_at(&mut pool, id, None, (-1, 0), &mut canvas);
+  service.render_at(&mut pool, id, primary, (-1, 0), &mut canvas);
   service.route_mouse_event(
     &mut pool,
     &input,
@@ -185,7 +186,7 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
   }
   assert!(matches!(pool.pop_event(), Some(UiEvent::Hyperlink(_))));
   for position in [(i32::MIN, 0), (i32::MAX, i32::MAX)] {
-    service.render_at(&mut pool, id, None, position, &mut canvas);
+    service.render_at(&mut pool, id, primary, position, &mut canvas);
     service.route_mouse_event(
       &mut pool,
       &input,

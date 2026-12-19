@@ -321,11 +321,8 @@ pub(super) fn parse_draw_text_direct(
     })?;
   }
 
-  let parses_rich_text = match text_mode {
-    TextMode::Rich => true,
-    TextMode::Auto => text.starts_with("f%"),
-    TextMode::Plain => false,
-  };
+  let parses_rich_text =
+    tg_service_rich_text::RichTextService::resolve_plain_text(&text, text_mode).is_none();
   if parses_rich_text {
     let needs_user_keys = text.contains("{key:");
     let needs_default_keys = text.contains("{key_default:");
@@ -498,11 +495,8 @@ pub(super) fn parse_draw_text_params(
     value @ Value::Table(_) => rich_text_params(value, method)?,
     value => return Err(args::invalid(method, "rich_params", "table", &value)),
   };
-  let parses_rich_text = match text_mode {
-    TextMode::Rich => true,
-    TextMode::Auto => text.starts_with("f%"),
-    TextMode::Plain => false,
-  };
+  let parses_rich_text =
+    tg_service_rich_text::RichTextService::resolve_plain_text(&text, text_mode).is_none();
   let needs_user_keys = parses_rich_text && text.contains("{key:");
   let needs_default_keys = parses_rich_text && text.contains("{key_default:");
   if needs_user_keys || needs_default_keys {

@@ -296,3 +296,75 @@ fn compiled_shader_lifecycle_and_error_guards() {
   .expect("running missing shader must fail");
   assert!(err_run_missing.message.contains("does not exist"));
 }
+
+#[test]
+fn parent_slice_shader_reads_embedded_child_without_flattening_and_preserves_source_queries() {
+  let root = new_temp_dir("parent_slice_shader_option_a");
+  let size = Size {
+    width: 12,
+    height: 6,
+  };
+  let mut session = start_session(
+    &root,
+    "option_a",
+    r##"
+    local parent_id, child_sb = nil, nil
+    local frame_no = 0
+    function Init()
+      parent_id = slice.create(8, 4)
+      child_sb = widget.scrollbox.create(4, 2)
+    end
+    function Render()
+      frame_no = frame_no + 1
+      if frame_no == 2 then
+        -- Verify previous completed frame kept per-source stratification:
+        -- child scrollbox owns the recolored 'A'; parent owns nothing at (1, 1).
+        local child_cells = effect.cells(0, 0, 4, 2, { scope = effect.SLICE, slice_id = child_sb })
+        local found_child = false
+        for i = 1, child_cells.n do
+          local c = child_cells[i]
+          if c.x == 0 and c.y == 0 then
+            debug.assert(c.char == "A", { message = "child cell char should remain A, got " .. tostring(c.char) })
+            debug.assert(c.fg == "rgb(255,0,0)", { message = "child cell fg should be recolored red, got " .. tostring(c.fg) })
+            found_child = true
+          end
+        end
+        debug.assert(found_child, { message = "child cell (0,0) must be present in effect.cells(SLICE, child_sb)" })
+
+        local parent_cells = effect.cells(1, 1, 1, 1, { scope = effect.SLICE, slice_id = parent_id })
+        debug.assert(parent_cells.n == 1)
+        debug.assert(parent_cells[1].char == " ", { message = "parent owned source must retain scrollbox backdrop space rather than child 'A', got " .. tostring(parent_cells[1].char) })
+        local parent_blank = effect.cells(0, 0, 1, 1, { scope = effect.SLICE, slice_id = parent_id })
+        debug.assert(parent_blank.n == 1 and parent_blank[1].char == "")
+      end
+
+      slice.draw(parent_id, 1, 1)
+      draw.text(0, 0, "A", { slice_id = child_sb, fg = "rgb(0,255,0)" })
+      widget.scrollbox.draw(child_sb, 1, 1, { slice_id = parent_id })
+      effect.effect(1, 1, 1, 1, {
+        scope = effect.SLICE,
+        slice_id = parent_id,
+        process = function(cell)
+          debug.assert(cell.char == "A", { message = "parent SLICE shader must read embedded child char A, got " .. tostring(cell.char) })
+          return { fg = "rgb(255,0,0)" }
+        end,
+      })
+    end
+    "##,
+    size,
+  );
+
+  // Frame 1: run parent SLICE shader over embedded scrollbox child.
+  let frame = render_once(&mut session, size.width, size.height);
+  let ComposedCell::Text(composed) = frame.get(2, 2).unwrap() else {
+    panic!("expected text cell at (2, 2)");
+  };
+  assert_eq!(composed.text, "A");
+  assert_eq!(
+    composed.style.foreground,
+    Some(TextColor::Rgb { r: 255, g: 0, b: 0 })
+  );
+
+  // Frame 2: runs Lua assertions verifying `effect.cells(SLICE, child_sb)` vs `effect.cells(SLICE, parent_id)`.
+  let _ = render_once(&mut session, size.width, size.height);
+}

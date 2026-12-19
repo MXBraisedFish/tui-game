@@ -1,12 +1,18 @@
 //! Clipped content viewports, scrollbar layout, and anchored pointer dragging.
 
+mod core;
 mod embedded;
+pub use core::clip_rect;
+pub(crate) use core::paint_scrollbars;
 pub use embedded::{
-  ScrollBoxContentView, ScrollBoxWidget, ScrollBoxWidgetLayout, ScrollBoxWidgetOptions, clip_rect,
+  ScrollBoxContentView, ScrollBoxWidget, ScrollBoxWidgetLayout, ScrollBoxWidgetOptions,
 };
 mod state;
 mod types;
 
+use self::core::{
+  resolve_scrollbar_visibility, sanitize_scrollbar_style, scrollbar_thumb_rect, wheel_scroll_delta,
+};
 pub(crate) use self::state::ScrollBoxObjects;
 use self::state::{ScrollBoxDragState, ScrollBoxState};
 use self::types::ScrollbarAxis;
@@ -14,12 +20,10 @@ pub use self::types::{
   Overflow, ScrollBoxEvent, ScrollBoxId, ScrollBoxOptions, ScrollbarLayout, ScrollbarPolicy,
   ScrollbarSide, ScrollbarStyle, ScrollbarVisibility,
 };
-use super::surface::SurfaceId;
+use super::surface::{ResolvedScrollBoxLayout, SurfaceId};
 use crate::UiObjectPool;
-use tg_core_input::{MouseEvent, MouseEventKind, ScrollDirection};
-use tg_core_unicode::char_width;
+use tg_core_input::{MouseEvent, MouseEventKind};
 use tg_service_canvas::CanvasService;
-pub(crate) use tg_service_canvas::ResolvedScrollBoxLayout;
 use tg_service_layout::{LayoutService, Rect, Size};
 
 /// The public entry point for scroll box operations.
@@ -38,7 +42,7 @@ impl ScrollBoxService {
     pool: &mut UiObjectPool,
     mut options: ScrollBoxOptions,
   ) -> Option<ScrollBoxId> {
-    validate_scrollbar_chars(&mut options);
+    sanitize_scrollbar_style(&mut options.scrollbar_style);
     valid_options(&options).then(|| {
       let id = ScrollBoxId(pool.scroll_boxes.next_id);
       pool.scroll_boxes.next_id += 1;
@@ -774,7 +778,7 @@ impl ScrollBoxService {
     // Give an existing drag first refusal on motion and release events before testing new hits.
 
     if let Some(drag) = pool.scroll_boxes.drag {
-      let rank = canvas
+      let rank = pool
         .surface_order()
         .iter()
         .position(|surface| *surface == SurfaceId::ScrollBox(drag.scroll_box_id))
@@ -807,10 +811,10 @@ impl ScrollBoxService {
     layout: &LayoutService,
     event: MouseEvent,
   ) -> bool {
-    let Some(id) = canvas.top_scroll_box_at(event.x, event.y) else {
+    let Some(id) = pool.top_scroll_box_at(canvas, event.x, event.y) else {
       return false;
     };
-    let rank = canvas
+    let rank = pool
       .surface_order()
       .iter()
       .position(|surface| *surface == SurfaceId::ScrollBox(id))
@@ -829,33 +833,17 @@ impl ScrollBoxService {
     if !state.options.mouse_wheel {
       return false;
     }
-    let v_step = state.options.wheel_step as i32;
-    let h_step = state.options.h_wheel_step as i32;
-
-    let (dx, dy) = match event.scroll {
-      Some(ScrollDirection::Up) => (0, -v_step),
-      Some(ScrollDirection::Down) => (0, v_step),
-      Some(ScrollDirection::Left) => (-h_step, 0),
-      Some(ScrollDirection::Right) => (h_step, 0),
-      _ => return false,
-    };
-
-    let effective_dx = if state.options.overflow_x == Overflow::Hidden {
-      0
-    } else {
-      dx
-    };
-    let effective_dy = if state.options.overflow_y == Overflow::Hidden {
-      0
-    } else {
-      dy
-    };
-
-    if effective_dx == 0 && effective_dy == 0 {
+    let Some((dx, dy)) = wheel_scroll_delta(
+      event.scroll,
+      state.options.wheel_step,
+      state.options.h_wheel_step,
+      state.options.overflow_y != Overflow::Hidden,
+      state.options.overflow_x != Overflow::Hidden,
+    ) else {
       return false;
-    }
+    };
 
-    self.scroll_by(pool, id, effective_dx, effective_dy, layout)
+    self.scroll_by(pool, id, dx, dy, layout)
   }
 
   fn route_press(
@@ -878,8 +866,10 @@ impl ScrollBoxService {
     };
     let resolved = resolve_scroll_box_layout(state, viewport);
 
+    let group_viewport = canvas.group_viewport(pool.layer_group());
+
     if let Some(thumb) = resolved.vertical_thumb_rect {
-      let physical = scrollbar_physical_rect(thumb, canvas.viewport());
+      let physical = scrollbar_physical_rect(thumb, group_viewport);
       if physical.contains(event.x, event.y) {
         let bar = resolved.vertical_track_rect.unwrap();
 
@@ -899,7 +889,7 @@ impl ScrollBoxService {
     }
 
     if let Some(bar) = resolved.vertical_track_rect {
-      let physical = scrollbar_physical_rect(bar, canvas.viewport());
+      let physical = scrollbar_physical_rect(bar, group_viewport);
       if physical.contains(event.x, event.y) {
         let step = resolved.content_viewport_rect.height as i32;
         if event.y
@@ -919,7 +909,7 @@ impl ScrollBoxService {
     }
 
     if let Some(thumb) = resolved.horizontal_thumb_rect {
-      let physical = scrollbar_physical_rect(thumb, canvas.viewport());
+      let physical = scrollbar_physical_rect(thumb, group_viewport);
       if physical.contains(event.x, event.y) {
         let bar = resolved.horizontal_track_rect.unwrap();
 
@@ -939,7 +929,7 @@ impl ScrollBoxService {
     }
 
     if let Some(bar) = resolved.horizontal_track_rect {
-      let physical = scrollbar_physical_rect(bar, canvas.viewport());
+      let physical = scrollbar_physical_rect(bar, group_viewport);
       if physical.contains(event.x, event.y) {
         let step = resolved.content_viewport_rect.width as i32;
         if event.x
@@ -1021,22 +1011,6 @@ impl ScrollBoxService {
         true
       }
     }
-  }
-}
-
-fn validate_scrollbar_chars(options: &mut ScrollBoxOptions) {
-  let default = ScrollbarStyle::default();
-  if char_width(options.scrollbar_style.track_char) != 1 {
-    options.scrollbar_style.track_char = default.track_char;
-  }
-  if char_width(options.scrollbar_style.thumb_char) != 1 {
-    options.scrollbar_style.thumb_char = default.thumb_char;
-  }
-  if char_width(options.scrollbar_style.h_track_char) != 1 {
-    options.scrollbar_style.h_track_char = default.h_track_char;
-  }
-  if char_width(options.scrollbar_style.h_thumb_char) != 1 {
-    options.scrollbar_style.h_thumb_char = default.h_thumb_char;
   }
 }
 
@@ -1174,94 +1148,20 @@ pub(crate) fn resolve_scroll_box_layout(
 }
 
 fn resolved_scrollbar_visibility(state: &ScrollBoxState, rect: Rect) -> (bool, bool) {
-  let vertical_policy = state.options.scrollbar.vertical;
-  let horizontal_policy = state.options.scrollbar.horizontal;
-  let mut vertical = scrollbar_visible(
-    vertical_policy,
-    state.options.content_height,
-    rect.height,
-    rect.height,
-  );
-  let mut horizontal = scrollbar_visible(
-    horizontal_policy,
-    state.options.content_width,
-    rect.width,
-    rect.width,
-  );
-
-  loop {
-    let next_vertical = scrollbar_visible(
-      vertical_policy,
-      state.options.content_height,
-      rect.height.saturating_sub(u16::from(horizontal)),
-      rect.height,
-    );
-    let next_horizontal = scrollbar_visible(
-      horizontal_policy,
-      state.options.content_width,
-      rect.width.saturating_sub(u16::from(vertical)),
-      rect.width,
-    );
-    if next_vertical == vertical && next_horizontal == horizontal {
-      return (vertical, horizontal);
-    }
-    vertical = next_vertical;
-    horizontal = next_horizontal;
-  }
-}
-
-fn scrollbar_visible(
-  policy: ScrollbarVisibility,
-  content: u16,
-  available: u16,
-  axis_extent: u16,
-) -> bool {
-  match policy {
-    ScrollbarVisibility::Always => axis_extent > 0,
-    ScrollbarVisibility::Auto => axis_extent > 0 && content > available,
-    ScrollbarVisibility::Never => false,
-  }
-}
-
-fn scrollbar_thumb_rect(
-  track: Rect,
-  axis: ScrollbarAxis,
-  scroll: u16,
-  max_scroll: u16,
-  content_extent: u16,
-  minimum_thumb_extent: u16,
-) -> Rect {
-  let track_extent = match axis {
-    ScrollbarAxis::Vertical => track.height,
-    ScrollbarAxis::Horizontal => track.width,
-  };
-  let thumb_extent = if max_scroll == 0 {
-    track_extent
-  } else {
-    ((u32::from(track_extent) * u32::from(track_extent)) / u32::from(content_extent.max(1)))
-      .max(u32::from(minimum_thumb_extent))
-      .min(u32::from(track_extent)) as u16
-  };
-  let travel = track_extent.saturating_sub(thumb_extent);
-  let thumb_offset = if max_scroll == 0 {
-    0
-  } else {
-    (u32::from(scroll.min(max_scroll)) * u32::from(travel) / u32::from(max_scroll)) as u16
-  };
-  match axis {
-    ScrollbarAxis::Vertical => Rect {
-      x: track.x,
-      y: track.y.saturating_add(thumb_offset),
-      width: track.width,
-      height: thumb_extent,
+  resolve_scrollbar_visibility(
+    Size {
+      width: rect.width,
+      height: rect.height,
     },
-    ScrollbarAxis::Horizontal => Rect {
-      x: track.x.saturating_add(thumb_offset),
-      y: track.y,
-      width: thumb_extent,
-      height: track.height,
+    Size {
+      width: state.options.content_width,
+      height: state.options.content_height,
     },
-  }
+    state.options.scrollbar.vertical,
+    state.options.scrollbar.horizontal,
+    true,
+    true,
+  )
 }
 
 fn union_rect(left: Rect, right: Rect) -> Rect {
@@ -1340,8 +1240,8 @@ fn find_scroll_box_for_interaction(
   x: u16,
   y: u16,
 ) -> Option<ScrollBoxId> {
-  let id = canvas.top_scroll_box_at(x, y)?;
-  let rank = canvas
+  let id = pool.top_scroll_box_at(canvas, x, y)?;
+  let rank = pool
     .surface_order()
     .iter()
     .position(|surface| *surface == SurfaceId::ScrollBox(id))?

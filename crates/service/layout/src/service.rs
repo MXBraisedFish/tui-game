@@ -1,15 +1,23 @@
 //! Service support for the layout service.
 
+use std::collections::HashMap;
+
 use super::types::{Position, Rect, Size};
 use super::{measure, position};
 use tg_service_rich_text::RichTextParams;
 use tg_service_text_layout::DrawTextParams;
+
+/// Identifier for an independently positioned logical viewport within the physical terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ViewportId(pub u64);
 
 /// The public entry point for layout operations.
 pub struct LayoutService {
   physical: Size,
   viewport_request: Option<Rect>,
   viewport: Rect,
+  group_requests: HashMap<ViewportId, Rect>,
+  group_viewports: HashMap<ViewportId, Rect>,
 }
 
 impl Default for LayoutService {
@@ -31,6 +39,8 @@ impl LayoutService {
         width: physical.width,
         height: physical.height,
       },
+      group_requests: HashMap::new(),
+      group_viewports: HashMap::new(),
     }
   }
 
@@ -112,6 +122,95 @@ impl LayoutService {
   pub fn set_developer_viewport(&mut self, rect: Rect) {
     self.viewport_request = Some(rect);
     self.resolve_viewport();
+  }
+
+  /// Register or update a clipped viewport for an independent session or window group.
+  pub fn set_group_viewport(&mut self, id: ViewportId, rect: Rect) -> Rect {
+    self.group_requests.insert(id, rect);
+    let clipped = self.clip_to_physical(rect);
+    self.group_viewports.insert(id, clipped);
+    clipped
+  }
+
+  /// Remove a registered group viewport.
+  pub fn remove_group_viewport(&mut self, id: ViewportId) -> bool {
+    self.group_requests.remove(&id);
+    self.group_viewports.remove(&id).is_some()
+  }
+
+  /// Return the clipped viewport for `id`, falling back to the full physical terminal bounds.
+  pub fn group_viewport_rect(&self, id: ViewportId) -> Rect {
+    self.group_viewports.get(&id).copied().unwrap_or(Rect {
+      x: 0,
+      y: 0,
+      width: self.physical.width,
+      height: self.physical.height,
+    })
+  }
+
+  /// Return the size of the resolved viewport for `id`.
+  pub fn group_viewport_size(&self, id: ViewportId) -> Size {
+    let rect = self.group_viewport_rect(id);
+    Size {
+      width: rect.width,
+      height: rect.height,
+    }
+  }
+
+  /// Resolve a symbolic horizontal position within an explicit container size.
+  ///
+  /// # Arguments
+  ///
+  /// * `bounds` - The target viewport size in terminal cells.
+  /// * `x_anchor` - The horizontal anchor keyword.
+  /// * `content_width` - The content width in terminal columns.
+  /// * `offset_x` - The horizontal anchor offset.
+  pub fn resolve_x_in(bounds: Size, x_anchor: &str, content_width: u16, offset_x: u16) -> u16 {
+    position::resolve_x(bounds, x_anchor, content_width, offset_x)
+  }
+
+  /// Resolve a symbolic vertical position within an explicit container size.
+  ///
+  /// # Arguments
+  ///
+  /// * `bounds` - The target viewport size in terminal cells.
+  /// * `y_anchor` - The vertical anchor keyword.
+  /// * `content_height` - The content height in terminal rows.
+  /// * `offset_y` - The vertical anchor offset.
+  pub fn resolve_y_in(bounds: Size, y_anchor: &str, content_height: u16, offset_y: u16) -> u16 {
+    position::resolve_y(bounds, y_anchor, content_height, offset_y)
+  }
+
+  /// Resolve a rectangular anchor position within an explicit container size.
+  ///
+  /// # Arguments
+  ///
+  /// * `bounds` - The target viewport size in terminal cells.
+  /// * `x_anchor` - The horizontal anchor keyword.
+  /// * `y_anchor` - The vertical anchor keyword.
+  /// * `content_width` - The content width in terminal columns.
+  /// * `content_height` - The content height in terminal rows.
+  /// * `offset_x` - The horizontal anchor offset.
+  /// * `offset_y` - The vertical anchor offset.
+  #[allow(clippy::too_many_arguments)]
+  pub fn resolve_rect_in(
+    bounds: Size,
+    x_anchor: &str,
+    y_anchor: &str,
+    content_width: u16,
+    content_height: u16,
+    offset_x: u16,
+    offset_y: u16,
+  ) -> Position {
+    position::resolve_rect(
+      bounds,
+      x_anchor,
+      y_anchor,
+      content_width,
+      content_height,
+      offset_x,
+      offset_y,
+    )
   }
 
   /// Restore the developer viewport to the full physical terminal.
@@ -235,14 +334,8 @@ impl LayoutService {
     position::resolve_x(self.physical, x_anchor, content_width, offset_x)
   }
 
-  fn resolve_viewport(&mut self) {
-    let requested = self.viewport_request.unwrap_or(Rect {
-      x: 0,
-      y: 0,
-      width: self.physical.width,
-      height: self.physical.height,
-    });
-    self.viewport = Rect {
+  fn clip_to_physical(&self, requested: Rect) -> Rect {
+    Rect {
       x: requested.x.min(self.physical.width),
       y: requested.y.min(self.physical.height),
       width: requested
@@ -251,7 +344,29 @@ impl LayoutService {
       height: requested
         .height
         .min(self.physical.height.saturating_sub(requested.y)),
-    };
+    }
+  }
+
+  fn resolve_viewport(&mut self) {
+    let requested = self.viewport_request.unwrap_or(Rect {
+      x: 0,
+      y: 0,
+      width: self.physical.width,
+      height: self.physical.height,
+    });
+    self.viewport = self.clip_to_physical(requested);
+    let physical = self.physical;
+    for (id, request) in &self.group_requests {
+      let clipped = Rect {
+        x: request.x.min(physical.width),
+        y: request.y.min(physical.height),
+        width: request.width.min(physical.width.saturating_sub(request.x)),
+        height: request
+          .height
+          .min(physical.height.saturating_sub(request.y)),
+      };
+      self.group_viewports.insert(*id, clipped);
+    }
   }
 
   /// The align left used by this module.
@@ -354,6 +469,79 @@ mod tests {
         0,
         0,
       )
+    );
+  }
+
+  #[test]
+  fn independent_group_viewports_clip_and_resolve_without_interference() {
+    let mut layout = LayoutService::new();
+    layout.resize_physical(100, 40);
+    let left = ViewportId(1);
+    let right = ViewportId(2);
+
+    assert_eq!(
+      layout.set_group_viewport(
+        left,
+        Rect {
+          x: 0,
+          y: 1,
+          width: 50,
+          height: 39,
+        },
+      ),
+      Rect {
+        x: 0,
+        y: 1,
+        width: 50,
+        height: 39,
+      }
+    );
+    assert_eq!(
+      layout.set_group_viewport(
+        right,
+        Rect {
+          x: 50,
+          y: 1,
+          width: 80,
+          height: 50,
+        },
+      ),
+      Rect {
+        x: 50,
+        y: 1,
+        width: 50,
+        height: 39,
+      }
+    );
+
+    assert_eq!(
+      LayoutService::resolve_x_in(
+        layout.group_viewport_size(left),
+        LayoutService::ALIGN_CENTER,
+        10,
+        0
+      ),
+      20
+    );
+    layout.resize_physical(80, 20);
+    assert_eq!(
+      layout.group_viewport_rect(right),
+      Rect {
+        x: 50,
+        y: 1,
+        width: 30,
+        height: 19,
+      }
+    );
+    assert!(layout.remove_group_viewport(left));
+    assert_eq!(
+      layout.group_viewport_rect(left),
+      Rect {
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 20,
+      }
     );
   }
 }

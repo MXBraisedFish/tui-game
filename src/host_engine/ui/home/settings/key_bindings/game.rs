@@ -10,11 +10,12 @@ use unicode_width::UnicodeWidthStr;
 use crate::host_engine::services::{
   ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
   HitAreaOptions, HitAreaService, I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind,
-  KeyState, LayoutService, MouseButton, Overflow, PackageInfo, Rect, RenderService, RichTextParams,
-  RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxId, ScrollBoxOptions,
-  ScrollBoxService, ScrollbarLayout, ScrollbarPolicy, ScrollbarVisibility, TerminalColor,
-  TextColor, TextInputEvent, TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams,
-  TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner, format_key_display, key_token,
+  KeyState, LayerId, LayoutService, MouseButton, Overflow, PackageInfo, Rect, RenderService,
+  RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxId,
+  ScrollBoxOptions, ScrollBoxService, ScrollbarLayout, ScrollbarPolicy, ScrollbarVisibility,
+  TerminalColor, TextColor, TextInputEvent, TextInputId, TextInputMode, TextInputOptions,
+  TextInputRenderParams, TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner,
+  format_key_display, key_token,
 };
 
 const CAPTURE_DELAY: Duration = Duration::from_millis(80);
@@ -798,6 +799,7 @@ impl GameKeyBindingsUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination host layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   /// * `hit_area` - The hit area.
@@ -808,6 +810,7 @@ impl GameKeyBindingsUi {
     &mut self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     hit_area: &HitAreaService,
@@ -815,14 +818,14 @@ impl GameKeyBindingsUi {
     scroll_box: &ScrollBoxService,
   ) -> Option<(u16, u16)> {
     let pos = self.compute_layout(layout, i18n, text_input);
-    self.draw_frames(render, canvas, layout, i18n, &pos);
-    let input_cursor = self.draw_search(canvas, i18n, text_input, &pos);
-    self.draw_games(render, canvas, layout, i18n, &pos);
-    self.draw_key_rows(render, canvas, layout, i18n, &pos);
-    self.draw_hints(render, canvas, layout, &pos);
-    self.register_hit_areas(hit_area, scroll_box, canvas, &pos);
+    self.draw_frames(render, canvas, layer, layout, i18n, &pos);
+    let input_cursor = self.draw_search(canvas, layer, i18n, text_input, &pos);
+    self.draw_games(render, canvas, layer, layout, i18n, &pos);
+    self.draw_key_rows(render, canvas, layer, layout, i18n, &pos);
+    self.draw_hints(render, canvas, layer, layout, &pos);
+    self.register_hit_areas(hit_area, scroll_box, canvas, layer, &pos);
     if self.show_color_doc {
-      self.draw_color_doc(render, canvas, layout, i18n, &pos);
+      self.draw_color_doc(render, canvas, layer, layout, i18n, &pos);
     }
     input_cursor
   }
@@ -1314,6 +1317,7 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     pos: &GameKeyBindingsLayout,
@@ -1322,10 +1326,11 @@ impl GameKeyBindingsUi {
       (pos.left, self.active == ActivePanel::Games),
       (pos.right, self.active == ActivePanel::Keys),
     ] {
-      render.draw_host_border_rect(
+      render.draw_border_rect(
         canvas,
-        rect.x,
-        rect.y,
+        layer,
+        i32::from(rect.x),
+        i32::from(rect.y),
         rect.width,
         rect.height,
         &BorderStyle::Line,
@@ -1342,18 +1347,21 @@ impl GameKeyBindingsUi {
     self.draw_panel_title(
       render,
       canvas,
+      layer,
       pos.left,
       i18n.get_runtime_text("key_bindings_game", "key_bindings_game.list"),
     );
     self.draw_panel_title(
       render,
       canvas,
+      layer,
       pos.right,
       i18n.get_runtime_text("key_bindings_game", "key_bindings_game.key"),
     );
     self.draw_sort_line(
       render,
       canvas,
+      layer,
       i18n,
       pos.left,
       pos.left_sort_y,
@@ -1362,10 +1370,11 @@ impl GameKeyBindingsUi {
       self.active == ActivePanel::Games,
       true,
     );
-    self.draw_key_headers(render, canvas, layout, i18n, pos);
+    self.draw_key_headers(render, canvas, layer, layout, i18n, pos);
     self.draw_sort_line(
       render,
       canvas,
+      layer,
       i18n,
       pos.right,
       pos.right_sort_y,
@@ -1380,11 +1389,13 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     rect: Rect,
     title: String,
   ) {
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: rect.x.saturating_add(1),
         y: rect.y,
@@ -1400,6 +1411,7 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     i18n: &I18nService,
     rect: Rect,
     y: u16,
@@ -1429,8 +1441,9 @@ impl GameKeyBindingsUi {
     } else {
       "bright_white"
     };
-    render.draw_host_text(
+    render.draw_formatted_text(
       canvas,
+      layer,
       &DrawTextParams {
         x: rect.x,
         y,
@@ -1448,6 +1461,7 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     pos: &GameKeyBindingsLayout,
@@ -1462,6 +1476,7 @@ impl GameKeyBindingsUi {
       draw_centered(
         render,
         canvas,
+        layer,
         layout,
         pos.right_rows.x.saturating_add(x),
         width,
@@ -1478,13 +1493,15 @@ impl GameKeyBindingsUi {
   fn draw_search(
     &mut self,
     canvas: &mut CanvasService,
+    layer: LayerId,
     i18n: &I18nService,
     text_input: &TextInputService,
     pos: &GameKeyBindingsLayout,
   ) -> Option<(u16, u16)> {
-    text_input.render_host(
+    text_input.render(
       &mut self.objects,
       self.search_input,
+      layer,
       &TextInputRenderParams {
         rect: pos.search,
         placeholder: i18n.get_runtime_text(
@@ -1508,6 +1525,7 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     pos: &GameKeyBindingsLayout,
@@ -1517,21 +1535,25 @@ impl GameKeyBindingsUi {
       draw_empty(
         render,
         canvas,
+        layer,
         layout,
         pos.left_rows,
         &i18n.get_runtime_text("key_bindings_game", "key_bindings_game.no.game"),
       );
       return;
     }
+    let Some(left_layer) = self.objects.scroll_box_layer(self.left_scroll) else {
+      return;
+    };
     for (index, id) in ids.iter().enumerate() {
       let Some(game) = self.games.iter().find(|game| &game.id == id) else {
         continue;
       };
       let width = pos.left_rows.width.saturating_sub(1);
       if self.selected_game_id.as_ref() == Some(id) {
-        render.draw_text_in_scroll_box(
+        render.draw_text(
           canvas,
-          self.left_scroll,
+          left_layer,
           &DrawTextParams {
             x: 0,
             y: index as u16,
@@ -1546,9 +1568,9 @@ impl GameKeyBindingsUi {
         ConflictLevel::None => None,
       };
       let marker_w = u16::from(marker.is_some());
-      render.draw_text_in_scroll_box(
+      render.draw_text(
         canvas,
-        self.left_scroll,
+        left_layer,
         &DrawTextParams {
           x: 2,
           y: index as u16,
@@ -1561,9 +1583,9 @@ impl GameKeyBindingsUi {
         },
       );
       if let Some(color) = marker {
-        render.draw_text_in_scroll_box(
+        render.draw_text(
           canvas,
-          self.left_scroll,
+          left_layer,
           &DrawTextParams {
             x: width.saturating_sub(marker_w),
             y: index as u16,
@@ -1580,6 +1602,7 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     pos: &GameKeyBindingsLayout,
@@ -1589,6 +1612,7 @@ impl GameKeyBindingsUi {
       draw_empty(
         render,
         canvas,
+        layer,
         layout,
         pos.right_rows,
         &i18n.get_runtime_text("key_bindings_game", "key_bindings_game.no.key"),
@@ -1598,17 +1622,20 @@ impl GameKeyBindingsUi {
     let Some(game) = self.selected_game() else {
       return;
     };
+    let Some(right_layer) = self.objects.scroll_box_layer(self.right_scroll) else {
+      return;
+    };
     let columns = key_columns(pos.right_rows.width.saturating_sub(1));
     let params = self.game_params(&game.id);
     for (index, row) in rows.into_iter().enumerate() {
       let y = index as u16;
       let width = pos.right_rows.width.saturating_sub(1);
       if row.locked {
-        render.draw_filled_rect_in_scroll_box(
+        render.draw_filled_rect(
           canvas,
-          self.right_scroll,
+          right_layer,
           0,
-          y,
+          i32::from(y),
           width,
           1,
           Some(" ".into()),
@@ -1624,11 +1651,11 @@ impl GameKeyBindingsUi {
       };
       if let Some(color) = conflict_color {
         for x in [1, 2, width.saturating_sub(2), width.saturating_sub(3)] {
-          render.draw_filled_rect_in_scroll_box(
+          render.draw_filled_rect(
             canvas,
-            self.right_scroll,
-            x,
-            y,
+            right_layer,
+            i32::from(x),
+            i32::from(y),
             1,
             1,
             Some(" ".into()),
@@ -1643,11 +1670,11 @@ impl GameKeyBindingsUi {
           EditMode::Delete => MAGENTA.clone(),
         };
         for x in [0, width.saturating_sub(1)] {
-          render.draw_filled_rect_in_scroll_box(
+          render.draw_filled_rect(
             canvas,
-            self.right_scroll,
-            x,
-            y,
+            right_layer,
+            i32::from(x),
+            i32::from(y),
             1,
             1,
             Some(" ".into()),
@@ -1659,7 +1686,7 @@ impl GameKeyBindingsUi {
       draw_scroll_left(
         render,
         canvas,
-        self.right_scroll,
+        right_layer,
         columns[0],
         y,
         &row.description,
@@ -1676,11 +1703,11 @@ impl GameKeyBindingsUi {
             .as_ref()
             .is_some_and(|capture| capture.slot == slot);
         if capturing {
-          render.draw_filled_rect_in_scroll_box(
+          render.draw_filled_rect(
             canvas,
-            self.right_scroll,
-            columns[slot + 1].0.saturating_add(1),
-            y,
+            right_layer,
+            i32::from(columns[slot + 1].0.saturating_add(1)),
+            i32::from(y),
             columns[slot + 1].1.saturating_sub(2),
             1,
             Some(" ".into()),
@@ -1692,7 +1719,7 @@ impl GameKeyBindingsUi {
           render,
           canvas,
           layout,
-          self.right_scroll,
+          right_layer,
           columns[slot + 1],
           y,
           &text,
@@ -1772,6 +1799,7 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     pos: &GameKeyBindingsLayout,
   ) {
@@ -1780,8 +1808,9 @@ impl GameKeyBindingsUi {
     for (index, line) in pos.hint_lines.iter().enumerate() {
       let visible = RichTextService::new().visible_text(line, Some(&params));
       let width = UnicodeWidthStr::width(visible.as_str()) as u16;
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: viewport
             .x
@@ -1801,6 +1830,7 @@ impl GameKeyBindingsUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
     pos: &GameKeyBindingsLayout,
@@ -1835,10 +1865,11 @@ impl GameKeyBindingsUi {
     let y = page
       .y
       .saturating_add(page.height.saturating_sub(height) / 2);
-    render.draw_host_border_rect(
+    render.draw_border_rect(
       canvas,
-      x,
-      y,
+      layer,
+      i32::from(x),
+      i32::from(y),
       width,
       height,
       &BorderStyle::Line,
@@ -1862,10 +1893,11 @@ impl GameKeyBindingsUi {
             x.saturating_add(width.saturating_sub(2)),
             x.saturating_add(width.saturating_sub(3)),
           ] {
-            render.draw_host_filled_rect(
+            render.draw_filled_rect(
               canvas,
-              fill_x,
-              line_y,
+              layer,
+              i32::from(fill_x),
+              i32::from(line_y),
               1,
               1,
               Some(" ".into()),
@@ -1874,21 +1906,25 @@ impl GameKeyBindingsUi {
             );
           }
         }
-        2 => render.draw_host_filled_rect(
-          canvas,
-          x.saturating_add(1),
-          line_y,
-          width.saturating_sub(2),
-          1,
-          Some(" ".into()),
-          None,
-          Some(GRAY.clone()),
-        ),
+        2 => {
+          let _ = render.draw_filled_rect(
+            canvas,
+            layer,
+            i32::from(x.saturating_add(1)),
+            i32::from(line_y),
+            width.saturating_sub(2),
+            1,
+            Some(" ".into()),
+            None,
+            Some(GRAY.clone()),
+          );
+        }
         _ => {}
       }
       draw_centered(
         render,
         canvas,
+        layer,
         layout,
         x.saturating_add(3),
         width.saturating_sub(6),
@@ -1911,15 +1947,17 @@ impl GameKeyBindingsUi {
     hit_area: &HitAreaService,
     scroll_box: &ScrollBoxService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     pos: &GameKeyBindingsLayout,
   ) {
     let game_len = self.filtered_game_ids().len();
     let row_len = self.visible_rows().len();
     resize_hit_areas(&mut self.objects, hit_area, &mut self.game_areas, game_len);
     resize_row_areas(&mut self.objects, hit_area, &mut self.row_areas, row_len);
-    hit_area.render_host(
+    hit_area.render(
       &mut self.objects,
       self.back_area,
+      layer,
       Rect {
         x: pos.left.x,
         y: pos.left.y,
@@ -1928,10 +1966,28 @@ impl GameKeyBindingsUi {
       },
       canvas,
     );
-    hit_area.render_host(&mut self.objects, self.left_panel_area, pos.left, canvas);
-    hit_area.render_host(&mut self.objects, self.right_panel_area, pos.right, canvas);
-    hit_area.render_host(&mut self.objects, self.search_area, pos.search, canvas);
-    self.render_sort_hit_areas(hit_area, canvas, pos);
+    hit_area.render(
+      &mut self.objects,
+      self.left_panel_area,
+      layer,
+      pos.left,
+      canvas,
+    );
+    hit_area.render(
+      &mut self.objects,
+      self.right_panel_area,
+      layer,
+      pos.right,
+      canvas,
+    );
+    hit_area.render(
+      &mut self.objects,
+      self.search_area,
+      layer,
+      pos.search,
+      canvas,
+    );
+    self.render_sort_hit_areas(hit_area, canvas, layer, pos);
     let left_top = scroll_box
       .scroll_y(&self.objects, self.left_scroll)
       .unwrap_or(0) as usize;
@@ -1942,9 +1998,10 @@ impl GameKeyBindingsUi {
       .skip(left_top)
       .take(pos.left_rows.height as usize)
     {
-      hit_area.render_host(
+      hit_area.render(
         &mut self.objects,
         *id,
+        layer,
         Rect {
           x: pos.left_rows.x,
           y: pos.left_rows.y.saturating_add((index - left_top) as u16),
@@ -1975,9 +2032,10 @@ impl GameKeyBindingsUi {
       }
       let y = pos.right_rows.y.saturating_add((index - right_top) as u16);
       for (column, id) in areas.iter().enumerate() {
-        hit_area.render_host(
+        hit_area.render(
           &mut self.objects,
           *id,
+          layer,
           Rect {
             x: pos.right_rows.x.saturating_add(columns[column].0),
             y,
@@ -1994,6 +2052,7 @@ impl GameKeyBindingsUi {
     &mut self,
     hit_area: &HitAreaService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     pos: &GameKeyBindingsLayout,
   ) {
     let left_order_w = 12.min(pos.left.width.saturating_sub(2));
@@ -2036,7 +2095,7 @@ impl GameKeyBindingsUi {
         },
       ),
     ] {
-      hit_area.render_host(&mut self.objects, id, rect, canvas);
+      hit_area.render(&mut self.objects, id, layer, rect, canvas);
     }
   }
 
@@ -2195,13 +2254,15 @@ fn wrap_hint_items(
 fn draw_empty(
   render: &mut RenderService,
   canvas: &mut CanvasService,
+  layer: LayerId,
   layout: &LayoutService,
   rect: Rect,
   text: &str,
 ) {
   let width = layout.get_text_width(text, None).min(rect.width);
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: rect.x.saturating_add(rect.width.saturating_sub(width) / 2),
       y: rect.y.saturating_add(rect.height.saturating_sub(1) / 2),
@@ -2217,16 +2278,16 @@ fn draw_empty(
 fn draw_scroll_left(
   render: &mut RenderService,
   canvas: &mut CanvasService,
-  scroll: ScrollBoxId,
+  scroll_layer: LayerId,
   column: (u16, u16),
   y: u16,
   text: &str,
   params: Option<&RichTextParams>,
   locked: bool,
 ) {
-  render.draw_text_in_scroll_box(
+  render.draw_text(
     canvas,
-    scroll,
+    scroll_layer,
     &DrawTextParams {
       x: column.0.saturating_add(3),
       y,
@@ -2247,7 +2308,7 @@ fn draw_scroll_centered(
   render: &mut RenderService,
   canvas: &mut CanvasService,
   layout: &LayoutService,
-  scroll: ScrollBoxId,
+  scroll_layer: LayerId,
   column: (u16, u16),
   y: u16,
   text: &str,
@@ -2257,9 +2318,9 @@ fn draw_scroll_centered(
   let inner_x = column.0.saturating_add(1);
   let inner_w = column.1.saturating_sub(2);
   let text_w = layout.get_text_width(text, None).min(inner_w);
-  render.draw_text_in_scroll_box(
+  render.draw_text(
     canvas,
-    scroll,
+    scroll_layer,
     &DrawTextParams {
       x: inner_x.saturating_add(inner_w.saturating_sub(text_w) / 2),
       y,
@@ -2277,6 +2338,7 @@ fn draw_scroll_centered(
 fn draw_centered(
   render: &mut RenderService,
   canvas: &mut CanvasService,
+  layer: LayerId,
   layout: &LayoutService,
   x: u16,
   width: u16,
@@ -2288,8 +2350,9 @@ fn draw_centered(
   bold: bool,
 ) {
   let text_width = layout.get_text_width(text, params).min(width);
-  render.draw_host_text(
+  render.draw_formatted_text(
     canvas,
+    layer,
     &DrawTextParams {
       x: x.saturating_add(width.saturating_sub(text_width) / 2),
       y,
@@ -2522,9 +2585,21 @@ mod tests {
     let mut canvas = CanvasService::new();
     ui.objects.begin_render();
     ui.objects.prepare_canvas(&mut canvas, &layout);
+    let layer = canvas.ensure_primary_layer(
+      crate::host_engine::services::LayerGroupId::HOST_CHROME,
+      crate::host_engine::services::LayerBand::HostChrome,
+      0,
+      false,
+      None,
+    );
+    if let Some(slice) = canvas.layer_mut(layer) {
+      slice.spec.hit_rank = usize::MAX;
+      slice.spec.event_passthrough = true;
+    }
     ui.render(
       &mut RenderService::new(),
       &mut canvas,
+      layer,
       &layout,
       &i18n,
       &hit_area,

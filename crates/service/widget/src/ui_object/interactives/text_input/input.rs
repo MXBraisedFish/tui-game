@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::super::pointer::top_hits_sorted;
 use super::layout::{VisualLayout, cursor_from_point, move_line_edge, move_vertical};
 use super::service::TextInputService;
 use super::state::{ActiveTextInput, DragSelection, TextInputActive};
@@ -126,22 +127,21 @@ impl TextInputService {
     let pool_id = pool.id();
     match event.kind {
       MouseEventKind::Press => {
-        let mut hits = pool
-          .text_inputs
-          .inputs
-          .iter()
-          .filter_map(|(id, state)| state.mouse.then_some((*id, state.hit?)))
-          .filter(|(_, hit)| hit.rect.contains(event.x, event.y))
-          .filter(|(_, hit)| {
-            pool.pointer_region_is_top(hit.surface_rank, hit.order, event.x, event.y)
-          })
-          .collect::<Vec<_>>();
-        hits.sort_by_key(|(_, hit)| std::cmp::Reverse((hit.surface_rank, hit.order)));
+        let hits = top_hits_sorted(
+          pool,
+          event.x,
+          event.y,
+          pool
+            .text_inputs
+            .inputs
+            .iter()
+            .filter_map(|(id, state)| state.mouse.then_some((*id, state.hit?.pointer))),
+        );
         if !hits.is_empty() {
           let consumes = hits
             .iter()
-            .any(|(id, _)| !pool.text_inputs.inputs[id].event_passthrough);
-          for (id, _) in hits {
+            .any(|id| !pool.text_inputs.inputs[id].event_passthrough);
+          for id in hits {
             let focused = self.is_focused(pool, id);
             let state = pool.text_inputs.inputs.get_mut(&id).unwrap();
             let (cursor, line) = cursor_from_point(state, event.x, event.y);
@@ -224,31 +224,28 @@ impl TextInputService {
     else {
       return false;
     };
-    if !pool.pointer_parent_contains(hit.surface_rank, hit.order, event.x, event.y)
-      || pool
-        .pointer_order_at(event.x, event.y)
-        .is_some_and(|top| top.0 > hit.surface_rank)
-    {
+    if !hit.pointer.capture_valid_at(pool, event.x, event.y) {
       return false;
     }
     let Some(state) = pool.text_inputs.inputs.get_mut(&drag.active.input_id) else {
       return false;
     };
     let Some(hit) = state.hit else { return false };
-    if hit.rect.contains(event.x, event.y) {
+    let hit_rect = hit.pointer.rect;
+    if hit.pointer.contains(event.x, event.y) {
       let (cursor, line) = cursor_from_point(state, event.x, event.y);
       state.buffer.move_to(cursor, true);
       state.buffer.set_preferred_column(None);
       state.visual_line = Some(line);
     } else if drag.last_scroll.elapsed() >= DRAG_SCROLL_INTERVAL {
       let layout = VisualLayout::new(state.buffer.text(), hit.width);
-      if event.y < hit.rect.y {
+      if event.y < hit_rect.y {
         move_vertical(state, hit.width, -1, true);
-      } else if event.y >= hit.rect.y.saturating_add(hit.rect.height) {
+      } else if event.y >= hit_rect.y.saturating_add(hit_rect.height) {
         move_vertical(state, hit.width, 1, true);
-      } else if event.x < hit.rect.x {
+      } else if event.x < hit_rect.x {
         state.buffer.move_left_select(true, false);
-      } else if event.x >= hit.rect.x.saturating_add(hit.rect.width) {
+      } else if event.x >= hit_rect.x.saturating_add(hit_rect.width) {
         state.buffer.move_right_select(true, false);
       }
       let (line, _) = layout.position(state.buffer.cursor(), state.visual_line);

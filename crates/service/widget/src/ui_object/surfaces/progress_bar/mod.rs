@@ -8,12 +8,12 @@ use self::state::ProgressBarState;
 pub use self::types::{
   ProgressBarFillOrigin, ProgressBarId, ProgressBarOptions, ProgressBarSegmentStyle,
 };
-use crate::SliceId;
 use crate::UiObjectPool;
 use tg_core_style::TextStyle;
 use tg_core_unicode::char_width;
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_layout::Rect;
+use tg_service_render::RenderService;
 
 /// The public entry point for progress bar operations.
 #[derive(Default)]
@@ -81,7 +81,7 @@ impl ProgressBarService {
     true
   }
 
-  /// Render a single-row progress bar at a signed parent-local position.
+  /// Render a single-row progress bar at a signed layer-local position.
   ///
   /// Clip the output without changing the logical width used to compute completed cells.
   /// Return false if the object or destination is unavailable, or no cells remain visible.
@@ -90,7 +90,7 @@ impl ProgressBarService {
   ///
   /// * `pool` - The owning widget pool.
   /// * `id` - The progress bar identity.
-  /// * `target` - The prepared parent slice, or None for the base.
+  /// * `layer` - The target unified layer slice.
   /// * `position` - The original signed column and row.
   /// * `width` - The complete logical width in terminal cells.
   /// * `canvas` - The destination canvas.
@@ -98,22 +98,22 @@ impl ProgressBarService {
     &self,
     pool: &UiObjectPool,
     id: ProgressBarId,
-    target: Option<SliceId>,
+    layer: LayerId,
     position: (i32, i32),
     width: u16,
     canvas: &mut CanvasService,
   ) -> bool {
-    let Some((parent_clip, parent_origin, _)) = canvas.surface_geometry(target) else {
+    let Some(geom) = canvas.layer_geometry(layer) else {
       return false;
     };
     let origin = (
-      i64::from(parent_origin.0) + i64::from(position.0),
-      i64::from(parent_origin.1) + i64::from(position.1),
+      i64::from(geom.content_origin.0) + i64::from(position.0),
+      i64::from(geom.content_origin.1) + i64::from(position.1),
     );
     let clip = crate::clip_rect(
       origin,
       tg_service_layout::Size { width, height: 1 },
-      parent_clip,
+      geom.physical_clip,
     );
     if clip.width == 0 || clip.height == 0 {
       return false;
@@ -122,15 +122,7 @@ impl ProgressBarService {
     let Some(segments) = self.segments_for(pool, id, width, start..start + clip.width) else {
       return false;
     };
-    for (column, character, style) in segments {
-      let x = (i64::from(position.0) + i64::from(column)) as i32;
-      match target {
-        None => canvas.styled_text(x, position.1, &character.to_string(), style),
-        Some(slice) => {
-          canvas.styled_text_on(slice, x, position.1, &character.to_string(), style);
-        }
-      }
-    }
+    draw_segment_runs(canvas, layer, position.0, position.1, &segments);
     true
   }
 
@@ -222,80 +214,33 @@ impl ProgressBarService {
     true
   }
 
-  /// Render the progress bar service into its requested terminal-cell surface.
+  /// Render the progress bar into `layer` at `rect`.
   ///
   /// # Arguments
   ///
   /// * `pool` - The object pool that owns the component.
   /// * `id` - The identifier of the owned object.
-  /// * `rect` - The rectangular region in terminal cells.
+  /// * `layer` - The target unified layer slice.
+  /// * `rect` - The rectangular region in layer-local terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
   pub fn render(
     &self,
     pool: &UiObjectPool,
     id: ProgressBarId,
+    layer: LayerId,
     rect: Rect,
     canvas: &mut CanvasService,
   ) -> bool {
     let Some(segments) = self.segments(pool, id, rect) else {
       return false;
     };
-    for (x, ch, style) in segments {
-      canvas.styled_text(rect.x + x, rect.y, &ch.to_string(), style);
-    }
-    true
-  }
-
-  /// Render the component into the identified clipped slice and update its interaction geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `slice` - The slice.
-  /// * `rect` - The rectangular region in terminal cells.
-  /// * `canvas` - The clipped canvas used for drawing.
-  pub fn render_on(
-    &self,
-    pool: &UiObjectPool,
-    id: ProgressBarId,
-    slice: SliceId,
-    rect: Rect,
-    canvas: &mut CanvasService,
-  ) -> bool {
-    let Some(segments) = self.segments(pool, id, rect) else {
-      return false;
-    };
-    for (x, ch, style) in segments {
-      if !canvas.styled_text_on(slice, rect.x + x, rect.y, &ch.to_string(), style) {
-        return false;
-      }
-    }
-    true
-  }
-
-  /// Render the component into the physical host surface and update its interaction geometry.
-  ///
-  /// # Arguments
-  ///
-  /// * `pool` - The object pool that owns the component.
-  /// * `id` - The identifier of the owned object.
-  /// * `rect` - The rectangular region in terminal cells.
-  /// * `canvas` - The clipped canvas used for drawing.
-  pub fn render_host(
-    &self,
-    pool: &UiObjectPool,
-    id: ProgressBarId,
-    rect: Rect,
-    canvas: &mut CanvasService,
-  ) -> bool {
-    let Some(segments) = self.segments(pool, id, rect) else {
-      return false;
-    };
-    for (x, ch, style) in segments {
-      canvas.host_styled_text(rect.x + x, rect.y, &ch.to_string(), style);
-    }
-    true
+    draw_segment_runs(
+      canvas,
+      layer,
+      i32::from(rect.x),
+      i32::from(rect.y),
+      &segments,
+    )
   }
 
   fn segments(
@@ -339,6 +284,35 @@ impl ProgressBarService {
         .collect(),
     )
   }
+}
+
+fn draw_segment_runs(
+  canvas: &mut CanvasService,
+  layer: LayerId,
+  base_x: i32,
+  y: i32,
+  segments: &[(u16, char, TextStyle)],
+) -> bool {
+  let mut render = RenderService::new();
+  let mut index = 0;
+  while index < segments.len() {
+    let (start_col, ch, style) = segments[index];
+    let mut run_len = 1usize;
+    while index + run_len < segments.len()
+      && segments[index + run_len].0 == start_col.saturating_add(run_len as u16)
+      && segments[index + run_len].1 == ch
+      && segments[index + run_len].2 == style
+    {
+      run_len += 1;
+    }
+    let text: String = std::iter::repeat_n(ch, run_len).collect();
+    let x = (i64::from(base_x) + i64::from(start_col)) as i32;
+    if !render.draw_styled_text(canvas, layer, x, y, &text, style) {
+      return false;
+    }
+    index += run_len;
+  }
+  true
 }
 
 fn filled_range(origin: ProgressBarFillOrigin, width: u16, count: u16) -> std::ops::Range<u16> {
@@ -552,11 +526,15 @@ mod tests {
     };
     let id = service.create(&mut pool, options).unwrap();
     service.set_progress(&mut pool, id, 0.4, 0.7);
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(20, 4);
     let mut canvas = CanvasService::new();
+    let primary = pool.prepare_canvas(&mut canvas, &layout);
 
     assert!(service.render(
       &pool,
       id,
+      primary,
       Rect {
         x: 0,
         y: 0,
@@ -566,7 +544,7 @@ mod tests {
       &mut canvas,
     ));
     let text = (0..10)
-      .map(|x| canvas.cell_at(x, 0).unwrap().text.as_str())
+      .map(|x| canvas.layer_cell(primary, x, 0).unwrap().text.as_str())
       .collect::<Vec<_>>()
       .join("");
     assert_eq!(text, "CCCCPPPRRR");

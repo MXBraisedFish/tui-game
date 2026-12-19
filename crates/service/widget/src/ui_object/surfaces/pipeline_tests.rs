@@ -74,7 +74,7 @@ fn empty_slice_blocks_every_interactive_kind_unless_passthrough_is_enabled() {
       slices.set_event_passthrough(&mut pool, overlay, passthrough);
       pool.begin_render();
       canvas.begin_frame(&layout);
-      pool.prepare_canvas(&mut canvas, &layout);
+      let primary = pool.prepare_canvas(&mut canvas, &layout);
       let rect = tg_service_layout::Rect {
         x: 0,
         y: 0,
@@ -83,15 +83,16 @@ fn empty_slice_blocks_every_interactive_kind_unless_passthrough_is_enabled() {
       };
       match kind {
         "hitbox" => {
-          area.render(&mut pool, area_id, rect, &canvas);
+          area.render(&mut pool, area_id, primary, rect, &canvas);
         }
         "link" => {
-          link.render(&mut pool, link_id, 0, 0, &mut canvas);
+          link.render(&mut pool, link_id, primary, 0, 0, &mut canvas);
         }
         "input" => {
           input.render(
             &mut pool,
             input_id,
+            primary,
             &TextInputRenderParams {
               rect,
               ..Default::default()
@@ -103,6 +104,7 @@ fn empty_slice_blocks_every_interactive_kind_unless_passthrough_is_enabled() {
           markdown.render(
             &mut pool,
             markdown_id,
+            primary,
             MarkdownRenderParams {
               x: 0,
               y: 0,
@@ -209,11 +211,12 @@ fn scroll_wheel_respects_empty_slices_passthrough_and_upper_controls() {
     slices.set_event_passthrough(&mut pool, overlay, passthrough);
     pool.begin_render();
     pool.prepare_canvas(&mut canvas, &layout);
+    let overlay_layer = pool.slice_layer(overlay).unwrap();
     if has_control {
-      area.render_on(
+      area.render(
         &mut pool,
         control,
-        overlay,
+        overlay_layer,
         tg_service_layout::Rect {
           x: 0,
           y: 0,
@@ -263,13 +266,15 @@ fn owning_slice_rank_precedes_control_draw_order_and_clips_hits() {
     }
     pool.begin_render();
     pool.prepare_canvas(&mut canvas, &layout);
+    let upper_layer = pool.slice_layer(upper).unwrap();
+    let lower_layer = pool.slice_layer(lower).unwrap();
     let size = tg_service_layout::Size {
       width: 8,
       height: 4,
     };
-    area.render_at_on(&mut pool, top, upper, (-1, -1), size, &canvas);
-    area.render_at_on(&mut pool, later, upper, (-1, -1), size, &canvas);
-    area.render_at_on(&mut pool, bottom, lower, (-1, -1), size, &canvas);
+    area.render_at(&mut pool, top, upper_layer, (-1, -1), size, &canvas);
+    area.render_at(&mut pool, later, upper_layer, (-1, -1), size, &canvas);
+    area.render_at(&mut pool, bottom, lower_layer, (-1, -1), size, &canvas);
     let expected = if reverse { bottom } else { later };
     for (x, y, inside) in [(2, 1, true), (4, 2, true), (5, 2, false), (1, 1, false)] {
       area.route_mouse_event(
@@ -336,16 +341,24 @@ fn viewport_slices_and_host_compose_in_order() {
     .unwrap();
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
-  pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text(2, 1, "B", TextStyle::default());
-  canvas.styled_text_on(transparent, 1, 0, "T", TextStyle::default());
-  canvas.host_styled_text(5, 2, "H", TextStyle::default());
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
+  let transparent_layer = pool.slice_layer(transparent).unwrap();
+  let host_layer = canvas.ensure_primary_layer(
+    tg_service_canvas::LayerGroupId::HOST_CHROME,
+    tg_service_canvas::LayerBand::HostChrome,
+    0,
+    false,
+    None,
+  );
+  canvas.draw_styled_text(primary, 2, 1, "B", TextStyle::default());
+  canvas.draw_styled_text(transparent_layer, 1, 0, "T", TextStyle::default());
+  canvas.draw_styled_text(host_layer, 5, 2, "H", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
   assert_eq!(text(&frame, 4, 2), " ");
   assert_eq!(text(&frame, 5, 2), "H");
   assert_eq!(text(&frame, 6, 2), " ");
-  assert!(canvas.prepared_slice_rect(opaque).is_some());
+  assert!(pool.prepared_slice_rect(opaque, &canvas).is_some());
 }
 
 #[test]
@@ -369,9 +382,11 @@ fn later_slice_wins_and_wide_grapheme_is_not_split() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text_on(a, 0, 0, "A", TextStyle::default());
-  canvas.styled_text_on(b, 0, 0, "B", TextStyle::default());
-  canvas.styled_text_on(b, 0, 0, "我", TextStyle::default());
+  let a_layer = pool.slice_layer(a).unwrap();
+  let b_layer = pool.slice_layer(b).unwrap();
+  canvas.draw_styled_text(a_layer, 0, 0, "A", TextStyle::default());
+  canvas.draw_styled_text(b_layer, 0, 0, "B", TextStyle::default());
+  canvas.draw_styled_text(b_layer, 0, 0, "我", TextStyle::default());
   let frame = FrameCompositor::new().compose(&canvas);
   assert_eq!(text(&frame, 0, 0), "B");
 }
@@ -393,19 +408,21 @@ fn transparent_slice_explicit_space_inherits_lower_background() {
     .unwrap();
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
-  pool.prepare_canvas(&mut canvas, &layout);
+  let primary = pool.prepare_canvas(&mut canvas, &layout);
+  let slice_layer = pool.slice_layer(slice).unwrap();
   let background = TextColor::Terminal(TerminalColor::Blue);
-  canvas.styled_text(
+  canvas.draw_styled_text(
+    primary,
     0,
     0,
     "B",
     TextStyle {
-      background: Some(background.clone()),
+      background: Some(background),
       ..Default::default()
     },
   );
-  canvas.styled_text_on(
-    slice,
+  canvas.draw_styled_text(
+    slice_layer,
     0,
     0,
     " ",
@@ -447,8 +464,9 @@ fn slice_background_fills_blank_cells_and_is_overridden_by_cell_style() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text_on(
-    slice,
+  let slice_layer = pool.slice_layer(slice).unwrap();
+  canvas.draw_styled_text(
+    slice_layer,
     1,
     0,
     "X",
@@ -485,13 +503,15 @@ fn slice_state_changes_apply_on_next_prepare() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
+  let slice_layer = pool.slice_layer(slice).unwrap();
   slices.set_visible(&mut pool, slice, false);
-  assert!(canvas.styled_text_on(slice, 0, 0, "A", TextStyle::default()));
+  assert!(canvas.draw_styled_text(slice_layer, 0, 0, "A", TextStyle::default()));
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), "A");
 
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  assert!(!canvas.styled_text_on(slice, 0, 0, "B", TextStyle::default()));
+  let slice_layer = pool.slice_layer(slice).unwrap();
+  assert!(!canvas.draw_styled_text(slice_layer, 0, 0, "B", TextStyle::default()));
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), " ");
 }
 
@@ -521,9 +541,10 @@ fn scroll_box_clips_content_by_scroll_y_and_draws_scrollbar() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text_in_scroll_box(id, 0, 0, "row0", TextStyle::default());
-  canvas.styled_text_in_scroll_box(id, 0, 1, "row1", TextStyle::default());
-  canvas.styled_text_in_scroll_box(id, 0, 2, "row2", TextStyle::default());
+  let sb_layer = pool.scroll_box_layer(id).unwrap();
+  canvas.draw_styled_text(sb_layer, 0, 0, "row0", TextStyle::default());
+  canvas.draw_styled_text(sb_layer, 0, 1, "row1", TextStyle::default());
+  canvas.draw_styled_text(sb_layer, 0, 2, "row2", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
 
@@ -563,7 +584,8 @@ fn scrollbars_share_the_uncovered_viewport_without_hiding_overflow() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text_in_scroll_box(id, 0, 0, "ABCD", TextStyle::default());
+  let sb_layer = pool.scroll_box_layer(id).unwrap();
+  canvas.draw_styled_text(sb_layer, 0, 0, "ABCD", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
 
@@ -603,7 +625,8 @@ fn scroll_box_preserves_wide_character_continuations() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text_in_scroll_box(id, 0, 0, "中文", TextStyle::default());
+  let sb_layer = pool.scroll_box_layer(id).unwrap();
+  canvas.draw_styled_text(sb_layer, 0, 0, "中文", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
   assert_eq!(text(&frame, 0, 0), "中");
@@ -646,16 +669,20 @@ fn scroll_box_and_slice_share_surface_order() {
   let mut canvas = CanvasService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text_on(slice, 0, 0, "S", TextStyle::default());
-  canvas.styled_text_in_scroll_box(box_id, 0, 0, "B", TextStyle::default());
+  let slice_layer = pool.slice_layer(slice).unwrap();
+  let sb_layer = pool.scroll_box_layer(box_id).unwrap();
+  canvas.draw_styled_text(slice_layer, 0, 0, "S", TextStyle::default());
+  canvas.draw_styled_text(sb_layer, 0, 0, "B", TextStyle::default());
 
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), "S");
 
   scroll.move_above(&mut pool, box_id, SurfaceId::Slice(slice));
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
-  canvas.styled_text_on(slice, 0, 0, "S", TextStyle::default());
-  canvas.styled_text_in_scroll_box(box_id, 0, 0, "B", TextStyle::default());
+  let slice_layer = pool.slice_layer(slice).unwrap();
+  let sb_layer = pool.scroll_box_layer(box_id).unwrap();
+  canvas.draw_styled_text(slice_layer, 0, 0, "S", TextStyle::default());
+  canvas.draw_styled_text(sb_layer, 0, 0, "B", TextStyle::default());
 
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), "B");
 }

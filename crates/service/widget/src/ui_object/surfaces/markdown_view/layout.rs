@@ -1,5 +1,8 @@
 //! Width-aware Markdown rows shared by measurement, rendering and text conversion.
 
+use super::super::table::{
+  TableBorderStyle, format_table_border, resolve_balanced_column_widths, table_box_glyphs,
+};
 use super::*;
 use std::collections::HashMap;
 
@@ -120,15 +123,21 @@ impl MarkdownService {
             .size
             .width
             .max(if allow_overflow { 1 } else { inner });
+          let glyphs = table_box_glyphs(TableBorderStyle::Single);
           let label = language.as_deref().unwrap_or("");
           let top = if !label.is_empty() && display_width(label) + 2 <= columns as usize {
             format!(
-              "┌─ {}{}┐",
+              "{}{} {}{}{}",
+              glyphs.top_left,
+              glyphs.outer_h,
               label,
-              "─".repeat(columns as usize - display_width(label) - 2)
+              glyphs
+                .outer_h
+                .repeat(columns as usize - display_width(label) - 2),
+              glyphs.top_right
             )
           } else {
-            format!("┌{}┐", "─".repeat(columns as usize))
+            format_table_border(TableBorderStyle::Single, &[columns], BoxGridEdge::Top)
           };
           result.push(row(top, &options.theme.code_border));
           for mut line in content.rows {
@@ -139,16 +148,18 @@ impl MarkdownService {
               .sum::<usize>();
             line
               .segments
-              .insert(0, segment("│", &options.theme.code_border));
+              .insert(0, segment(glyphs.outer_v, &options.theme.code_border));
             line.segments.push(segment(
               &" ".repeat((columns as usize).saturating_sub(line_width)),
               &options.theme.code_block,
             ));
-            line.segments.push(segment("│", &options.theme.code_border));
+            line
+              .segments
+              .push(segment(glyphs.outer_v, &options.theme.code_border));
             result.push(line);
           }
           result.push(row(
-            format!("└{}┘", "─".repeat(columns as usize)),
+            format_table_border(TableBorderStyle::Single, &[columns], BoxGridEdge::Bottom),
             &options.theme.code_border,
           ));
         }
@@ -157,23 +168,10 @@ impl MarkdownService {
           if count == 0 {
             continue;
           }
-          let widths = if allow_overflow {
-            (0..count)
-              .map(|column| {
-                rows
-                  .iter()
-                  .filter_map(|row| row.get(column))
-                  .map(|text| visible_width(text))
-                  .max()
-                  .unwrap_or(1)
-                  .max(1)
-              })
-              .collect()
-          } else {
-            markdown_table_widths(&rows, width, count)
-          };
+          let glyphs = table_box_glyphs(TableBorderStyle::Single);
+          let widths = resolve_balanced_column_widths(&rows, width, count, allow_overflow);
           result.push(row(
-            table_border(&widths, '┌', '┬', '┐'),
+            format_table_border(TableBorderStyle::Single, &widths, BoxGridEdge::Top),
             &options.theme.table_border,
           ));
           for (index, cells) in rows.iter().enumerate() {
@@ -200,7 +198,7 @@ impl MarkdownService {
               .collect::<Vec<_>>();
             let height = laid.iter().map(Vec::len).max().unwrap_or(1).max(1);
             for line in 0..height {
-              let mut output = row("│".into(), &options.theme.table_border);
+              let mut output = row(glyphs.outer_v.into(), &options.theme.table_border);
               for (column, width) in widths.iter().enumerate() {
                 let content = laid
                   .get(column)
@@ -225,16 +223,20 @@ impl MarkdownService {
                   .push(segment(&" ".repeat(padding - left), style));
                 output
                   .segments
-                  .push(segment("│", &options.theme.table_border));
+                  .push(segment(glyphs.outer_v, &options.theme.table_border));
               }
               result.push(output);
             }
             result.push(row(
-              if index + 1 == rows.len() {
-                table_border(&widths, '└', '┴', '┘')
-              } else {
-                table_border(&widths, '├', '┼', '┤')
-              },
+              format_table_border(
+                TableBorderStyle::Single,
+                &widths,
+                if index + 1 == rows.len() {
+                  BoxGridEdge::Bottom
+                } else {
+                  BoxGridEdge::Middle
+                },
+              ),
               &options.theme.table_border,
             ));
           }
@@ -247,27 +249,27 @@ impl MarkdownService {
     result
   }
 
-  /// Render laid-out Markdown inside a clipped content slice and register its links.
+  /// Render laid-out Markdown inside `layer` and register its links.
   ///
   /// # Arguments
   ///
   /// * `pool` - The owning widget pool.
   /// * `id` - The document identity.
-  /// * `slice` - The prepared content surface.
+  /// * `layer` - The target unified layer slice.
   /// * `layout` - The measured rows to replay.
   /// * `canvas` - The destination canvas.
-  pub fn render_layout_on(
+  pub fn render_layout(
     &self,
     pool: &mut UiObjectPool,
     id: MarkdownViewId,
-    slice: SliceId,
+    layer: LayerId,
     layout: &MarkdownLayout,
     canvas: &mut CanvasService,
   ) -> bool {
     render_layout(
       pool,
       id,
-      MarkdownTarget::Slice(slice),
+      layer,
       layout,
       MarkdownRenderParams {
         x: 0,
@@ -339,7 +341,7 @@ impl MarkdownService {
 pub(super) fn render_layout(
   pool: &mut UiObjectPool,
   id: MarkdownViewId,
-  target: MarkdownTarget,
+  layer: LayerId,
   layout: &MarkdownLayout,
   params: MarkdownRenderParams,
   canvas: &mut CanvasService,
@@ -356,38 +358,21 @@ pub(super) fn render_layout(
     {
       break;
     }
-    let hit = match target {
-      MarkdownTarget::Base => canvas.base_hit_rect(Rect {
+    let hit = canvas.layer_hit_rect(
+      layer,
+      Rect {
         x: params.x,
         y,
         width: params.width,
         height: 1,
-      }),
-      MarkdownTarget::Slice(slice) => canvas.slice_hit_rect(
-        slice,
-        Rect {
-          x: params.x,
-          y,
-          width: params.width,
-          height: 1,
-        },
-      ),
-      MarkdownTarget::ScrollBox(scroll) => canvas.scroll_box_hit_rect(
-        scroll,
-        Rect {
-          x: params.x,
-          y,
-          width: params.width,
-          height: 1,
-        },
-      ),
-    };
+      },
+    );
     if hit.is_none() {
       continue;
     }
     draw_segments(
       canvas,
-      target,
+      layer,
       &row.segments,
       &DrawTextParams {
         x: params.x,
@@ -409,7 +394,7 @@ pub(super) fn render_layout(
         }],
         params.x,
         y,
-        target,
+        layer,
         canvas,
       );
     }
@@ -614,13 +599,23 @@ mod tests {
   }
   #[test]
   fn rich_conversion_escapes_markup_and_leaves_text_unwrapped() {
+    use tg_service_canvas::{LayerBand, LayerGroupId};
+
     let rich = MarkdownService::new().markdown_to_rich_text("**bold** `<fg:red>{value}` \\ path");
     let mut canvas = CanvasService::new();
-    canvas.text(&DrawTextParams::new(0, 0, rich));
-    assert_eq!(canvas.cell_at(0, 0).unwrap().text, "b");
-    assert!(canvas.cell_at(0, 0).unwrap().style.bold);
+    canvas.resize_physical(40, 4);
+    let layer = canvas.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    canvas.draw_text(layer, &DrawTextParams::new(0, 0, rich));
+    assert_eq!(canvas.layer_cell(layer, 0, 0).unwrap().text, "b");
+    assert!(canvas.layer_cell(layer, 0, 0).unwrap().style.bold);
     let text = (0..40)
-      .filter_map(|x| canvas.cell_at(x, 0))
+      .filter_map(|x| canvas.layer_cell(layer, x, 0))
       .map(|cell| cell.text.as_str())
       .collect::<String>();
     assert!(text.contains("<fg:red>{value}"), "rendered: {text:?}");

@@ -268,7 +268,14 @@ fn check_package(root: &Path, locale: &str) {
     session
       .replay_draw_commands(&mut render, &mut canvas)
       .expect("replay official Tetris frame");
-    assert_eq!(canvas.base_size(), size);
+    let viewport = canvas.group_viewport(tg_service_canvas::LayerGroupId::DEFAULT_SESSION);
+    assert_eq!(
+      Size {
+        width: viewport.width,
+        height: viewport.height
+      },
+      size
+    );
   }
   let saved = session.save_best().unwrap().unwrap();
   assert_eq!(saved["records"]["normal_score"], 0);

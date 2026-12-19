@@ -1,200 +1,213 @@
-//! Service support for the render service.
+//! Unified drawing primitives targeting [`tg_service_canvas::LayerId`].
+
+use tg_core_style::{RichTextSegment, TextColor, TextStyle};
+use tg_core_unicode::char_width;
+use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_text_layout::{DrawTextParams, LayoutLine, TextAlign};
 
 use super::BorderStyle;
-use tg_core_style::{TextColor, TextStyle};
-use tg_core_unicode::char_width;
-use tg_service_canvas::CanvasService;
-use tg_service_canvas::{ScrollBoxId, SliceId, SurfaceId};
-use tg_service_text_layout::DrawTextParams;
 
-#[derive(Clone, Copy)]
-enum Target {
-  Base,
-  Slice(SliceId),
-  ScrollBox(ScrollBoxId),
-  Host,
-  Top,
-}
-
-/// The public entry point for render operations.
+/// Stateless drawing primitive entry point operating on any unified [`LayerId`].
+#[derive(Clone, Copy, Debug, Default)]
 pub struct RenderService;
 
-impl Default for RenderService {
-  fn default() -> Self {
-    Self::new()
-  }
-}
-
 impl RenderService {
-  /// Create a render service with its initial state.
+  /// Create a render service instance.
   pub fn new() -> Self {
     Self
   }
 
-  /// Draw text into the base surface, respecting its resolved clipping bounds.
-  pub fn draw_text(&mut self, canvas: &mut CanvasService, params: &DrawTextParams) {
-    self.draw_text_target(canvas, Target::Base, params);
+  /// Draw text into `layer` at the coordinates carried by `params`.
+  pub fn draw_text(
+    &mut self,
+    canvas: &mut CanvasService,
+    layer: LayerId,
+    params: &DrawTextParams,
+  ) -> bool {
+    canvas.draw_text(layer, params)
   }
 
-  /// Draw text into the base surface, respecting its resolved clipping bounds.
+  /// Draw text into `layer` at explicit signed layer-logical coordinates `(x, y)`.
   ///
   /// # Arguments
   ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `params` - The formatting or rendering parameters.
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - The signed horizontal coordinate in layer-local cells.
+  /// * `y` - The signed vertical coordinate in layer-local cells.
+  /// * `params` - The text layout and styling parameters.
   pub fn draw_text_at(
     &mut self,
     canvas: &mut CanvasService,
-    x: i32,
-    y: i32,
-    params: &DrawTextParams,
-  ) {
-    self.draw_text_target_at(canvas, Target::Base, x, y, params);
-  }
-
-  /// Draw text into the specified slice, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `slice` - The slice.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_text_on(
-    &mut self,
-    canvas: &mut CanvasService,
-    slice: SliceId,
-    params: &DrawTextParams,
-  ) -> bool {
-    canvas.text_on(slice, params)
-  }
-
-  /// Draw text into the specified slice, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `slice` - The slice.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_text_at_on(
-    &mut self,
-    canvas: &mut CanvasService,
-    slice: SliceId,
+    layer: LayerId,
     x: i32,
     y: i32,
     params: &DrawTextParams,
   ) -> bool {
-    canvas.text_at_on(slice, x, y, params)
+    canvas.draw_text_at(layer, x, y, params)
   }
 
-  /// Draw text into the scroll-box content surface, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `id` - The identifier of the owned object.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_text_in_scroll_box(
+  /// Draw host-formatted text into `layer`, promoting parameterized `Auto` text to rich text.
+  pub fn draw_formatted_text(
     &mut self,
     canvas: &mut CanvasService,
-    id: ScrollBoxId,
+    layer: LayerId,
     params: &DrawTextParams,
   ) -> bool {
-    canvas.text_in_scroll_box(id, params)
+    let formatted = params.host_formatted();
+    canvas.draw_text(layer, formatted.as_ref())
   }
 
-  /// Draw text into the scroll-box content surface, respecting its resolved clipping bounds.
+  /// Draw host-formatted text into `layer` at explicit signed layer-logical coordinates.
   ///
   /// # Arguments
   ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `id` - The identifier of the owned object.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_text_at_in_scroll_box(
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - The signed horizontal coordinate in layer-local cells.
+  /// * `y` - The signed vertical coordinate in layer-local cells.
+  /// * `params` - The text layout and styling parameters.
+  pub fn draw_formatted_text_at(
     &mut self,
     canvas: &mut CanvasService,
-    id: ScrollBoxId,
+    layer: LayerId,
     x: i32,
     y: i32,
     params: &DrawTextParams,
   ) -> bool {
-    canvas.text_at_in_scroll_box(id, x, y, params)
+    let formatted = params.host_formatted();
+    canvas.draw_text_at(layer, x, y, formatted.as_ref())
   }
 
-  /// Draw text into the physical host surface, respecting its resolved clipping bounds.
-  pub fn draw_host_text(&mut self, canvas: &mut CanvasService, params: &DrawTextParams) {
-    let params = params.host_formatted();
-    self.draw_text_target(canvas, Target::Host, params.as_ref());
-  }
-
-  /// Draw text into the top layer, respecting its resolved clipping bounds.
-  pub fn draw_top_text(&mut self, canvas: &mut CanvasService, params: &DrawTextParams) {
-    let params = params.host_formatted();
-    self.draw_text_target(canvas, Target::Top, params.as_ref());
-  }
-
-  // Retain the explicit drawing parameters required by this public Rust interface.
-
-  /// Draw a filled rectangle into the base surface, respecting its resolved clipping bounds.
+  /// Draw a single-line pre-styled text run into `layer` without re-parsing rich-text markup.
   ///
   /// # Arguments
   ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `fill_char` - The fill char.
-  /// * `fill_fg` - The fill fg.
-  /// * `fill_bg` - The fill bg.
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - The signed horizontal coordinate in layer-local cells.
+  /// * `y` - The signed vertical coordinate in layer-local cells.
+  /// * `text` - The literal text run.
+  /// * `style` - The cell style applied to every character in the run.
+  pub fn draw_styled_text(
+    &mut self,
+    canvas: &mut CanvasService,
+    layer: LayerId,
+    x: i32,
+    y: i32,
+    text: &str,
+    style: TextStyle,
+  ) -> bool {
+    canvas.draw_styled_text(layer, x, y, text, style)
+  }
+
+  /// Draw pre-parsed rich-text segments into `layer` at explicit signed layer-logical coordinates.
+  ///
+  /// # Arguments
+  ///
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - The signed horizontal coordinate in layer-local cells.
+  /// * `y` - The signed vertical coordinate in layer-local cells.
+  /// * `segments` - The styled text segments to lay out and draw.
+  /// * `params` - The layout, alignment, and clipping parameters.
+  pub fn draw_rich_text_segments_at(
+    &mut self,
+    canvas: &mut CanvasService,
+    layer: LayerId,
+    x: i32,
+    y: i32,
+    segments: &[RichTextSegment],
+    params: &DrawTextParams,
+  ) -> bool {
+    canvas.draw_rich_text_segments_at(layer, x, y, segments, params)
+  }
+
+  /// Draw pre-laid-out [`LayoutLine`] slices into `layer` at signed layer-logical coordinates.
+  ///
+  /// # Arguments
+  ///
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - The signed horizontal coordinate in layer-local cells.
+  /// * `y` - The signed vertical coordinate in layer-local cells.
+  /// * `align` - Horizontal alignment applied across the lines.
+  /// * `lines` - The pre-measured styled lines to draw.
+  pub fn draw_layout_lines(
+    &mut self,
+    canvas: &mut CanvasService,
+    layer: LayerId,
+    x: i32,
+    y: i32,
+    align: TextAlign,
+    lines: &[LayoutLine],
+  ) -> bool {
+    canvas.draw_layout_lines(layer, x, y, align, lines)
+  }
+
+  /// Draw a filled rectangle into `layer` using a full [`TextStyle`] and single-cell fill char.
+  ///
+  /// # Arguments
+  ///
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - The signed horizontal origin.
+  /// * `y` - The signed vertical origin.
+  /// * `width` - Rectangle width in terminal columns.
+  /// * `height` - Rectangle height in terminal rows.
+  /// * `fill_char` - Single-cell fill character (invalid-width characters fall back to `' '`).
+  /// * `style` - Cell style applied to every filled cell.
+  #[allow(clippy::too_many_arguments)]
+  pub fn draw_filled_rect_styled(
+    &mut self,
+    canvas: &mut CanvasService,
+    layer: LayerId,
+    x: impl Into<i32>,
+    y: impl Into<i32>,
+    width: u16,
+    height: u16,
+    fill_char: char,
+    style: TextStyle,
+  ) -> bool {
+    if width == 0 || height == 0 {
+      return canvas.layer(layer).is_some_and(|l| l.spec.visible);
+    }
+    let ch = if char_width(fill_char) == 1 {
+      fill_char
+    } else {
+      ' '
+    };
+    let x = x.into();
+    let y = y.into();
+    if ch == ' ' || ch.is_ascii_graphic() {
+      return canvas.fill_ascii_rect(layer, (x, y), (width, height), ch, style);
+    }
+    let row_text: String = std::iter::repeat_n(ch, usize::from(width)).collect();
+    let mut ok = true;
+    for row in 0..height {
+      ok &= canvas.draw_styled_text(layer, x, y.saturating_add(i32::from(row)), &row_text, style);
+    }
+    ok
+  }
+
+  /// Draw a filled rectangle into `layer` at signed layer-logical coordinates.
+  ///
+  /// # Arguments
+  ///
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - The signed horizontal origin.
+  /// * `y` - The signed vertical origin.
+  /// * `width` - Rectangle width in terminal columns.
+  /// * `height` - Rectangle height in terminal rows.
+  /// * `fill_char` - Optional single-cell fill character (defaults to space).
+  /// * `fill_fg` - Optional foreground color.
+  /// * `fill_bg` - Optional background color.
   #[allow(clippy::too_many_arguments)]
   pub fn draw_filled_rect(
     &mut self,
     canvas: &mut CanvasService,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    fill_char: Option<String>,
-    fill_fg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-  ) {
-    self.draw_filled_rect_target(
-      canvas,
-      Target::Base,
-      x.into(),
-      y.into(),
-      width,
-      height,
-      fill_char,
-      fill_fg,
-      fill_bg,
-    );
-  }
-
-  /// Draw a filled rectangle into the specified slice, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `slice` - The slice.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `fill_char` - The fill char.
-  /// * `fill_fg` - The fill fg.
-  /// * `fill_bg` - The fill bg.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_filled_rect_on(
-    &mut self,
-    canvas: &mut CanvasService,
-    slice: SliceId,
+    layer: LayerId,
     x: impl Into<i32>,
     y: impl Into<i32>,
     width: u16,
@@ -203,231 +216,46 @@ impl RenderService {
     fill_fg: Option<TextColor>,
     fill_bg: Option<TextColor>,
   ) -> bool {
-    if canvas.prepared_slice_rect(slice).is_none() {
-      return false;
-    }
-    self.draw_filled_rect_target(
+    let ch = fill_char
+      .and_then(|value| value.chars().next())
+      .filter(|&c| char_width(c) == 1)
+      .unwrap_or(' ');
+    self.draw_filled_rect_styled(
       canvas,
-      Target::Slice(slice),
-      x.into(),
-      y.into(),
+      layer,
+      x,
+      y,
       width,
       height,
-      fill_char,
-      fill_fg,
-      fill_bg,
-    );
-    true
+      ch,
+      TextStyle {
+        foreground: fill_fg,
+        background: fill_bg,
+        ..Default::default()
+      },
+    )
   }
 
-  /// Draw a filled rectangle into the scroll-box content surface, respecting its resolved
-  /// clipping bounds.
+  /// Draw a rectangular border (and optional interior background fill) into `layer`.
   ///
   /// # Arguments
   ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `id` - The identifier of the owned object.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `fill_char` - The fill char.
-  /// * `fill_fg` - The fill fg.
-  /// * `fill_bg` - The fill bg.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_filled_rect_in_scroll_box(
-    &mut self,
-    canvas: &mut CanvasService,
-    id: ScrollBoxId,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    fill_char: Option<String>,
-    fill_fg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-  ) -> bool {
-    if canvas.prepared_scroll_box_rect(id).is_none() {
-      return false;
-    }
-    self.draw_filled_rect_target(
-      canvas,
-      Target::ScrollBox(id),
-      x.into(),
-      y.into(),
-      width,
-      height,
-      fill_char,
-      fill_fg,
-      fill_bg,
-    );
-    true
-  }
-
-  /// Draw a filled rectangle into the physical host surface, respecting its resolved clipping
-  /// bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `fill_char` - The fill char.
-  /// * `fill_fg` - The fill fg.
-  /// * `fill_bg` - The fill bg.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_host_filled_rect(
-    &mut self,
-    canvas: &mut CanvasService,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    fill_char: Option<String>,
-    fill_fg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-  ) {
-    self.draw_filled_rect_target(
-      canvas,
-      Target::Host,
-      x.into(),
-      y.into(),
-      width,
-      height,
-      fill_char,
-      fill_fg,
-      fill_bg,
-    );
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  fn draw_filled_rect_target(
-    &mut self,
-    canvas: &mut CanvasService,
-    target: Target,
-    x: i32,
-    y: i32,
-    width: u16,
-    height: u16,
-    fill_char: Option<String>,
-    fill_fg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-  ) {
-    let ch = match fill_char {
-      Some(ref s) if !s.is_empty() => {
-        let c = s.chars().next().unwrap_or(' ');
-        if char_width(c) == 1 { c } else { ' ' }
-      }
-      _ => ' ',
-    };
-
-    let developer_surface = match target {
-      Target::Base => Some(None),
-      Target::Slice(id) => Some(Some(SurfaceId::Slice(id))),
-      Target::ScrollBox(id) => Some(Some(SurfaceId::ScrollBox(id))),
-      Target::Host | Target::Top => None,
-    };
-    if let Some(surface) = developer_surface
-      && (ch == ' ' || ch.is_ascii_graphic())
-    {
-      canvas.fill_ascii_rect(
-        surface,
-        (x, y),
-        (width, height),
-        ch,
-        TextStyle {
-          foreground: fill_fg,
-          background: fill_bg,
-          ..Default::default()
-        },
-      );
-      return;
-    }
-
-    let fill_str: String = std::iter::repeat_n(ch, width as usize).collect();
-    for row in 0..height {
-      self.draw_text_target_at(
-        canvas,
-        target,
-        x,
-        y.saturating_add(i32::from(row)),
-        &DrawTextParams {
-          text: fill_str.clone(),
-          fg: fill_fg.clone(),
-          bg: fill_bg.clone(),
-          ..Default::default()
-        },
-      );
-    }
-  }
-
-  // Retain the explicit drawing parameters required by this public Rust interface.
-
-  /// Draw a bordered rectangle into the base surface, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `border_style` - The border style.
-  /// * `border_fg` - The border fg.
-  /// * `border_bg` - The border bg.
-  /// * `fill_bg` - The fill bg.
-  /// * `border_attrs` - The border attrs.
+  /// * `canvas` - The layer canvas service.
+  /// * `layer` - The target layer slice.
+  /// * `x` - Signed horizontal origin.
+  /// * `y` - Signed vertical origin.
+  /// * `width` - Total border width in terminal columns (must be at least 2).
+  /// * `height` - Total border height in terminal rows (must be at least 2).
+  /// * `border_style` - Preset or custom border glyph definition.
+  /// * `border_fg` - Optional border foreground color.
+  /// * `border_bg` - Optional border background color.
+  /// * `fill_bg` - Optional interior fill background color.
+  /// * `border_attrs` - Optional extra border text attributes.
   #[allow(clippy::too_many_arguments)]
   pub fn draw_border_rect(
     &mut self,
     canvas: &mut CanvasService,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    border_style: &BorderStyle,
-    border_fg: Option<TextColor>,
-    border_bg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-    border_attrs: Option<TextStyle>,
-  ) {
-    self.draw_border_rect_target(
-      canvas,
-      Target::Base,
-      x.into(),
-      y.into(),
-      width,
-      height,
-      border_style,
-      border_fg,
-      border_bg,
-      fill_bg,
-      border_attrs,
-    );
-  }
-
-  /// Draw a bordered rectangle into the specified slice, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `slice` - The slice.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `border_style` - The border style.
-  /// * `border_fg` - The border fg.
-  /// * `border_bg` - The border bg.
-  /// * `fill_bg` - The fill bg.
-  /// * `border_attrs` - The border attrs.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_border_rect_on(
-    &mut self,
-    canvas: &mut CanvasService,
-    slice: SliceId,
+    layer: LayerId,
     x: impl Into<i32>,
     y: impl Into<i32>,
     width: u16,
@@ -438,185 +266,18 @@ impl RenderService {
     fill_bg: Option<TextColor>,
     border_attrs: Option<TextStyle>,
   ) -> bool {
-    if canvas.prepared_slice_rect(slice).is_none() {
+    if !canvas.layer(layer).is_some_and(|l| l.spec.visible) {
       return false;
     }
-    self.draw_border_rect_target(
-      canvas,
-      Target::Slice(slice),
-      x.into(),
-      y.into(),
-      width,
-      height,
-      border_style,
-      border_fg,
-      border_bg,
-      fill_bg,
-      border_attrs,
-    );
-    true
-  }
-
-  /// Draw a bordered rectangle into the scroll-box content surface, respecting its resolved
-  /// clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `id` - The identifier of the owned object.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `border_style` - The border style.
-  /// * `border_fg` - The border fg.
-  /// * `border_bg` - The border bg.
-  /// * `fill_bg` - The fill bg.
-  /// * `border_attrs` - The border attrs.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_border_rect_in_scroll_box(
-    &mut self,
-    canvas: &mut CanvasService,
-    id: ScrollBoxId,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    border_style: &BorderStyle,
-    border_fg: Option<TextColor>,
-    border_bg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-    border_attrs: Option<TextStyle>,
-  ) -> bool {
-    if canvas.prepared_scroll_box_rect(id).is_none() {
-      return false;
-    }
-    self.draw_border_rect_target(
-      canvas,
-      Target::ScrollBox(id),
-      x.into(),
-      y.into(),
-      width,
-      height,
-      border_style,
-      border_fg,
-      border_bg,
-      fill_bg,
-      border_attrs,
-    );
-    true
-  }
-
-  /// Draw a bordered rectangle into the physical host surface, respecting its resolved clipping
-  /// bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `border_style` - The border style.
-  /// * `border_fg` - The border fg.
-  /// * `border_bg` - The border bg.
-  /// * `fill_bg` - The fill bg.
-  /// * `border_attrs` - The border attrs.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_host_border_rect(
-    &mut self,
-    canvas: &mut CanvasService,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    border_style: &BorderStyle,
-    border_fg: Option<TextColor>,
-    border_bg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-    border_attrs: Option<TextStyle>,
-  ) {
-    self.draw_border_rect_target(
-      canvas,
-      Target::Host,
-      x.into(),
-      y.into(),
-      width,
-      height,
-      border_style,
-      border_fg,
-      border_bg,
-      fill_bg,
-      border_attrs,
-    );
-  }
-
-  /// Draw a bordered rectangle into the top layer, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `border_style` - The border style.
-  /// * `border_fg` - The border fg.
-  /// * `border_bg` - The border bg.
-  /// * `fill_bg` - The fill bg.
-  /// * `border_attrs` - The border attrs.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_top_border_rect(
-    &mut self,
-    canvas: &mut CanvasService,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    border_style: &BorderStyle,
-    border_fg: Option<TextColor>,
-    border_bg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-    border_attrs: Option<TextStyle>,
-  ) {
-    self.draw_border_rect_target(
-      canvas,
-      Target::Top,
-      x.into(),
-      y.into(),
-      width,
-      height,
-      border_style,
-      border_fg,
-      border_bg,
-      fill_bg,
-      border_attrs,
-    );
-  }
-
-  #[allow(clippy::too_many_arguments)]
-  fn draw_border_rect_target(
-    &mut self,
-    canvas: &mut CanvasService,
-    target: Target,
-    x: i32,
-    y: i32,
-    width: u16,
-    height: u16,
-    border_style: &BorderStyle,
-    border_fg: Option<TextColor>,
-    border_bg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-    border_attrs: Option<TextStyle>,
-  ) {
-    let custom = match border_style.to_custom() {
-      Some(c) => c,
-      None => return,
+    let Some(custom) = border_style.to_custom() else {
+      return true;
     };
     if width < 2 || height < 2 {
-      return;
+      return true;
     }
 
+    let x = x.into();
+    let y = y.into();
     let mid_w = width.saturating_sub(2);
     let mid_h = height.saturating_sub(2);
     let fg_ref = border_fg.as_ref();
@@ -641,315 +302,88 @@ impl RenderService {
     let lb_ch = custom.left_bottom.char.unwrap_or(' ');
     let l_ch = custom.left.char.unwrap_or(' ');
 
-    self.draw_border_cell(canvas, target, x, y, lt_ch, &lt_s);
-    self.draw_border_span(
+    draw_char(canvas, layer, x, y, lt_ch, lt_s);
+    if mid_w > 0 {
+      let top_span: String = std::iter::repeat_n(t_ch, usize::from(mid_w)).collect();
+      canvas.draw_styled_text(layer, x.saturating_add(1), y, &top_span, t_s);
+    }
+    draw_char(
       canvas,
-      target,
-      x.saturating_add(1),
-      y,
-      std::iter::repeat_n(t_ch, mid_w as usize).collect(),
-      &t_s,
-    );
-    self.draw_border_cell(
-      canvas,
-      target,
+      layer,
       x.saturating_add(i32::from(width - 1)),
       y,
       rt_ch,
-      &rt_s,
+      rt_s,
     );
 
-    let fill_text = fill_bg.as_ref().map(|_| " ".repeat(mid_w as usize));
+    if let Some(bg) = fill_bg
+      && mid_w > 0
+      && mid_h > 0
+    {
+      canvas.fill_ascii_rect(
+        layer,
+        (x.saturating_add(1), y.saturating_add(1)),
+        (mid_w, mid_h),
+        ' ',
+        TextStyle {
+          background: Some(bg),
+          ..Default::default()
+        },
+      );
+    }
     for row in 1..=mid_h {
       let cy = y.saturating_add(i32::from(row));
-      self.draw_border_cell(canvas, target, x, cy, l_ch, &l_s);
-      if let Some(fill_text) = &fill_text {
-        self.draw_text_target_at(
-          canvas,
-          target,
-          x.saturating_add(1),
-          cy,
-          &DrawTextParams {
-            text: fill_text.clone(),
-            bg: fill_bg.clone(),
-            ..Default::default()
-          },
-        );
-      }
-      self.draw_border_cell(
+      draw_char(canvas, layer, x, cy, l_ch, l_s);
+      draw_char(
         canvas,
-        target,
+        layer,
         x.saturating_add(i32::from(width - 1)),
         cy,
         r_ch,
-        &r_s,
+        r_s,
       );
     }
 
     let bot_y = y.saturating_add(i32::from(height - 1));
-    self.draw_border_cell(canvas, target, x, bot_y, lb_ch, &lb_s);
-    self.draw_border_span(
+    draw_char(canvas, layer, x, bot_y, lb_ch, lb_s);
+    if mid_w > 0 {
+      let bot_span: String = std::iter::repeat_n(b_ch, usize::from(mid_w)).collect();
+      canvas.draw_styled_text(layer, x.saturating_add(1), bot_y, &bot_span, b_s);
+    }
+    draw_char(
       canvas,
-      target,
-      x.saturating_add(1),
-      bot_y,
-      std::iter::repeat_n(b_ch, mid_w as usize).collect(),
-      &b_s,
-    );
-    self.draw_border_cell(
-      canvas,
-      target,
+      layer,
       x.saturating_add(i32::from(width - 1)),
       bot_y,
       rb_ch,
-      &rb_s,
+      rb_s,
     );
+    true
   }
 
-  fn draw_border_cell(
+  /// Erase a rectangular region inside `layer`.
+  pub fn erase_rect(
     &mut self,
     canvas: &mut CanvasService,
-    target: Target,
+    layer: LayerId,
     x: i32,
     y: i32,
-    ch: char,
-    style: &TextStyle,
-  ) {
-    self.draw_text_target_at(
-      canvas,
-      target,
-      x,
-      y,
-      &DrawTextParams {
-        text: ch.to_string(),
-        fg: style.foreground.clone(),
-        bg: style.background.clone(),
-        bold: style.bold,
-        italic: style.italic,
-        underline: style.underline,
-        strike: style.strike,
-        blink: style.blink,
-        reverse: style.reverse,
-        hidden: style.hidden,
-        dim: style.dim,
-        ..Default::default()
-      },
-    );
-  }
-
-  fn draw_border_span(
-    &mut self,
-    canvas: &mut CanvasService,
-    target: Target,
-    x: i32,
-    y: i32,
-    text: String,
-    style: &TextStyle,
-  ) {
-    self.draw_text_target_at(
-      canvas,
-      target,
-      x,
-      y,
-      &DrawTextParams {
-        text,
-        fg: style.foreground.clone(),
-        bg: style.background.clone(),
-        bold: style.bold,
-        italic: style.italic,
-        underline: style.underline,
-        strike: style.strike,
-        blink: style.blink,
-        reverse: style.reverse,
-        hidden: style.hidden,
-        dim: style.dim,
-        ..Default::default()
-      },
-    );
-  }
-
-  /// Draw text into the specified surface, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `surface` - The destination drawing surface and its clipping bounds.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_text_on_surface(
-    &mut self,
-    canvas: &mut CanvasService,
-    surface: SurfaceId,
-    params: &DrawTextParams,
-  ) -> bool {
-    match surface {
-      SurfaceId::Slice(id) => self.draw_text_on(canvas, id, params),
-      SurfaceId::ScrollBox(id) => self.draw_text_in_scroll_box(canvas, id, params),
-    }
-  }
-
-  /// Draw text into the specified surface, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `surface` - The destination drawing surface and its clipping bounds.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `params` - The formatting or rendering parameters.
-  pub fn draw_text_at_on_surface(
-    &mut self,
-    canvas: &mut CanvasService,
-    surface: SurfaceId,
-    x: i32,
-    y: i32,
-    params: &DrawTextParams,
-  ) -> bool {
-    match surface {
-      SurfaceId::Slice(id) => self.draw_text_at_on(canvas, id, x, y, params),
-      SurfaceId::ScrollBox(id) => self.draw_text_at_in_scroll_box(canvas, id, x, y, params),
-    }
-  }
-
-  // Retain the explicit drawing parameters required by this public Rust interface.
-
-  /// Draw a filled rectangle into the specified surface, respecting its resolved clipping bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `surface` - The destination drawing surface and its clipping bounds.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `fill_char` - The fill char.
-  /// * `fill_fg` - The fill fg.
-  /// * `fill_bg` - The fill bg.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_filled_rect_on_surface(
-    &mut self,
-    canvas: &mut CanvasService,
-    surface: SurfaceId,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
     width: u16,
     height: u16,
-    fill_char: Option<String>,
-    fill_fg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
   ) -> bool {
-    let (x, y) = (x.into(), y.into());
-    match surface {
-      SurfaceId::Slice(id) => {
-        self.draw_filled_rect_on(canvas, id, x, y, width, height, fill_char, fill_fg, fill_bg)
-      }
-      SurfaceId::ScrollBox(id) => self.draw_filled_rect_in_scroll_box(
-        canvas, id, x, y, width, height, fill_char, fill_fg, fill_bg,
-      ),
-    }
+    canvas.erase_rect(layer, x, y, width, height)
   }
+}
 
-  // Retain the explicit drawing parameters required by this public Rust interface.
-
-  /// Draw a bordered rectangle into the specified surface, respecting its resolved clipping
-  /// bounds.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The clipped canvas used for drawing.
-  /// * `surface` - The destination drawing surface and its clipping bounds.
-  /// * `x` - The horizontal coordinate in terminal cells.
-  /// * `y` - The vertical coordinate in terminal cells.
-  /// * `width` - The width in terminal columns.
-  /// * `height` - The height in terminal rows.
-  /// * `border_style` - The border style.
-  /// * `border_fg` - The border fg.
-  /// * `border_bg` - The border bg.
-  /// * `fill_bg` - The fill bg.
-  /// * `border_attrs` - The border attrs.
-  #[allow(clippy::too_many_arguments)]
-  pub fn draw_border_rect_on_surface(
-    &mut self,
-    canvas: &mut CanvasService,
-    surface: SurfaceId,
-    x: impl Into<i32>,
-    y: impl Into<i32>,
-    width: u16,
-    height: u16,
-    border_style: &BorderStyle,
-    border_fg: Option<TextColor>,
-    border_bg: Option<TextColor>,
-    fill_bg: Option<TextColor>,
-    border_attrs: Option<TextStyle>,
-  ) -> bool {
-    let (x, y) = (x.into(), y.into());
-    match surface {
-      SurfaceId::Slice(id) => self.draw_border_rect_on(
-        canvas,
-        id,
-        x,
-        y,
-        width,
-        height,
-        border_style,
-        border_fg,
-        border_bg,
-        fill_bg,
-        border_attrs,
-      ),
-      SurfaceId::ScrollBox(id) => self.draw_border_rect_in_scroll_box(
-        canvas,
-        id,
-        x,
-        y,
-        width,
-        height,
-        border_style,
-        border_fg,
-        border_bg,
-        fill_bg,
-        border_attrs,
-      ),
-    }
-  }
-
-  fn draw_text_target(
-    &mut self,
-    canvas: &mut CanvasService,
-    target: Target,
-    params: &DrawTextParams,
-  ) {
-    match target {
-      Target::Base => canvas.text(params),
-      Target::Slice(id) => {
-        canvas.text_on(id, params);
-      }
-      Target::ScrollBox(id) => {
-        canvas.text_in_scroll_box(id, params);
-      }
-      Target::Host => canvas.host_text(params),
-      Target::Top => canvas.top_text(params),
-    }
-  }
-
-  fn draw_text_target_at(
-    &mut self,
-    canvas: &mut CanvasService,
-    target: Target,
-    x: i32,
-    y: i32,
-    params: &DrawTextParams,
-  ) {
-    match target {
-      Target::Base => canvas.text_at(x, y, params),
-      Target::Slice(id) => {
-        canvas.text_at_on(id, x, y, params);
-      }
-      Target::ScrollBox(id) => {
-        canvas.text_at_in_scroll_box(id, x, y, params);
-      }
-      Target::Host => canvas.host_text_at(x, y, params),
-      Target::Top => canvas.top_text_at(x, y, params),
-    }
-  }
+fn draw_char(
+  canvas: &mut CanvasService,
+  layer: LayerId,
+  x: i32,
+  y: i32,
+  ch: char,
+  style: TextStyle,
+) {
+  let mut buf = [0u8; 4];
+  let glyph = ch.encode_utf8(&mut buf);
+  canvas.draw_styled_text(layer, x, y, glyph, style);
 }

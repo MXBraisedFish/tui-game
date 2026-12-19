@@ -43,6 +43,41 @@ impl RichTextService {
     markup
   }
 
+  /// Return literal text directly when no rich-text parsing is required for `mode`.
+  ///
+  /// Return `None` when tag or parameter parsing must run.
+  pub fn resolve_plain_text<'a>(text: &'a str, mode: TextMode) -> Option<&'a str> {
+    match mode {
+      TextMode::Plain => Some(text),
+      TextMode::Auto if !text.starts_with(parser::RICH_TEXT_PREFIX) => {
+        Some(parser::unescape_initial_f(text))
+      }
+      TextMode::Auto | TextMode::Rich => None,
+    }
+  }
+
+  /// Resolve the effective parsing mode for host-formatted text.
+  ///
+  /// Host strings carrying formatting parameters promote automatic mode to rich mode unless
+  /// prefixed with `f%` or escaped with `\f`.
+  ///
+  /// # Arguments
+  ///
+  /// * `text` - The text to classify.
+  /// * `mode` - The caller-requested text mode.
+  /// * `has_params` - Whether named host formatting parameters are supplied.
+  pub fn resolve_host_mode(text: &str, mode: TextMode, has_params: bool) -> TextMode {
+    if has_params
+      && mode == TextMode::Auto
+      && !text.starts_with(parser::RICH_TEXT_PREFIX)
+      && !text.starts_with(r"\f")
+    {
+      TextMode::Rich
+    } else {
+      mode
+    }
+  }
+
   /// Parse literal or tagged text according to the explicitly selected mode.
   ///
   /// # Arguments
@@ -65,17 +100,12 @@ impl RichTextService {
 
   /// Return rendered text with formatting directives removed.
   pub fn visible_text(&self, text: &str, params: Option<&RichTextParams>) -> String {
-    if text.starts_with(r"\f") || (params.is_none() && !text.starts_with("f%")) {
-      return parser::unescape_initial_f(text).to_string();
+    let mode = Self::resolve_host_mode(text, TextMode::Auto, params.is_some());
+    if let Some(plain) = Self::resolve_plain_text(text, mode) {
+      return plain.to_string();
     }
 
-    // Host parameters explicitly request formatting; Lua AUTO text still needs its f% prefix.
-
-    let rich_text = if text.starts_with("f%") {
-      self.parse(text, params)
-    } else {
-      parser::parse_rich(text, params)
-    };
+    let rich_text = self.parse_mode(text, params, mode);
     let mut result = String::new();
     for segment in &rich_text.segments {
       result.push_str(&segment.text);

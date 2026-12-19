@@ -5,7 +5,7 @@ use std::time::Duration;
 use sysinfo::{Networks, System};
 
 use super::*;
-use crate::host_engine::services::Rect;
+use crate::host_engine::services::{LayerBand, LayerGroupId, LayerId, LayerSpec, Rect};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
 const SMOOTHING: f32 = 0.25;
@@ -133,8 +133,25 @@ impl TopToolbarRuntime {
       return;
     }
 
-    services.render.draw_host_text(
+    let physical = services.layout.physical_size();
+    let mut spec = LayerSpec::new(
+      LayerGroupId::HOST_CHROME,
+      LayerBand::HostChrome,
+      Rect {
+        x: 0,
+        y: 0,
+        width: physical.width,
+        height: physical.height,
+      },
+    );
+    spec.band_priority = 10;
+    spec.opaque = false;
+    spec.event_passthrough = true;
+    let layer = services.canvas.create_layer(spec);
+
+    services.render.draw_formatted_text(
       &mut services.canvas,
+      layer,
       &DrawTextParams {
         x: separator.x,
         y: separator.y,
@@ -150,7 +167,7 @@ impl TopToolbarRuntime {
       self.view
     };
     match view {
-      TopToolbarView::SystemInfo => self.draw_system_info(services, top),
+      TopToolbarView::SystemInfo => self.draw_system_info(services, layer, top),
       TopToolbarView::Custom => {
         let text = custom_text.map(str::to_owned).unwrap_or_else(|| {
           services
@@ -159,12 +176,12 @@ impl TopToolbarRuntime {
             .top_toolbar_custom_text
             .clone()
         });
-        self.draw_centered(services, top, text);
+        self.draw_centered(services, layer, top, text);
       }
     }
   }
 
-  fn draw_system_info(&self, services: &mut EngineServices, rect: Rect) {
+  fn draw_system_info(&self, services: &mut EngineServices, layer: LayerId, rect: Rect) {
     let cpu = percent_field(self.snapshot.cpu);
     let memory = percent_field(self.snapshot.memory);
     let upload = rate_field(self.snapshot.upload);
@@ -189,13 +206,14 @@ impl TopToolbarRuntime {
     );
     let fps = toolbar_value(services, "toolbar.system_info.net.fps", "{fps}", &fps);
     let text = format!("{cpu}  {memory}  {net} {upload} {download}  {fps}");
-    self.draw_centered(services, rect, format!("f%{text}"));
+    self.draw_centered(services, layer, rect, format!("f%{text}"));
   }
 
-  fn draw_centered(&self, services: &mut EngineServices, rect: Rect, text: String) {
+  fn draw_centered(&self, services: &mut EngineServices, layer: LayerId, rect: Rect, text: String) {
     let width = services.layout.get_text_width(&text, None).min(rect.width);
-    services.render.draw_host_text(
+    services.render.draw_formatted_text(
       &mut services.canvas,
+      layer,
       &DrawTextParams {
         x: rect.x.saturating_add(rect.width.saturating_sub(width) / 2),
         y: rect.y,

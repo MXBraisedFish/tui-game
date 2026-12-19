@@ -1,5 +1,9 @@
 //! Host import boundary re-exporting service crates without owning their implementations.
 
+mod preview_cache;
+
+pub use preview_cache::{PackagePreviewCache, package_image_convert_mode};
+
 use tg_core_version as version;
 pub(crate) use tg_service_animation as animation;
 use tg_service_canvas as canvas;
@@ -26,11 +30,11 @@ pub use animation::{
   AnimationRepeatMode, AnimationRepeatOptions, AnimationService, AnimationSource, AnimationTarget,
   AnimationValue, TweenDefinition,
 };
-pub use canvas::{CanvasCell, CanvasService};
+pub use canvas::{CanvasCell, CanvasService, LayerBand, LayerGroupId, LayerId, LayerSpec};
 pub use export::{ExportAsyncEvent, ExportService, ExportTask};
 pub use file::FileEvent;
 pub use i18n::{I18nService, LanguageRegistryEntry};
-pub use image::{ImageConvertMode, ImageConvertParams, ImageEvent, ImageService};
+pub use image::{ImageConvertParams, ImageEvent, ImageService};
 pub use input::{
   ActionMapEntry, CommittedTextEvent, InputActionEvent, InputListenerError, InputNotification,
   InputService, Key, KeyEvent, KeyEventKind, KeyState, MouseButton, MouseEvent, MouseEventKind,
@@ -47,8 +51,8 @@ pub use lua::{
   LuaSessionToken, LuaTaskOperation, ScreensaverService,
 };
 pub use package::{
-  PackageAsset, PackageAsyncEvent, PackageEvent, PackageId, PackageImageMode, PackageInfo,
-  PackageListEntry, PackageService, PackageSource,
+  PackageAsset, PackageAsyncEvent, PackageEvent, PackageId, PackageInfo, PackageListEntry,
+  PackageService, PackageSource,
 };
 pub use random::{RandomGeneratorId, RandomSeed, RandomService};
 pub use render::{BorderStyle, RenderService};

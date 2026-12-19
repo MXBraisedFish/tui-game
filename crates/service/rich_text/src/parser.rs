@@ -4,7 +4,7 @@ use super::params::RichTextParams;
 use super::{RichText, RichTextSegment, TextStyle, parse_text_color};
 use tg_core_input::format_key_display;
 
-const RICH_TEXT_PREFIX: &str = "f%";
+pub(super) const RICH_TEXT_PREFIX: &str = "f%";
 
 enum ParameterReadResult {
   Closed(String),

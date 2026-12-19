@@ -2,9 +2,9 @@
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasCell, CanvasService, ComposedCell, ComposedFrame, CopyModeService,
-  CopyRect, DrawTextParams, I18nService, InputActionEvent, InputService, KeyState, LayoutService,
-  MouseButton, MouseEventKind, RenderService, RichTextParams, SystemEvent, TerminalColor,
-  TextColor,
+  CopyRect, DrawTextParams, I18nService, InputActionEvent, InputService, KeyState, LayerId,
+  LayoutService, MouseButton, MouseEventKind, RenderService, RichTextParams, SystemEvent,
+  TerminalColor, TextColor,
 };
 
 /// A command selected in copy mode.
@@ -170,25 +170,27 @@ impl CopyModeUi {
   ///
   /// * `render` - The drawing service used to render terminal cells.
   /// * `canvas` - The clipped canvas used for drawing.
+  /// * `layer` - The destination overlay layer slice.
   /// * `layout` - The service resolving terminal sizes and positions.
   /// * `i18n` - The service resolving localized text.
   pub fn render(
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
   ) {
     let Some(frame) = &self.frame else {
       return;
     };
-    canvas.prepare(0, Vec::new(), layout);
     let origin = self.frame_origin(layout);
     let normalized = self
       .selection
       .and_then(|rect| CopyModeService::normalize_selection(frame, rect));
     self.draw_frame(
       canvas,
+      layer,
       frame,
       origin,
       normalized,
@@ -196,7 +198,7 @@ impl CopyModeUi {
       layout.physical_size().height,
     );
     if let Some(menu) = self.menu {
-      self.draw_menu(render, canvas, i18n, menu);
+      self.draw_menu(render, canvas, layer, i18n, menu);
     }
   }
 
@@ -268,9 +270,11 @@ impl CopyModeUi {
     });
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn draw_frame(
     &self,
     canvas: &mut CanvasService,
+    layer: LayerId,
     frame: &ComposedFrame,
     origin: (u16, u16),
     selection: Option<CopyRect>,
@@ -293,7 +297,7 @@ impl CopyModeUi {
         if selection.is_some_and(|r| contains(r, x, y)) {
           cell.style.reverse = !cell.style.reverse;
         }
-        canvas.host_cell(tx, ty, cell);
+        canvas.set_cell(layer, tx, ty, cell);
       }
     }
   }
@@ -302,13 +306,15 @@ impl CopyModeUi {
     &self,
     render: &mut RenderService,
     canvas: &mut CanvasService,
+    layer: LayerId,
     i18n: &I18nService,
     menu: MenuState,
   ) {
-    render.draw_host_filled_rect(
+    render.draw_filled_rect(
       canvas,
-      menu.x,
-      menu.y,
+      layer,
+      i32::from(menu.x),
+      i32::from(menu.y),
       menu.width,
       menu.height,
       Some(" ".to_string()),
@@ -317,8 +323,9 @@ impl CopyModeUi {
     );
     let params = RichTextParams::from_action_map(&Self::action_map(), "copy_mode.");
     for (index, label) in menu_labels(i18n).into_iter().enumerate() {
-      render.draw_host_text(
+      render.draw_formatted_text(
         canvas,
+        layer,
         &DrawTextParams {
           x: menu.x.saturating_add(1),
           y: menu.y.saturating_add(index as u16),
