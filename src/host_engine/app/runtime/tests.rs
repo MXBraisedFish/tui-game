@@ -432,7 +432,7 @@ fn rotation_cursor_commits_only_after_successful_init() {
     .update_screensaver_package_state(&id, &mut services.log, |s| s.playlist_enabled = true)
     .unwrap();
   toggle_screensaver(&mut services, &mut world, &mut ui, random, &mut broker);
-  assert!(!services.screensaver.is_active());
+  assert!(!world.lua_sessions.is_active(LuaSessionKind::Screensaver));
   assert_eq!(
     services
       .storage
@@ -446,7 +446,7 @@ fn rotation_cursor_commits_only_after_successful_init() {
   )
   .unwrap();
   toggle_screensaver(&mut services, &mut world, &mut ui, random, &mut broker);
-  assert!(services.screensaver.is_active());
+  assert!(world.lua_sessions.is_active(LuaSessionKind::Screensaver));
   assert_eq!(
     services
       .storage

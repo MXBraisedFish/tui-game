@@ -33,7 +33,10 @@ impl InputModePolicy {
 pub(super) fn sync_input_method_policy(world: &RuntimeWorld, services: &mut EngineServices) {
   let unrestricted_game = world.state.is_game_mode()
     && world.state.current_overlay_kind().is_none()
-    && !services.game.input_method_locked();
+    && !world
+      .lua_sessions
+      .game()
+      .is_none_or(|game| game.input_method_locked());
   let policy = input_method_policy(
     &services.input,
     services.text_input.is_active(),
@@ -177,11 +180,16 @@ pub(super) fn route_frame_input(
       }),
       InputNotification::Focus { gained } => {
         if !gained {
-          services
-            .game
-            .with_objects_mut(|objects| services.hit_area.deactivate(objects.ui_mut()));
-          let releases = services.game.focus_lost_input();
-          queue_game_input_releases(services, &mut sessions.lua_events, frame, releases);
+          world
+            .lua_sessions
+            .with_objects_mut(LuaSessionKind::Game, |objects| {
+              services.hit_area.deactivate(objects.ui_mut())
+            });
+          let releases = world
+            .lua_sessions
+            .game_mut()
+            .map_or_else(Vec::new, |game| game.focus_lost_input());
+          queue_game_input_releases(services, world, &mut sessions.lua_events, frame, releases);
           sessions
             .lua_events
             .clear_pending_interactive(LuaSessionKind::Game);
@@ -197,8 +205,11 @@ pub(super) fn route_frame_input(
     };
     if accepts_game_keyboard
       && let Some(data) = data
-      && let Some(token) = services.game.session_token()
-      && let Some(generation) = services.game.input_generation(&data)
+      && let Some(token) = world.lua_sessions.token(LuaSessionKind::Game)
+      && let Some(generation) = world
+        .lua_sessions
+        .game()
+        .and_then(|game| game.input_generation(&data))
     {
       let route = LuaEventRoute::Input { generation };
       if let Err(error) = sessions.lua_events.push_owned(token, frame, data, route) {
@@ -292,8 +303,8 @@ pub(super) fn route_frame_input(
   }
 
   if world.state.current_overlay_kind() == Some(OverlayKind::WindowSizeWarning) {
-    let screensaver_was_active = services.screensaver.is_active();
-    let game_was_active = services.game.is_active();
+    let screensaver_was_active = world.lua_sessions.is_active(LuaSessionKind::Screensaver);
+    let game_was_active = world.lua_sessions.is_active(LuaSessionKind::Game);
     load_window_size_action_map(services);
     services.input.dispatch_action_events(&mut services.log);
     route_input_events(services, world, sessions);
@@ -303,16 +314,16 @@ pub(super) fn route_frame_input(
         .runtime()
         .is_none_or(|runtime| runtime.overlays().get(OverlayKind::Screensaver).is_none())
     {
-      if let Some(id) = services.screensaver.stop() {
+      if let Some(id) = world.lua_sessions.stop(LuaSessionKind::Screensaver) {
         services.log.close_session(id);
       }
-      synchronize_lua_event_sessions(services, &mut sessions.lua_events);
+      synchronize_lua_event_sessions(services, world, &mut sessions.lua_events);
     }
     if game_was_active && world.state.is_host_mode() {
-      if let Some(id) = services.game.stop() {
+      if let Some(id) = world.lua_sessions.stop(LuaSessionKind::Game) {
         services.log.close_session(id);
       }
-      synchronize_lua_event_sessions(services, &mut sessions.lua_events);
+      synchronize_lua_event_sessions(services, world, &mut sessions.lua_events);
     }
   } else if world.state.current_overlay_kind() == Some(OverlayKind::GameWarning) {
     load_game_warning_action_map(services);
@@ -433,21 +444,23 @@ pub(super) fn route_frame_input(
     let _ = services.input.drain_system_events();
   } else if world.state.is_game_mode() {
     if accepts_game_keyboard && world.state.current_overlay_kind().is_none() {
-      services.game.with_objects_mut(|objects| {
-        for notification in &notifications {
-          match notification {
-            InputNotification::Text { text } => objects.route_input_text(text),
-            InputNotification::TerminalKey(key) => {
-              objects.route_input_key(&mut services.clipboard.borrow_mut(), *key)
+      world
+        .lua_sessions
+        .with_objects_mut(LuaSessionKind::Game, |objects| {
+          for notification in &notifications {
+            match notification {
+              InputNotification::Text { text } => objects.route_input_text(text),
+              InputNotification::TerminalKey(key) => {
+                objects.route_input_key(&mut services.clipboard.borrow_mut(), *key)
+              }
+              _ => {}
             }
-            _ => {}
           }
-        }
-      });
-      if let Some(token) = services.game.session_token() {
-        let events = services
-          .game
-          .with_objects_mut(|objects| objects.take_widget_events())
+        });
+      if let Some(token) = world.lua_sessions.token(LuaSessionKind::Game) {
+        let events = world
+          .lua_sessions
+          .with_objects_mut(LuaSessionKind::Game, |objects| objects.take_widget_events())
           .unwrap_or_default();
         for data in events {
           if let Err(error) =
@@ -464,11 +477,11 @@ pub(super) fn route_frame_input(
     for event in services.input.drain_system_events() {
       if let SystemEvent::Mouse(mouse) = event
         && allow_mouse
-        && let Some(token) = services.game.session_token()
+        && let Some(token) = world.lua_sessions.token(LuaSessionKind::Game)
       {
-        let events = services
-          .game
-          .with_objects_mut(|objects| {
+        let events = world
+          .lua_sessions
+          .with_objects_mut(LuaSessionKind::Game, |objects| {
             let mut events = objects.route_widget_mouse(&services.canvas, mouse);
             events.extend(objects.route_canvas_mouse(&services.canvas, mouse));
             events
@@ -476,7 +489,11 @@ pub(super) fn route_frame_input(
           .unwrap_or_default();
         for data in events {
           let route = if matches!(data, LuaEventData::Mouse { .. }) {
-            let Some(generation) = services.game.input_generation(&data) else {
+            let Some(generation) = world
+              .lua_sessions
+              .game()
+              .and_then(|game| game.input_generation(&data))
+            else {
               continue;
             };
             LuaEventRoute::Input { generation }

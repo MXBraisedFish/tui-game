@@ -27,9 +27,7 @@ use std::rc::Rc;
 /// * `table` - The table service instance used by this owner.
 /// * `input` - The input service instance used by this owner.
 /// * `input_method` - The input method service instance used by this owner.
-/// * `game` - The game service instance used by this owner.
 /// * `image` - The image service instance used by this owner.
-/// * `screensaver` - The screensaver service instance used by this owner.
 /// * `storage` - The storage service instance used by this owner.
 /// * `export` - The export service instance used by this owner.
 /// * `lua` - The Lua service instance used by this owner.
@@ -78,18 +76,10 @@ pub struct EngineServices {
   pub input: InputService,
   /// The input method service instance used by this owner.
   pub input_method: Rc<RefCell<InputMethodService>>,
-  /// A required player save failed.
-  pub important_write_failed: bool,
-  /// Per-session measurements from the previous frame (game, screensaver).
-  pub previous_lua_frame: [Option<tg_service_lua::LuaFrameStats>; 2],
-  /// The game service instance used by this owner.
-  pub game: GameService,
   /// The image service instance used by this owner.
   pub image: ImageService,
   /// Non-blocking package icon/banner preview cache fed by asynchronous image tasks.
   pub package_previews: PackagePreviewCache,
-  /// The screensaver service instance used by this owner.
-  pub screensaver: ScreensaverService,
   /// The storage service instance used by this owner.
   pub storage: StorageService,
   /// The export service instance used by this owner.
@@ -175,12 +165,8 @@ impl EngineServices {
       popup: PopupService::new(),
       input: InputService::new(),
       input_method: Rc::new(RefCell::new(InputMethodService::new())),
-      important_write_failed: false,
-      previous_lua_frame: [None; 2],
-      game: GameService::new(),
       image: ImageService::new(Some(image_cache_dir)),
       package_previews: PackagePreviewCache::new(),
-      screensaver: ScreensaverService::new(),
       storage,
       export: ExportService::new(),
       lua: LuaService::new(),

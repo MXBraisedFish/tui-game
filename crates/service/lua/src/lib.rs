@@ -27,6 +27,7 @@ pub struct LuaFrameStats {
 pub const LUA_RELEASE: &str = "5.4";
 
 mod api;
+mod controller;
 mod effects;
 mod events;
 mod game;

@@ -122,7 +122,9 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
     save_game_enabled: true,
     save_best_enabled: false,
   };
-  services.game.start(game, game_id.clone(), options, None);
+  world
+    .lua_sessions
+    .start_game(game, game_id.clone(), options, None);
   world
     .state
     .runtime_mut()
@@ -133,10 +135,9 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
   assert_eq!(presentation_limit(&services, &world), Some(120));
   let mut broker = LuaEventBroker::new();
   let mut scheduler = FrameScheduler::default();
-  let mut clocks = SessionClocks::default();
   let start = Instant::now();
-  let owner = visible_script(&services, &world);
-  synchronize_lua_event_sessions(&mut services, &mut broker);
+  let owner = visible_script(&world);
+  synchronize_lua_event_sessions(&mut services, &world, &mut broker);
   broker
     .push_owned(
       owner.unwrap(),
@@ -169,12 +170,17 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
       .deadline(limit)
       .is_none_or(|deadline| now >= deadline)
     {
-      clocks.advance(&mut services, &mut world, &mut broker, now);
+      advance_lua_frames(&mut services, &mut world, &mut broker, now);
       scheduler.begin(now, limit);
       render_lua_session(&mut services, &mut world, &mut broker, owner);
     }
   }
-  let counts = services.game.save_game().unwrap().unwrap();
+  let counts = world
+    .lua_sessions
+    .game_mut()
+    .map_or(Ok(None), |game| game.save_game())
+    .unwrap()
+    .unwrap();
   assert_eq!(counts["updates"], 600);
   assert_eq!(counts["frames"], 11);
 
@@ -191,20 +197,24 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
     .unwrap();
   dispatch_lua_events(&mut services, &mut world, &mut broker);
   assert_eq!(presentation_limit(&services, &world), Some(120));
-  services.screensaver.start(saver, saver_id.clone(), None);
+  world
+    .lua_sessions
+    .start_screensaver(saver, saver_id.clone(), None);
   world.state.push_screensaver_overlay(0, 0);
   assert_eq!(presentation_limit(&services, &world), Some(10));
-  let owner = visible_script(&services, &world);
+  let owner = visible_script(&world);
   render_lua_session(&mut services, &mut world, &mut broker, owner);
-  assert!(!services.screensaver.is_active());
+  assert!(!world.lua_sessions.is_active(LuaSessionKind::Screensaver));
   assert_eq!(presentation_limit(&services, &world), Some(120));
-  services.game.stop();
+  world.lua_sessions.stop(LuaSessionKind::Game);
   world.state.take_overlay_transitions();
-  services
-    .game
-    .start(hidden_game, game_id.clone(), options, None);
-  services.screensaver.start(hidden_saver, saver_id, None);
-  synchronize_lua_event_sessions(&mut services, &mut broker);
+  world
+    .lua_sessions
+    .start_game(hidden_game, game_id.clone(), options, None);
+  world
+    .lua_sessions
+    .start_screensaver(hidden_saver, saver_id, None);
+  synchronize_lua_event_sessions(&mut services, &world, &mut broker);
   world.state.push_screensaver_overlay(40, 20);
   world.state.push_copy_mode_overlay();
   world.state.push_copy_mode_overlay();
@@ -215,24 +225,24 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
     let now = base + Duration::from_millis(tick);
     if tick > 0 {
       let elapsed = Duration::from_millis(1);
-      let time = &services.time;
-      let animation = &services.animation;
-      services
-        .game
-        .with_objects_mut(|pool| update_lua_object_pool(pool, time, animation, elapsed));
-      services
-        .screensaver
-        .with_objects_mut(|pool| update_lua_object_pool(pool, time, animation, elapsed));
-      queue_lua_object_events(&mut services, &mut broker, 100 + tick);
+      world
+        .lua_sessions
+        .advance_objects(&services.time, &services.animation, elapsed);
+      queue_lua_object_events(&mut services, &world, &mut broker, 100 + tick);
       dispatch_lua_events(&mut services, &mut world, &mut broker);
       update_lua_sessions(&mut services, &mut world, &mut broker, elapsed);
     }
-    clocks.advance(&mut services, &mut world, &mut broker, now);
-    let visible = visible_script(&services, &world);
+    advance_lua_frames(&mut services, &mut world, &mut broker, now);
+    let visible = visible_script(&world);
     assert!(visible.is_none());
     render_lua_session(&mut services, &mut world, &mut broker, visible);
   }
-  let counts = services.game.save_game().unwrap().unwrap();
+  let counts = world
+    .lua_sessions
+    .game_mut()
+    .map_or(Ok(None), |game| game.save_game())
+    .unwrap()
+    .unwrap();
   assert_eq!(counts["updates"], 600);
   assert_eq!(counts["frames"], 301);
   assert_eq!(counts["renders"], 0);
@@ -250,36 +260,59 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
   manage_window_size_overlay(&services, &mut world);
   queue_lua_overlay_transitions(&mut services, &mut world, &mut broker, 10102);
   dispatch_lua_events(&mut services, &mut world, &mut broker);
-  assert_eq!(services.screensaver.effective_fps_limit(), Some(11));
-  services.screensaver.stop();
+  assert_eq!(
+    world
+      .lua_sessions
+      .effective_fps_limit(LuaSessionKind::Screensaver),
+    Some(11)
+  );
+  world.lua_sessions.stop(LuaSessionKind::Screensaver);
   world.state.pop_overlay();
   queue_lua_overlay_transitions(&mut services, &mut world, &mut broker, 10103);
   dispatch_lua_events(&mut services, &mut world, &mut broker);
-  let owner = visible_script(&services, &world);
+  let owner = visible_script(&world);
   render_lua_session(&mut services, &mut world, &mut broker, owner);
-  let counts = services.game.save_game().unwrap().unwrap();
+  let counts = world
+    .lua_sessions
+    .game_mut()
+    .map_or(Ok(None), |game| game.save_game())
+    .unwrap()
+    .unwrap();
   assert_eq!(counts["edges"], 2);
   assert_eq!(counts["renders"], 1);
-  services.game.stop();
+  world.lua_sessions.stop(LuaSessionKind::Game);
   world
     .state
     .runtime_mut()
     .unwrap()
     .set_main_host(MainHostState::Host(return_host));
   assert_eq!(presentation_limit(&services, &world), Some(120));
-  services.game.start(replacement, game_id, options, None);
+  world
+    .lua_sessions
+    .start_game(replacement, game_id, options, None);
+  assert_ne!(world.lua_sessions.token(LuaSessionKind::Game), owner);
+  assert_eq!(world.lua_sessions.tokens().count(), 1);
+  assert!(
+    world
+      .lua_sessions
+      .advance_frame(owner.unwrap(), base + Duration::from_secs(12))
+      .is_none()
+  );
   handle_lua_queue_overflow(&mut services, &mut world, owner.unwrap());
-  assert!(services.game.is_active());
-  assert_eq!(services.game.effective_fps_limit(), Some(60));
+  assert!(world.lua_sessions.is_active(LuaSessionKind::Game));
+  assert_eq!(
+    world.lua_sessions.effective_fps_limit(LuaSessionKind::Game),
+    Some(60)
+  );
   world.state.push_copy_mode_overlay();
-  synchronize_lua_event_sessions(&mut services, &mut broker);
-  clocks.advance(
+  synchronize_lua_event_sessions(&mut services, &world, &mut broker);
+  advance_lua_frames(
     &mut services,
     &mut world,
     &mut broker,
     base + Duration::from_secs(12),
   );
-  assert!(!services.game.is_active());
+  assert!(!world.lua_sessions.is_active(LuaSessionKind::Game));
   assert_eq!(
     world.state.current_overlay_kind(),
     Some(OverlayKind::CopyMode)
@@ -295,4 +328,106 @@ fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
   );
   drop(services);
   std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn shutdown_closes_both_active_lua_logs_and_reports_failed_writes() {
+  use crate::host_engine::services::LogSessionKind;
+
+  for important_write_failed in [false, true] {
+    let root = std::env::temp_dir().join(format!(
+      "tg-lua-shutdown-{}-{important_write_failed}",
+      std::process::id()
+    ));
+    std::fs::create_dir_all(root.join("data/profiles")).unwrap();
+    let entry_path = root.join("main.lua");
+    std::fs::write(
+      &entry_path,
+      r#"
+        function Init() end
+        function HandleEvent() end
+        function Update() end
+        function UpdateFrame() end
+        function Render() end
+      "#,
+    )
+    .unwrap();
+    let mut services = EngineServices::for_test(root.clone());
+    services
+      .log
+      .set_output_path(root.join("data/log/main.log"))
+      .unwrap();
+    let mut world = RuntimeWorld::new();
+    world.state.enter_runtime();
+    world.important_write_failed = important_write_failed;
+
+    let mut paths = Vec::new();
+    for (kind, package_type, log_kind) in [
+      (
+        LuaSessionKind::Game,
+        PackageType::Game,
+        LogSessionKind::Game,
+      ),
+      (
+        LuaSessionKind::Screensaver,
+        PackageType::Screensaver,
+        LogSessionKind::Screensaver,
+      ),
+    ] {
+      let package = PackageId::new(PackageSource::Mod, package_type, "shutdown").unwrap();
+      let log_id = services.log.open_session(log_kind, &package).unwrap();
+      paths.push(services.log.package_log_path(&package).unwrap());
+      let session = services
+        .lua
+        .create_session_with_api(
+          LuaSessionSpec {
+            package_id: package.mod_id.clone(),
+            session_kind: kind,
+            entry_path: entry_path.clone(),
+            fixed_delta: Duration::from_secs_f64(1.0 / 60.0),
+            base_size: Size {
+              width: 20,
+              height: 8,
+            },
+            continue_data: None,
+            best_data: None,
+            save_game_enabled: false,
+            save_best_enabled: false,
+          },
+          LuaApiConfig::default(),
+        )
+        .unwrap();
+      match kind {
+        LuaSessionKind::Game => world.lua_sessions.start_game(
+          session,
+          package,
+          GameStartOptions {
+            target_fps: None,
+            min_size: Size::default(),
+            save_game_enabled: false,
+            save_best_enabled: false,
+          },
+          Some(log_id),
+        ),
+        LuaSessionKind::Screensaver => {
+          world
+            .lua_sessions
+            .start_screensaver(session, package, Some(log_id))
+        }
+      };
+      assert!(world.lua_sessions.has_objects(kind));
+    }
+    assert_eq!(world.lua_sessions.tokens().count(), 2);
+    assert_eq!(
+      crate::host_engine::shutdown::close(&mut services, world, ExitState::new()).unwrap(),
+      !important_write_failed
+    );
+    for path in paths {
+      let log = std::fs::read_to_string(path).unwrap();
+      assert_eq!(log.matches("[started=").count(), 1);
+      assert_eq!(log.matches("[ended=").count(), 1);
+    }
+    drop(services);
+    std::fs::remove_dir_all(root).unwrap();
+  }
 }

@@ -28,7 +28,7 @@ pub fn close(
 ) -> Result<bool, HostFault> {
   world.state.enter_shutdown();
   let mut cleanup = Cleanup {
-    complete: !services.important_write_failed,
+    complete: !world.important_write_failed,
     first_fault: None,
   };
   let deadline = Instant::now() + Duration::from_secs(10);
@@ -39,16 +39,15 @@ pub fn close(
     || services.terminal.try_exit(),
     TerminalService::force_restore,
   );
-  cleanup.run(HostFaultDomain::Shutdown, || {
-    if let Some(id) = services.screensaver.stop() {
-      services.log.close_session(id);
-    }
-  });
-  cleanup.run(HostFaultDomain::Shutdown, || {
-    if let Some(id) = services.game.stop() {
-      services.log.close_session(id);
-    }
-  });
+  let (logs, faults) = world.lua_sessions.stop_all_sessions();
+  for fault in faults {
+    cleanup.record_fault(fault);
+  }
+  for log in logs {
+    cleanup.run(HostFaultDomain::Shutdown, || {
+      services.log.close_session(log)
+    });
+  }
 
   let write_barrier = cleanup.run(HostFaultDomain::Shutdown, || {
     services.async_runtime.write_barrier()
@@ -146,13 +145,17 @@ impl Cleanup {
     match catch_host_fault(domain, operation) {
       Ok(value) => Some(value),
       Err(fault) => {
-        self.complete = false;
-        let _ = writeln!(io::stderr(), "Shutdown: {fault}");
-        if self.first_fault.is_none() {
-          self.first_fault = Some(fault);
-        }
+        self.record_fault(fault);
         None
       }
+    }
+  }
+
+  fn record_fault(&mut self, fault: HostFault) {
+    self.complete = false;
+    let _ = writeln!(io::stderr(), "Shutdown: {fault}");
+    if self.first_fault.is_none() {
+      self.first_fault = Some(fault);
     }
   }
 

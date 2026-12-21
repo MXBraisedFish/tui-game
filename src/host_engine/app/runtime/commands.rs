@@ -319,7 +319,7 @@ pub(super) fn start_game(
     );
     return false;
   }
-  if let Some(previous) = services.game.start(
+  if let Some(previous) = world.lua_sessions.start_game(
     session,
     package.id.clone(),
     crate::host_engine::services::GameStartOptions {
@@ -1076,7 +1076,8 @@ pub(super) fn apply_clear_warning_command(
       || (matches!(
         target,
         ClearWarningTarget::Data | ClearWarningTarget::Profile | ClearWarningTarget::Mod
-      ) && (services.game.is_active() || services.screensaver.is_active()))
+      ) && (world.lua_sessions.is_active(LuaSessionKind::Game)
+        || world.lua_sessions.is_active(LuaSessionKind::Screensaver)))
     {
       storage_notice(services, "busy");
       return;

@@ -8,13 +8,11 @@ use tg_core_package_id::{PackageId, PackageSource};
 use tg_service_layout::Size;
 use tg_service_log::LogSessionId;
 
+use super::controller::{LuaSessionController, session_operations};
 use super::{
   LuaDrawCommand, LuaEventDelivery, LuaExecutionStats, LuaHostCommand, LuaObjectPool, LuaSession,
   LuaSessionError, LuaSessionKind, LuaSessionState, LuaSessionToken,
 };
-
-const MAX_REAL_DELTA: Duration = Duration::from_millis(250);
-const MAX_FIXED_UPDATES_PER_FRAME: usize = 8;
 
 /// The Lua session diagnostics representation used by this module.
 ///
@@ -66,34 +64,24 @@ pub struct GameStartOptions {
 
 /// The lifecycle owner of one active game session and its save results.
 pub struct GameService {
-  session: Option<LuaSession>,
-  package: Option<PackageId>,
+  controller: LuaSessionController,
   target_fps: Option<u32>,
   min_size: Size,
   save_game_enabled: bool,
   save_best_enabled: bool,
-  accumulator: Duration,
-  generation: u64,
-  log_session: Option<LogSessionId>,
 }
 
 impl GameService {
-  /// Collect samples before delivering the next frame.
-  pub fn take_frame_stats(&self) -> Option<crate::LuaFrameStats> {
-    self.session.as_ref().map(LuaSession::take_frame_stats)
-  }
+  session_operations!();
+
   /// Create a game service with its initial state.
   pub fn new() -> Self {
     Self {
-      session: None,
-      package: None,
+      controller: LuaSessionController::new(LuaSessionKind::Game),
       target_fps: None,
       min_size: Size::default(),
       save_game_enabled: false,
       save_best_enabled: false,
-      accumulator: Duration::ZERO,
-      generation: 0,
-      log_session: None,
     }
   }
 
@@ -112,105 +100,36 @@ impl GameService {
     options: GameStartOptions,
     log_session: Option<LogSessionId>,
   ) -> Option<LogSessionId> {
-    let previous_log = self.stop();
-    self.generation = self.generation.wrapping_add(1).max(1);
-    self.package = Some(package);
+    let previous_log = self.controller.start(session, package, log_session);
     self.target_fps = options.target_fps;
     self.min_size = options.min_size;
     self.save_game_enabled = options.save_game_enabled;
     self.save_best_enabled = options.save_best_enabled;
-    self.accumulator = Duration::ZERO;
-    self.session = Some(session);
-    self.log_session = log_session;
     previous_log
   }
 
   /// Stop the game state addressed by this operation.
   pub fn stop(&mut self) -> Option<LogSessionId> {
-    self.package = None;
-    let log_session = self.log_session.take();
-    if let Some(mut session) = self.session.take() {
-      session.stop();
-    }
+    let log = self.controller.stop();
     self.target_fps = None;
     self.min_size = Size::default();
     self.save_game_enabled = false;
     self.save_best_enabled = false;
-    self.accumulator = Duration::ZERO;
-    log_session
-  }
-
-  /// Return the current log session.
-  pub fn log_session(&self) -> Option<LogSessionId> {
-    self.log_session
+    log
   }
 
   /// Return the state for the addressed object.
   pub fn state(&self) -> GameSessionState {
-    match self.session.as_ref().map(LuaSession::state) {
+    match self.controller.session.as_ref().map(LuaSession::state) {
       Some(LuaSessionState::Running) => GameSessionState::Running,
       Some(LuaSessionState::Faulted) => GameSessionState::Faulted,
       _ => GameSessionState::Inactive,
     }
   }
 
-  /// Report whether this game service is active.
-  pub fn is_active(&self) -> bool {
-    self.session.is_some()
-  }
-
-  /// Return the current package id.
-  pub fn package_id(&self) -> Option<&str> {
-    self.package.as_ref().map(|package| package.mod_id.as_str())
-  }
-
-  /// Return the current package.
-  pub fn package(&self) -> Option<&PackageId> {
-    self.package.as_ref()
-  }
-
-  /// Return the current session token.
-  pub fn session_token(&self) -> Option<LuaSessionToken> {
-    self.session.as_ref().map(|_| LuaSessionToken {
-      kind: LuaSessionKind::Game,
-      generation: self.generation,
-    })
-  }
-
-  /// Return the current diagnostics.
-  pub fn diagnostics(&self) -> Option<LuaSessionDiagnostics> {
-    self.session.as_ref().map(|session| LuaSessionDiagnostics {
-      entry_path: session.entry_path().to_path_buf(),
-      stats: session.last_stats(),
-      memory_bytes: session.memory_used(),
-    })
-  }
-
-  /// Update the base dimensions exposed to subsequent script drawing callbacks.
-  pub fn set_base_size(&mut self, size: Size) {
-    if let Some(session) = self.session.as_mut() {
-      session.set_base_size(size);
-    }
-  }
-
   /// Return the current package source.
   pub fn package_source(&self) -> Option<&PackageSource> {
-    self.package.as_ref().map(|package| &package.source)
-  }
-
-  /// Report whether the session owns a host object pool.
-  pub fn has_objects(&self) -> bool {
-    self.session.as_ref().is_some_and(LuaSession::has_objects)
-  }
-
-  /// Read the session-owned object pool through the supplied callback when it exists.
-  pub fn with_objects<R>(&self, operation: impl FnOnce(&LuaObjectPool) -> R) -> Option<R> {
-    self.session.as_ref()?.with_objects(operation)
-  }
-
-  /// Mutate the session-owned object pool through the supplied callback when it exists.
-  pub fn with_objects_mut<R>(&self, operation: impl FnOnce(&mut LuaObjectPool) -> R) -> Option<R> {
-    self.session.as_ref()?.with_objects_mut(operation)
+    self.controller.package().map(|package| &package.source)
   }
 
   /// Return the package's requested frame-rate limit, if one was declared.
@@ -223,22 +142,10 @@ impl GameService {
     self.min_size
   }
 
-  /// Deliver one owned event to its callback or HandleEvent under the session budget.
-  ///
-  /// # Errors
-  ///
-  /// Return a session error for invalid session state, callback failures, invalid script data, or
-  /// execution/memory budget exhaustion.
-  pub fn dispatch_event(&mut self, delivery: &LuaEventDelivery) -> Result<(), LuaSessionError> {
-    let Some(session) = self.session.as_mut() else {
-      return Ok(());
-    };
-    session.dispatch_event(delivery)
-  }
-
   /// Return the active input subscription generation, or `None` when input is rejected.
   pub fn input_generation(&self, data: &crate::LuaEventData) -> Option<u64> {
     self
+      .controller
       .session
       .as_ref()
       .and_then(|session| session.input_generation(data))
@@ -247,6 +154,7 @@ impl GameService {
   /// Report the current game's input-method preference, defaulting to a restriction.
   pub fn input_method_locked(&self) -> bool {
     self
+      .controller
       .session
       .as_ref()
       .is_none_or(LuaSession::input_method_locked)
@@ -255,6 +163,7 @@ impl GameService {
   /// Close live game input and collect releases before an ownership boundary.
   pub fn close_input(&mut self, actions: bool, keys: bool) -> Vec<crate::LuaEventData> {
     self
+      .controller
       .session
       .as_mut()
       .map_or_else(Vec::new, |session| session.close_input(actions, keys))
@@ -263,6 +172,7 @@ impl GameService {
   /// Forget game input on terminal focus loss or overlay takeover under its session policy.
   pub fn focus_lost_input(&mut self) -> Vec<crate::LuaEventData> {
     self
+      .controller
       .session
       .as_mut()
       .map_or_else(Vec::new, LuaSession::focus_lost_input)
@@ -271,59 +181,10 @@ impl GameService {
   /// Drain closing releases created by a script subscription change.
   pub fn take_input_releases(&mut self) -> Vec<crate::LuaEventData> {
     self
+      .controller
       .session
       .as_mut()
       .map_or_else(Vec::new, LuaSession::take_input_releases)
-  }
-
-  /// Execute fixed 60 Hz updates, returning the fixed-update count.
-  ///
-  /// # Errors
-  ///
-  /// Return a session error for invalid session state, callback failures, invalid script data, or
-  /// execution/memory budget exhaustion.
-  pub fn advance(&mut self, real_delta: Duration) -> Result<usize, LuaSessionError> {
-    let Some(session) = self.session.as_mut() else {
-      return Ok(0);
-    };
-    let real_delta = real_delta.min(MAX_REAL_DELTA);
-    let fixed_delta = Duration::from_secs_f64(1.0 / 60.0);
-    self.accumulator = self.accumulator.saturating_add(real_delta);
-
-    let mut updates = 0;
-    while self.accumulator >= fixed_delta && updates < MAX_FIXED_UPDATES_PER_FRAME {
-      session.update()?;
-      self.accumulator = self.accumulator.saturating_sub(fixed_delta);
-      updates += 1;
-    }
-    if updates == MAX_FIXED_UPDATES_PER_FRAME && self.accumulator >= fixed_delta {
-      self.accumulator =
-        Duration::from_secs_f64(self.accumulator.as_secs_f64() % fixed_delta.as_secs_f64());
-    }
-    Ok(updates)
-  }
-
-  /// Return how soon the next fixed update will be due for this session.
-  pub fn time_until_update(&self) -> Option<Duration> {
-    let fixed_delta = Duration::from_secs_f64(1.0 / 60.0);
-    self
-      .session
-      .as_ref()
-      .map(|_| fixed_delta.saturating_sub(self.accumulator))
-  }
-
-  /// Run the frame update immediately before rendering, using an independent presentation delta.
-  ///
-  /// # Errors
-  ///
-  /// Propagate frame callback failures and exceeded execution budgets.
-  pub fn update_frame(&mut self, elapsed: Duration) -> Result<(), LuaSessionError> {
-    let fixed_delta = Duration::from_secs_f64(1.0 / 60.0);
-    let alpha = self.accumulator.as_secs_f64() / fixed_delta.as_secs_f64();
-    self
-      .session
-      .as_mut()
-      .map_or(Ok(()), |session| session.update_frame(elapsed, alpha))
   }
 
   /// Publish the same action snapshots used by input routing and the Lua key hint queries.
@@ -339,84 +200,9 @@ impl GameService {
     defaults: std::collections::HashMap<String, Vec<Vec<String>>>,
     provenance: crate::LuaKeyboardProvenance,
   ) {
-    if let Some(session) = &self.session {
+    if let Some(session) = &self.controller.session {
       session.replace_keyboard_bindings(effective, defaults, provenance);
     }
-  }
-
-  /// Update the player frame limit available to the active session.
-  pub fn set_player_fps_limit(&self, limit: Option<u16>) {
-    if let Some(session) = &self.session {
-      session.set_player_fps_limit(limit);
-    }
-  }
-
-  /// Return the current effective frame rate limit.
-  pub fn effective_fps_limit(&self) -> Option<u16> {
-    self
-      .session
-      .as_ref()
-      .and_then(LuaSession::effective_fps_limit)
-  }
-
-  /// Record one finished presentation for this owner.
-  pub fn record_presented_frame(&self, now: std::time::Instant) {
-    if let Some(session) = &self.session {
-      session.record_presented_frame(now);
-    }
-  }
-
-  /// Start frame measurements again when the visual owner changes.
-  pub fn reset_frame_samples(&self) {
-    if let Some(session) = &self.session {
-      session.reset_frame_samples();
-    }
-  }
-
-  /// Invoke the script Render callback and collect bounded draw commands for the frame.
-  ///
-  /// # Errors
-  ///
-  /// Return a session error for invalid session state, callback failures, invalid script data, or
-  /// execution/memory budget exhaustion.
-  pub fn render(&mut self) -> Result<(), LuaSessionError> {
-    let Some(session) = self.session.as_mut() else {
-      return Ok(());
-    };
-    session.render()
-  }
-
-  /// Replay this game's prepared drawing frame and budgeted character shaders.
-  ///
-  /// # Errors
-  ///
-  /// Propagate drawing, shader validation, or execution-budget failures from the session.
-  pub fn replay_draw_commands(
-    &mut self,
-    render: &mut tg_service_render::RenderService,
-    canvas: &mut tg_service_canvas::CanvasService,
-  ) -> Result<(), LuaSessionError> {
-    self.session.as_mut().map_or(Ok(()), |session| {
-      session.replay_draw_commands(render, canvas)
-    })
-  }
-
-  /// Drain host commands produced by the session callbacks.
-  pub fn take_host_commands(&mut self) -> Vec<LuaHostCommand> {
-    self
-      .session
-      .as_mut()
-      .map(LuaSession::take_host_commands)
-      .unwrap_or_default()
-  }
-
-  /// Drain the structured drawing commands produced for the current frame.
-  pub fn take_draw_commands(&mut self) -> Vec<LuaDrawCommand> {
-    self
-      .session
-      .as_mut()
-      .map(LuaSession::take_draw_commands)
-      .unwrap_or_default()
   }
 
   /// Invoke the game-save callback and return its validated serializable result.
@@ -430,6 +216,7 @@ impl GameService {
       return Ok(None);
     }
     self
+      .controller
       .session
       .as_mut()
       .map_or(Ok(None), LuaSession::save_game)
@@ -446,6 +233,7 @@ impl GameService {
       return Ok(None);
     }
     self
+      .controller
       .session
       .as_mut()
       .map_or(Ok(None), LuaSession::save_best)
@@ -598,6 +386,7 @@ mod tests {
     );
     let first = service.session_token().unwrap();
     assert!(service.has_objects());
+    assert_eq!(service.advance(Duration::from_millis(15)).unwrap(), 0);
     service.stop();
     assert!(service.session_token().is_none());
     assert!(!service.has_objects());
@@ -619,6 +408,8 @@ mod tests {
     let second = service.session_token().unwrap();
     assert_eq!(first.kind, LuaSessionKind::Game);
     assert_eq!(second.kind, LuaSessionKind::Game);
-    assert_ne!(first.generation, second.generation);
+    assert_eq!(second.generation, first.generation + 1);
+    assert_eq!(service.advance(Duration::from_millis(16)).unwrap(), 0);
+    assert_eq!(service.advance(Duration::from_millis(1)).unwrap(), 1);
   }
 }

@@ -69,10 +69,10 @@ pub(super) fn toggle_screensaver(
     .runtime()
     .is_some_and(|runtime| runtime.overlays().get(OverlayKind::Screensaver).is_some());
   if screensaver_active {
-    if let Some(id) = services.screensaver.stop() {
+    if let Some(id) = world.lua_sessions.stop(LuaSessionKind::Screensaver) {
       services.log.close_session(id);
     }
-    synchronize_lua_event_sessions(services, lua_events);
+    synchronize_lua_event_sessions(services, world, lua_events);
     let _ = world
       .state
       .remove_overlay_kind(OverlayKind::WindowSizeWarning);
@@ -179,13 +179,14 @@ pub(super) fn start_screensaver_session(
       return false;
     }
   };
-  if let Some(previous) = services
-    .screensaver
-    .start(session, package.id.clone(), session_log)
+  if let Some(previous) =
+    world
+      .lua_sessions
+      .start_screensaver(session, package.id.clone(), session_log)
   {
     services.log.close_session(previous);
   }
-  synchronize_lua_event_sessions(services, lua_events);
+  synchronize_lua_event_sessions(services, world, lua_events);
   let _ = world
     .state
     .remove_overlay_kind(OverlayKind::WindowSizeWarning);

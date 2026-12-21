@@ -7,7 +7,7 @@ use super::*;
 pub(super) fn manage_window_size_overlay(services: &EngineServices, world: &mut RuntimeWorld) {
   // Keep the underlying size warning current even while capture owns the screen.
   let physical = services.layout.physical_size();
-  let required_base = get_min_base_size(services, world);
+  let required_base = get_min_base_size(world);
   let screensaver_overlay_active = world
     .state
     .runtime()
@@ -49,7 +49,7 @@ fn base_size_is_too_small(current: Size, required: (u64, u64)) -> bool {
   u64::from(current.width) < required.0 || u64::from(current.height) < required.1
 }
 
-fn get_min_base_size(services: &EngineServices, world: &RuntimeWorld) -> (u64, u64) {
+fn get_min_base_size(world: &RuntimeWorld) -> (u64, u64) {
   let runtime = world.state.runtime();
   let screensaver_size = runtime
     .and_then(|runtime| runtime.overlays().get(OverlayKind::Screensaver))
@@ -66,7 +66,7 @@ fn get_min_base_size(services: &EngineServices, world: &RuntimeWorld) -> (u64, u
 
   select_required_base_size(
     screensaver_size,
-    services.screensaver.is_active(),
+    world.lua_sessions.is_active(LuaSessionKind::Screensaver),
     ordinary_overlay_active,
     world.state.is_host_mode(),
     game_size,

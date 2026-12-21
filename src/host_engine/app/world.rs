@@ -1,7 +1,7 @@
 //! Application state retained across lifecycle phases.
 
-use super::HostMachineState;
 use super::navigation_repeat::NavigationRepeat;
+use super::{HostMachineState, LuaSessionManager};
 use crate::host_engine::core::{EngineClock, PackageId};
 
 /// A selected package and its one-time command-line launch settings.
@@ -23,12 +23,18 @@ pub(super) struct CliSession {
 ///
 /// * `clock` - The clock.
 /// * `state` - The host machine state carried by this runtime world.
+/// * `lua_sessions` - Active Lua sessions and their clocks.
+/// * `important_write_failed` - Whether a required player save failed.
 /// * `pending_new_game` - The pending new game.
 pub struct RuntimeWorld {
   /// The clock.
   pub clock: EngineClock,
   /// The host machine state carried by this runtime world.
   pub state: HostMachineState,
+  /// The active Lua sessions and their clocks.
+  pub lua_sessions: LuaSessionManager,
+  /// Whether a required player save failed.
+  pub important_write_failed: bool,
   /// The pending new game.
   pub pending_new_game: Option<PackageId>,
   /// The repeat timer for navigation on the active page.
@@ -44,6 +50,8 @@ impl RuntimeWorld {
     Self {
       clock: EngineClock::new(),
       state: HostMachineState::new(),
+      lua_sessions: LuaSessionManager::default(),
+      important_write_failed: false,
       pending_new_game: None,
       navigation_repeat: NavigationRepeat::default(),
       cli_launch: None,

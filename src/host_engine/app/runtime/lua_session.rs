@@ -4,11 +4,12 @@ use super::*;
 
 pub(super) fn queue_game_input_releases(
   services: &mut EngineServices,
+  world: &RuntimeWorld,
   router: &mut LuaEventBroker,
   frame: u64,
   releases: Vec<LuaEventData>,
 ) {
-  if let Some(token) = services.game.session_token() {
+  if let Some(token) = world.lua_sessions.token(LuaSessionKind::Game) {
     for data in releases {
       if let Err(error) = router.push_owned(token, frame, data, LuaEventRoute::InputRelease) {
         log_lua_enqueue_error(services, error);
@@ -25,12 +26,12 @@ pub(super) fn dispatch_lua_events(
   for token in router.take_overflowed_sessions() {
     handle_lua_queue_overflow(services, world, token);
   }
-  synchronize_lua_event_sessions(services, router);
+  synchronize_lua_event_sessions(services, world, router);
 
   // Snapshot receivers and batches before callbacks. Closing input releases are the only
   // callback-generated deliveries allowed in this frame, within its existing event budget.
-  let game_owner = services.game.session_token();
-  let screensaver_owner = services.screensaver.session_token();
+  let game_owner = world.lua_sessions.token(LuaSessionKind::Game);
+  let screensaver_owner = world.lua_sessions.token(LuaSessionKind::Screensaver);
   let game_deliveries = router.drain_frame(LuaSessionKind::Game);
   let screensaver_deliveries = router.drain_frame(LuaSessionKind::Screensaver);
   for (kind, owner, deliveries) in [
@@ -46,7 +47,8 @@ pub(super) fn dispatch_lua_events(
     let started = Instant::now();
     let allowance = router.event_allowance(kind, started);
     loop {
-      if world.state.is_shutdown() || world.is_stopped() || owner != session_owner(services, kind) {
+      if world.state.is_shutdown() || world.is_stopped() || owner != world.lua_sessions.token(kind)
+      {
         break;
       }
       if delivered_count >= allowance
@@ -71,15 +73,9 @@ pub(super) fn dispatch_lua_events(
         };
         let size = lua_session_base_size_for_physical(services, kind, physical);
         replace_lua_resize_size(&mut delivery.event.data, size);
-        match kind {
-          LuaSessionKind::Game => services.game.set_base_size(size),
-          LuaSessionKind::Screensaver => services.screensaver.set_base_size(size),
-        }
+        world.lua_sessions.set_base_size(kind, size)
       }
-      let result = match kind {
-        LuaSessionKind::Game => services.game.dispatch_event(&delivery),
-        LuaSessionKind::Screensaver => services.screensaver.dispatch_event(&delivery),
-      };
+      let result = world.lua_sessions.dispatch_event(kind, &delivery);
       if let Err(error) = result {
         handle_lua_fault(services, world, error);
         break;
@@ -104,7 +100,7 @@ pub(super) fn dispatch_lua_events(
       }
     }
   }
-  synchronize_lua_event_sessions(services, router);
+  synchronize_lua_event_sessions(services, world, router);
 }
 
 // Keep complete action lifetimes together when a script postpones ordinary input.
@@ -123,65 +119,29 @@ pub(super) fn defer_script_actions(
 
 pub(super) fn synchronize_lua_event_sessions(
   services: &mut EngineServices,
+  world: &RuntimeWorld,
   router: &mut LuaEventBroker,
 ) {
-  router.synchronize_sessions(
-    services.game.session_token(),
-    services.screensaver.session_token(),
-  );
+  world.lua_sessions.synchronize_events(router);
   services
     .async_runtime
     .cancel_tasks(router.take_orphaned_tasks());
 }
 
-pub(super) fn update_lua_object_pool(
-  objects: &mut crate::host_engine::services::LuaObjectPool,
-  time: &crate::host_engine::services::TimeService,
-  animation: &crate::host_engine::services::AnimationService,
-  frame_delta: Duration,
-) {
-  objects.begin_frame();
-  time.update(&mut objects.runtime_mut().time, frame_delta);
-  animation.update(
-    &mut objects.runtime_mut().animation,
-    crate::host_engine::services::AnimationClock::Ui,
-    frame_delta,
-  );
-  animation.update(
-    &mut objects.runtime_mut().animation,
-    crate::host_engine::services::AnimationClock::Game,
-    frame_delta,
-  );
-}
-
 pub(super) fn queue_lua_object_events(
   services: &mut EngineServices,
+  world: &RuntimeWorld,
   router: &mut LuaEventBroker,
   frame: u64,
 ) {
   router.set_current_frame(frame);
-  for kind in [LuaSessionKind::Game, LuaSessionKind::Screensaver] {
-    let (token, events) = match kind {
-      LuaSessionKind::Game => (
-        services.game.session_token(),
-        services.game.with_objects_mut(|objects| {
-          let mut events = objects.take_timer_events();
-          events.extend(objects.take_widget_events());
-          events
-        }),
-      ),
-      LuaSessionKind::Screensaver => (
-        services.screensaver.session_token(),
-        services.screensaver.with_objects_mut(|objects| {
-          let mut events = objects.take_timer_events();
-          events.extend(objects.take_widget_events());
-          events
-        }),
-      ),
-    };
-    let Some(token) = token else {
-      continue;
-    };
+  for token in world.lua_sessions.tokens() {
+    let kind = token.kind;
+    let events = world.lua_sessions.with_objects_mut(kind, |objects| {
+      let mut events = objects.take_timer_events();
+      events.extend(objects.take_widget_events());
+      events
+    });
     for event in events.unwrap_or_default() {
       if kind == LuaSessionKind::Screensaver
         && matches!(
@@ -203,15 +163,14 @@ pub(super) fn handle_lua_queue_overflow(
   world: &mut RuntimeWorld,
   token: LuaSessionToken,
 ) {
-  if session_owner(services, token.kind) != Some(token) {
+  if world.lua_sessions.token(token.kind) != Some(token) {
     return;
   }
-  let package_id = match token.kind {
-    LuaSessionKind::Game => services.game.package_id(),
-    LuaSessionKind::Screensaver => services.screensaver.package_id(),
-  }
-  .unwrap_or("<stale-session>")
-  .to_string();
+  let package_id = world
+    .lua_sessions
+    .package_id(token.kind)
+    .unwrap_or("<stale-session>")
+    .to_string();
   handle_lua_fault(
     services,
     world,
@@ -249,7 +208,7 @@ pub(super) fn queue_lua_overlay_transitions(
       OverlayStackTransition::ScreensaverCovered | OverlayStackTransition::ScreensaverUncovered
     ) {
       let started = transition == OverlayStackTransition::ScreensaverCovered;
-      if let Some(token) = services.screensaver.session_token()
+      if let Some(token) = world.lua_sessions.token(LuaSessionKind::Screensaver)
         && let Err(error) = router.push_owned(
           token,
           frame,
@@ -263,11 +222,16 @@ pub(super) fn queue_lua_overlay_transitions(
     }
     let started = matches!(transition, OverlayStackTransition::Started);
     if started {
-      services
-        .game
-        .with_objects_mut(|objects| services.hit_area.deactivate(objects.ui_mut()));
-      let releases = services.game.focus_lost_input();
-      queue_game_input_releases(services, router, frame, releases);
+      world
+        .lua_sessions
+        .with_objects_mut(LuaSessionKind::Game, |objects| {
+          services.hit_area.deactivate(objects.ui_mut())
+        });
+      let releases = world
+        .lua_sessions
+        .game_mut()
+        .map_or_else(Vec::new, |game| game.focus_lost_input());
+      queue_game_input_releases(services, world, router, frame, releases);
       // Discard undelivered script input when an overlay acquires interaction ownership.
       router.clear_pending_interactive(LuaSessionKind::Game);
     }
@@ -285,33 +249,30 @@ pub(super) fn update_lua_sessions(
 ) {
   let game_size = lua_session_base_size(services, LuaSessionKind::Game);
   let screensaver_size = lua_session_base_size(services, LuaSessionKind::Screensaver);
-  services.game.set_base_size(game_size);
-  services.screensaver.set_base_size(screensaver_size);
+  world
+    .lua_sessions
+    .set_base_size(LuaSessionKind::Game, game_size);
+  world
+    .lua_sessions
+    .set_base_size(LuaSessionKind::Screensaver, screensaver_size);
 
-  if services.game.is_active()
-    && let Err(error) = services.game.advance(frame_delta)
-  {
-    handle_lua_fault(services, world, error);
+  for kind in [LuaSessionKind::Game, LuaSessionKind::Screensaver] {
+    if world.is_stopped() || world.state.is_shutdown() {
+      break;
+    }
+    if let Err(error) = world.lua_sessions.advance_fixed(kind, frame_delta) {
+      handle_lua_fault(services, world, error);
+    }
+    let _ = apply_lua_host_commands(kind, services, world, router);
   }
-  let _ = apply_lua_host_commands(LuaSessionKind::Game, services, world, router);
-  if world.is_stopped() || world.state.is_shutdown() {
-    return;
-  }
-  if services.screensaver.is_active()
-    && let Err(error) = services.screensaver.advance(frame_delta)
-  {
-    handle_lua_fault(services, world, error);
-  }
-  let _ = apply_lua_host_commands(LuaSessionKind::Screensaver, services, world, router);
 }
 
-pub(super) fn visible_script(
-  services: &EngineServices,
-  world: &RuntimeWorld,
-) -> Option<tg_service_lua::LuaSessionToken> {
+pub(super) fn visible_script(world: &RuntimeWorld) -> Option<tg_service_lua::LuaSessionToken> {
   match world.state.current_overlay_kind() {
-    Some(OverlayKind::Screensaver) => services.screensaver.session_token(),
-    None if world.state.current_ui_kind().is_none() => services.game.session_token(),
+    Some(OverlayKind::Screensaver) => world.lua_sessions.token(LuaSessionKind::Screensaver),
+    None if world.state.current_ui_kind().is_none() => {
+      world.lua_sessions.token(LuaSessionKind::Game)
+    }
     _ => None,
   }
 }
@@ -325,8 +286,8 @@ pub(super) fn player_fps_limit(services: &EngineServices) -> Option<u16> {
 }
 
 pub(super) fn presentation_limit(services: &EngineServices, world: &RuntimeWorld) -> Option<u16> {
-  match visible_script(services, world).map(|token| token.kind) {
-    Some(kind) => session_limit(services, kind),
+  match visible_script(world).map(|token| token.kind) {
+    Some(kind) => world.lua_sessions.effective_fps_limit(kind),
     None => player_fps_limit(services),
   }
 }
@@ -352,89 +313,34 @@ pub(super) fn wait_for_host_work(
   }
 }
 
-#[derive(Default)]
-pub(super) struct SessionClocks {
-  slots: [Option<(tg_service_lua::LuaSessionToken, FrameScheduler)>; 2],
-}
-
-pub(super) fn session_owner(
-  services: &EngineServices,
-  kind: LuaSessionKind,
-) -> Option<tg_service_lua::LuaSessionToken> {
-  match kind {
-    LuaSessionKind::Game => services.game.session_token(),
-    LuaSessionKind::Screensaver => services.screensaver.session_token(),
-  }
-}
-
-impl SessionClocks {
-  pub(super) fn advance(
-    &mut self,
-    services: &mut EngineServices,
-    world: &mut RuntimeWorld,
-    router: &mut LuaEventBroker,
-    now: Instant,
-  ) -> Option<Instant> {
-    let mut wake: Option<Instant> = None;
-    for (slot, kind) in self
-      .slots
-      .iter_mut()
-      .zip([LuaSessionKind::Game, LuaSessionKind::Screensaver])
-    {
-      if world.state.is_shutdown() || world.is_stopped() {
-        break;
-      }
-      let Some(token) = session_owner(services, kind) else {
-        *slot = None;
-        continue;
-      };
-      if slot
-        .as_ref()
-        .is_some_and(|(previous, _)| *previous != token)
-      {
-        *slot = None;
-      }
-      let (_, clock) = slot.get_or_insert_with(|| (token, FrameScheduler::default()));
-      let limit = session_limit(services, kind);
-      if clock.deadline(limit).is_none_or(|deadline| now >= deadline) {
-        let delta = clock.begin(now, limit);
-        let result = match kind {
-          LuaSessionKind::Game => services.game.update_frame(delta),
-          LuaSessionKind::Screensaver => services.screensaver.update_frame(delta),
-        };
-        if let Err(error) = result {
-          handle_lua_fault(services, world, error);
-          continue;
-        }
-        let _ = apply_lua_host_commands(kind, services, world, router);
-      }
-      if session_owner(services, kind) != Some(token) {
-        continue;
-      }
-      if visible_script(services, world) != Some(token) {
-        match kind {
-          LuaSessionKind::Game => {
-            services.game.take_draw_commands();
-          }
-          LuaSessionKind::Screensaver => {
-            services.screensaver.take_draw_commands();
-          }
-        }
-      }
-      // Uncapped sessions run once per host turn without scheduling an extra wakeup.
-      if let Some(deadline) = clock.deadline(session_limit(services, kind)) {
-        wake = Some(wake.map_or(deadline, |old| old.min(deadline)));
-      }
+pub(super) fn advance_lua_frames(
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+  router: &mut LuaEventBroker,
+  now: Instant,
+) -> Option<Instant> {
+  for kind in [LuaSessionKind::Game, LuaSessionKind::Screensaver] {
+    if world.state.is_shutdown() || world.is_stopped() {
+      break;
     }
-    wake
+    let Some(token) = world.lua_sessions.token(kind) else {
+      continue;
+    };
+    match world.lua_sessions.advance_frame(token, now) {
+      Some(Err(error)) => {
+        handle_lua_fault(services, world, error);
+        continue;
+      }
+      Some(Ok(())) => {
+        let _ = apply_lua_host_commands(token.kind, services, world, router);
+      }
+      None => {}
+    }
+    if world.lua_sessions.token(token.kind) == Some(token) && visible_script(world) != Some(token) {
+      world.lua_sessions.discard_draw_commands(token.kind);
+    }
   }
-}
-
-pub(super) fn session_limit(services: &EngineServices, kind: LuaSessionKind) -> Option<u16> {
-  match kind {
-    LuaSessionKind::Game => services.game.effective_fps_limit(),
-    LuaSessionKind::Screensaver => services.screensaver.effective_fps_limit(),
-  }
+  world.lua_sessions.next_frame_deadline()
 }
 
 pub(super) fn render_lua_session(
@@ -446,10 +352,7 @@ pub(super) fn render_lua_session(
   let Some(kind) = owner.map(|token| token.kind) else {
     return;
   };
-  let result = match kind {
-    LuaSessionKind::Game => services.game.render(),
-    LuaSessionKind::Screensaver => services.screensaver.render(),
-  };
+  let result = world.lua_sessions.render(kind);
   if let Err(error) = result {
     handle_lua_fault(services, world, error);
     return;
@@ -495,18 +398,18 @@ pub(super) fn apply_lua_host_commands(
   world: &mut RuntimeWorld,
   router: &mut LuaEventBroker,
 ) -> LuaEventFlow {
-  let owner = session_owner(services, kind);
-  let commands = take_lua_host_commands(kind, services);
+  let owner = world.lua_sessions.token(kind);
+  let commands = world.lua_sessions.take_host_commands(kind);
   let mut flow = LuaEventFlow::Continue;
   for command in commands {
     if owner.is_none()
-      || session_owner(services, kind) != owner
+      || world.lua_sessions.token(kind) != owner
       || world.is_stopped()
       || world.state.is_shutdown()
     {
       break;
     }
-    if apply_lua_diagnostic_host_command(services, kind, &command) {
+    if apply_lua_diagnostic_host_command(services, world, kind, &command) {
       continue;
     }
     match command {
@@ -530,10 +433,7 @@ pub(super) fn apply_lua_host_commands(
         operation,
         virtual_path,
       } => {
-        let token = match kind {
-          LuaSessionKind::Game => services.game.session_token(),
-          LuaSessionKind::Screensaver => services.screensaver.session_token(),
-        };
+        let token = world.lua_sessions.token(kind);
         let Some(token) = token else {
           continue;
         };
@@ -568,6 +468,7 @@ pub(super) fn apply_lua_host_commands(
           }
           log_lua_session_message(
             services,
+            world,
             kind,
             "warn",
             format!("Lua file request rejected: {error:?}"),
@@ -584,10 +485,7 @@ pub(super) fn apply_lua_host_commands(
         language_code,
         callback_language_code,
       } => {
-        let token = match kind {
-          LuaSessionKind::Game => services.game.session_token(),
-          LuaSessionKind::Screensaver => services.screensaver.session_token(),
-        };
+        let token = world.lua_sessions.token(kind);
         let Some(token) = token else {
           continue;
         };
@@ -622,6 +520,7 @@ pub(super) fn apply_lua_host_commands(
           }
           log_lua_session_message(
             services,
+            world,
             kind,
             "warn",
             format!("Lua i18n request rejected: {error:?}"),
@@ -635,10 +534,7 @@ pub(super) fn apply_lua_host_commands(
         request_id,
         params,
       } => {
-        let token = match kind {
-          LuaSessionKind::Game => services.game.session_token(),
-          LuaSessionKind::Screensaver => services.screensaver.session_token(),
-        };
+        let token = world.lua_sessions.token(kind);
         let Some(token) = token else {
           continue;
         };
@@ -668,6 +564,7 @@ pub(super) fn apply_lua_host_commands(
           }
           log_lua_session_message(
             services,
+            world,
             kind,
             "warn",
             format!("Lua image request rejected: {error:?}"),
@@ -679,7 +576,7 @@ pub(super) fn apply_lua_host_commands(
         }
       }
       LuaHostCommand::ExitGame if kind == LuaSessionKind::Game => {
-        if let Some(id) = services.game.stop() {
+        if let Some(id) = world.lua_sessions.stop(LuaSessionKind::Game) {
           services.log.close_session(id);
         }
         let return_host = world
@@ -694,11 +591,15 @@ pub(super) fn apply_lua_host_commands(
         services.presenter.request_render();
       }
       LuaHostCommand::SaveGame if kind == LuaSessionKind::Game => {
-        let identity = services.game.package().cloned();
-        match services.game.save_game() {
+        let identity = world.lua_sessions.package(LuaSessionKind::Game).cloned();
+        match world
+          .lua_sessions
+          .game_mut()
+          .map_or(Ok(None), |game| game.save_game())
+        {
           Ok(Some(value)) => {
             if let Some(package) = identity {
-              services.important_write_failed |= services
+              world.important_write_failed |= services
                 .storage
                 .write_game_results(&package, Some(value), None, &mut services.log)
                 .is_err();
@@ -712,18 +613,24 @@ pub(super) fn apply_lua_host_commands(
         }
       }
       LuaHostCommand::SaveBest if kind == LuaSessionKind::Game => {
-        let identity = services.game.package().cloned();
-        match services.game.save_best() {
+        let identity = world.lua_sessions.package(LuaSessionKind::Game).cloned();
+        match world
+          .lua_sessions
+          .game_mut()
+          .map_or(Ok(None), |game| game.save_best())
+        {
           Ok(Some(value)) => match crate::host_engine::services::BestGameSave::try_from(value) {
             Ok(best) => {
               if let Some(package) = identity {
-                services.important_write_failed |= services
+                world.important_write_failed |= services
                   .storage
                   .write_game_results(&package, None, Some(best), &mut services.log)
                   .is_err();
               }
             }
-            Err(error) => log_lua_session_message(services, LuaSessionKind::Game, "error", error),
+            Err(error) => {
+              log_lua_session_message(services, world, LuaSessionKind::Game, "error", error)
+            }
           },
           Ok(None) => {}
           Err(error) => {
@@ -739,8 +646,11 @@ pub(super) fn apply_lua_host_commands(
         if keys {
           router.clear_pending_keys(kind);
         }
-        let releases = services.game.take_input_releases();
-        queue_game_input_releases(services, router, router.current_frame(), releases);
+        let releases = world
+          .lua_sessions
+          .game_mut()
+          .map_or_else(Vec::new, |game| game.take_input_releases());
+        queue_game_input_releases(services, world, router, router.current_frame(), releases);
       }
       LuaHostCommand::SkipActions if kind == LuaSessionKind::Game => flow = LuaEventFlow::Skip,
       LuaHostCommand::ClearActions if kind == LuaSessionKind::Game => flow = LuaEventFlow::Clear,
@@ -759,31 +669,23 @@ pub(super) fn apply_lua_host_commands(
   flow
 }
 
-fn take_lua_host_commands(
-  kind: LuaSessionKind,
-  services: &mut EngineServices,
-) -> Vec<LuaHostCommand> {
-  match kind {
-    LuaSessionKind::Game => services.game.take_host_commands(),
-    LuaSessionKind::Screensaver => services.screensaver.take_host_commands(),
-  }
-}
-
 /// Translate a Lua diagnostic host command into the owning package/session log route.
 ///
 /// # Arguments
 ///
 /// * `services` - The application services supplied by the lifecycle phase.
+/// * `world` - The owner of the active Lua sessions.
 /// * `kind` - The requested event, object, or path kind.
 /// * `command` - The command.
 fn apply_lua_diagnostic_host_command(
   services: &mut EngineServices,
+  world: &RuntimeWorld,
   kind: LuaSessionKind,
   command: &LuaHostCommand,
 ) -> bool {
   match command {
     LuaHostCommand::Log { level, message } => {
-      log_lua_session_message(services, kind, level, message.clone());
+      log_lua_session_message(services, world, kind, level, message.clone());
     }
     LuaHostCommand::Print {
       message,
@@ -793,6 +695,7 @@ fn apply_lua_diagnostic_host_command(
       type_head,
     } => print_lua_session_message(
       services,
+      world,
       kind,
       message.clone(),
       LogPrintOptions {
@@ -804,6 +707,7 @@ fn apply_lua_diagnostic_host_command(
     ),
     LuaHostCommand::Ignored { method, reason } => log_lua_session_message(
       services,
+      world,
       kind,
       "debug",
       format!("{method} ignored: {reason}"),
@@ -870,9 +774,13 @@ pub(super) fn flush_lua_startup_diagnostics(
 }
 
 /// Flush retained Lua diagnostics after a session fault before releasing its ownership.
-fn flush_lua_fault_diagnostics(services: &mut EngineServices, kind: LuaSessionKind) {
-  for command in take_lua_host_commands(kind, services) {
-    let _ = apply_lua_diagnostic_host_command(services, kind, &command);
+fn flush_lua_fault_diagnostics(
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+  kind: LuaSessionKind,
+) {
+  for command in world.lua_sessions.take_host_commands(kind) {
+    let _ = apply_lua_diagnostic_host_command(services, world, kind, &command);
   }
 }
 
@@ -881,18 +789,11 @@ pub(super) fn handle_lua_fault(
   world: &mut RuntimeWorld,
   error: LuaSessionError,
 ) {
-  flush_lua_fault_diagnostics(services, error.session_kind);
-  let package = match error.session_kind {
-    LuaSessionKind::Game => services.game.package(),
-    LuaSessionKind::Screensaver => services.screensaver.package(),
-  }
-  .cloned();
-  let diagnostics = match error.session_kind {
-    LuaSessionKind::Game => services.game.diagnostics(),
-    LuaSessionKind::Screensaver => services.screensaver.diagnostics(),
-  };
+  flush_lua_fault_diagnostics(services, world, error.session_kind);
+  let package = world.lua_sessions.package(error.session_kind).cloned();
+  let diagnostics = world.lua_sessions.diagnostics(error.session_kind);
   let message = format_lua_fault_message(&error, diagnostics.as_ref());
-  log_lua_session_message(services, error.session_kind, "error", message);
+  log_lua_session_message(services, world, error.session_kind, "error", message);
   if let Some(package) = &package {
     services.log.error_message(
       LogSource::Runtime,
@@ -905,10 +806,7 @@ pub(super) fn handle_lua_fault(
     );
   }
   if world.cli_session.as_ref().is_some_and(|session| {
-    let current = match error.session_kind {
-      LuaSessionKind::Game => services.game.session_token(),
-      LuaSessionKind::Screensaver => services.screensaver.session_token(),
-    };
+    let current = world.lua_sessions.token(error.session_kind);
     current == Some(session.token)
   }) {
     world.cli_error = Some(format!(
@@ -918,13 +816,13 @@ pub(super) fn handle_lua_fault(
   }
   match error.session_kind {
     LuaSessionKind::Game => {
-      if let Some(id) = services.game.stop() {
+      if let Some(id) = world.lua_sessions.stop(LuaSessionKind::Game) {
         services.log.close_session(id);
       }
       world.state.push_game_warning_overlay();
     }
     LuaSessionKind::Screensaver => {
-      if let Some(id) = services.screensaver.stop() {
+      if let Some(id) = world.lua_sessions.stop(LuaSessionKind::Screensaver) {
         services.log.close_session(id);
       }
       let _ = world
@@ -979,7 +877,7 @@ pub(super) fn return_from_game_warning(
     .runtime()
     .and_then(|runtime| runtime.main_host().game())
     .map(|game| (*game.return_host).clone());
-  if let Some(id) = services.screensaver.stop() {
+  if let Some(id) = world.lua_sessions.stop(LuaSessionKind::Screensaver) {
     services.log.close_session(id);
   }
   let _ = world.state.remove_overlay_kind(OverlayKind::GameWarning);
@@ -990,7 +888,7 @@ pub(super) fn return_from_game_warning(
   if let (Some(runtime), Some(host)) = (world.state.runtime_mut(), return_host) {
     runtime.set_main_host(MainHostState::Host(host));
   }
-  synchronize_lua_event_sessions(services, lua_events);
+  synchronize_lua_event_sessions(services, world, lua_events);
   services.input.clear();
   services.canvas.request_render();
   services.presenter.request_render();
@@ -998,15 +896,13 @@ pub(super) fn return_from_game_warning(
 
 pub(super) fn log_lua_session_message(
   services: &mut EngineServices,
+  world: &RuntimeWorld,
   kind: LuaSessionKind,
   level: &str,
   message: impl Into<String>,
 ) {
   let message = message.into();
-  let id = match kind {
-    LuaSessionKind::Game => services.game.log_session(),
-    LuaSessionKind::Screensaver => services.screensaver.log_session(),
-  };
+  let id = world.lua_sessions.log_session(kind);
   if let Some(id) = id {
     match level {
       "error" => services.log.error_session(id, LogSource::Lua, message),
@@ -1014,12 +910,7 @@ pub(super) fn log_lua_session_message(
       "debug" => services.log.debug_session(id, LogSource::Lua, message),
       _ => services.log.info_session(id, LogSource::Lua, message),
     }
-  } else if let Some(package) = match kind {
-    LuaSessionKind::Game => services.game.package(),
-    LuaSessionKind::Screensaver => services.screensaver.package(),
-  }
-  .cloned()
-  {
+  } else if let Some(package) = world.lua_sessions.package(kind).cloned() {
     match level {
       "error" => services
         .log
@@ -1042,14 +933,12 @@ pub(super) fn log_lua_session_message(
 
 fn print_lua_session_message(
   services: &mut EngineServices,
+  world: &RuntimeWorld,
   kind: LuaSessionKind,
   message: String,
   options: LogPrintOptions,
 ) {
-  let id = match kind {
-    LuaSessionKind::Game => services.game.log_session(),
-    LuaSessionKind::Screensaver => services.screensaver.log_session(),
-  };
+  let id = world.lua_sessions.log_session(kind);
   let source = match kind {
     LuaSessionKind::Game => LogSource::Game,
     LuaSessionKind::Screensaver => LogSource::Screensaver,
@@ -1058,12 +947,7 @@ fn print_lua_session_message(
     services.log.print_session(id, source, message, options);
     return;
   }
-  if let Some(package) = match kind {
-    LuaSessionKind::Game => services.game.package(),
-    LuaSessionKind::Screensaver => services.screensaver.package(),
-  }
-  .cloned()
-  {
+  if let Some(package) = world.lua_sessions.package(kind).cloned() {
     services
       .log
       .print_package(&package, source, message, options);

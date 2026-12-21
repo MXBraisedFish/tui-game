@@ -832,3 +832,634 @@ fn playback_speed_changes_only_future_time_advancement() {
   assert!((float(service.value(&pool, value)) - 7.5).abs() < f64::EPSILON * 8.0);
   assert!(!service.set_speed(&mut pool, handle, 0.0));
 }
+
+fn float_keyframe(at_ms: u64, value: f64, easing: AnimationEasing) -> AnimationKeyframe {
+  AnimationKeyframe {
+    at: Duration::from_millis(at_ms),
+    value: AnimationValue::Float(value),
+    easing,
+    interpolation: AnimationInterpolation::Linear,
+  }
+}
+
+fn float_clip_source(
+  duration_ms: u64,
+  keyframes: Vec<AnimationKeyframe>,
+  markers: Vec<AnimationMarker>,
+) -> AnimationSource {
+  AnimationSource::Clip(Arc::new(AnimationClip {
+    duration: Duration::from_millis(duration_ms),
+    tracks: vec![AnimationTrack {
+      property: AnimationProperty::Value,
+      keyframes,
+    }],
+    markers,
+  }))
+}
+
+fn eased_tween(from: f64, to: f64, milliseconds: u64, easing: AnimationEasing) -> AnimationSource {
+  AnimationSource::Tween(Arc::new(TweenDefinition {
+    from: AnimationValue::Float(from),
+    to: AnimationValue::Float(to),
+    duration: Duration::from_millis(milliseconds),
+    easing,
+    interpolation: AnimationInterpolation::Linear,
+  }))
+}
+
+fn assert_close(actual: f64, expected: f64) {
+  assert!(
+    (actual - expected).abs() < 1e-9,
+    "expected {expected}, got {actual}"
+  );
+}
+
+#[test]
+fn empty_clip_tracks_empty_keyframes_and_out_of_range_markers_are_rejected() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let bindings = vec![value_binding(value, 0.0)];
+  let options = AnimationPlaybackOptions::default();
+
+  let empty_tracks = AnimationSource::Clip(Arc::new(AnimationClip {
+    duration: Duration::from_millis(100),
+    tracks: Vec::new(),
+    markers: Vec::new(),
+  }));
+  assert!(matches!(
+    service.play(
+      &mut pool,
+      AnimationOwner::Host,
+      empty_tracks,
+      bindings.clone(),
+      options.clone(),
+    ),
+    Err(AnimationError::InvalidDuration)
+  ));
+
+  let empty_keyframes = AnimationSource::Clip(Arc::new(AnimationClip {
+    duration: Duration::from_millis(100),
+    tracks: vec![AnimationTrack {
+      property: AnimationProperty::Value,
+      keyframes: Vec::new(),
+    }],
+    markers: Vec::new(),
+  }));
+  assert!(matches!(
+    service.play(
+      &mut pool,
+      AnimationOwner::Host,
+      empty_keyframes,
+      bindings.clone(),
+      options.clone(),
+    ),
+    Err(AnimationError::InvalidKeyframes(0))
+  ));
+
+  let equal_timestamps = float_clip_source(
+    100,
+    vec![
+      float_keyframe(50, 1.0, AnimationEasing::Linear),
+      float_keyframe(50, 2.0, AnimationEasing::Linear),
+    ],
+    Vec::new(),
+  );
+  assert!(matches!(
+    service.play(
+      &mut pool,
+      AnimationOwner::Host,
+      equal_timestamps,
+      bindings.clone(),
+      options.clone(),
+    ),
+    Err(AnimationError::InvalidKeyframes(0))
+  ));
+
+  let late_marker = float_clip_source(
+    100,
+    vec![
+      float_keyframe(0, 0.0, AnimationEasing::Linear),
+      float_keyframe(100, 1.0, AnimationEasing::Linear),
+    ],
+    vec![AnimationMarker {
+      at: Duration::from_millis(101),
+      name: "late".to_string(),
+    }],
+  );
+  assert!(matches!(
+    service.play(
+      &mut pool,
+      AnimationOwner::Host,
+      late_marker,
+      bindings,
+      options,
+    ),
+    Err(AnimationError::InvalidDuration)
+  ));
+  assert_eq!(pool.animation_count(), 0);
+}
+
+#[test]
+fn zero_duration_sources_and_zero_repeat_count_are_rejected() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let bindings = vec![value_binding(value, 0.0)];
+
+  let zero_tween = AnimationSource::Tween(Arc::new(TweenDefinition {
+    from: AnimationValue::Float(0.0),
+    to: AnimationValue::Float(1.0),
+    duration: Duration::ZERO,
+    easing: AnimationEasing::Linear,
+    interpolation: AnimationInterpolation::Linear,
+  }));
+  assert!(matches!(
+    service.play(
+      &mut pool,
+      AnimationOwner::Host,
+      zero_tween,
+      bindings.clone(),
+      AnimationPlaybackOptions::default(),
+    ),
+    Err(AnimationError::InvalidDuration)
+  ));
+
+  let zero_clip = float_clip_source(
+    0,
+    vec![float_keyframe(0, 0.0, AnimationEasing::Linear)],
+    Vec::new(),
+  );
+  assert!(matches!(
+    service.play(
+      &mut pool,
+      AnimationOwner::Host,
+      zero_clip,
+      bindings.clone(),
+      AnimationPlaybackOptions::default(),
+    ),
+    Err(AnimationError::InvalidDuration)
+  ));
+  assert!(matches!(
+    AnimationClip::character_frames(vec![CharacterFrame::from_text(Duration::ZERO, "frame")]),
+    Err(AnimationError::InvalidCharacterFrames)
+  ));
+
+  let zero_repeat = AnimationPlaybackOptions {
+    repeat: AnimationRepeatOptions {
+      mode: AnimationRepeatMode::Restart,
+      count: AnimationRepeatCount::Finite(0),
+    },
+    ..AnimationPlaybackOptions::default()
+  };
+  assert!(matches!(
+    service.play(
+      &mut pool,
+      AnimationOwner::Host,
+      float_tween(0.0, 1.0, 100),
+      bindings,
+      zero_repeat,
+    ),
+    Err(AnimationError::InvalidRepeatCount)
+  ));
+  assert_eq!(pool.animation_count(), 0);
+}
+
+#[test]
+fn single_keyframe_track_holds_value_throughout_the_clip() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(7.0));
+  let source = float_clip_source(
+    100,
+    vec![float_keyframe(50, 13.0, AnimationEasing::Linear)],
+    Vec::new(),
+  );
+  let handle = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      source,
+      vec![value_binding(value, 7.0)],
+      AnimationPlaybackOptions::default(),
+    )
+    .unwrap();
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(40));
+  assert_eq!(float(service.value(&pool, value)), 13.0);
+  assert_eq!(
+    service.elapsed(&pool, handle),
+    Some(Duration::from_millis(40))
+  );
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(60));
+  assert_eq!(float(service.value(&pool, value)), 13.0);
+  assert_eq!(
+    service.elapsed(&pool, handle),
+    Some(Duration::from_millis(100))
+  );
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Finished));
+}
+
+#[test]
+fn tween_midpoint_uses_selected_easing_curves() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let in_quad = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let out_cubic = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let in_out_sine = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  for (value, easing) in [
+    (in_quad, AnimationEasing::InQuad),
+    (out_cubic, AnimationEasing::OutCubic),
+    (in_out_sine, AnimationEasing::InOutSine),
+  ] {
+    service
+      .play(
+        &mut pool,
+        AnimationOwner::Host,
+        eased_tween(0.0, 10.0, 100, easing),
+        vec![value_binding(value, 0.0)],
+        AnimationPlaybackOptions::default(),
+      )
+      .unwrap();
+  }
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_close(float(service.value(&pool, in_quad)), 2.5);
+  assert_close(float(service.value(&pool, out_cubic)), 8.75);
+  assert_close(float(service.value(&pool, in_out_sine)), 5.0);
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_eq!(float(service.value(&pool, in_quad)), 10.0);
+  assert_eq!(float(service.value(&pool, out_cubic)), 10.0);
+  assert_eq!(float(service.value(&pool, in_out_sine)), 10.0);
+}
+
+#[test]
+fn keyframe_segments_use_right_keyframe_easing() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let source = float_clip_source(
+    200,
+    vec![
+      float_keyframe(0, 0.0, AnimationEasing::Linear),
+      float_keyframe(100, 10.0, AnimationEasing::InQuad),
+      float_keyframe(200, 20.0, AnimationEasing::OutCubic),
+    ],
+    Vec::new(),
+  );
+  service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      source,
+      vec![value_binding(value, 0.0)],
+      AnimationPlaybackOptions::default(),
+    )
+    .unwrap();
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_close(float(service.value(&pool, value)), 2.5);
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_close(float(service.value(&pool, value)), 10.0);
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_close(float(service.value(&pool, value)), 18.75);
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_close(float(service.value(&pool, value)), 20.0);
+}
+
+#[test]
+fn easing_curves_pin_endpoints_and_clamp_progress() {
+  let curves = [
+    AnimationEasing::Linear,
+    AnimationEasing::InQuad,
+    AnimationEasing::OutQuad,
+    AnimationEasing::InOutQuad,
+    AnimationEasing::InCubic,
+    AnimationEasing::OutCubic,
+    AnimationEasing::InOutCubic,
+    AnimationEasing::OutInCubic,
+    AnimationEasing::InSine,
+    AnimationEasing::OutSine,
+    AnimationEasing::InOutSine,
+    AnimationEasing::InBack,
+    AnimationEasing::OutBack,
+    AnimationEasing::InOutBack,
+  ];
+  for easing in curves {
+    assert_close(easing.sample(0.0), 0.0);
+    assert_close(easing.sample(1.0), 1.0);
+    assert_close(easing.sample(-0.5), easing.sample(0.0));
+    assert_close(easing.sample(1.5), easing.sample(1.0));
+  }
+}
+
+#[test]
+fn zero_dt_update_samples_without_advancing_or_finishing() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let handle = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      float_tween(0.0, 10.0, 100),
+      vec![value_binding(value, 0.0)],
+      AnimationPlaybackOptions::default(),
+    )
+    .unwrap();
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::ZERO);
+  assert_eq!(float(service.value(&pool, value)), 0.0);
+  assert_eq!(service.elapsed(&pool, handle), Some(Duration::ZERO));
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_eq!(float(service.value(&pool, value)), 5.0);
+
+  let delayed = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let delayed_handle = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      float_tween(0.0, 10.0, 100),
+      vec![value_binding(delayed, 0.0)],
+      AnimationPlaybackOptions {
+        delay: Duration::from_millis(100),
+        ..AnimationPlaybackOptions::default()
+      },
+    )
+    .unwrap();
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(100));
+  assert_eq!(float(service.value(&pool, delayed)), 0.0);
+  assert_eq!(service.elapsed(&pool, delayed_handle), Some(Duration::ZERO));
+  assert_eq!(
+    service.state(&pool, delayed_handle),
+    Some(PlaybackState::Playing)
+  );
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_eq!(float(service.value(&pool, delayed)), 5.0);
+}
+
+#[test]
+fn restart_repeat_completes_finite_cycles_and_samples_mid_cycle() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let handle = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      float_tween(0.0, 10.0, 100),
+      vec![value_binding(value, 0.0)],
+      AnimationPlaybackOptions {
+        repeat: AnimationRepeatOptions {
+          mode: AnimationRepeatMode::Restart,
+          count: AnimationRepeatCount::Finite(2),
+        },
+        emit_events: true,
+        ..AnimationPlaybackOptions::default()
+      },
+    )
+    .unwrap();
+  assert_eq!(
+    service
+      .take_events(&mut pool, handle)
+      .into_iter()
+      .map(|event| event.kind)
+      .collect::<Vec<_>>(),
+    [AnimationEventKind::Started]
+  );
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(150));
+  assert_eq!(float(service.value(&pool, value)), 5.0);
+  assert_eq!(service.completed_cycles(&pool, handle), Some(1));
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+  assert_eq!(
+    service
+      .take_events(&mut pool, handle)
+      .into_iter()
+      .map(|event| event.kind)
+      .collect::<Vec<_>>(),
+    [AnimationEventKind::Loop { completed: 1 }]
+  );
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_eq!(float(service.value(&pool, value)), 10.0);
+  assert_eq!(service.completed_cycles(&pool, handle), Some(2));
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Finished));
+  assert_eq!(
+    service
+      .take_events(&mut pool, handle)
+      .into_iter()
+      .map(|event| event.kind)
+      .collect::<Vec<_>>(),
+    [AnimationEventKind::Finished]
+  );
+}
+
+#[test]
+fn ping_pong_repeat_alternates_direction_until_finite_end() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let handle = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      eased_tween(0.0, 10.0, 100, AnimationEasing::InQuad),
+      vec![value_binding(value, 0.0)],
+      AnimationPlaybackOptions {
+        repeat: AnimationRepeatOptions {
+          mode: AnimationRepeatMode::PingPong,
+          count: AnimationRepeatCount::Finite(3),
+        },
+        emit_events: true,
+        ..AnimationPlaybackOptions::default()
+      },
+    )
+    .unwrap();
+  service.take_events(&mut pool, handle);
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(70));
+  assert_close(float(service.value(&pool, value)), 4.9);
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(100));
+  assert_close(float(service.value(&pool, value)), 0.9);
+  assert_eq!(
+    service.elapsed(&pool, handle),
+    Some(Duration::from_millis(70))
+  );
+  assert_eq!(service.completed_cycles(&pool, handle), Some(1));
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+  assert_eq!(
+    service
+      .take_events(&mut pool, handle)
+      .into_iter()
+      .map(|event| event.kind)
+      .collect::<Vec<_>>(),
+    [AnimationEventKind::Loop { completed: 1 }]
+  );
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(30));
+  assert_close(float(service.value(&pool, value)), 0.0);
+  assert_eq!(service.elapsed(&pool, handle), Some(Duration::ZERO));
+  assert_eq!(service.completed_cycles(&pool, handle), Some(2));
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+  assert_eq!(
+    service
+      .take_events(&mut pool, handle)
+      .into_iter()
+      .map(|event| event.kind)
+      .collect::<Vec<_>>(),
+    [AnimationEventKind::Loop { completed: 2 }]
+  );
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(100));
+  assert_close(float(service.value(&pool, value)), 10.0);
+  assert_eq!(service.completed_cycles(&pool, handle), Some(3));
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Finished));
+  assert_eq!(
+    service
+      .take_events(&mut pool, handle)
+      .into_iter()
+      .map(|event| event.kind)
+      .collect::<Vec<_>>(),
+    [AnimationEventKind::Finished]
+  );
+}
+
+#[test]
+fn infinite_repeat_keeps_running_across_large_time_steps() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let handle = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      float_tween(0.0, 10.0, 100),
+      vec![value_binding(value, 0.0)],
+      AnimationPlaybackOptions {
+        repeat: AnimationRepeatOptions {
+          mode: AnimationRepeatMode::Restart,
+          count: AnimationRepeatCount::Infinite,
+        },
+        ..AnimationPlaybackOptions::default()
+      },
+    )
+    .unwrap();
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(350));
+  assert_eq!(service.completed_cycles(&pool, handle), Some(3));
+  assert_eq!(
+    service.elapsed(&pool, handle),
+    Some(Duration::from_millis(50))
+  );
+  assert_eq!(float(service.value(&pool, value)), 5.0);
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(1_000));
+  assert_eq!(service.completed_cycles(&pool, handle), Some(13));
+  assert_eq!(
+    service.elapsed(&pool, handle),
+    Some(Duration::from_millis(50))
+  );
+  assert_eq!(float(service.value(&pool, value)), 5.0);
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Playing));
+}
+
+#[test]
+fn owner_cleanup_removes_all_owned_playbacks_and_reuses_released_slots() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let host_value = service.create_value(&mut pool, AnimationValue::Float(1.0));
+  let first_value = service.create_value(&mut pool, AnimationValue::Float(2.0));
+  let second_value = service.create_value(&mut pool, AnimationValue::Float(3.0));
+  let replacement_value = service.create_value(&mut pool, AnimationValue::Float(4.0));
+  let host = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      float_tween(1.0, 2.0, 100),
+      vec![value_binding(host_value, 1.0)],
+      AnimationPlaybackOptions::default(),
+    )
+    .unwrap();
+  let owned_options = AnimationPlaybackOptions {
+    emit_events: true,
+    callback: Some(AnimationCallbackId(1)),
+    ..AnimationPlaybackOptions::default()
+  };
+  let first_owned = service
+    .play(
+      &mut pool,
+      AnimationOwner::UiPool(UiPoolId(7)),
+      float_tween(0.0, 1.0, 100),
+      vec![value_binding(first_value, 2.0)],
+      owned_options.clone(),
+    )
+    .unwrap();
+  let second_owned = service
+    .play(
+      &mut pool,
+      AnimationOwner::UiPool(UiPoolId(7)),
+      float_tween(0.0, 1.0, 100),
+      vec![value_binding(second_value, 3.0)],
+      owned_options,
+    )
+    .unwrap();
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+
+  let update = service.clear_owner(&mut pool, AnimationOwner::UiPool(UiPoolId(7)));
+  assert_eq!(update.writes.len(), 4);
+  assert_eq!(
+    update
+      .writes
+      .iter()
+      .filter(|write| write.operation == AnimationWriteOperation::Commit)
+      .count(),
+    2
+  );
+  assert_eq!(
+    update
+      .writes
+      .iter()
+      .filter(|write| write.operation == AnimationWriteOperation::ClearOverride)
+      .count(),
+    2
+  );
+  assert_eq!(float(service.value(&pool, first_value)), 2.0);
+  assert_eq!(float(service.value(&pool, second_value)), 3.0);
+  assert_close(float(service.value(&pool, host_value)), 1.5);
+  assert_eq!(service.state(&pool, first_owned), None);
+  assert_eq!(service.state(&pool, second_owned), None);
+  assert_eq!(service.state(&pool, host), Some(PlaybackState::Playing));
+  assert!(service.take_events(&mut pool, first_owned).is_empty());
+  assert!(service.take_events(&mut pool, second_owned).is_empty());
+  assert!(service.take_callback_requests(&mut pool).is_empty());
+
+  let replacement = service
+    .play(
+      &mut pool,
+      AnimationOwner::Host,
+      float_tween(0.0, 1.0, 100),
+      vec![value_binding(replacement_value, 4.0)],
+      AnimationPlaybackOptions::default(),
+    )
+    .unwrap();
+  assert_eq!(replacement.id().index(), first_owned.id().index());
+  assert_ne!(replacement.id().generation(), first_owned.id().generation());
+  assert_eq!(service.state(&pool, first_owned), None);
+  assert!(matches!(
+    service.remove(&mut pool, first_owned),
+    Err(AnimationError::StaleAnimation)
+  ));
+  assert!(matches!(
+    service.remove(&mut pool, second_owned),
+    Err(AnimationError::StaleAnimation)
+  ));
+  assert_eq!(
+    service.state(&pool, replacement),
+    Some(PlaybackState::Playing)
+  );
+}

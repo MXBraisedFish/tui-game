@@ -207,8 +207,11 @@ pub(super) fn game_keyboard_provenance(
 }
 
 /// Install a validated game action snapshot and publish its bindings to the Lua session.
-pub(super) fn load_game_action_map(services: &mut EngineServices) -> bool {
-  let Some(package_id) = services.game.package().cloned() else {
+pub(super) fn load_game_action_map(services: &mut EngineServices, world: &RuntimeWorld) -> bool {
+  let Some(game_service) = world.lua_sessions.game() else {
+    return false;
+  };
+  let Some(package_id) = game_service.package().cloned() else {
     return false;
   };
   let Some(entry) = services.package.entry_by_id(&package_id) else {
@@ -236,7 +239,7 @@ pub(super) fn load_game_action_map(services: &mut EngineServices) -> bool {
     Ok(bindings) => {
       let provenance = game_keyboard_provenance(services, &package, &entry.key_actions);
       services.input.load_key_bindings(bindings);
-      services.game.replace_keyboard_bindings(
+      game_service.replace_keyboard_bindings(
         entry.key_actions,
         entry.key_default_actions,
         provenance,

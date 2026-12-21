@@ -135,22 +135,25 @@ pub(super) fn route_render(
 
   if world.state.current_overlay_kind() == Some(OverlayKind::Screensaver) {
     apply_host_viewport(services, false);
-    if services.screensaver.has_objects() {
-      services.screensaver.with_objects_mut(|objects| {
-        objects.ui_mut().set_layer_binding(
-          LayerGroupId::OVERLAY,
-          LayerBand::Overlay,
-          OVERLAY_PRIORITY_SCREENSAVER,
-        );
-        objects.ui_mut().begin_render();
-        objects
-          .ui()
-          .prepare_canvas(&mut services.canvas, &services.layout);
-      });
-      if let Err(error) = services
-        .screensaver
-        .replay_draw_commands(&mut services.render, &mut services.canvas)
-      {
+    if world.lua_sessions.has_objects(LuaSessionKind::Screensaver) {
+      world
+        .lua_sessions
+        .with_objects_mut(LuaSessionKind::Screensaver, |objects| {
+          objects.ui_mut().set_layer_binding(
+            LayerGroupId::OVERLAY,
+            LayerBand::Overlay,
+            OVERLAY_PRIORITY_SCREENSAVER,
+          );
+          objects.ui_mut().begin_render();
+          objects
+            .ui()
+            .prepare_canvas(&mut services.canvas, &services.layout);
+        });
+      if let Err(error) = world.lua_sessions.replay_draw_commands(
+        LuaSessionKind::Screensaver,
+        &mut services.render,
+        &mut services.canvas,
+      ) {
         handle_lua_fault(services, world, error);
       }
     } else {
@@ -310,18 +313,22 @@ pub(super) fn route_render(
   let show_top_toolbar = services.storage.display_settings_profile().top_toolbar;
   apply_host_viewport(services, show_top_toolbar);
 
-  let lua_game_prepared = world.state.current_ui_kind().is_none() && services.game.is_active();
-  if lua_game_prepared && services.game.has_objects() {
-    services.game.with_objects_mut(|objects| {
-      objects.ui_mut().begin_render();
-      objects
-        .ui()
-        .prepare_canvas(&mut services.canvas, &services.layout);
-    });
-    if let Err(error) = services
-      .game
-      .replay_draw_commands(&mut services.render, &mut services.canvas)
-    {
+  let lua_game_prepared =
+    world.state.current_ui_kind().is_none() && world.lua_sessions.is_active(LuaSessionKind::Game);
+  if lua_game_prepared && world.lua_sessions.has_objects(LuaSessionKind::Game) {
+    world
+      .lua_sessions
+      .with_objects_mut(LuaSessionKind::Game, |objects| {
+        objects.ui_mut().begin_render();
+        objects
+          .ui()
+          .prepare_canvas(&mut services.canvas, &services.layout);
+      });
+    if let Err(error) = world.lua_sessions.replay_draw_commands(
+      LuaSessionKind::Game,
+      &mut services.render,
+      &mut services.canvas,
+    ) {
       handle_lua_fault(services, world, error);
       return None;
     }
@@ -1205,7 +1212,7 @@ mod tests {
     assert!(home.continue_retry.is_none());
     fs::remove_file(root.join("data/mod/game/probe/scripts/main.lua")).unwrap();
     apply_home_command(HomeUiCommand::ContinueGame, &mut services, &mut world);
-    assert!(!services.game.is_active());
+    assert!(!world.lua_sessions.is_active(LuaSessionKind::Game));
     assert_eq!(
       fs::read(services.storage.profile_game_save_path()).unwrap(),
       original
@@ -1225,8 +1232,15 @@ mod tests {
     write("data/mod/game", true);
     scan(&mut services);
     apply_home_command(HomeUiCommand::ContinueGame, &mut services, &mut world);
-    assert!(services.game.is_active());
-    assert_eq!(services.game.save_game().unwrap(), Some(payload));
+    assert!(world.lua_sessions.is_active(LuaSessionKind::Game));
+    assert_eq!(
+      world
+        .lua_sessions
+        .game_mut()
+        .map_or(Ok(None), |game| game.save_game())
+        .unwrap(),
+      Some(payload)
+    );
     drop(services);
     fs::remove_dir_all(root).unwrap();
   }

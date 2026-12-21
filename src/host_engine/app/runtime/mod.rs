@@ -97,7 +97,6 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
   reconcile_game_save_profile(services);
 
   let mut scheduler = FrameScheduler::default();
-  let mut clocks = SessionClocks::default();
   let mut previous_view = None;
   let mut previous_owner = None;
   let mut game_bindings_owner = None;
@@ -162,8 +161,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
 
   while !world.state.is_shutdown() && !world.is_stopped() {
     if let Some(session) = &world.cli_session
-      && services.game.session_token() != Some(session.token)
-      && services.screensaver.session_token() != Some(session.token)
+      && world.lua_sessions.token(session.token.kind) != Some(session.token)
     {
       let quick = session.quick;
       world.cli_session = None;
@@ -195,7 +193,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
             services,
             world,
           )
-          .then(|| services.game.session_token())
+          .then(|| world.lua_sessions.token(LuaSessionKind::Game))
           .flatten()
         }
       } else {
@@ -232,7 +230,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
               Some(launch.debug),
             )
           })
-          .and_then(|_| services.screensaver.session_token());
+          .and_then(|_| world.lua_sessions.token(LuaSessionKind::Screensaver));
         sessions.sync_sessions(world, services);
         started
       };
@@ -259,8 +257,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     let frame = scheduler.frame_number();
     sessions.frame = frame;
     let player_limit = player_fps_limit(services);
-    services.game.set_player_fps_limit(player_limit);
-    services.screensaver.set_player_fps_limit(player_limit);
+    world.lua_sessions.set_player_fps_limit(player_limit);
     let host_tick = Instant::now();
     world.clock.tick();
     let frame_delta = world.clock.delta_time();
@@ -280,22 +277,17 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       crate::host_engine::services::AnimationClock::Game,
       frame_delta,
     );
-    let time = &services.time;
-    let animation = &services.animation;
-    services
-      .game
-      .with_objects_mut(|objects| update_lua_object_pool(objects, time, animation, frame_delta));
-    services
-      .screensaver
-      .with_objects_mut(|objects| update_lua_object_pool(objects, time, animation, frame_delta));
+    world
+      .lua_sessions
+      .advance_objects(&services.time, &services.animation, frame_delta);
     sessions.top_toolbar.update(frame_delta);
 
     let engine_events = with_fault_domain(HostFaultDomain::Runtime, || {
       services
         .engine_events
         .extend(services.async_runtime.poll_events());
-      synchronize_lua_event_sessions(services, &mut sessions.lua_events);
-      queue_lua_object_events(services, &mut sessions.lua_events, frame);
+      synchronize_lua_event_sessions(services, world, &mut sessions.lua_events);
+      queue_lua_object_events(services, world, &mut sessions.lua_events, frame);
       drain_engine_events(
         services,
         &mut sessions.lua_events,
@@ -314,7 +306,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       );
       services.input.begin_frame();
       let owner = if world.state.is_game_mode() && world.state.current_overlay_kind().is_none() {
-        services.game.session_token().map(|token| {
+        world.lua_sessions.token(LuaSessionKind::Game).map(|token| {
           (
             token,
             services.package.snapshot_revision(),
@@ -337,15 +329,15 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         Some(_) => services.input.load_key_bindings(Vec::new()),
         None if reuse => {}
         None if world.state.is_game_mode() => {
-          if load_game_action_map(services) {
-            installed_game_bindings = services
-              .game
-              .session_token()
+          if load_game_action_map(services, world) {
+            installed_game_bindings = world
+              .lua_sessions
+              .token(LuaSessionKind::Game)
               .map(|token| (token, services.input.key_bindings().to_vec()));
           } else {
             let previous = installed_game_bindings
               .as_ref()
-              .filter(|(token, _)| Some(*token) == services.game.session_token())
+              .filter(|(token, _)| Some(*token) == world.lua_sessions.token(LuaSessionKind::Game))
               .map(|(_, bindings)| bindings.clone())
               .unwrap_or_default();
             services.input.load_key_bindings(previous);
@@ -354,8 +346,11 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         None => load_current_action_map(services, world),
       }
       if previous_bindings.is_some_and(|previous| previous != services.input.key_bindings()) {
-        let releases = services.game.close_input(true, false);
-        queue_game_input_releases(services, &mut sessions.lua_events, frame, releases);
+        let releases = world
+          .lua_sessions
+          .game_mut()
+          .map_or_else(Vec::new, |game| game.close_input(true, false));
+        queue_game_input_releases(services, world, &mut sessions.lua_events, frame, releases);
         sessions
           .lua_events
           .clear_pending_actions(LuaSessionKind::Game);
@@ -496,8 +491,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     update_pending_host_hotkeys(services, world, &mut sessions, world.clock.delta_time());
     queue_lua_overlay_transitions(services, world, &mut sessions.lua_events, frame);
     let player_limit = player_fps_limit(services);
-    services.game.set_player_fps_limit(player_limit);
-    services.screensaver.set_player_fps_limit(player_limit);
+    world.lua_sessions.set_player_fps_limit(player_limit);
     dispatch_lua_events(services, world, &mut sessions.lua_events);
     sessions.sync_sessions(world, services);
     sync_input_method_policy(world, services);
@@ -525,26 +519,21 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     }
 
     // A frame-rate change requested in UpdateFrame affects the next scheduling decision.
-    let scheduled_owner = visible_script(services, world);
+    let scheduled_owner = visible_script(world);
     let scheduled_limit = presentation_limit(services, world);
     let frame_deadline = with_fault_domain(HostFaultDomain::Runtime, || {
-      clocks.advance(services, world, &mut sessions.lua_events, Instant::now())
+      advance_lua_frames(services, world, &mut sessions.lua_events, Instant::now())
     });
     if world.state.is_shutdown() || world.is_stopped() {
       break;
     }
-    let next_update = [
-      services.game.time_until_update(),
-      services.screensaver.time_until_update(),
-    ]
-    .into_iter()
-    .flatten()
-    .min()
-    .map(|wait| host_tick + wait)
-    .into_iter()
-    .chain(frame_deadline)
-    .min();
-    let owner = visible_script(services, world);
+    let next_update = world
+      .lua_sessions
+      .next_fixed_update(host_tick)
+      .into_iter()
+      .chain(frame_deadline)
+      .min();
+    let owner = visible_script(world);
     let view = (
       world.state.current_ui_kind(),
       world.state.current_overlay_kind(),
@@ -553,8 +542,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       services.storage.display_settings_profile().top_toolbar,
     );
     if previous_owner != owner {
-      services.game.reset_frame_samples();
-      services.screensaver.reset_frame_samples();
+      world.lua_sessions.reset_frame_samples();
       scheduler.reset();
       previous_owner = owner;
     }
@@ -602,10 +590,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         .clear_group_layers(crate::host_engine::services::LayerGroupId::SYSTEM_POPUP);
     });
     render_lua_session(services, world, &mut sessions.lua_events, owner);
-    services.previous_lua_frame = [
-      services.game.take_frame_stats(),
-      services.screensaver.take_frame_stats(),
-    ];
+    world.lua_sessions.finish_frame_samples();
 
     let input_cursor = with_fault_domain(HostFaultDomain::TerminalRender, || {
       route_render(
@@ -654,12 +639,12 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     }
     sessions.top_toolbar.record_frame();
 
-    if services.terminal.is_active() && visible_script(services, world) == owner {
+    if services.terminal.is_active() && visible_script(world) == owner {
       let completed = Instant::now();
-      match owner.map(|token| token.kind) {
-        Some(LuaSessionKind::Game) => services.game.record_presented_frame(completed),
-        Some(LuaSessionKind::Screensaver) => services.screensaver.record_presented_frame(completed),
-        None => {}
+      if let Some(token) = owner {
+        world
+          .lua_sessions
+          .record_presented_frame(token.kind, completed);
       }
     }
     wait_for_host_work(&scheduler, presentation_limit(services, world), next_update);
