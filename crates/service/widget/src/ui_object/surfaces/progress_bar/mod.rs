@@ -279,7 +279,7 @@ impl ProgressBarService {
           } else {
             &state.options.remaining
           };
-          (column, segment.ch, segment.style.clone())
+          (column, segment.ch, segment.style)
         })
         .collect(),
     )

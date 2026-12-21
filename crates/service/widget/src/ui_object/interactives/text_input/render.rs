@@ -318,7 +318,7 @@ pub(super) fn fill_input_background(
     params.rect.height,
     ' ',
     TextStyle {
-      background: params.bg.clone(),
+      background: params.bg,
       ..Default::default()
     },
   );
@@ -326,24 +326,24 @@ pub(super) fn fill_input_background(
 
 fn input_text_style(params: &TextInputRenderParams) -> TextStyle {
   TextStyle {
-    foreground: params.fg.clone(),
-    background: params.bg.clone(),
-    ..params.text_style.clone()
+    foreground: params.fg,
+    background: params.bg,
+    ..params.text_style
   }
 }
 
 fn input_placeholder_style(params: &TextInputRenderParams) -> TextStyle {
   TextStyle {
-    foreground: params.placeholder_fg.clone(),
-    background: params.bg.clone(),
-    ..params.placeholder_style.clone()
+    foreground: params.placeholder_fg,
+    background: params.bg,
+    ..params.placeholder_style
   }
 }
 
 fn input_cursor_style(params: &TextInputRenderParams) -> TextStyle {
   TextStyle {
-    background: params.bg.clone(),
-    ..params.cursor_style.clone()
+    background: params.bg,
+    ..params.cursor_style
   }
 }
 

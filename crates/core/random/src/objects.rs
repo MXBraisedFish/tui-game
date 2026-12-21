@@ -42,7 +42,7 @@ pub enum RandomSeed {
 /// * `stream` - The random stream selector.
 /// * `word_pos` - The word pos.
 /// * `draw_count` - The draw count.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RandomSnapshot {
   /// The identifier of the owned object.
   pub id: RandomGeneratorId,
@@ -56,6 +56,8 @@ pub struct RandomSnapshot {
   pub word_pos: u128,
   /// The draw count.
   pub draw_count: u64,
+  /// The configured distribution, when present.
+  pub configuration: Option<RandomConfiguration>,
 }
 
 /// The bounded distribution selected for configured random generation.
@@ -136,22 +138,28 @@ impl RandomGenerator {
 
   /// Create a random generator from its persisted algorithm, seed, stream, and state.
   pub(crate) fn from_snapshot(snapshot: &RandomSnapshot) -> Self {
-    Self::from_parts(
+    let mut generator = Self::from_parts(
       snapshot.seed,
       snapshot.stream,
       snapshot.word_pos,
       snapshot.draw_count,
-    )
+    );
+    generator.configuration = snapshot.configuration;
+    generator
   }
 
   /// Reset the generator's stream state using the supplied seed.
   pub(crate) fn reseed(&mut self, seed: RandomSeed) {
+    let configuration = self.configuration;
     *self = Self::new(seed);
+    self.configuration = configuration;
   }
 
   /// Update the stream used by this random generator.
   pub(crate) fn set_stream(&mut self, stream: u64) {
+    let configuration = self.configuration;
     *self = Self::from_parts(self.seed, stream, 0, 0);
+    self.configuration = configuration;
   }
 
   /// Return the snapshot for the addressed object.
@@ -163,6 +171,7 @@ impl RandomGenerator {
       stream: self.stream,
       word_pos: self.rng.get_word_pos(),
       draw_count: self.draw_count,
+      configuration: self.configuration,
     }
   }
 

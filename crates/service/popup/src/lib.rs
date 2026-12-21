@@ -16,14 +16,16 @@
 //!
 //! fn main() {
 //!   let mut popups = PopupService::new();
-//!   assert!(popups.show(PopupRequest {
+//!   assert!(popups.enqueue(PopupSpec::from(PopupRequest {
 //!     text: "saved".to_string(),
 //!     color: TextColor::Terminal(TerminalColor::Green),
 //!     duration: Duration::from_secs(2),
 //!     dismiss_on: vec![PopupDismissEvent::UiInput],
 //!     replaceable: true,
 //!     persistent: false,
-//!   }));
+//!   }))
+//!   .id()
+//!   .is_some());
 //!   let view = popups.view().expect("popup is visible");
 //!   assert!(
 //!     !popups.dismiss(PopupDismissEvent::UiInput),
@@ -100,32 +102,6 @@ impl PopupService {
     }
   }
 
-  /// Display a legacy top-centered popup when the current notification permits replacement.
-  ///
-  /// Preserves legacy rejection semantics: if an active top-centered popup has `replaceable ==
-  /// false`, this method returns `false` without altering or queuing the incoming request.
-  pub fn show(&mut self, request: PopupRequest) -> bool {
-    if self
-      .slots
-      .get(&PopupAnchor::TopCenter)
-      .and_then(|slot| slot.active.as_ref())
-      .is_some_and(|active| !active.spec.replaceable)
-    {
-      return false;
-    }
-    let id = self.allocate_id();
-    let slot = self.slots.entry(PopupAnchor::TopCenter).or_default();
-    slot.active = Some(PopupEntry {
-      id,
-      seq: id.0,
-      spec: PopupSpec::from(request),
-      elapsed: Duration::ZERO,
-      page_index: 0,
-      merged_count: 0,
-    });
-    true
-  }
-
   /// Submit a unified popup specification with priority ordering, deduplication, and bounded
   /// queuing.
   pub fn enqueue(&mut self, spec: PopupSpec) -> PopupEnqueueResult {
@@ -136,6 +112,17 @@ impl PopupService {
       && let Some(updated_id) = self.update_by_dedup_key(anchor, key, &spec)
     {
       return PopupEnqueueResult::Updated(updated_id);
+    }
+
+    if spec.legacy_request
+      && anchor == PopupAnchor::TopCenter
+      && self
+        .slots
+        .get(&anchor)
+        .and_then(|slot| slot.active.as_ref())
+        .is_some_and(|active| !active.spec.replaceable)
+    {
+      return PopupEnqueueResult::Dropped;
     }
 
     let id = self.allocate_id();
@@ -377,7 +364,7 @@ impl PopupService {
     let active = self.primary_active()?;
     Some(PopupView {
       text: active.spec.text.clone(),
-      color: active.spec.color.clone(),
+      color: active.spec.color,
     })
   }
 
@@ -630,18 +617,33 @@ mod tests {
   #[test]
   fn non_replaceable_popup_rejects_new_popup_until_dismissed() {
     let mut service = PopupService::new();
-    assert!(service.show(legacy_request("first", false)));
-    assert!(!service.show(legacy_request("second", true)));
+    assert!(
+      service
+        .enqueue(PopupSpec::from(legacy_request("first", false)))
+        .id()
+        .is_some()
+    );
+    assert!(
+      service
+        .enqueue(PopupSpec::from(legacy_request("second", true)))
+        .id()
+        .is_none()
+    );
     assert_eq!(service.view().unwrap().text, "first");
     service.update(CONDITIONAL_DISMISS_DELAY);
     assert!(service.dismiss(PopupDismissEvent::UiInput));
-    assert!(service.show(legacy_request("second", true)));
+    assert!(
+      service
+        .enqueue(PopupSpec::from(legacy_request("second", true)))
+        .id()
+        .is_some()
+    );
   }
 
   #[test]
   fn popup_expires_after_requested_duration() {
     let mut service = PopupService::new();
-    service.show(legacy_request("short", true));
+    service.enqueue(PopupSpec::from(legacy_request("short", true)));
     service.update(Duration::from_secs(2));
     assert!(service.view().is_none());
   }
@@ -653,12 +655,17 @@ mod tests {
     persistent.persistent = true;
     persistent.dismiss_on.clear();
 
-    assert!(service.show(persistent));
+    assert!(service.enqueue(PopupSpec::from(persistent)).id().is_some());
     service.update(Duration::MAX);
 
     assert_eq!(service.view().unwrap().text, "stopping");
     assert!(!service.dismiss(PopupDismissEvent::UiInput));
-    assert!(!service.show(legacy_request("replacement", true)));
+    assert!(
+      service
+        .enqueue(PopupSpec::from(legacy_request("replacement", true)))
+        .id()
+        .is_none()
+    );
   }
 
   #[test]

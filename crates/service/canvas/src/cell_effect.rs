@@ -84,7 +84,7 @@ impl CanvasBuffer {
   }
 
   /// Return selected original graphemes and unwritten cells in row order without mutating them.
-  pub fn select_region(&self, region: CellEffectRegion) -> Vec<CellEffectCell> {
+  pub(crate) fn select_region(&self, region: CellEffectRegion) -> Vec<CellEffectCell> {
     let start_x = i64::from(region.x).clamp(0, i64::from(self.width())) as u16;
     let start_y = i64::from(region.y).clamp(0, i64::from(self.height())) as u16;
     let end_x =

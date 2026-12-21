@@ -4,6 +4,8 @@ mod preview_cache;
 
 pub use preview_cache::{PackagePreviewCache, package_image_convert_mode};
 
+pub(crate) use crate::host_engine::app::host_object::{HostAreaKind, HostObjectPool};
+use tg_core_random as random;
 use tg_core_version as version;
 pub(crate) use tg_service_animation as animation;
 use tg_service_canvas as canvas;
@@ -16,7 +18,6 @@ use tg_service_layout as layout;
 use tg_service_log as log;
 use tg_service_lua as lua;
 use tg_service_package as package;
-use tg_service_random as random;
 use tg_service_render as render;
 use tg_service_render_pipeline as render_pipeline;
 use tg_service_storage as storage;
@@ -66,9 +67,9 @@ pub use storage::{
 pub use tg_service_async::TaskId;
 pub use tg_service_clipboard::ClipboardService;
 pub use tg_service_copy_mode::{CopyModeService, CopyRect};
-pub use tg_service_host_object::{HostAreaKind, HostObjectPool};
+
 pub use tg_service_input_method::{ImPolicy, InputMethodService};
-pub use tg_service_popup::{PopupDismissEvent, PopupRequest, PopupService};
+pub use tg_service_popup::{PopupDismissEvent, PopupRequest, PopupService, PopupSpec};
 pub use tg_service_rich_text::{
   RichTextParams, RichTextSegment, RichTextService, TerminalColor, TextColor, TextMode, TextStyle,
 };

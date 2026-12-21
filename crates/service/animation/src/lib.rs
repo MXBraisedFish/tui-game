@@ -54,8 +54,7 @@ mod pool;
 mod service;
 mod types;
 
-pub use effect::CharacterEffectService;
-pub use service::{AnimationService, AnimationTargetRouter};
+pub use service::AnimationService;
 pub use types::{
   AnimationBinding, AnimationCallbackId, AnimationCallbackRequest, AnimationClip, AnimationClock,
   AnimationColor, AnimationEasing, AnimationEndMode, AnimationError, AnimationEvent,
@@ -68,10 +67,13 @@ pub use types::{
   TweenDefinition, UiObjectKind, UiObjectRef, UiPoolId,
 };
 
-pub use parameter_track::{
-  ParameterKeyframe, ParameterSegment, ParameterTrack, ParameterTrackError,
-};
+pub use parameter_track::{ParameterKeyframe, ParameterTrack};
 pub use pool::AnimationObjects;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use effect::CharacterEffectService;
+#[cfg(test)]
+pub(crate) use service::AnimationTargetRouter;

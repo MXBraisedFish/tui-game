@@ -9,6 +9,7 @@ use crate::{LuaCellEffect, LuaEffectRequest, LuaEffectScope};
 mod process;
 pub(crate) mod shader;
 pub(crate) use process::process_buffer;
+pub(crate) use shader::ShaderWorkBudget;
 pub use shader::{CompiledCellShader, NativeEffectPass, NativePattern, ShaderCellFilter};
 
 const MAX_COMPILED_SHADERS: usize = 256;

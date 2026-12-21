@@ -197,12 +197,7 @@ impl CellLine {
       if offset + item.width > source.end {
         break;
       }
-      paint(
-        target_x + offset - source.start,
-        y,
-        &item.text,
-        item.style.clone(),
-      );
+      paint(target_x + offset - source.start, y, &item.text, item.style);
     }
   }
 }

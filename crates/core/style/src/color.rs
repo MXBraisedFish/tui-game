@@ -51,6 +51,9 @@ fn parse_hex_color(value: &str) -> Option<TextColor> {
   if hex.len() != 6 {
     return None;
   }
+  if !hex.is_ascii() {
+    return None;
+  }
 
   let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
   let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
@@ -103,5 +106,10 @@ mod tests {
         Some(TextColor::Terminal(TerminalColor::BrightWhite))
       );
     }
+  }
+
+  #[test]
+  fn malformed_utf8_hex_color_is_rejected_without_panicking() {
+    assert_eq!(parse_text_color("#aééa"), None);
   }
 }

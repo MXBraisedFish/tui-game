@@ -1,7 +1,7 @@
 //! Non-UI objects owned by a widget runtime pool.
 
+use tg_core_random::RandomGeneratorObjects;
 use tg_service_animation::AnimationObjects;
-use tg_service_random::RandomGeneratorObjects;
 use tg_service_time::TimeObjects;
 
 /// Non-UI runtime objects owned by one view or session.

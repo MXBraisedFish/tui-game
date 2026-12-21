@@ -15,7 +15,8 @@ use super::{
 };
 
 /// The contract for writing sampled properties to application-owned targets.
-pub trait AnimationTargetRouter {
+#[allow(dead_code)]
+pub(crate) trait AnimationTargetRouter {
   /// Apply a sampled animation property write to its resolved target.
   ///
   /// # Errors
@@ -34,6 +35,7 @@ impl Default for AnimationService {
   }
 }
 
+#[allow(dead_code)]
 impl AnimationService {
   /// Create an animation service with its initial state.
   pub fn new() -> Self {
@@ -138,7 +140,7 @@ impl AnimationService {
   /// # Errors
   ///
   /// Propagate a target-write error when a sampled animation property cannot be applied.
-  pub fn update_and_apply(
+  pub(crate) fn update_and_apply(
     &self,
     pool: &mut AnimationObjects,
     clock: AnimationClock,
@@ -374,7 +376,11 @@ impl AnimationService {
   }
 
   /// Remove animation resources associated with the specified owner.
-  pub fn clear_owner(&self, pool: &mut AnimationObjects, owner: AnimationOwner) -> AnimationUpdate {
+  pub(crate) fn clear_owner(
+    &self,
+    pool: &mut AnimationObjects,
+    owner: AnimationOwner,
+  ) -> AnimationUpdate {
     let mut output = AnimationUpdate::default();
     for id in pool.animations.ids_owned_by(owner) {
       if let Ok(removed) = self.remove(pool, AnimationHandle::new(id)) {
@@ -415,7 +421,7 @@ impl AnimationService {
   /// * `pool` - The object pool that owns the component.
   /// * `handle` - The handle.
   /// * `speed` - The playback or animation speed multiplier.
-  pub fn set_speed(
+  pub(crate) fn set_speed(
     &self,
     pool: &mut AnimationObjects,
     handle: AnimationHandle,
@@ -451,7 +457,7 @@ impl AnimationService {
   }
 
   /// Drain callback requests queued during the most recent animation updates.
-  pub fn take_callback_requests(
+  pub(crate) fn take_callback_requests(
     &self,
     pool: &mut AnimationObjects,
   ) -> Vec<AnimationCallbackRequest> {
@@ -468,7 +474,7 @@ impl AnimationService {
   }
 
   /// Remove an animation value and the playbacks targeting it.
-  pub fn remove_value(&self, pool: &mut AnimationObjects, id: AnimationValueId) -> bool {
+  pub(crate) fn remove_value(&self, pool: &mut AnimationObjects, id: AnimationValueId) -> bool {
     let removed = pool.animation_values.remove(id).is_some();
     if removed {
       pool.remove_animations_targeting(AnimationTarget::Value(id));
@@ -497,7 +503,7 @@ impl AnimationService {
   ///
   /// Return an animation error when the value identifier is stale or the new value has an
   /// incompatible kind.
-  pub fn set_value(
+  pub(crate) fn set_value(
     &self,
     pool: &mut AnimationObjects,
     id: AnimationValueId,

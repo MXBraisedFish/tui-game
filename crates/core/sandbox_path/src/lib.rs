@@ -284,6 +284,9 @@ fn resolve_missing_candidate(
   let mut existing = candidate;
   let mut suffix = Vec::new();
   while !existing.exists() {
+    if std::fs::symlink_metadata(existing).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+      return Err(SandboxPathError::EscapesRoot);
+    }
     let name = existing
       .file_name()
       .ok_or(SandboxPathError::ParentUnavailable)?;
@@ -380,5 +383,30 @@ mod tests {
     ] {
       assert!(SafeRelativePath::parse(path).is_err(), "accepted {path:?}");
     }
+  }
+
+  #[test]
+  fn rejects_a_missing_child_under_a_dangling_symlink() {
+    let root = std::env::temp_dir().join(format!("tg-sandbox-dangling-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let link = root.join("link");
+    let target = root.join("missing-target");
+    #[cfg(windows)]
+    let created = std::os::windows::fs::symlink_dir(&target, &link);
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(&target, &link);
+    #[cfg(not(any(windows, unix)))]
+    let created: std::io::Result<()> = Err(std::io::Error::other("symlinks unsupported"));
+    if created.is_err() {
+      let _ = std::fs::remove_dir_all(&root);
+      return;
+    }
+
+    let relative = SafeRelativePath::parse("link/child").unwrap();
+    assert_eq!(
+      sandbox_path_exists(&root, &relative),
+      Err(SandboxPathError::EscapesRoot)
+    );
+    let _ = std::fs::remove_dir_all(&root);
   }
 }

@@ -728,7 +728,7 @@ fn parse_draw_target_str(
         .ok_or_else(|| args::message(method, "unknown markdown layer"))
     });
   }
-  let id = slice::parse_id(&slice_id, method, "slice_id")?;
+  let id = slice::parse_id(slice_id, method, "slice_id")?;
   let objects = state.borrow().objects.upgrade().ok_or_else(|| {
     args::coded(
       method,

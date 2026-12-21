@@ -82,6 +82,7 @@ pub struct CellEffectId {
   generation: u32,
 }
 
+#[allow(dead_code)]
 impl CellEffectId {
   /// Create a cell effect id initialized from `index`, `generation`.
   pub(crate) fn new(index: u32, generation: u32) -> Self {

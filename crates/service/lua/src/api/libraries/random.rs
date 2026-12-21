@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mlua::{Lua, MultiValue, Table, Value};
 
 use super::*;
-use tg_service_random::{
+use tg_core_random::{
   RandomConfiguration, RandomConfiguredRange, RandomGeneratedValue, RandomGeneratorId, RandomSeed,
   RandomService,
 };
@@ -121,8 +121,9 @@ fn install_lifecycle(lua: &Lua, source: &Table, state: SharedApiState) -> mlua::
         {
           return Err(args::message(method, "generator limit of 4096 was reached"));
         }
-        let id =
-          service.create_configured(&mut pool.runtime_mut().random_generators, configuration);
+        let id = service
+          .create_configured(&mut pool.runtime_mut().random_generators, configuration)
+          .ok_or_else(|| args::message(method, "invalid random configuration"))?;
         Ok(Value::String(lua.create_string(format_id(id))?))
       })
     })?,

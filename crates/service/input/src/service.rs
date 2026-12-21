@@ -3,13 +3,13 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{
-  Arc,
+  Arc, Mutex,
   atomic::{AtomicBool, Ordering},
 };
 use std::thread;
 use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 
 use crossterm::event::{
   self as ct_event, Event as CtEvent, KeyCode as CtKeyCode, KeyEvent as CtKeyEvent,
@@ -93,6 +93,9 @@ pub struct InputService {
   action_receiver: Receiver<InputActionEvent>,
   system_sender: Sender<SystemEvent>,
   system_receiver: Receiver<SystemEvent>,
+  critical_input: Mutex<VecDeque<QueuedInput>>,
+  critical_actions: Mutex<VecDeque<InputActionEvent>>,
+  critical_system: Mutex<VecDeque<SystemEvent>>,
   pending_system_events: VecDeque<SystemEvent>,
   observed_system_events: VecDeque<SystemEvent>,
   key_listener_started: Arc<AtomicBool>,
@@ -125,9 +128,9 @@ pub struct InputService {
 impl InputService {
   /// Create an input service with its initial state.
   pub fn new() -> Self {
-    let (sender, receiver) = unbounded();
-    let (action_sender, action_receiver) = unbounded();
-    let (system_sender, system_receiver) = unbounded();
+    let (sender, receiver) = bounded(8192);
+    let (action_sender, action_receiver) = bounded(8192);
+    let (system_sender, system_receiver) = bounded(8192);
 
     Self {
       sender,
@@ -136,6 +139,9 @@ impl InputService {
       action_receiver,
       system_sender,
       system_receiver,
+      critical_input: Mutex::new(VecDeque::new()),
+      critical_actions: Mutex::new(VecDeque::new()),
+      critical_system: Mutex::new(VecDeque::new()),
       pending_system_events: VecDeque::new(),
       observed_system_events: VecDeque::new(),
       key_listener_started: Arc::new(AtomicBool::new(false)),
@@ -308,41 +314,74 @@ impl InputService {
 
   /// Queue a global key transition for application during input polling.
   pub fn queue_key_event(&self, event: KeyEvent, log: &mut LogService) {
-    if self.sender.send(QueuedInput::Key(event)).is_err() {
-      log.warn_operation_failed(
-        LogSource::Input,
-        "queue_key_event",
-        "input_channel",
-        "channel disconnected",
-      );
-    }
+    let critical = event.kind == KeyEventKind::Release;
+    self.enqueue_input(QueuedInput::Key(event), critical, log, "queue_key_event");
   }
 
   /// Queue committed text in the same ordered journal as keys and focus boundaries.
   pub fn queue_committed_text(&self, event: CommittedTextEvent) {
-    let _ = self.sender.send(QueuedInput::Text(event));
+    let _ = self.sender.try_send(QueuedInput::Text(event));
   }
 
   /// Queue a terminal event while retaining its UI-consumption order.
   pub fn queue_system_event(&self, event: SystemEvent, log: &mut LogService) {
     if let SystemEvent::Focus(focus) = event {
-      let _ = self.sender.send(QueuedInput::Focus(focus));
+      self.enqueue_input(QueuedInput::Focus(focus), true, log, "queue_focus_event");
     }
     if let SystemEvent::TerminalKey(key) = event {
-      let _ = self.sender.send(QueuedInput::TerminalKey(key));
+      let _ = self.sender.try_send(QueuedInput::TerminalKey(key));
     }
     if let SystemEvent::Mouse(mouse) = event
       && matches!(mouse.kind, MouseEventKind::Press | MouseEventKind::Scroll)
     {
-      let _ = self.sender.send(QueuedInput::TerminalActivity);
+      let _ = self.sender.try_send(QueuedInput::TerminalActivity);
     }
-    if self.system_sender.send(event).is_err() {
-      log.warn_operation_failed(
+    let critical = matches!(
+      event,
+      SystemEvent::Focus(_)
+        | SystemEvent::Mouse(MouseEvent {
+          kind: MouseEventKind::Release,
+          ..
+        })
+    );
+    match self.system_sender.try_send(event) {
+      Ok(()) => {}
+      Err(TrySendError::Full(event)) if critical => {
+        self
+          .critical_system
+          .lock()
+          .unwrap_or_else(|error| error.into_inner())
+          .push_back(event);
+      }
+      Err(_) => log.warn_operation_failed(
         LogSource::Input,
         "queue_system_event",
         "input_channel",
-        "channel disconnected",
-      );
+        "channel unavailable or full",
+      ),
+    }
+  }
+
+  fn enqueue_input(
+    &self,
+    event: QueuedInput,
+    critical: bool,
+    log: &mut LogService,
+    operation: &str,
+  ) {
+    match self.sender.try_send(event) {
+      Ok(()) => {}
+      Err(TrySendError::Full(event)) if critical => self
+        .critical_input
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push_back(event),
+      Err(_) => log.warn_operation_failed(
+        LogSource::Input,
+        operation,
+        "input_channel",
+        "channel unavailable or full",
+      ),
     }
   }
 
@@ -443,9 +482,15 @@ impl InputService {
     if let Some(event) = self.pending_system_events.pop_front() {
       return Some(event);
     }
-    let event = self.system_receiver.try_recv().ok()?;
-    self.observed_system_events.push_back(event);
-    Some(event)
+    if let Ok(event) = self.system_receiver.try_recv() {
+      self.observed_system_events.push_back(event);
+      return Some(event);
+    }
+    self
+      .critical_system
+      .lock()
+      .unwrap_or_else(|error| error.into_inner())
+      .pop_front()
   }
 
   // Keyboard focus is already applied by the ordered journal. Retain pointer cleanup in the
@@ -496,40 +541,55 @@ impl InputService {
   /// Drain queued global keyboard transitions into the current frame key state.
   pub fn poll(&mut self) {
     while let Ok(event) = self.receiver.try_recv() {
-      match event {
-        QueuedInput::Focus(focus) => self.apply_focus(focus),
-        QueuedInput::Text(event) => {
-          if self.focused && !event.text.is_empty() {
-            self.focus_confirmed = true;
-            self
-              .notifications
-              .push(InputNotification::Text { text: event.text });
-          }
-        }
-        QueuedInput::TerminalKey(key) => {
-          if self.focused {
-            self.focus_confirmed = true;
-            self.notifications.push(InputNotification::TerminalKey(key));
-          }
-        }
-        QueuedInput::TerminalActivity => {
-          if self.focused {
-            self.focus_confirmed = true;
-          }
-        }
-        QueuedInput::Key(event) => {
-          if self.focused && self.raw_key_capture_enabled {
-            self.raw_key_events.push_back(RawKeyEvent {
-              key: event.key,
-              display: display_key_token(event.key),
-              kind: event.kind,
-            });
-          }
-          self.apply_key_event(event);
-        }
-      }
+      self.apply_queued_input(event);
+    }
+    loop {
+      let event = self
+        .critical_input
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .pop_front();
+      let Some(event) = event else {
+        break;
+      };
+      self.apply_queued_input(event);
     }
     self.advance_held_transitions();
+  }
+
+  fn apply_queued_input(&mut self, event: QueuedInput) {
+    match event {
+      QueuedInput::Focus(focus) => self.apply_focus(focus),
+      QueuedInput::Text(event) => {
+        if self.focused && !event.text.is_empty() {
+          self.focus_confirmed = true;
+          self
+            .notifications
+            .push(InputNotification::Text { text: event.text });
+        }
+      }
+      QueuedInput::TerminalKey(key) => {
+        if self.focused {
+          self.focus_confirmed = true;
+          self.notifications.push(InputNotification::TerminalKey(key));
+        }
+      }
+      QueuedInput::TerminalActivity => {
+        if self.focused {
+          self.focus_confirmed = true;
+        }
+      }
+      QueuedInput::Key(event) => {
+        if self.focused && self.raw_key_capture_enabled {
+          self.raw_key_events.push_back(RawKeyEvent {
+            key: event.key,
+            display: display_key_token(event.key),
+            kind: event.kind,
+          });
+        }
+        self.apply_key_event(event);
+      }
+    }
   }
 
   /// Return the ordered transitions retained for this frame without consuming capture events.
@@ -932,14 +992,7 @@ impl InputService {
         _ => None,
       })
     {
-      if self.action_sender.send(event).is_err() {
-        log.warn_operation_failed(
-          LogSource::Input,
-          "queue_action_event",
-          "input_channel",
-          "channel disconnected",
-        );
-      }
+      self.enqueue_action(event, log);
     }
   }
 
@@ -958,20 +1011,37 @@ impl InputService {
       })
       .collect::<Vec<_>>();
     for event in events {
-      if self.action_sender.send(event).is_err() {
-        log.warn_operation_failed(
-          LogSource::Input,
-          "queue_action_event",
-          "input_channel",
-          "channel disconnected",
-        );
-      }
+      self.enqueue_action(event, log);
+    }
+  }
+
+  fn enqueue_action(&self, event: InputActionEvent, log: &mut LogService) {
+    let critical = event.state == KeyState::Released;
+    match self.action_sender.try_send(event) {
+      Ok(()) => {}
+      Err(TrySendError::Full(event)) if critical => self
+        .critical_actions
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push_back(event),
+      Err(_) => log.warn_operation_failed(
+        LogSource::Input,
+        "queue_action_event",
+        "input_channel",
+        "channel unavailable or full",
+      ),
     }
   }
 
   /// Pop the next queued action event, or return `None` when the queue is empty.
   pub fn next_action_event(&self) -> Option<InputActionEvent> {
-    self.action_receiver.try_recv().ok()
+    self.action_receiver.try_recv().ok().or_else(|| {
+      self
+        .critical_actions
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .pop_front()
+    })
   }
 
   fn apply_key_event(&mut self, event: KeyEvent) {
@@ -1347,6 +1417,31 @@ mod tests {
     ] {
       assert!(committed_text_from_crossterm(event(code, modifiers, kind)).is_none());
     }
+  }
+
+  #[test]
+  fn bounded_input_queue_preserves_release_after_normal_events_are_full() {
+    let mut input = InputService::new();
+    let mut log = LogService::new();
+    for _ in 0..9000 {
+      input.queue_key_event(
+        KeyEvent {
+          key: Key::A,
+          kind: KeyEventKind::Press,
+        },
+        &mut log,
+      );
+    }
+    input.queue_key_event(
+      KeyEvent {
+        key: Key::A,
+        kind: KeyEventKind::Release,
+      },
+      &mut log,
+    );
+    input.poll();
+    assert!(!input.is_down(Key::A));
+    assert!(input.was_released(Key::A));
   }
 
   #[test]

@@ -34,6 +34,7 @@ mod debug;
 mod draw;
 mod effect;
 mod frame;
+pub(crate) use effect::ShaderWorkBudget;
 pub(crate) use effect::process_buffer as process_effect_buffer;
 pub use effect::{CompiledCellShader, NativeEffectPass, NativePattern, ShaderCellFilter};
 mod encoding;

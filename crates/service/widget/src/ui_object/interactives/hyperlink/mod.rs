@@ -145,8 +145,8 @@ impl HyperlinkService {
     let Some((text, style, hover_style)) = pool.hyperlinks.links.get(&id).map(|state| {
       (
         state.options.text.clone(),
-        state.options.style.clone(),
-        state.options.hover_style.clone(),
+        state.options.style,
+        state.options.hover_style,
       )
     }) else {
       return false;

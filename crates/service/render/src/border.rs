@@ -40,9 +40,9 @@ impl BorderCharacter {
     let bg = self.bg.as_ref().or(default_bg);
 
     let base = if let Some(ref s) = self.style {
-      s.clone()
+      *s
     } else if let Some(s) = default_style {
-      s.clone()
+      *s
     } else {
       TextStyle::default()
     };

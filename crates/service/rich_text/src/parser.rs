@@ -241,7 +241,7 @@ fn flush_segment(segments: &mut Vec<RichTextSegment>, output: &mut String, style
   }
   segments.push(RichTextSegment {
     text: std::mem::take(output),
-    style: style.clone(),
+    style: *style,
   });
 }
 

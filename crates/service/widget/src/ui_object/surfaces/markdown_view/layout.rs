@@ -93,7 +93,7 @@ impl MarkdownService {
               .unwrap_or_else(|| {
                 vec![RichTextSegment {
                   text: line.into(),
-                  style: options.theme.code_block.clone(),
+                  style: options.theme.code_block,
                 }]
               });
             let indent = line
@@ -113,7 +113,7 @@ impl MarkdownService {
               &[],
               &[RichTextSegment {
                 text: indent,
-                style: options.theme.code_block.clone(),
+                style: options.theme.code_block,
               }],
               inner,
               allow_overflow,
@@ -410,7 +410,7 @@ fn row(text: String, style: &TextStyle) -> Row {
 fn segment(text: &str, style: &TextStyle) -> RichTextSegment {
   RichTextSegment {
     text: text.into(),
-    style: style.clone(),
+    style: *style,
   }
 }
 fn text_rows(

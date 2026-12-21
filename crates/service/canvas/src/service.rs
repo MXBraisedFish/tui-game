@@ -50,6 +50,7 @@ impl Default for CanvasService {
   }
 }
 
+#[allow(dead_code)]
 impl CanvasService {
   /// Create a canvas service with an empty physical background base and reserved host groups.
   pub fn new() -> Self {
@@ -79,7 +80,7 @@ impl CanvasService {
   }
 
   /// Set the default background color filling uncovered cells of the physical backdrop.
-  pub fn set_background_color(&mut self, color: Option<TextColor>) {
+  pub(crate) fn set_background_color(&mut self, color: Option<TextColor>) {
     if self.background.background != color {
       self.background.background = color;
       self.topology_dirty = true;
@@ -182,7 +183,7 @@ impl CanvasService {
   }
 
   /// Remove `id` and every layer slice belonging to it without disturbing other groups.
-  pub fn remove_group(&mut self, id: LayerGroupId) -> bool {
+  pub(crate) fn remove_group(&mut self, id: LayerGroupId) -> bool {
     let removed = self.groups.remove(&id).is_some();
     let before = self.layers.len();
     self.layers.retain(|_, layer| layer.spec.group != id);
@@ -237,7 +238,7 @@ impl CanvasService {
   }
 
   /// Return the within-band stacking order assigned to `id`.
-  pub fn group_order(&self, id: LayerGroupId) -> u32 {
+  pub(crate) fn group_order(&self, id: LayerGroupId) -> u32 {
     self
       .groups
       .get(&id)
@@ -530,7 +531,7 @@ impl CanvasService {
   }
 
   /// Return whether per-layer cell source tracking is active for the current frame.
-  pub fn is_tracking_cell_sources(&self) -> bool {
+  pub(crate) fn is_tracking_cell_sources(&self) -> bool {
     self.track_cell_sources
   }
 
@@ -950,7 +951,11 @@ impl CanvasService {
   ///
   /// Stops descending once an opaque (non-passthrough) layer covers the point. Coordinates
   /// returned alongside each [`LayerId`] are in that layer's logical coordinate space.
-  pub fn pointer_layers_at(&self, physical_x: u16, physical_y: u16) -> Vec<(LayerId, u16, u16)> {
+  pub(crate) fn pointer_layers_at(
+    &self,
+    physical_x: u16,
+    physical_y: u16,
+  ) -> Vec<(LayerId, u16, u16)> {
     let mut hits = Vec::new();
     for layer in self.pointer_layers().into_iter().rev() {
       if !layer.rect.contains(physical_x, physical_y) {

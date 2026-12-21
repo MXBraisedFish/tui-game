@@ -129,10 +129,18 @@ impl InputMethodService {
 
   /// Update the policy used by this input method service.
   pub fn set_policy(&mut self, policy: ImPolicy) -> bool {
-    self.policy = policy;
     match policy {
-      ImPolicy::Free => self.release(),
-      ImPolicy::ForceAscii => self.restrict(),
+      ImPolicy::Free => {
+        let released = self.release();
+        if released {
+          self.policy = ImPolicy::Free;
+        }
+        released
+      }
+      ImPolicy::ForceAscii => {
+        self.policy = ImPolicy::ForceAscii;
+        self.restrict()
+      }
     }
   }
 
@@ -149,8 +157,11 @@ impl InputMethodService {
 
   /// Release an input-method restriction and restore the allowed input mode.
   pub fn release_input_method(&mut self) -> bool {
-    self.policy = ImPolicy::Free;
-    self.release()
+    let released = self.release();
+    if released {
+      self.policy = ImPolicy::Free;
+    }
+    released
   }
 
   /// Release the restriction, optionally restoring the input mode saved before locking.
@@ -388,16 +399,17 @@ fn resolve_ascii_input_method(
     "ascii",
     "english",
     "keyboard-us",
-    "keyboard",
     "xkb:us",
     "us",
     "en",
   ];
   for keyword in weak_keywords {
-    if let Some(found) = methods
-      .iter()
-      .find(|method| method.to_lowercase().contains(keyword))
-    {
+    if let Some(found) = methods.iter().find(|method| {
+      method
+        .to_lowercase()
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|token| token == keyword)
+    }) {
       return Some(found.clone());
     }
   }

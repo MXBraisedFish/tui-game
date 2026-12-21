@@ -367,7 +367,6 @@ impl<E> Pool<E> {
 }
 struct ManagedThread {
   stop: Arc<AtomicBool>,
-  joinable: bool,
   handle: Option<JoinHandle<()>>,
 }
 /// Bounded worker pool with a dedicated deadline monitor.
@@ -470,29 +469,6 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
       })))
     }))
   }
-  /// Schedule a cancellable read whose result travels over a caller-owned channel.
-  ///
-  /// # Errors
-  /// Return the admission rejection when the pool is full or closing.
-  pub fn try_submit_read(
-    &self,
-    read: impl FnOnce(&TaskCancellation) + Send + 'static,
-  ) -> Result<TaskId, Rejection> {
-    struct ReadJob<F>(F);
-    impl<E, F: FnOnce(&TaskCancellation) + Send + 'static> AsyncJob<E> for ReadJob<F> {
-      fn run(
-        self: Box<Self>,
-        _: TaskId,
-        _: &Sender<E>,
-        cancel: &TaskCancellation,
-      ) -> Result<(), String> {
-        (self.0)(cancel);
-        Ok(())
-      }
-    }
-    self.try_submit(ReadJob(read))
-  }
-
   /// Submit a job or return a synchronous rejection.
   ///
   /// # Errors
@@ -594,7 +570,12 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
   pub fn cancel_task(&self, id: TaskId) {
     let q = self.pool.lock();
     if q.active.iter().any(|e| e.id == id) {
-      self.pool.cancelled.lock().unwrap().insert(id);
+      self
+        .pool
+        .cancelled
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id);
       self.pool.wake.notify_all();
     }
   }
@@ -608,13 +589,9 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
   /// Drain the completion events currently available from background workers.
   pub fn poll_events(&self) -> Vec<E> {
     let mut q = self.pool.lock();
-    let count = self.event_rx.len();
-    self
-      .event_rx
-      .try_iter()
-      .take(count)
-      .chain(q.undelivered.drain(..))
-      .collect()
+    let mut events = q.undelivered.drain(..).collect::<Vec<_>>();
+    events.extend(self.event_rx.try_iter());
+    events
   }
 
   /// Return a sender connected to the executor's completion-event queue.
@@ -634,41 +611,15 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
     let handle = start(self.pool.events.clone(), stop.clone());
     let handle = joinable.then_some(handle);
 
-    self.managed_threads.insert(
-      id,
-      ManagedThread {
-        stop,
-        joinable,
-        handle,
-      },
-    );
+    self
+      .managed_threads
+      .insert(id, ManagedThread { stop, handle });
 
     id
   }
 }
 
 impl<E> AsyncRuntime<E> {
-  /// Signal one managed listener to stop and join its thread.
-  pub fn stop_managed_thread(&mut self, id: ManagedThreadId) -> bool {
-    let Some(mut thread) = self.managed_threads.remove(&id) else {
-      return false;
-    };
-
-    thread.stop.store(true, Ordering::SeqCst);
-    if thread.joinable
-      && let Some(handle) = thread.handle.take()
-    {
-      let end = Instant::now() + Duration::from_secs(1);
-      while !handle.is_finished() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(2));
-      }
-      if !handle.is_finished() {
-        return false;
-      }
-      let _ = handle.join();
-    }
-    true
-  }
   /// Signal and join every managed listener thread.
   pub fn stop_all_managed_threads(&mut self) -> bool {
     let deadline = Instant::now() + Duration::from_secs(1);
@@ -676,21 +627,33 @@ impl<E> AsyncRuntime<E> {
       thread.stop.store(true, Ordering::Release);
     }
     let mut ok = true;
-    for (_, listener) in self.managed_threads.drain() {
-      if let Some(handle) = listener.handle {
+    let mut unfinished = Vec::new();
+    for (id, mut listener) in self.managed_threads.drain() {
+      if let Some(handle) = listener.handle.take() {
         while !handle.is_finished() && Instant::now() < deadline {
           thread::sleep(Duration::from_millis(2))
         }
-        ok &= handle.is_finished() && handle.join().is_ok();
+        if handle.is_finished() {
+          ok &= handle.join().is_ok();
+        } else {
+          ok = false;
+          listener.handle = Some(handle);
+          unfinished.push((id, listener));
+        }
       }
     }
+    self.managed_threads.extend(unfinished);
     ok
   }
   /// Stop accepting requests and ask workers to cancel non-write tasks.
   pub fn stop_admission(&self) {
     let mut q = self.pool.lock();
     q.closed = true;
-    let mut cancelled = self.pool.cancelled.lock().unwrap();
+    let mut cancelled = self
+      .pool
+      .cancelled
+      .lock()
+      .unwrap_or_else(|e| e.into_inner());
     for e in &q.active {
       if e.target.is_none() {
         cancelled.insert(e.id);
@@ -792,10 +755,10 @@ fn worker_loop<E: From<TaskStatusEvent> + Send + 'static>(pool: Arc<Pool<E>>, mo
           pool
             .wake
             .wait_timeout(q, t.saturating_duration_since(Instant::now()))
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .0
         } else {
-          pool.wake.wait(q).unwrap()
+          pool.wake.wait(q).unwrap_or_else(|e| e.into_inner())
         };
       }
     };

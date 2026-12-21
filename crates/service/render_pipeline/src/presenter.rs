@@ -491,7 +491,7 @@ fn nearest_ansi256(r: u8, g: u8, b: u8) -> Color {
 
 #[inline]
 fn style_attr_mask(style: &TextStyle) -> u8 {
-  (u8::from(style.reverse) << 0)
+  u8::from(style.reverse)
     | (u8::from(style.bold) << 1)
     | (u8::from(style.italic) << 2)
     | (u8::from(style.underline) << 3)

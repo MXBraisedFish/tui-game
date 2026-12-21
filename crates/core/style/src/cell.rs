@@ -46,7 +46,7 @@ impl CellText {
   ///
   /// Panics if `byte` is not valid ASCII (`byte >= 0x80`).
   #[inline]
-  pub const fn from_ascii_byte(byte: u8) -> Self {
+  pub(crate) const fn from_ascii_byte(byte: u8) -> Self {
     assert!(byte < 0x80, "from_ascii_byte requires an ASCII byte");
     let mut bytes = [0; INLINE_CAP];
     bytes[0] = byte;
@@ -55,7 +55,7 @@ impl CellText {
 
   /// Create cell text from a UTF-8 string slice, storing short graphemes inline.
   #[inline]
-  pub fn from_str_inline(text: &str) -> Self {
+  pub(crate) fn from_str_inline(text: &str) -> Self {
     let raw = text.as_bytes();
     if raw.len() <= INLINE_CAP {
       let mut bytes = [0; INLINE_CAP];

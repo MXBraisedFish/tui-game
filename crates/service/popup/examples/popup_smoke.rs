@@ -1,4 +1,4 @@
-//! Independent popup smoke entry exercising legacy compatibility, multi-line wrapping,
+//! Independent popup smoke entry exercising unified enqueue, multi-line wrapping,
 //! rich text, source scoping, deduplication, and non-overlapping viewport layout.
 
 use std::time::Duration;
@@ -12,15 +12,20 @@ use tg_service_popup::{
 fn main() {
   let mut popups = PopupService::new();
 
-  // 1. Legacy compatibility path.
-  assert!(popups.show(PopupRequest {
-    text: "saved".to_string(),
-    color: TextColor::Terminal(TerminalColor::Green),
-    duration: Duration::from_secs(2),
-    dismiss_on: vec![PopupDismissEvent::UiInput],
-    replaceable: true,
-    persistent: false,
-  }));
+  // 1. Unified top-centered toast path.
+  assert!(
+    popups
+      .enqueue(PopupSpec::from(PopupRequest {
+        text: "saved".to_string(),
+        color: TextColor::Terminal(TerminalColor::Green),
+        duration: Duration::from_secs(2),
+        dismiss_on: vec![PopupDismissEvent::UiInput],
+        replaceable: true,
+        persistent: false,
+      }))
+      .id()
+      .is_some()
+  );
   let legacy_view = popups.view().expect("legacy popup is visible");
   assert!(
     !popups.dismiss(PopupDismissEvent::UiInput),

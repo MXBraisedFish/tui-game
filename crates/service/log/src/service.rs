@@ -209,13 +209,7 @@ impl LogService {
   ) {
     self.warn_message(
       source,
-      HostLogMessage::new(
-        "log_info.operation.failed",
-        "Host operation {operation} failed for {target}: {error}",
-      )
-      .param("operation", operation.into())
-      .param("target", target.into())
-      .param("error", error.into()),
+      operation_failed_message(operation.into(), target.into(), error.into()),
     );
   }
 
@@ -236,13 +230,7 @@ impl LogService {
   ) {
     self.error_message(
       source,
-      HostLogMessage::new(
-        "log_info.operation.failed",
-        "Host operation {operation} failed for {target}: {error}",
-      )
-      .param("operation", operation.into())
-      .param("target", target.into())
-      .param("error", error.into()),
+      operation_failed_message(operation.into(), target.into(), error.into()),
     );
   }
 
@@ -757,6 +745,16 @@ fn append_text(path: &std::path::Path, text: &str) -> io::Result<()> {
     .append(true)
     .open(path)?
     .write_all(text.as_bytes())
+}
+
+fn operation_failed_message(operation: String, target: String, error: String) -> HostLogMessage {
+  HostLogMessage::new(
+    "log_info.operation.failed",
+    "Host operation {operation} failed for {target}: {error}",
+  )
+  .param("operation", operation)
+  .param("target", target)
+  .param("error", error)
 }
 
 fn append_capped(path: &std::path::Path, text: &str, max_bytes: usize) -> io::Result<()> {

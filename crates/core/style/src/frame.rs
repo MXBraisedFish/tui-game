@@ -82,11 +82,6 @@ impl ComposedFrame {
     Arc::make_mut(&mut self.cells).as_mut_slice()
   }
 
-  /// Return the default styled space used to initialize a composed frame.
-  pub fn blank_text_cell() -> CanvasCell {
-    CanvasCell::blank()
-  }
-
   fn index(&self, x: u16, y: u16) -> Option<usize> {
     if x >= self.width || y >= self.height {
       return None;
@@ -129,6 +124,5 @@ mod tests {
     frame.set(3, 0, ComposedCell::Text(CanvasCell::new("y")));
     assert_eq!(frame.get(3, 0), None);
     assert_eq!(frame.get(0, 2), None);
-    assert_eq!(ComposedFrame::blank_text_cell(), CanvasCell::blank());
   }
 }

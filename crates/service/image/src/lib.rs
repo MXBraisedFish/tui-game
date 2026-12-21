@@ -94,7 +94,6 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use blake3::Hasher;
 use crossbeam_channel::Sender;
@@ -335,10 +334,6 @@ const MAX_OUTPUT_DIMENSION: u32 = 2_048;
 const MAX_OUTPUT_CELLS: u64 = 16_384;
 const MAX_SCALED_PIXELS: u64 = 16_000_000;
 const MAX_CACHE_ENTRY_BYTES: u64 = 2 * 1024 * 1024;
-// Serialize cache commits because the atomic writer uses one temporary sibling per destination.
-
-static CACHE_WRITE_LOCK: Mutex<()> = Mutex::new(());
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiskCacheEntry {
@@ -492,9 +487,6 @@ impl ImageService {
       // Cache persistence is optional; a valid conversion still succeeds when its cache write
       // fails.
 
-      let _guard = CACHE_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
       if is_cancelled(cancellation) {
         return;
       }

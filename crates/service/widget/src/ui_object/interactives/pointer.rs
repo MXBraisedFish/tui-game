@@ -61,9 +61,9 @@ impl PointerHit {
   /// Report whether an active pointer capture on this hit remains unoccluded at `(x, y)`.
   pub(crate) fn capture_valid_at(self, pool: &UiObjectPool, x: u16, y: u16) -> bool {
     pool.pointer_parent_contains(self.surface_rank, self.order, x, y)
-      && !pool
+      && pool
         .pointer_order_at(x, y)
-        .is_some_and(|top| top.0 > self.surface_rank)
+        .is_none_or(|top| top.0 <= self.surface_rank)
   }
 
   /// Convert physical coordinate `(x, y)` into clamped origin-relative coordinates.

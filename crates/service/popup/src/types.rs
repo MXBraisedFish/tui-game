@@ -262,6 +262,7 @@ pub struct PopupSpec {
   pub source: Option<String>,
   /// Optional deduplication key for in-place progress or notice updates.
   pub dedup_key: Option<String>,
+  pub(crate) legacy_request: bool,
 }
 
 impl PopupSpec {
@@ -282,7 +283,7 @@ impl PopupSpec {
       bordered: true,
       padding: PopupPadding::default(),
       margin: PopupMargin::default(),
-      border_color: Some(color.clone()),
+      border_color: Some(color),
       color,
       background: Some(TextColor::Rgb { r: 0, g: 0, b: 0 }),
       duration: Duration::from_secs(3),
@@ -293,6 +294,7 @@ impl PopupSpec {
       priority: PopupPriority::Normal,
       source: None,
       dedup_key: None,
+      legacy_request: false,
     }
   }
 
@@ -405,6 +407,7 @@ impl From<PopupRequest> for PopupSpec {
     spec.dismiss_on = request.dismiss_on;
     spec.replaceable = request.replaceable;
     spec.persistent = request.persistent;
+    spec.legacy_request = true;
     spec
   }
 }

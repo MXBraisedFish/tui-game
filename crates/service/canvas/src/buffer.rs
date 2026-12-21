@@ -104,13 +104,14 @@ impl CanvasBuffer {
 
   /// Return the packed 64-row dirty bitmask for this buffer.
   #[inline]
-  pub fn dirty_row_mask(&self) -> &[u64] {
+  #[allow(dead_code)]
+  pub(crate) fn dirty_row_mask(&self) -> &[u64] {
     &self.dirty_rows
   }
 
   /// Clear all dirty-row bits.
   #[inline]
-  pub fn clear_dirty_rows(&mut self) {
+  pub(crate) fn clear_dirty_rows(&mut self) {
     self.dirty_rows.fill(0);
   }
 

@@ -307,9 +307,7 @@ fn blit_opaque_full(dst: &mut [ComposedCell], buffer: &CanvasBuffer) {
   let src_written = buffer.written_slice();
   for ((slot, cell), &written) in dst.iter_mut().zip(src_cells).zip(src_written) {
     let mut out = cell.clone();
-    if !written {
-      out.text = tg_core_style::CellText::space();
-    } else if out.text.is_empty() && !out.is_continuation() {
+    if !written || (out.text.is_empty() && !out.is_continuation()) {
       out.text = tg_core_style::CellText::space();
     }
     if out.style.background == Some(TextColor::Transparent) {

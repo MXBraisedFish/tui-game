@@ -221,11 +221,7 @@ fn options(
       "link must be an asset-relative path or an http/https URL",
     ));
   }
-  let mut hover = binding
-    .options
-    .hover_style
-    .clone()
-    .unwrap_or_else(|| binding.options.style.clone());
+  let mut hover = binding.options.hover_style.unwrap_or(binding.options.style);
   for (name, stored, parsed, background) in [
     (
       "fg",
@@ -272,7 +268,7 @@ fn options(
   binding.options.hover_style = Some(TextStyle {
     foreground: hover.foreground,
     background: hover.background,
-    ..style.clone()
+    ..*style
   });
   binding.options.event_passthrough = args::optional_bool(
     table,

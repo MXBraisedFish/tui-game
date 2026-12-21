@@ -3,7 +3,7 @@
 //! # Examples
 //!
 //! ```rust
-//! use tg_service_random::{RandomGeneratorObjects, RandomSeed, RandomService};
+//! use tg_core_random::{RandomGeneratorObjects, RandomSeed, RandomService};
 //!
 //! fn main() {
 //!   let random = RandomService::new();

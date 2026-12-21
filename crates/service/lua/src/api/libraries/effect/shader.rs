@@ -4,6 +4,7 @@
 //! zero heap allocations per cell, and mathematically guaranteed bounded execution.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use tg_core_style::{TerminalColor, TextColor};
 use tg_service_canvas::buffer::CanvasBuffer;
@@ -64,6 +65,24 @@ impl NativeEffectPass {
     width: u16,
     height: u16,
   ) {
+    let mut budget = ShaderWorkBudget::new(
+      Instant::now() + std::time::Duration::from_secs(3600),
+      u64::MAX,
+      u32::MAX,
+    );
+    let _ = self.apply_with_budget(buffer, origin_x, origin_y, width, height, &mut budget);
+  }
+
+  pub(crate) fn apply_with_budget(
+    &self,
+    buffer: &mut CanvasBuffer,
+    origin_x: i32,
+    origin_y: i32,
+    width: u16,
+    height: u16,
+    budget: &mut ShaderWorkBudget,
+  ) -> Result<(), String> {
+    budget.begin_pass()?;
     let bw = i32::from(buffer.width());
     let bh = i32::from(buffer.height());
     let start_x = origin_x.clamp(0, bw) as u16;
@@ -71,7 +90,7 @@ impl NativeEffectPass {
     let end_x = (i64::from(origin_x) + i64::from(width)).clamp(0, i64::from(bw)) as u16;
     let end_y = (i64::from(origin_y) + i64::from(height)).clamp(0, i64::from(bh)) as u16;
     if start_x >= end_x || start_y >= end_y {
-      return;
+      return Ok(());
     }
 
     let w_usize = usize::from(buffer.width());
@@ -82,6 +101,7 @@ impl NativeEffectPass {
       let ry = (i32::from(y) - origin_y) as f32;
       let row_base = usize::from(y) * w_usize;
       for x in start_x..end_x {
+        budget.visit_cell()?;
         let idx = row_base + usize::from(x);
         let written = buffer.written_slice()[idx];
         let cell = &mut buffer.cells_slice_mut()[idx];
@@ -144,14 +164,14 @@ impl NativeEffectPass {
             b: nb,
           });
         }
-        if self.invert_rgb && t > 0.0 {
-          if let Some(TextColor::Rgb { r, g, b } | TextColor::ForceRgb { r, g, b }) =
+        if self.invert_rgb
+          && t > 0.0
+          && let Some(TextColor::Rgb { r, g, b } | TextColor::ForceRgb { r, g, b }) =
             &mut cell.style.foreground
-          {
-            *r = lerp_u8(*r, 255 - *r, t);
-            *g = lerp_u8(*g, 255 - *g, t);
-            *b = lerp_u8(*b, 255 - *b, t);
-          }
+        {
+          *r = lerp_u8(*r, 255 - *r, t);
+          *g = lerp_u8(*g, 255 - *g, t);
+          *b = lerp_u8(*b, 255 - *b, t);
         }
         if let Some(bold_th) = self.inner_bold {
           cell.style.bold = base_t >= bold_th;
@@ -166,6 +186,7 @@ impl NativeEffectPass {
       }
       buffer.mark_dirty_row(y);
     }
+    Ok(())
   }
 }
 
@@ -176,6 +197,53 @@ impl NativeEffectPass {
 const MAX_REGS: usize = 48;
 const MAX_UNIFORMS: usize = 16;
 const MAX_OPS: usize = 256;
+const MAX_PARSE_DEPTH: usize = 128;
+
+pub(crate) struct ShaderWorkBudget {
+  deadline: Instant,
+  max_cell_visits: u64,
+  max_passes: u32,
+  cell_visits: u64,
+  passes: u32,
+}
+
+impl ShaderWorkBudget {
+  pub(crate) fn new(deadline: Instant, max_cell_visits: u64, max_passes: u32) -> Self {
+    Self {
+      deadline,
+      max_cell_visits,
+      max_passes,
+      cell_visits: 0,
+      passes: 0,
+    }
+  }
+
+  pub(crate) fn begin_pass(&mut self) -> Result<(), String> {
+    self.passes = self.passes.saturating_add(1);
+    if self.passes > self.max_passes {
+      return Err("native shader effect pass budget exceeded".into());
+    }
+    self.check()
+  }
+
+  pub(crate) fn visit_cell(&mut self) -> Result<(), String> {
+    self.cell_visits = self.cell_visits.saturating_add(1);
+    if self.cell_visits > self.max_cell_visits {
+      return Err("native shader cell visit budget exceeded".into());
+    }
+    if self.cell_visits.is_multiple_of(256) {
+      self.check()?;
+    }
+    Ok(())
+  }
+
+  fn check(&self) -> Result<(), String> {
+    if Instant::now() >= self.deadline {
+      return Err("native shader render deadline exceeded".into());
+    }
+    Ok(())
+  }
+}
 
 // Fixed built-in register indices
 const REG_X: u8 = 0;
@@ -288,6 +356,7 @@ impl CompiledCellShader {
   }
 
   /// Execute this compiled shader over a clipped region of `buffer` with zero allocations.
+  #[allow(clippy::too_many_arguments)]
   pub fn execute(
     &self,
     buffer: &mut CanvasBuffer,
@@ -298,6 +367,36 @@ impl CompiledCellShader {
     filter: ShaderCellFilter,
     uniforms: &[f32; MAX_UNIFORMS],
   ) {
+    let mut budget = ShaderWorkBudget::new(
+      Instant::now() + std::time::Duration::from_secs(3600),
+      u64::MAX,
+      u32::MAX,
+    );
+    let _ = self.execute_with_budget(
+      buffer,
+      origin_x,
+      origin_y,
+      width,
+      height,
+      filter,
+      uniforms,
+      &mut budget,
+    );
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn execute_with_budget(
+    &self,
+    buffer: &mut CanvasBuffer,
+    origin_x: i32,
+    origin_y: i32,
+    width: u16,
+    height: u16,
+    filter: ShaderCellFilter,
+    uniforms: &[f32; MAX_UNIFORMS],
+    budget: &mut ShaderWorkBudget,
+  ) -> Result<(), String> {
+    budget.begin_pass()?;
     let bw = i32::from(buffer.width());
     let bh = i32::from(buffer.height());
     let start_x = origin_x.clamp(0, bw) as u16;
@@ -305,7 +404,7 @@ impl CompiledCellShader {
     let end_x = (i64::from(origin_x) + i64::from(width)).clamp(0, i64::from(bw)) as u16;
     let end_y = (i64::from(origin_y) + i64::from(height)).clamp(0, i64::from(bh)) as u16;
     if start_x >= end_x || start_y >= end_y {
-      return;
+      return Ok(());
     }
 
     let w_usize = usize::from(buffer.width());
@@ -319,6 +418,7 @@ impl CompiledCellShader {
       let fry = (i32::from(y) - origin_y) as f32;
       let row_base = usize::from(y) * w_usize;
       for x in start_x..end_x {
+        budget.visit_cell()?;
         let idx = row_base + usize::from(x);
         let written = buffer.written_slice()[idx];
         let cell = &mut buffer.cells_slice_mut()[idx];
@@ -498,6 +598,7 @@ impl CompiledCellShader {
       }
       buffer.mark_dirty_row(y);
     }
+    Ok(())
   }
 }
 
@@ -669,6 +770,7 @@ struct Compiler {
   uniform_names: Vec<String>,
   uniform_map: HashMap<String, u8>,
   write_mask: u16,
+  parse_depth: usize,
 }
 
 impl Compiler {
@@ -708,6 +810,7 @@ impl Compiler {
       uniform_names: Vec::new(),
       uniform_map: HashMap::new(),
       write_mask: 0,
+      parse_depth: 0,
     }
   }
 
@@ -858,14 +961,33 @@ impl Compiler {
   }
 
   fn compile_unary(&mut self) -> Result<u8, String> {
-    if matches!(self.peek(), Some(Tok::Minus)) {
+    self.enter_parse_depth()?;
+    let result = if matches!(self.peek(), Some(Tok::Minus)) {
       self.next();
-      let src = self.compile_unary()?;
-      let dst = self.alloc_reg()?;
-      self.emit(Op::Neg(dst, src))?;
-      return Ok(dst);
+      self.compile_unary().and_then(|src| {
+        let dst = self.alloc_reg()?;
+        self.emit(Op::Neg(dst, src))?;
+        Ok(dst)
+      })
+    } else {
+      self.compile_primary()
+    };
+    self.leave_parse_depth();
+    result
+  }
+
+  fn enter_parse_depth(&mut self) -> Result<(), String> {
+    if self.parse_depth >= MAX_PARSE_DEPTH {
+      return Err(format!(
+        "shader expression exceeds {MAX_PARSE_DEPTH} nesting levels"
+      ));
     }
-    self.compile_primary()
+    self.parse_depth += 1;
+    Ok(())
+  }
+
+  fn leave_parse_depth(&mut self) {
+    self.parse_depth = self.parse_depth.saturating_sub(1);
   }
 
   fn compile_primary(&mut self) -> Result<u8, String> {
@@ -876,11 +998,16 @@ impl Compiler {
         Ok(dst)
       }
       Some(Tok::LParen) => {
-        let reg = self.compile_cmp()?;
-        if !matches!(self.next(), Some(Tok::RParen)) {
-          return Err("expected ')'".into());
-        }
-        Ok(reg)
+        self.enter_parse_depth()?;
+        let result = self.compile_cmp().and_then(|reg| {
+          if !matches!(self.next(), Some(Tok::RParen)) {
+            Err("expected ')'".into())
+          } else {
+            Ok(reg)
+          }
+        });
+        self.leave_parse_depth();
+        result
       }
       Some(Tok::Ident(name)) => {
         if name == "true" {
@@ -1030,5 +1157,30 @@ mod tests {
     assert!(CompiledCellShader::compile("rx = 1.0;").is_err());
     assert!(CompiledCellShader::compile("fg_r = nope(1.0);").is_err());
     assert!(CompiledCellShader::compile("fg_r = unknown_var;").is_err());
+  }
+
+  #[test]
+  fn shader_compiler_limits_recursive_expression_depth() {
+    let nested = format!(
+      "{}1.0{}",
+      "(".repeat(MAX_PARSE_DEPTH),
+      ")".repeat(MAX_PARSE_DEPTH)
+    );
+    assert!(CompiledCellShader::compile(&format!("fg_r = {nested};")).is_err());
+
+    let unary = format!("{}1.0", "-".repeat(MAX_PARSE_DEPTH));
+    assert!(CompiledCellShader::compile(&format!("fg_r = {unary};")).is_err());
+
+    let shallow = format!("{}1.0{}", "(".repeat(32), ")".repeat(32));
+    assert!(CompiledCellShader::compile(&format!("fg_r = {shallow};")).is_ok());
+  }
+
+  #[test]
+  fn native_shader_work_budget_rejects_excess_cell_visits() {
+    let mut budget =
+      ShaderWorkBudget::new(Instant::now() + std::time::Duration::from_secs(1), 1, 1);
+    assert!(budget.begin_pass().is_ok());
+    assert!(budget.visit_cell().is_ok());
+    assert!(budget.visit_cell().is_err());
   }
 }

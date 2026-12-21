@@ -1,6 +1,7 @@
 //! Validation of action declarations and conversion to ordered key bindings.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use super::key::{KeyBinding, KeyPattern};
 use super::key_token::parse_key_token;
@@ -71,6 +72,42 @@ pub enum ActionMapTranslateError {
     token: String,
   },
 }
+
+impl fmt::Display for ActionMapTranslateError {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::EmptyAction { index } => write!(formatter, "action at index {index} is empty"),
+      Self::EmptyKeyPattern { action, index } => {
+        write!(
+          formatter,
+          "action {action:?} has an empty key pattern at index {index}"
+        )
+      }
+      Self::TooManyKeys {
+        action,
+        index,
+        count,
+      } => write!(
+        formatter,
+        "action {action:?} key pattern at index {index} has {count} keys"
+      ),
+      Self::RepeatedKey { action, index } => write!(
+        formatter,
+        "action {action:?} repeats a key in its pattern at index {index}"
+      ),
+      Self::DuplicateBinding { action, index } => write!(
+        formatter,
+        "action {action:?} repeats a binding at index {index}"
+      ),
+      Self::UnknownKeyToken { action, token } => write!(
+        formatter,
+        "action {action:?} contains unknown key token {token:?}"
+      ),
+    }
+  }
+}
+
+impl std::error::Error for ActionMapTranslateError {}
 
 /// Validate action entries and return bindings with normalized single-key and two-key patterns.
 ///

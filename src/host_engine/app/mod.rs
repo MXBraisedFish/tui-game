@@ -3,6 +3,7 @@
 mod async_runtime;
 mod boot_output;
 mod event_queue;
+pub(crate) mod host_object;
 mod navigation_repeat;
 mod runtime;
 mod services;

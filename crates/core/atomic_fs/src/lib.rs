@@ -9,6 +9,7 @@
 //! assert_eq!(temporary_path(Path::new("profile.json")), PathBuf::from("profile.json.tmp"));
 //! ```
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
   fs::{self, OpenOptions},
   io::{self, Write},
@@ -41,14 +42,48 @@ pub fn recover_backup(path: &Path) -> io::Result<()> {
   if tmp.is_file() {
     fs::remove_file(tmp)?;
   }
+  for tmp in unique_sibling_candidates(path, "tmp")? {
+    fs::remove_file(tmp)?;
+  }
   Ok(())
 }
 fn restore_previous(path: &Path) -> io::Result<()> {
-  let backup = backup_path(path);
-  if !path.try_exists()? && backup.is_file() && !backup.is_symlink() {
+  let backup = recovery_backup_path(path)?;
+  if !path.try_exists()?
+    && let Some(backup) = backup
+  {
     fs::rename(backup, path)?;
   }
   Ok(())
+}
+
+fn recovery_backup_path(path: &Path) -> io::Result<Option<PathBuf>> {
+  let deterministic = backup_path(path);
+  if deterministic.is_file() && !deterministic.is_symlink() {
+    return Ok(Some(deterministic));
+  }
+  let mut candidates = unique_sibling_candidates(path, "bak")?;
+  candidates.sort();
+  Ok(candidates.pop())
+}
+
+fn unique_sibling_candidates(path: &Path, suffix: &str) -> io::Result<Vec<PathBuf>> {
+  let Some(parent) = path.parent() else {
+    return Ok(Vec::new());
+  };
+  let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+    return Ok(Vec::new());
+  };
+  let prefix = format!(".{file_name}.{suffix}.");
+  let candidates = fs::read_dir(parent)?
+    .filter_map(Result::ok)
+    .filter_map(|entry| {
+      let name = entry.file_name();
+      let name = name.to_str()?;
+      name.starts_with(&prefix).then_some(entry.path())
+    })
+    .collect::<Vec<_>>();
+  Ok(candidates)
 }
 /// Replace a file with the supplied bytes using a temporary sibling and backup.
 ///
@@ -133,10 +168,9 @@ fn replace_checked(
       let _ = fs::remove_file(&self.0);
     }
   }
-  let temporary = temporary_path(path);
+  let temporary = unique_sibling(path, "tmp");
   let _cleanup = Cleanup(temporary.clone());
-  let backup = backup_path(path);
-  let _ = fs::remove_file(&temporary);
+  let backup = unique_sibling(path, "bak");
   if let Err(error) = write(&temporary) {
     let _ = fs::remove_file(&temporary);
     return Err(error);
@@ -165,13 +199,19 @@ fn replace_checked(
   match fs::rename(&temporary, path) {
     Ok(()) => {
       if had_original {
-        let _ = fs::remove_file(backup);
+        fs::remove_file(&backup).map_err(|cleanup_error| {
+          io::Error::other(format!(
+            "replacement committed but backup cleanup failed: {cleanup_error}"
+          ))
+        })?;
       }
       Ok(())
     }
     Err(error) => {
-      if had_original {
-        let _ = fs::rename(&backup, path);
+      if had_original && let Err(rollback_error) = fs::rename(&backup, path) {
+        return Err(io::Error::other(format!(
+          "replacement failed: {error}; rollback failed: {rollback_error}"
+        )));
       }
       let _ = fs::remove_file(temporary);
       Err(error)
@@ -196,6 +236,16 @@ fn backup_path(path: &Path) -> PathBuf {
     .map(|value| format!("{value}.bak"))
     .unwrap_or_else(|| "bak".to_string());
   path.with_extension(extension)
+}
+
+fn unique_sibling(path: &Path, suffix: &str) -> PathBuf {
+  static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+  let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+  let file = path
+    .file_name()
+    .and_then(|name| name.to_str())
+    .unwrap_or("file");
+  path.with_file_name(format!(".{file}.{suffix}.{}.{}", std::process::id(), id))
 }
 
 #[cfg(test)]
@@ -247,6 +297,25 @@ mod tests {
     assert_eq!(fs::read(&path).unwrap(), b"new");
     assert!(!dir.join("profile.json.tmp").exists());
     assert!(!dir.join("profile.json.bak").exists());
+    let _ = fs::remove_dir_all(dir);
+  }
+
+  #[test]
+  fn preserves_user_named_tmp_and_backup_siblings() {
+    let dir = std::env::temp_dir().join(format!("tg_atomic_collision_{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("profile.json");
+    let tmp = dir.join("profile.json.tmp");
+    let backup = dir.join("profile.json.bak");
+    fs::write(&path, b"old").unwrap();
+    fs::write(&tmp, b"user tmp").unwrap();
+    fs::write(&backup, b"user backup").unwrap();
+
+    atomic_write(&path, b"new", false).unwrap();
+
+    assert_eq!(fs::read(&path).unwrap(), b"new");
+    assert_eq!(fs::read(&tmp).unwrap(), b"user tmp");
+    assert_eq!(fs::read(&backup).unwrap(), b"user backup");
     let _ = fs::remove_dir_all(dir);
   }
 

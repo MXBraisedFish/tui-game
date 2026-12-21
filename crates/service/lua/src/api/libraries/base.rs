@@ -117,7 +117,7 @@ unsafe extern "C-unwind" fn cstack_pairs(state: *mut ffi::lua_State) -> i32 {
         state,
         c"[E_ARG_TYPE] base.pairs: invalid parameter '__pairs': expected function".as_ptr(),
       );
-      return 0;
+      0
     }
   }
 }

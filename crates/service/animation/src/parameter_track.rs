@@ -45,6 +45,7 @@ pub struct ParameterTrack<V> {
 /// * `end_time` - The segment's end timestamp.
 /// * `start_value` - The value at the start.
 /// * `end_value` - The value at the end.
+#[allow(dead_code)]
 pub struct ParameterSegment<'a, V> {
   /// The one-based segment index used to select its easing function.
   pub index: usize,
@@ -60,6 +61,7 @@ pub struct ParameterSegment<'a, V> {
 
 /// An invalid parameter keyframe timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub struct ParameterTrackError;
 
 impl fmt::Display for ParameterTrackError {
@@ -70,6 +72,7 @@ impl fmt::Display for ParameterTrackError {
 
 impl std::error::Error for ParameterTrackError {}
 
+#[allow(dead_code)]
 impl<V: Clone> ParameterTrack<V> {
   /// Sort keyframes, keep the first duplicate timestamp, and close uncovered boundary nodes.
   ///

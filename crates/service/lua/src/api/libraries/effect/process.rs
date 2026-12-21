@@ -131,12 +131,12 @@ impl EffectCache {
       if let Some((cached_bytes, cached_color)) = cache
         && cached_bytes.as_slice() == bytes.as_ref()
       {
-        return Ok(cached_color.clone());
+        return Ok(*cached_color);
       }
       let raw = bytes.as_ref().to_vec();
       drop(bytes);
       let parsed = parse_color(value, METHOD, name, is_background)?;
-      *cache = Some((raw, parsed.clone()));
+      *cache = Some((raw, parsed));
       return Ok(parsed);
     }
     parse_color(value, METHOD, name, is_background)
@@ -393,14 +393,8 @@ pub(super) fn cell_table(
   result.raw_set("char", original.cell.text.as_str())?;
   result.raw_set("x", original.x + offset.0)?;
   result.raw_set("y", original.y + offset.1)?;
-  result.raw_set(
-    "fg",
-    slice::background_name(original.cell.style.foreground.clone()),
-  )?;
-  result.raw_set(
-    "bg",
-    slice::background_name(original.cell.style.background.clone()),
-  )?;
+  result.raw_set("fg", slice::background_name(original.cell.style.foreground))?;
+  result.raw_set("bg", slice::background_name(original.cell.style.background))?;
   for (name, value) in flags(&original.cell.style) {
     result.raw_set(name, value)?;
   }

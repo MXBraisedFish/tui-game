@@ -233,7 +233,7 @@ impl MarkdownService {
   /// * `params` - The formatting or rendering parameters.
   /// * `canvas` - The clipped canvas used for drawing.
   /// * `code_highlight` - The code highlight.
-  /// Render the markdown view into `layer` and register clickable links.
+  ///   Render the markdown view into `layer` and register clickable links.
   ///
   /// # Arguments
   ///
@@ -386,15 +386,15 @@ fn parse_markdown(
           continue;
         }
         let mut state = InlineState::new(if quote_depth > 0 {
-          options.theme.quote.clone()
+          options.theme.quote
         } else {
-          options.theme.paragraph.clone()
+          options.theme.paragraph
         });
         for _ in 0..quote_depth {
           state.push_text(&options.theme.quote_marker, &options.theme.quote);
           state.continuation.push(RichTextSegment {
             text: options.theme.quote_marker.clone(),
-            style: options.theme.quote.clone(),
+            style: options.theme.quote,
           });
         }
         inline = Some(state);
@@ -439,7 +439,7 @@ fn parse_markdown(
           }),
           ..Default::default()
         };
-        let mut state = InlineState::new(options.theme.paragraph.clone());
+        let mut state = InlineState::new(options.theme.paragraph);
         state.push_text(&marker, &marker_style);
         state.continuation.push(RichTextSegment {
           text: " ".repeat(display_width(&marker)),
@@ -459,7 +459,7 @@ fn parse_markdown(
           state.push_text(marker, style);
           state.continuation.push(RichTextSegment {
             text: " ".repeat(display_width(marker)),
-            style: style.clone(),
+            style: *style,
           });
         }
       }
@@ -648,7 +648,7 @@ fn pop_inline_style(inline: &mut Option<InlineState>) {
 impl InlineState {
   fn new(style: TextStyle) -> Self {
     Self {
-      style_stack: vec![style.clone()],
+      style_stack: vec![style],
       current: style,
       segments: Vec::new(),
       links: Vec::new(),
@@ -670,13 +670,13 @@ impl InlineState {
     }
     self.segments.push(RichTextSegment {
       text: text.to_string(),
-      style: style.clone(),
+      style: *style,
     });
   }
 
   fn push_style(&mut self, style: &TextStyle) {
     let merged = merge_style(&self.current, style);
-    self.style_stack.push(merged.clone());
+    self.style_stack.push(merged);
     self.current = merged;
   }
 
@@ -720,23 +720,17 @@ impl InlineState {
 
 fn heading_style(theme: &MarkdownTheme, level: HeadingLevel) -> TextStyle {
   match level {
-    HeadingLevel::H1 => theme.h1.clone(),
-    HeadingLevel::H2 => theme.h2.clone(),
-    HeadingLevel::H3 => theme.h3.clone(),
-    HeadingLevel::H4 | HeadingLevel::H5 | HeadingLevel::H6 => theme.h4_to_h6.clone(),
+    HeadingLevel::H1 => theme.h1,
+    HeadingLevel::H2 => theme.h2,
+    HeadingLevel::H3 => theme.h3,
+    HeadingLevel::H4 | HeadingLevel::H5 | HeadingLevel::H6 => theme.h4_to_h6,
   }
 }
 
 fn merge_style(base: &TextStyle, overlay: &TextStyle) -> TextStyle {
   TextStyle {
-    foreground: overlay
-      .foreground
-      .clone()
-      .or_else(|| base.foreground.clone()),
-    background: overlay
-      .background
-      .clone()
-      .or_else(|| base.background.clone()),
+    foreground: overlay.foreground.or(base.foreground),
+    background: overlay.background.or(base.background),
     bold: base.bold || overlay.bold,
     italic: base.italic || overlay.italic,
     underline: base.underline || overlay.underline,

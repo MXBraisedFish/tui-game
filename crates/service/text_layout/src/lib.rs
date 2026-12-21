@@ -178,8 +178,8 @@ impl DrawTextParams {
   /// Return the base text style configured by these draw parameters.
   pub fn text_style(&self) -> TextStyle {
     TextStyle {
-      foreground: self.fg.clone(),
-      background: self.bg.clone(),
+      foreground: self.fg,
+      background: self.bg,
       bold: self.bold,
       italic: self.italic,
       underline: self.underline,
@@ -331,7 +331,7 @@ fn build_segment_tokens(segments: &[RichTextSegment], style: &TextStyle) -> Vec<
           source_offset: Some(source_offset),
           text: g.text.clone(),
           width: g.display_width,
-          style: merged.clone(),
+          style: merged,
         }));
       }
       source_offset += g.text.len();
@@ -390,7 +390,7 @@ fn layout_tokens(
         if let Some(limit) = max_width {
           if item.width > limit {
             overflow = true;
-            overflow_style = Some(item.style.clone());
+            overflow_style = Some(item.style);
             break;
           }
 
@@ -399,12 +399,12 @@ fn layout_tokens(
               lines.push(std::mem::take(&mut current));
               if lines.len() >= max_lines {
                 overflow = true;
-                overflow_style = Some(item.style.clone());
+                overflow_style = Some(item.style);
                 break;
               }
             } else {
               overflow = true;
-              overflow_style = Some(item.style.clone());
+              overflow_style = Some(item.style);
               break;
             }
           }
@@ -618,7 +618,7 @@ fn hyphenate_english_word(
     source_offset: items[split - 1].source_offset,
     text: "-".to_string(),
     width: 1,
-    style: items[split - 1].style.clone(),
+    style: items[split - 1].style,
   });
   Some((line, split))
 }
@@ -681,8 +681,8 @@ fn limit_lines(
       let style = line
         .items
         .last()
-        .map(|item| item.style.clone())
-        .unwrap_or_else(|| default_style.clone());
+        .map(|item| item.style)
+        .unwrap_or_else(|| *default_style);
       apply_overflow_marker(
         line,
         params.overflow_marker.as_deref(),
@@ -750,7 +750,7 @@ fn is_upper_ascii(text: &str) -> bool {
 
 fn first_grapheme_style(tokens: &[TextToken]) -> Option<TextStyle> {
   tokens.iter().find_map(|token| match token {
-    TextToken::Grapheme(item) => Some(item.style.clone()),
+    TextToken::Grapheme(item) => Some(item.style),
     TextToken::Newline => None,
   })
 }
@@ -825,7 +825,7 @@ fn marker_graphemes(marker: &str, max_width: usize, style: &TextStyle) -> Vec<St
       source_offset: None,
       text: g.text,
       width: g.display_width,
-      style: style.clone(),
+      style: *style,
     });
   }
   result
@@ -833,13 +833,13 @@ fn marker_graphemes(marker: &str, max_width: usize, style: &TextStyle) -> Vec<St
 
 /// Combine explicit drawing overrides with the style already supplied by parsed text.
 fn merge_style(base: &TextStyle, overrides: &TextStyle) -> TextStyle {
-  let mut merged = base.clone();
+  let mut merged = *base;
 
   if overrides.foreground.is_some() {
-    merged.foreground = overrides.foreground.clone();
+    merged.foreground = overrides.foreground;
   }
   if overrides.background.is_some() {
-    merged.background = overrides.background.clone();
+    merged.background = overrides.background;
   }
 
   if overrides.bold {

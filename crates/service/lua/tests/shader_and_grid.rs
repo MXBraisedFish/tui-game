@@ -368,3 +368,74 @@ fn parent_slice_shader_reads_embedded_child_without_flattening_and_preserves_sou
   // Frame 2: runs Lua assertions verifying `effect.cells(SLICE, child_sb)` vs `effect.cells(SLICE, parent_id)`.
   let _ = render_once(&mut session, size.width, size.height);
 }
+
+#[test]
+fn occluded_slice_native_and_compiled_shaders_update_source_mirror_for_effect_cells() {
+  let root = new_temp_dir("occluded_slice_native_compiled_r2");
+  let size = Size {
+    width: 12,
+    height: 6,
+  };
+  let mut session = start_session(
+    &root,
+    "occluded_r2",
+    r##"
+    local back_slice, front_slice, shader_id = nil, nil, nil
+    local frame_no = 0
+    function Init()
+      back_slice = slice.create(4, 2)
+      front_slice = slice.create(4, 2)
+      shader_id = effect.compile_shader("fg_r = 0; fg_g = 0; fg_b = 255;")
+    end
+    function Render()
+      frame_no = frame_no + 1
+      if frame_no == 2 then
+        -- Even though front_slice fully occluded back_slice on frame 1,
+        -- back_slice's source mirror must reflect both L1 and L2 shader writes.
+        local cells = effect.cells(0, 0, 2, 1, { scope = effect.SLICE, slice_id = back_slice })
+        debug.assert(cells.n == 2, { message = "expected 2 cells from back_slice, got " .. tostring(cells.n) })
+        debug.assert(cells[1].char == "L" and cells[1].fg == "rgb(255,0,0)", {
+          message = "expected L1 recolored cell (0,0) = rgb(255,0,0), got " .. tostring(cells[1].char) .. "/" .. tostring(cells[1].fg),
+        })
+        debug.assert(cells[2].char == "C" and cells[2].fg == "rgb(0,0,255)", {
+          message = "expected L2 recolored cell (1,0) = rgb(0,0,255), got " .. tostring(cells[2].char) .. "/" .. tostring(cells[2].fg),
+        })
+      end
+
+      slice.draw(back_slice, 1, 1)
+      draw.text(0, 0, "LC", { slice_id = back_slice, fg = "rgb(10,20,30)" })
+      effect.run_pipeline(0, 0, 1, 1, {
+        scope = effect.SLICE,
+        slice_id = back_slice,
+        tint_fg = "rgb(255,0,0)",
+        intensity = 1.0,
+      })
+      effect.run_shader(shader_id, 1, 0, 1, 1, {
+        scope = effect.SLICE,
+        slice_id = back_slice,
+      })
+
+      -- Fully occlude back_slice with front_slice at the same position.
+      slice.draw(front_slice, 1, 1)
+      draw.text(0, 0, "XX", { slice_id = front_slice, fg = "rgb(0,255,0)" })
+    end
+    "##,
+    size,
+  );
+
+  // Frame 1: visible composed canvas must show the occluding front_slice ("XX").
+  let frame = render_once(&mut session, size.width, size.height);
+  for (x, ch) in [(1, "X"), (2, "X")] {
+    let ComposedCell::Text(cell) = frame.get(x, 1).unwrap() else {
+      panic!("expected occluding text cell at ({x}, 1)");
+    };
+    assert_eq!(cell.text, ch);
+    assert_eq!(
+      cell.style.foreground,
+      Some(TextColor::Rgb { r: 0, g: 255, b: 0 })
+    );
+  }
+
+  // Frame 2: runs Lua assertions proving occluded back_slice kept L1 + L2 shader updates.
+  let _ = render_once(&mut session, size.width, size.height);
+}

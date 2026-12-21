@@ -48,8 +48,8 @@ use crate::host_engine::services::{
   KeyBindingsProfile, KeyState, LogLevel, LogPrintOptions, LogSource, LuaActionState,
   LuaEnqueueError, LuaErrorStage, LuaEventBroker, LuaEventData, LuaEventRoute, LuaHostCommand,
   LuaSessionDiagnostics, LuaSessionError, LuaSessionKind, LuaSessionToken, LuaTaskOperation,
-  PackageEvent, PackageListEntry, PopupDismissEvent, PopupRequest, RandomGeneratorId, RandomSeed,
-  Size, SystemEvent, TaskId, TerminalKeyCode, TextColor, UiEvent, translate_action_map,
+  PackageEvent, PackageListEntry, PopupDismissEvent, PopupRequest, PopupSpec, RandomGeneratorId,
+  RandomSeed, Size, SystemEvent, TaskId, TerminalKeyCode, TextColor, UiEvent, translate_action_map,
 };
 use crate::host_engine::ui::{
   AboutUi, ClearWarningCommand, ClearWarningTarget, ClearWarningUi, CopyModeCommand, CopyModeUi,
@@ -382,20 +382,24 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       && world.state.current_overlay_kind().is_none()
       && services.popup.view().is_none()
     {
-      scan_failure_notified = services.popup.show(PopupRequest {
-        text: services
-          .i18n
-          .get_runtime_text("home", "home.continue_scan_failed"),
-        color: TextColor::Rgb {
-          r: 255,
-          g: 130,
-          b: 85,
-        },
-        duration: Duration::from_secs(5),
-        dismiss_on: vec![PopupDismissEvent::UiInput],
-        replaceable: true,
-        persistent: false,
-      });
+      scan_failure_notified = services
+        .popup
+        .enqueue(PopupSpec::from(PopupRequest {
+          text: services
+            .i18n
+            .get_runtime_text("home", "home.continue_scan_failed"),
+          color: TextColor::Rgb {
+            r: 255,
+            g: 130,
+            b: 85,
+          },
+          duration: Duration::from_secs(5),
+          dismiss_on: vec![PopupDismissEvent::UiInput],
+          replaceable: true,
+          persistent: false,
+        }))
+        .id()
+        .is_some();
     }
 
     let packages_changed = engine_events

@@ -46,7 +46,7 @@ impl RichTextService {
   /// Return literal text directly when no rich-text parsing is required for `mode`.
   ///
   /// Return `None` when tag or parameter parsing must run.
-  pub fn resolve_plain_text<'a>(text: &'a str, mode: TextMode) -> Option<&'a str> {
+  pub fn resolve_plain_text(text: &str, mode: TextMode) -> Option<&str> {
     match mode {
       TextMode::Plain => Some(text),
       TextMode::Auto if !text.starts_with(parser::RICH_TEXT_PREFIX) => {

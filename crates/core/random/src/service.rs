@@ -30,10 +30,13 @@ impl RandomService {
     &self,
     generators: &mut RandomGeneratorObjects,
     configuration: RandomConfiguration,
-  ) -> RandomGeneratorId {
+  ) -> Option<RandomGeneratorId> {
+    if !valid_configuration(configuration) {
+      return None;
+    }
     let mut generator = RandomGenerator::new(RandomSeed::U64(configuration.seed as u64));
     generator.configuration = Some(configuration);
-    generators.create(generator)
+    Some(generators.create(generator))
   }
 
   /// Return the configuration for the addressed object when it is available.
@@ -58,12 +61,15 @@ impl RandomService {
     id: RandomGeneratorId,
     configuration: RandomConfiguration,
   ) -> bool {
+    if !valid_configuration(configuration) {
+      return false;
+    }
     let Some(generator) = generators.generators.get_mut(&id) else {
       return false;
     };
     if generator
       .configuration
-      .is_some_and(|current| current.seed != configuration.seed)
+      .is_none_or(|current| current.seed != configuration.seed)
     {
       generator.reseed(RandomSeed::U64(configuration.seed as u64));
     }
@@ -216,28 +222,6 @@ impl RandomService {
     true
   }
 
-  /// Generate the next unsigned 32-bit value from the owned random stream.
-  pub fn next_u32(
-    &self,
-    generators: &mut RandomGeneratorObjects,
-    id: RandomGeneratorId,
-  ) -> Option<u32> {
-    let generator = generators.generators.get_mut(&id)?;
-    generator.draw_count += 1;
-    Some(generator.rng.next_u32())
-  }
-
-  /// Generate the next unsigned 64-bit value from the owned random stream.
-  pub fn next_u64(
-    &self,
-    generators: &mut RandomGeneratorObjects,
-    id: RandomGeneratorId,
-  ) -> Option<u64> {
-    let generator = generators.generators.get_mut(&id)?;
-    generator.draw_count += 1;
-    Some(generator.rng.next_u64())
-  }
-
   /// Generate a floating-point value in the generator's unit interval.
   pub fn float_01(
     &self,
@@ -332,6 +316,13 @@ fn next_f64(rng: &mut impl Rng) -> f64 {
   ((rng.next_u64() >> 11) as f64) * SCALE
 }
 
+fn valid_configuration(configuration: RandomConfiguration) -> bool {
+  match configuration.range {
+    RandomConfiguredRange::Integer { min, max } => min <= max,
+    RandomConfiguredRange::Float { min, max } => min.is_finite() && max.is_finite() && min <= max,
+  }
+}
+
 fn sample_i64_range(rng: &mut impl Rng, min: i64, max: i64) -> i64 {
   let range = (max as i128 - min as i128) as u128;
   let zone = (u64::MAX as u128 + 1) - ((u64::MAX as u128 + 1) % range);
@@ -389,14 +380,18 @@ mod tests {
         seed: 42,
         step: i64::MAX as u64 - 1,
       };
-      let generator = service.create_configured(&mut generators, configuration);
-      let reference = service.create_configured(
-        &mut generators,
-        RandomConfiguration {
-          step: 0,
-          ..configuration
-        },
-      );
+      let generator = service
+        .create_configured(&mut generators, configuration)
+        .unwrap();
+      let reference = service
+        .create_configured(
+          &mut generators,
+          RandomConfiguration {
+            step: 0,
+            ..configuration
+          },
+        )
+        .unwrap();
       assert!(
         service
           .generate_configured(&mut generators, generator)
@@ -427,6 +422,81 @@ mod tests {
   }
 
   #[test]
+  fn invalid_configurations_are_rejected_before_generation() {
+    let service = RandomService::new();
+    let mut generators = RandomGeneratorObjects::new();
+    assert!(
+      service
+        .create_configured(
+          &mut generators,
+          RandomConfiguration {
+            range: RandomConfiguredRange::Integer { min: 2, max: 1 },
+            seed: 1,
+            step: 0,
+          },
+        )
+        .is_none()
+    );
+    assert!(
+      service
+        .create_configured(
+          &mut generators,
+          RandomConfiguration {
+            range: RandomConfiguredRange::Float {
+              min: f64::NAN,
+              max: 1.0,
+            },
+            seed: 1,
+            step: 0,
+          },
+        )
+        .is_none()
+    );
+  }
+
+  #[test]
+  fn configuring_an_unconfigured_generator_reseeds_and_survives_state_changes() {
+    let service = RandomService::new();
+    let mut generators = RandomGeneratorObjects::new();
+    let id = service.create(&mut generators, RandomSeed::U64(1));
+    let reference = service.create(&mut generators, RandomSeed::U64(99));
+    let configuration = RandomConfiguration {
+      range: RandomConfiguredRange::Integer { min: 0, max: 100 },
+      seed: 99,
+      step: 0,
+    };
+
+    assert!(service.set_configuration(&mut generators, id, configuration));
+    assert_eq!(
+      service.generate_configured(&mut generators, id),
+      service
+        .int_range_inclusive(&mut generators, reference, 0, 100)
+        .map(RandomGeneratedValue::Integer)
+    );
+    assert!(service.reseed(&mut generators, id, RandomSeed::U64(7)));
+    let configuration_after_generation = RandomConfiguration {
+      step: 1,
+      ..configuration
+    };
+    assert_eq!(
+      service.configuration(&generators, id),
+      Some(configuration_after_generation)
+    );
+    assert!(service.set_stream(&mut generators, id, 4));
+    assert_eq!(
+      service.configuration(&generators, id),
+      Some(configuration_after_generation)
+    );
+    let snapshot = service.snapshot(&generators, id).unwrap();
+    assert_eq!(snapshot.configuration, Some(configuration_after_generation));
+    let restored = service.restore(&mut generators, snapshot);
+    assert_eq!(
+      service.configuration(&generators, restored),
+      Some(configuration_after_generation)
+    );
+  }
+
+  #[test]
   fn create_exists_and_remove_generator() {
     let random = RandomService::new();
     let mut generators = RandomGeneratorObjects::new();
@@ -449,10 +519,10 @@ mod tests {
     let b = random.create(&mut right, RandomSeed::U64(42));
 
     let left_values = (0..8)
-      .map(|_| random.next_u64(&mut left, a).unwrap())
+      .map(|_| random.float_01(&mut left, a).unwrap())
       .collect::<Vec<_>>();
     let right_values = (0..8)
-      .map(|_| random.next_u64(&mut right, b).unwrap())
+      .map(|_| random.float_01(&mut right, b).unwrap())
       .collect::<Vec<_>>();
 
     assert_eq!(left_values, right_values);
@@ -467,8 +537,8 @@ mod tests {
     assert!(random.set_stream(&mut generators, second, 7));
 
     assert_ne!(
-      random.next_u64(&mut generators, first),
-      random.next_u64(&mut generators, second)
+      random.float_01(&mut generators, first),
+      random.float_01(&mut generators, second)
     );
   }
 
@@ -525,8 +595,8 @@ mod tests {
     assert!(random.reseed(&mut generators, id, RandomSeed::U64(2)));
 
     assert_eq!(
-      random.next_u64(&mut generators, id),
-      random.next_u64(&mut generators, reference)
+      random.float_01(&mut generators, id),
+      random.float_01(&mut generators, reference)
     );
   }
 
@@ -537,16 +607,16 @@ mod tests {
     let id = random.create(&mut generators, RandomSeed::U64(99));
 
     for _ in 0..5 {
-      let _ = random.next_u64(&mut generators, id);
+      let _ = random.float_01(&mut generators, id);
     }
     let snapshot = random.snapshot(&generators, id).unwrap();
     let expected = (0..6)
-      .map(|_| random.next_u64(&mut generators, id).unwrap())
+      .map(|_| random.float_01(&mut generators, id).unwrap())
       .collect::<Vec<_>>();
 
     let restored = random.restore(&mut generators, snapshot);
     let actual = (0..6)
-      .map(|_| random.next_u64(&mut generators, restored).unwrap())
+      .map(|_| random.float_01(&mut generators, restored).unwrap())
       .collect::<Vec<_>>();
 
     assert_eq!(actual, expected);

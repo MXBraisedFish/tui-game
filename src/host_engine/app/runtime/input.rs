@@ -379,7 +379,7 @@ pub(super) fn route_frame_input(
                 "clipboard rejected the text",
               );
             }
-            services.popup.show(PopupRequest {
+            services.popup.enqueue(PopupSpec::from(PopupRequest {
               text: services.i18n.get_runtime_text(
                 "copy_mode",
                 if copied {
@@ -405,7 +405,7 @@ pub(super) fn route_frame_input(
               dismiss_on: vec![PopupDismissEvent::UiInput],
               replaceable: true,
               persistent: false,
-            });
+            }));
           }
         }
       }

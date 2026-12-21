@@ -30,7 +30,7 @@ tg-service-image = { path = "../image" }
 tg-service-layout = { path = "../layout" }
 tg-service-log = { path = "../log" }
 tg-service-package = { path = "../package" }
-tg-service-random = { path = "../random" }
+tg-core-random = { path = "../../core/random" }
 tg-service-render = { path = "../render" }
 tg-service-render-pipeline = { path = "../render_pipeline" }
 tg-service-rich-text = { path = "../rich_text" }

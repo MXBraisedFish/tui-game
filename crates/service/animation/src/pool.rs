@@ -33,6 +33,7 @@ pub(crate) use tg_core_arena::Arena;
 /// * `callback` - The callback.
 /// * `current_values` - The ordered current values retained by this owner.
 #[derive(Clone)]
+#[allow(dead_code)]
 pub(crate) struct AnimationPlayback {
   /// The owner whose resources are being addressed.
   pub(crate) owner: AnimationOwner,
@@ -126,6 +127,7 @@ pub(crate) struct AnimationPool {
   pub(crate) callback_requests: VecDeque<AnimationCallbackRequest>,
 }
 
+#[allow(dead_code)]
 impl AnimationPool {
   /// Create an animation pool with its initial state.
   pub(crate) fn new() -> Self {
@@ -215,6 +217,7 @@ pub(crate) struct AnimationValuePool {
   values: Arena<AnimatedValue>,
 }
 
+#[allow(dead_code)]
 impl AnimationValuePool {
   /// Create an animation value pool with its initial state.
   pub(crate) fn new() -> Self {
@@ -260,6 +263,7 @@ pub(crate) struct CharacterEffectPool {
   effects: Arena<CharacterEffect>,
 }
 
+#[allow(dead_code)]
 impl CharacterEffectPool {
   /// Create a character effect pool with its initial state.
   pub(crate) fn new() -> Self {
@@ -313,6 +317,7 @@ pub struct AnimationObjects {
   pub(crate) character_effects: CharacterEffectPool,
 }
 
+#[allow(dead_code)]
 impl AnimationObjects {
   /// Create an animation objects with its initial state.
   pub fn new() -> Self {

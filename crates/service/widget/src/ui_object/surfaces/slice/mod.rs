@@ -411,7 +411,7 @@ impl SliceService {
 
   /// Return the background for the addressed object when it is available.
   pub fn background(&self, pool: &UiObjectPool, id: SliceId) -> Option<Option<TextColor>> {
-    Some(pool.slices.slices.get(&id)?.background.clone())
+    Some(pool.slices.slices.get(&id)?.background)
   }
 
   /// Assign the cell background color.

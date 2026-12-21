@@ -4,7 +4,7 @@
 //!
 //! ```rust
 //! use tg_core_geometry::Rect;
-//! use tg_service_host_object::{HostAreaKind, HostObjectPool};
+//! use crate::host_engine::app::host_object::{HostAreaKind, HostObjectPool};
 //!
 //! fn main() {
 //!   let mut pool = HostObjectPool::new();
@@ -32,14 +32,14 @@ use tg_core_geometry::{Rect, Size};
 ///
 /// * `0` - The wrapped u64 value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct HostAreaId(
+pub(crate) struct HostAreaId(
   /// The wrapped u64 value.
   pub u64,
 );
 
 /// The host UI area whose slice identity is managed by the area pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum HostAreaKind {
+pub(crate) enum HostAreaKind {
   /// The top bar setting for host area kind.
   TopBar,
   /// The separator setting for host area kind.
@@ -57,7 +57,7 @@ pub enum HostAreaKind {
 /// * `rect` - The rectangular region in terminal cells.
 /// * `visible` - Whether this surface participates in composition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HostArea {
+pub(crate) struct HostArea {
   /// The identifier of the owned object.
   pub id: HostAreaId,
   /// The host area kind carried by this host area.
@@ -69,15 +69,16 @@ pub struct HostArea {
 }
 
 /// Owned host object instances with live-identifier lookup and removal.
-pub struct HostObjectPool {
+pub(crate) struct HostObjectPool {
   next_area_id: u64,
   areas: HashMap<HostAreaId, HostArea>,
   areas_by_kind: HashMap<HostAreaKind, HostAreaId>,
 }
 
+#[allow(dead_code)]
 impl HostObjectPool {
   /// Create a host object pool with its initial state.
-  pub fn new() -> Self {
+  pub(crate) fn new() -> Self {
     Self {
       next_area_id: 1,
       areas: HashMap::new(),
@@ -93,7 +94,7 @@ impl HostObjectPool {
   /// * `kind` - The requested event, object, or path kind.
   /// * `rect` - The rectangular region in terminal cells.
   /// * `visible` - Whether the target contributes to the visible frame.
-  pub fn create_area(
+  pub(crate) fn create_area(
     &mut self,
     kind: HostAreaKind,
     rect: Rect,
@@ -118,12 +119,12 @@ impl HostObjectPool {
   }
 
   /// Return the identity registered for the requested host area kind.
-  pub fn area_id(&self, kind: HostAreaKind) -> Option<HostAreaId> {
+  pub(crate) fn area_id(&self, kind: HostAreaKind) -> Option<HostAreaId> {
     self.areas_by_kind.get(&kind).copied()
   }
 
   /// Return the configured terminal-cell rectangle for the requested host area.
-  pub fn area_rect(&self, kind: HostAreaKind) -> Option<Rect> {
+  pub(crate) fn area_rect(&self, kind: HostAreaKind) -> Option<Rect> {
     self
       .area_by_kind(kind)
       .filter(|area| area.visible)
@@ -131,7 +132,7 @@ impl HostObjectPool {
   }
 
   /// Return the registered host area's width and height in terminal cells.
-  pub fn area_size(&self, kind: HostAreaKind) -> Option<Size> {
+  pub(crate) fn area_size(&self, kind: HostAreaKind) -> Option<Size> {
     let rect = self.area_rect(kind)?;
     Some(Size {
       width: rect.width,
@@ -140,17 +141,17 @@ impl HostObjectPool {
   }
 
   /// Return the registered host area's width in terminal columns.
-  pub fn area_width(&self, kind: HostAreaKind) -> Option<u16> {
+  pub(crate) fn area_width(&self, kind: HostAreaKind) -> Option<u16> {
     Some(self.area_size(kind)?.width)
   }
 
   /// Return the registered host area's height in terminal rows.
-  pub fn area_height(&self, kind: HostAreaKind) -> Option<u16> {
+  pub(crate) fn area_height(&self, kind: HostAreaKind) -> Option<u16> {
     Some(self.area_size(kind)?.height)
   }
 
   /// Report whether the addressed object is visible.
-  pub fn is_visible(&self, kind: HostAreaKind) -> bool {
+  pub(crate) fn is_visible(&self, kind: HostAreaKind) -> bool {
     self.area_by_kind(kind).is_some_and(|area| area.visible)
   }
 
@@ -159,7 +160,7 @@ impl HostObjectPool {
   /// # Panics
   ///
   /// Panic if an internal invariant is violated: `host area kind should be unique`.
-  pub fn ensure_area(&mut self, kind: HostAreaKind) -> HostAreaId {
+  pub(crate) fn ensure_area(&mut self, kind: HostAreaKind) -> HostAreaId {
     if let Some(id) = self.area_id(kind) {
       return id;
     }
@@ -175,7 +176,7 @@ impl HostObjectPool {
   /// * `id` - The identifier of the owned object.
   /// * `rect` - The rectangular region in terminal cells.
   /// * `visible` - Whether the target contributes to the visible frame.
-  pub fn update_area(&mut self, id: HostAreaId, rect: Rect, visible: bool) -> bool {
+  pub(crate) fn update_area(&mut self, id: HostAreaId, rect: Rect, visible: bool) -> bool {
     let Some(area) = self.areas.get_mut(&id) else {
       return false;
     };
@@ -185,7 +186,7 @@ impl HostObjectPool {
   }
 
   /// Remove all registered host UI areas and their lookup state.
-  pub fn clear(&mut self) {
+  pub(crate) fn clear(&mut self) {
     self.areas.clear();
     self.areas_by_kind.clear();
   }

@@ -60,6 +60,20 @@ impl RustEffectStep {
     buffer: &mut tg_service_canvas::buffer::CanvasBuffer,
     offset: (i32, i32),
   ) {
+    let mut budget = crate::api::ShaderWorkBudget::new(
+      std::time::Instant::now() + std::time::Duration::from_secs(3600),
+      u64::MAX,
+      u32::MAX,
+    );
+    let _ = self.apply_to_buffer_with_budget(buffer, offset, &mut budget);
+  }
+
+  pub(crate) fn apply_to_buffer_with_budget(
+    &self,
+    buffer: &mut tg_service_canvas::buffer::CanvasBuffer,
+    offset: (i32, i32),
+    budget: &mut crate::api::ShaderWorkBudget,
+  ) -> Result<(), String> {
     match self {
       Self::Native {
         x,
@@ -69,13 +83,14 @@ impl RustEffectStep {
         pass,
         ..
       } => {
-        pass.apply(
+        pass.apply_with_budget(
           buffer,
           x.saturating_sub(offset.0),
           y.saturating_sub(offset.1),
           *width,
           *height,
-        );
+          budget,
+        )?;
       }
       Self::Compiled {
         x,
@@ -87,7 +102,7 @@ impl RustEffectStep {
         uniforms,
         ..
       } => {
-        shader.execute(
+        shader.execute_with_budget(
           buffer,
           x.saturating_sub(offset.0),
           y.saturating_sub(offset.1),
@@ -95,9 +110,11 @@ impl RustEffectStep {
           *height,
           *filter,
           uniforms,
-        );
+          budget,
+        )?;
       }
     }
+    Ok(())
   }
 }
 
@@ -144,6 +161,11 @@ impl LuaObjectPool {
     }
     let steps = self.prepare_draw_commands(canvas, commands);
     let mut skipped = 0;
+    let mut native_budget = crate::api::ShaderWorkBudget::new(
+      std::time::Instant::now() + std::time::Duration::from_millis(75),
+      65_536,
+      256,
+    );
     let mut canvas_rust_effects = Vec::new();
     for step in steps {
       match step {
@@ -154,7 +176,9 @@ impl LuaObjectPool {
           if effect.scope() == crate::LuaEffectScope::Canvas {
             canvas_rust_effects.push(effect);
           } else {
-            self.apply_rust_slice_effect(canvas, &effect);
+            self
+              .apply_rust_slice_effect(canvas, &effect, &mut native_budget)
+              .map_err(mlua::Error::RuntimeError)?;
           }
         }
         other => self.replay_step(render, canvas, other, &mut skipped),
@@ -189,22 +213,31 @@ impl LuaObjectPool {
     &self,
     canvas: &mut CanvasService,
     effect: &RustEffectStep,
-  ) {
+    budget: &mut crate::api::ShaderWorkBudget,
+  ) -> Result<(), String> {
     let Some(layer) = self.resolve_target_layer(effect.target()) else {
-      return;
+      return Ok(());
     };
     if canvas.layer_descendants(layer).is_empty() {
-      if let Some((buffer, offset)) = canvas.cell_effect_buffer(layer) {
-        effect.apply_to_buffer(buffer, offset);
+      let before_after = canvas.cell_effect_buffer(layer).map(|(buffer, offset)| {
+        let before = buffer.clone();
+        let mut after = before.clone();
+        let result = effect.apply_to_buffer_with_budget(&mut after, offset, budget);
+        (before, after, result)
+      });
+      if let Some((before, after, result)) = before_after {
+        result?;
+        canvas.apply_subtree_buffer_diff(layer, &before, &after);
       }
     } else if let Some(mut subtree) =
       tg_service_render_pipeline::FrameCompositor::new().compose_layer_subtree(canvas, layer)
     {
       let before = subtree.clone();
       let offset = canvas.layer_source_origin(layer).unwrap_or((0, 0));
-      effect.apply_to_buffer(&mut subtree, offset);
+      effect.apply_to_buffer_with_budget(&mut subtree, offset, budget)?;
       canvas.apply_subtree_buffer_diff(layer, &before, &subtree);
     }
+    Ok(())
   }
 
   pub(crate) fn prepare_draw_commands(

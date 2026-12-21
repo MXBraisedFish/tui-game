@@ -2230,6 +2230,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-core-random"
+version = "2.0.0"
+dependencies = [
+ "rand",
+ "rand_chacha",
+]
+
+[[package]]
 name = "tg-core-sandbox-path"
 version = "2.0.0"
 
@@ -2343,13 +2351,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tg-service-host-object"
-version = "2.0.0"
-dependencies = [
- "tg-core-geometry",
-]
-
-[[package]]
 name = "tg-service-i18n"
 version = "2.0.0"
 dependencies = [
@@ -2429,6 +2430,7 @@ dependencies = [
  "tg-core-date",
  "tg-core-input",
  "tg-core-package-id",
+ "tg-core-random",
  "tg-core-sandbox-path",
  "tg-core-style",
  "tg-core-unicode",
@@ -2445,7 +2447,6 @@ dependencies = [
  "tg-service-layout",
  "tg-service-log",
  "tg-service-package",
- "tg-service-random",
  "tg-service-render",
  "tg-service-render-pipeline",
  "tg-service-rich-text",
@@ -2482,14 +2483,6 @@ dependencies = [
  "tg-core-style",
  "tg-service-rich-text",
  "tg-service-text-layout",
-]
-
-[[package]]
-name = "tg-service-random"
-version = "2.0.0"
-dependencies = [
- "rand",
- "rand_chacha",
 ]
 
 [[package]]
@@ -2571,6 +2564,7 @@ dependencies = [
  "open",
  "pulldown-cmark",
  "tg-core-input",
+ "tg-core-random",
  "tg-core-sandbox-path",
  "tg-core-style",
  "tg-core-unicode",
@@ -2579,7 +2573,6 @@ dependencies = [
  "tg-service-clipboard",
  "tg-service-code-highlight",
  "tg-service-layout",
- "tg-service-random",
  "tg-service-render",
  "tg-service-render-pipeline",
  "tg-service-text-layout",
@@ -2824,7 +2817,9 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "tg-core-fault",
+ "tg-core-geometry",
  "tg-core-package-id",
+ "tg-core-random",
  "tg-core-unicode",
  "tg-core-version",
  "tg-service-animation",
@@ -2834,7 +2829,6 @@ dependencies = [
  "tg-service-copy-mode",
  "tg-service-export",
  "tg-service-file",
- "tg-service-host-object",
  "tg-service-i18n",
  "tg-service-image",
  "tg-service-input",
@@ -2844,7 +2838,6 @@ dependencies = [
  "tg-service-lua",
  "tg-service-package",
  "tg-service-popup",
- "tg-service-random",
  "tg-service-render",
  "tg-service-render-pipeline",
  "tg-service-rich-text",

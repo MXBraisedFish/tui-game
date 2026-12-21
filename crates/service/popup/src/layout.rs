@@ -143,8 +143,8 @@ fn build_measure_params(
     text: spec.text.clone(),
     text_mode: spec.text_mode,
     params: spec.rich_text_params.clone(),
-    fg: Some(spec.color.clone()),
-    bg: spec.background.clone(),
+    fg: Some(spec.color),
+    bg: spec.background,
     line_align: spec.line_align,
     wrap_mode: spec.wrap_mode,
     non_truncate_word_wrap: spec.non_truncate_word_wrap,
@@ -271,8 +271,8 @@ fn layout_single(
       text: page_text,
       text_mode: tg_service_rich_text::TextMode::Plain,
       params: None,
-      fg: Some(spec.color.clone()),
-      bg: spec.background.clone(),
+      fg: Some(spec.color),
+      bg: spec.background,
       line_align: spec.line_align,
       wrap_mode: tg_service_text_layout::TextWrapMode::Normal,
       non_truncate_word_wrap: false,
@@ -288,8 +288,8 @@ fn layout_single(
       text: spec.text.clone(),
       text_mode: spec.text_mode,
       params: spec.rich_text_params.clone(),
-      fg: Some(spec.color.clone()),
-      bg: spec.background.clone(),
+      fg: Some(spec.color),
+      bg: spec.background,
       line_align: spec.line_align,
       wrap_mode: spec.wrap_mode,
       non_truncate_word_wrap: spec.non_truncate_word_wrap,
@@ -309,13 +309,10 @@ fn layout_single(
     frame_rect,
     content_rect,
     bordered: geom.eff_bordered,
-    color: spec.color.clone(),
-    background: spec.background.clone(),
+    color: spec.color,
+    background: spec.background,
     border_color: if geom.eff_bordered {
-      spec
-        .border_color
-        .clone()
-        .or_else(|| Some(spec.color.clone()))
+      spec.border_color.or(Some(spec.color))
     } else {
       None
     },

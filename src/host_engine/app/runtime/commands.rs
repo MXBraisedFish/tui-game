@@ -514,7 +514,7 @@ pub(super) fn apply_global_key_bindings_command(
     }
 
     GlobalKeyBindingsCommand::InvalidBindings => {
-      services.popup.show(PopupRequest {
+      services.popup.enqueue(PopupSpec::from(PopupRequest {
         text: services
           .i18n
           .get_runtime_text("key_bindings_global", "key_bindings_global.invalid"),
@@ -527,7 +527,7 @@ pub(super) fn apply_global_key_bindings_command(
         dismiss_on: Vec::new(),
         replaceable: true,
         persistent: false,
-      });
+      }));
     }
     GlobalKeyBindingsCommand::CaptureStarted => {
       let _ = services.input.enable_raw_key_capture();
@@ -623,7 +623,7 @@ pub(super) fn apply_game_key_bindings_command(
       let _ = services.text_input.blur(game_key_bindings_ui.objects_mut());
     }
     GameKeyBindingsCommand::InvalidBindings => {
-      services.popup.show(PopupRequest {
+      services.popup.enqueue(PopupSpec::from(PopupRequest {
         text: services
           .i18n
           .get_runtime_text("key_bindings_game", "key_bindings_game.invalid"),
@@ -636,7 +636,7 @@ pub(super) fn apply_game_key_bindings_command(
         dismiss_on: Vec::new(),
         replaceable: true,
         persistent: false,
-      });
+      }));
     }
     GameKeyBindingsCommand::CaptureStarted => {
       let _ = services.input.enable_raw_key_capture();
@@ -905,7 +905,7 @@ fn update_package_defaults(
 }
 
 pub(super) fn storage_notice(services: &mut EngineServices, key: &str) {
-  services.popup.show(PopupRequest {
+  services.popup.enqueue(PopupSpec::from(PopupRequest {
     text: services
       .i18n
       .get_runtime_text("clear_warning", &format!("clear_warning.{key}")),
@@ -918,7 +918,7 @@ pub(super) fn storage_notice(services: &mut EngineServices, key: &str) {
     dismiss_on: vec![],
     replaceable: true,
     persistent: false,
-  });
+  }));
 }
 
 fn show_security_reset_popup(services: &mut EngineServices, success: bool, terminal: bool) {
@@ -936,7 +936,7 @@ fn show_security_reset_popup(services: &mut EngineServices, success: bool, termi
       "security_settings.reset.terminal.success",
     ));
   }
-  services.popup.show(PopupRequest {
+  services.popup.enqueue(PopupSpec::from(PopupRequest {
     text,
     color: if success {
       TextColor::Rgb {
@@ -955,7 +955,7 @@ fn show_security_reset_popup(services: &mut EngineServices, success: bool, termi
     dismiss_on: vec![PopupDismissEvent::UiInput],
     replaceable: true,
     persistent: false,
-  });
+  }));
 }
 
 /// Apply the storage management view command to application state and its services.

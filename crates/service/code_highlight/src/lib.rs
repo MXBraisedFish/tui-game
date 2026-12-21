@@ -236,7 +236,7 @@ impl CodeHighlightService {
     if tokens.is_empty() {
       return vec![RichTextSegment {
         text: source.to_string(),
-        style: theme.text.clone(),
+        style: theme.text,
       }];
     }
 
@@ -601,7 +601,7 @@ fn push_segment(segments: &mut Vec<RichTextSegment>, text: &str, style: &TextSty
   if !text.is_empty() {
     segments.push(RichTextSegment {
       text: text.to_string(),
-      style: style.clone(),
+      style: *style,
     });
   }
 }

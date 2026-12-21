@@ -1,6 +1,6 @@
 //! Independent random smoke entry exercising the public API and checking its results.
 
-use tg_service_random::{
+use tg_core_random::{
   RandomConfiguration, RandomConfiguredRange, RandomGeneratorObjects, RandomSeed, RandomService,
 };
 
@@ -18,14 +18,18 @@ fn main() {
     seed: 42,
     step: i64::MAX as u64,
   };
-  let boundary = random.create_configured(&mut generators, configuration);
-  let reference = random.create_configured(
-    &mut generators,
-    RandomConfiguration {
-      step: 0,
-      ..configuration
-    },
-  );
+  let boundary = random
+    .create_configured(&mut generators, configuration)
+    .unwrap();
+  let reference = random
+    .create_configured(
+      &mut generators,
+      RandomConfiguration {
+        step: 0,
+        ..configuration
+      },
+    )
+    .unwrap();
   assert!(
     random
       .generate_configured(&mut generators, boundary)

@@ -101,7 +101,9 @@ impl TerminalSurface {
     ok &= disable_raw_mode().is_ok();
     ok &= io::stderr().flush().is_ok();
 
-    self.active = false;
+    if ok {
+      self.active = false;
+    }
     ok
   }
 }
@@ -172,10 +174,15 @@ impl TerminalService {
   }
   /// Attempt all restoration steps and report whether every step succeeded.
   pub fn try_exit(&mut self) -> bool {
-    self
-      .surface
-      .take()
-      .is_none_or(|mut surface| surface.restore())
+    let Some(mut surface) = self.surface.take() else {
+      return true;
+    };
+    if surface.restore() {
+      true
+    } else {
+      self.surface = Some(surface);
+      false
+    }
   }
 
   /// Report whether this terminal service is active.
@@ -212,13 +219,12 @@ impl TerminalService {
     use crossterm::cursor::MoveTo;
     use crossterm::terminal::{Clear, ClearType};
 
-    if let Some(stdout) = self.writer_mut() {
-      stdout.queue(Clear(ClearType::All))?;
-      stdout.queue(MoveTo(0, 0))?;
-      stdout.flush()?;
-    }
-
-    Ok(())
+    let stdout = self
+      .writer_mut()
+      .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "terminal is not active"))?;
+    stdout.queue(Clear(ClearType::All))?;
+    stdout.queue(MoveTo(0, 0))?;
+    stdout.flush()
   }
 
   /// Attempt terminal restoration without requiring a live terminal service instance.

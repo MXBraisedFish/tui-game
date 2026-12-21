@@ -26,6 +26,7 @@ path = "src/main.rs"
 
 [dependencies]
 tg-core-fault = { path = "crates/core/fault" }
+tg-core-geometry = { path = "crates/core/geometry" }
 tg-core-package-id = { path = "crates/core/package_id" }
 tg-core-unicode = { path = "crates/core/unicode" }
 tg-core-version = { path = "crates/core/version" }
@@ -41,12 +42,12 @@ tg-service-render = { path = "crates/service/render" }
 tg-service-i18n = { path = "crates/service/i18n" }
 tg-service-layout = { path = "crates/service/layout" }
 tg-service-log = { path = "crates/service/log" }
-tg-service-random = { path = "crates/service/random" }
+tg-core-random = { path = "crates/core/random" }
 tg-service-storage = { path = "crates/service/storage" }
 tg-service-text-layout = { path = "crates/service/text_layout" }
 tg-service-time = { path = "crates/service/time" }
 tg-service-rich-text = { path = "crates/service/rich_text" }
-tg-service-host-object = { path = "crates/service/host_object" }
+
 tg-service-popup = { path = "crates/service/popup" }
 tg-service-input-method = { path = "crates/service/input_method" }
 tg-service-animation = { path = "crates/service/animation" }

@@ -62,7 +62,7 @@ pub fn install_panic_hook(restore_terminal: fn(), crash_log_path: PathBuf) {
       let _ = write_record(&crash_log_path, "WorkerFault", &record);
       return;
     }
-    if !append_crash_record(&crash_log_path, &record) {
+    if CRASH_RECORDED.load(Ordering::SeqCst) || !append_crash_record(&crash_log_path, &record) {
       eprintln!("[Crash] {:?} phase: {}", phase, panic_info);
       previous_hook(panic_info);
     }
@@ -77,6 +77,9 @@ pub fn install_panic_hook(restore_terminal: fn(), crash_log_path: PathBuf) {
 /// * `fault` - The fault.
 /// * `crash_log_path` - The destination path for crash records.
 pub fn finalize_host_fault(run_id: &str, fault: &HostFault, crash_log_path: &Path) -> bool {
+  if CRASH_RECORDED.load(Ordering::SeqCst) {
+    return true;
+  }
   append_crash_record(
     crash_log_path,
     &format!(
@@ -93,7 +96,7 @@ pub fn finalize_host_fault(run_id: &str, fault: &HostFault, crash_log_path: &Pat
 
 fn append_crash_record(crash_log_path: &Path, record: &str) -> bool {
   if CRASH_RECORDED.swap(true, Ordering::SeqCst) {
-    return true;
+    return false;
   }
   let written = write_record(crash_log_path, "HostFault", record);
   if !written {

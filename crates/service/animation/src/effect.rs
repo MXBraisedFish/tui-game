@@ -7,7 +7,8 @@ use super::AnimationObjects;
 use super::{AnimationError, AnimationTarget, AnimationValue, CellEffectId, EffectParameterId};
 
 /// The public entry point for character effect operations.
-pub struct CharacterEffectService;
+#[allow(dead_code)]
+pub(crate) struct CharacterEffectService;
 
 impl Default for CharacterEffectService {
   fn default() -> Self {
@@ -15,6 +16,7 @@ impl Default for CharacterEffectService {
   }
 }
 
+#[allow(dead_code)]
 impl CharacterEffectService {
   /// Create a character effect service with its initial state.
   pub fn new() -> Self {
@@ -80,7 +82,7 @@ impl CharacterEffectService {
   ///
   /// Return `StaleEffect` for a removed effect, `MissingEffectParameter` for an absent parameter,
   /// or `ValueTypeMismatch` for an incompatible value.
-  pub fn set_parameter(
+  pub(crate) fn set_parameter(
     &self,
     pool: &mut AnimationObjects,
     id: CellEffectId,
@@ -112,7 +114,7 @@ impl CharacterEffectService {
   /// * `pool` - The object pool that owns the component.
   /// * `id` - The identifier of the owned object.
   /// * `parameter` - The parameter.
-  pub fn clear_override(
+  pub(crate) fn clear_override(
     &self,
     pool: &mut AnimationObjects,
     id: CellEffectId,

@@ -27,6 +27,8 @@ use super::object_pool::{SharedLuaObjectPool, shared_lua_object_pool};
 use super::policy::{LuaBudgetKind, LuaExecutionBudget, LuaPolicy};
 
 const REQUIRED_CALLBACKS: &[&str] = &["Init", "HandleEvent", "Update", "UpdateFrame", "Render"];
+const MAX_NATIVE_SHADER_CELL_VISITS: u64 = 65_536;
+const MAX_NATIVE_SHADER_PASSES: u32 = 256;
 
 /// The game or screensaver role of an isolated Lua VM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -868,6 +870,7 @@ impl LuaSession {
       })?;
     let objects = self.objects.clone();
     let budget = self.policy.budget(LuaBudgetKind::Render);
+    let native_deadline = Instant::now() + budget.hard_duration;
     let mut steps = Some(steps);
     self.api_state.borrow_mut().phase = LuaCallPhase::Effect;
     let outcome = self.lua.scope(|scope| {
@@ -877,6 +880,11 @@ impl LuaSession {
       }
       let function = scope.create_function_mut(|lua, ()| {
         let mut skipped = 0;
+        let mut native_budget = crate::api::ShaderWorkBudget::new(
+          native_deadline,
+          MAX_NATIVE_SHADER_CELL_VISITS,
+          MAX_NATIVE_SHADER_PASSES,
+        );
         let mut canvas_effects: Vec<PendingCanvasEffect> = Vec::new();
         for step in steps.take().unwrap_or_default() {
           match step {
@@ -915,7 +923,9 @@ impl LuaSession {
               if rust_effect.scope() == crate::LuaEffectScope::Canvas {
                 canvas_effects.push(PendingCanvasEffect::Rust(rust_effect));
               } else if let Some(pool) = objects.borrow().as_ref() {
-                pool.apply_rust_slice_effect(canvas, &rust_effect);
+                pool
+                  .apply_rust_slice_effect(canvas, &rust_effect, &mut native_budget)
+                  .map_err(mlua::Error::RuntimeError)?;
               }
             }
             other => {
@@ -937,7 +947,9 @@ impl LuaSession {
                 canvas.project_cell_changes(&changes, true);
               }
               PendingCanvasEffect::Rust(rust_effect) => {
-                rust_effect.apply_to_buffer(&mut buffer, (0, 0));
+                rust_effect
+                  .apply_to_buffer_with_budget(&mut buffer, (0, 0), &mut native_budget)
+                  .map_err(mlua::Error::RuntimeError)?;
               }
             }
           }
@@ -4689,7 +4701,7 @@ mod tests {
       session
         .with_objects(|objects| {
           assert_eq!(
-            tg_service_random::RandomService::new()
+            tg_core_random::RandomService::new()
               .configured_ids(&objects.runtime().random_generators)
               .len(),
             1
@@ -4713,7 +4725,7 @@ mod tests {
     second
       .with_objects(|objects| {
         assert_eq!(
-          tg_service_random::RandomService::new()
+          tg_core_random::RandomService::new()
             .configured_ids(&objects.runtime().random_generators)
             .len(),
           1

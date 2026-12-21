@@ -372,10 +372,10 @@ fn options(
   style.reverse = args::optional_bool(table, method, "reverse", style.reverse)?;
   style.hidden = args::optional_bool(table, method, "hidden", style.hidden)?;
   style.dim = args::optional_bool(table, method, "dim", style.dim)?;
-  binding.params.placeholder_style = style.clone();
+  binding.params.placeholder_style = *style;
   binding.params.cursor_style = TextStyle {
-    foreground: binding.params.fg.clone(),
-    ..style.clone()
+    foreground: binding.params.fg,
+    ..*style
   };
   binding.options.event_passthrough = args::optional_bool(
     table,
