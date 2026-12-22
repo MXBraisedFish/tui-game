@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use tg_core_geometry::Rect;
 use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TextColor};
-use tg_core_unicode::graphemes;
+use tg_core_unicode::grapheme_columns;
 use tg_service_canvas::buffer::CanvasBuffer;
 use tg_service_canvas::{
   CanvasService, CellSource, CellSurface, LayerBand, LayerGroupId, LayerId, LayerSlice,
@@ -70,6 +70,104 @@ impl FrameCompositor {
   /// Combine all visible layer slices over the non-drawable background base in strict host band
   /// order: `Session < HostChrome < Overlay < SystemPopup`.
   pub fn compose(&self, canvas: &CanvasService) -> ComposedFrame {
+    let layers = canvas.ordered_layers();
+    self.compose_ordered_layers(canvas, &layers)
+  }
+
+  /// Compose popup-free capture and final presentation frames from one ordered layer pass.
+  ///
+  /// Compose all non-popup layers once, clone that frame when a popup-free capture is requested,
+  /// then apply the system popup layers to the presentation frame. The frame clone shares storage
+  /// until popup composition begins, preserving an immutable capture snapshot while avoiding a
+  /// second traversal of the underlying layers. Also return the physical dirty-row mask computed
+  /// from the same ordered layer list.
+  ///
+  /// # Arguments
+  ///
+  /// * `canvas` - The canvas whose visible layers are composed.
+  /// * `capture_popup_free` - Whether to return a snapshot taken before system popup layers.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_geometry::Rect;
+  /// use tg_service_canvas::{CanvasService, LayerBand, LayerGroupId, LayerSpec};
+  /// use tg_service_render_pipeline::FrameCompositor;
+  ///
+  /// let mut canvas = CanvasService::new();
+  /// canvas.resize_physical(4, 1);
+  /// let session = canvas.ensure_primary_layer(
+  ///     LayerGroupId::DEFAULT_SESSION,
+  ///     LayerBand::Session,
+  ///     0,
+  ///     true,
+  ///     None,
+  /// );
+  /// canvas.draw_styled_text(session, 0, 0, "base", Default::default());
+  /// let popup = canvas.create_layer(LayerSpec::new(
+  ///     LayerGroupId::SYSTEM_POPUP,
+  ///     LayerBand::SystemPopup,
+  ///     Rect { x: 0, y: 0, width: 1, height: 1 },
+  /// ));
+  /// canvas.draw_styled_text(popup, 0, 0, "P", Default::default());
+  ///
+  /// let (presented, capture, _dirty_rows) =
+  ///     FrameCompositor::new().compose_with_popup_capture(&canvas, true);
+  /// let capture = capture.expect("requested popup-free capture");
+  /// assert!(matches!(capture.get(0, 0), Some(tg_core_style::ComposedCell::Text(cell)) if cell.text == "b"));
+  /// assert!(matches!(presented.get(0, 0), Some(tg_core_style::ComposedCell::Text(cell)) if cell.text == "P"));
+  /// ```
+  pub fn compose_with_popup_capture(
+    &self,
+    canvas: &CanvasService,
+    capture_popup_free: bool,
+  ) -> (ComposedFrame, Option<ComposedFrame>, Vec<u64>) {
+    let layers = canvas.ordered_layers();
+    let dirty_rows = Self::dirty_rows_for_layers(canvas, &layers);
+    let popup_start = layers
+      .iter()
+      .position(|layer| layer.spec.band == LayerBand::SystemPopup)
+      .unwrap_or(layers.len());
+
+    let mut frame = Self::new_presentation_frame(canvas);
+    let mut overridden_groups = HashSet::new();
+    let mut drew_any = false;
+    self.compose_layers_into(
+      canvas,
+      &layers[..popup_start],
+      &mut frame,
+      &mut overridden_groups,
+      &mut drew_any,
+    );
+    let capture = capture_popup_free.then(|| frame.clone());
+    self.compose_layers_into(
+      canvas,
+      &layers[popup_start..],
+      &mut frame,
+      &mut overridden_groups,
+      &mut drew_any,
+    );
+
+    (frame, capture, dirty_rows)
+  }
+
+  fn compose_ordered_layers(
+    &self,
+    canvas: &CanvasService,
+    layers: &[&LayerSlice],
+  ) -> ComposedFrame {
+    let mut composed = Self::new_presentation_frame(canvas);
+    self.compose_layers_into(
+      canvas,
+      layers,
+      &mut composed,
+      &mut HashSet::new(),
+      &mut false,
+    );
+    composed
+  }
+
+  fn new_presentation_frame(canvas: &CanvasService) -> ComposedFrame {
     let backdrop = canvas.background();
     let width = backdrop.size.width;
     let height = backdrop.size.height;
@@ -79,16 +177,21 @@ impl FrameCompositor {
     let cells = composed.cells_mut();
     cells.fill(ComposedCell::Text(blank));
 
-    let mut frame = PresentationGrid {
-      cells,
-      width,
-      height,
-    };
+    composed
+  }
 
-    let mut overridden_groups = HashSet::new();
-    let mut drew_any = false;
-
-    for layer in canvas.ordered_layers() {
+  fn compose_layers_into(
+    &self,
+    canvas: &CanvasService,
+    layers: &[&LayerSlice],
+    composed: &mut ComposedFrame,
+    overridden_groups: &mut HashSet<LayerGroupId>,
+    drew_any: &mut bool,
+  ) {
+    let width = composed.width();
+    let height = composed.height();
+    let backdrop = canvas.background();
+    for layer in layers {
       if !layer.spec.visible {
         continue;
       }
@@ -97,22 +200,27 @@ impl FrameCompositor {
       {
         if overridden_groups.insert(layer.spec.group) {
           let viewport = canvas.group_viewport(layer.spec.group);
-          if !drew_any
+          if !*drew_any
             && viewport.x == 0
             && viewport.y == 0
             && override_buf.width() == width
             && override_buf.height() == height
             && backdrop.background.is_none()
           {
-            blit_opaque_full(frame.cells, override_buf);
+            blit_opaque_full(composed.cells_mut(), override_buf);
           } else {
             let opaque = canvas
               .primary_layer(layer.spec.group)
               .and_then(|id| canvas.layer(id))
               .is_none_or(|primary| primary.spec.opaque);
+            let mut frame = PresentationGrid {
+              cells: composed.cells_mut(),
+              width,
+              height,
+            };
             overlay_buffer(&mut frame, override_buf, viewport.x, viewport.y, opaque);
           }
-          drew_any = true;
+          *drew_any = true;
         }
         continue;
       }
@@ -124,7 +232,7 @@ impl FrameCompositor {
       let layer_origin_x = viewport.x.saturating_add(layer.spec.rect.x);
       let layer_origin_y = viewport.y.saturating_add(layer.spec.rect.y);
 
-      if !drew_any
+      if !*drew_any
         && layer.spec.opaque
         && layer.spec.background.is_none()
         && layer.spec.scroll_x == 0
@@ -139,16 +247,19 @@ impl FrameCompositor {
         && layer.buffer.height() == height
         && backdrop.background.is_none()
       {
-        blit_opaque_full(frame.cells, &layer.buffer);
-        drew_any = true;
+        blit_opaque_full(composed.cells_mut(), &layer.buffer);
+        *drew_any = true;
         continue;
       }
 
+      let mut frame = PresentationGrid {
+        cells: composed.cells_mut(),
+        width,
+        height,
+      };
       composite_layer(&mut frame, layer, clip, layer_origin_x, layer_origin_y);
-      drew_any = true;
+      *drew_any = true;
     }
-
-    composed
   }
 
   /// Compose only the visible layers belonging to `group` in group-local coordinates.
@@ -261,7 +372,7 @@ impl FrameCompositor {
             cell.style.background = child.spec.background;
           }
           let source = child.buffer.cell_source(src_x, src_y);
-          write_cell(&mut frame, dst_x, dst_y, &cell, source);
+          write_cell(&mut frame, dst_x, dst_y, cell, source);
         }
       }
     }
@@ -271,13 +382,18 @@ impl FrameCompositor {
   /// Compute the packed 64-row physical dirty bitmask from topology state and every visible
   /// layer's [`CanvasBuffer::is_row_dirty`] bits.
   pub fn dirty_rows(&self, canvas: &CanvasService) -> Vec<u64> {
+    let layers = canvas.ordered_layers();
+    Self::dirty_rows_for_layers(canvas, &layers)
+  }
+
+  fn dirty_rows_for_layers(canvas: &CanvasService, layers: &[&LayerSlice]) -> Vec<u64> {
     let height = usize::from(canvas.background().size.height);
     let words = height.div_ceil(64);
     if canvas.topology_dirty() {
       return vec![u64::MAX; words];
     }
     let mut mask = vec![0u64; words];
-    for layer in canvas.ordered_layers() {
+    for layer in layers {
       if !layer.spec.visible || !layer.buffer.any_dirty_row() {
         continue;
       }
@@ -348,19 +464,13 @@ fn overlay_buffer(
       if !is_written {
         let mut empty = source.clone();
         empty.text.clear();
-        write_cell(
-          frame,
-          px,
-          py,
-          &empty,
-          buffer.cell_source(x as u16, y as u16),
-        );
+        write_cell(frame, px, py, empty, buffer.cell_source(x as u16, y as u16));
       } else {
         write_cell(
           frame,
           px,
           py,
-          source,
+          source.clone(),
           buffer.cell_source(x as u16, y as u16),
         );
       }
@@ -391,11 +501,11 @@ fn composite_layer(
       if !layer.spec.opaque {
         continue;
       }
-      let mut blank = CanvasCell::blank();
-      blank.text.clear();
-      blank.style.background = layer.spec.background;
       for px in clip.x..clip_right {
-        write_cell(frame, px, py, &blank, None);
+        let mut blank = CanvasCell::blank();
+        blank.text.clear();
+        blank.style.background = layer.spec.background;
+        write_cell(frame, px, py, blank, None);
       }
       continue;
     }
@@ -412,7 +522,7 @@ fn composite_layer(
           let mut blank = CanvasCell::blank();
           blank.text.clear();
           blank.style.background = layer.spec.background;
-          write_cell(frame, px, py, &blank, None);
+          write_cell(frame, px, py, blank, None);
         }
         continue;
       }
@@ -440,16 +550,18 @@ fn composite_layer(
       if cell.style.background.is_none() {
         cell.style.background = layer.spec.background;
       }
-      write_cell(frame, px, py, &cell, layer.buffer.cell_source(src_x, src_y));
+      write_cell(frame, px, py, cell, layer.buffer.cell_source(src_x, src_y));
     }
   }
 }
 
 fn grapheme_width(text: &str) -> usize {
-  graphemes(text)
-    .into_iter()
+  if text.is_ascii() {
+    return 1;
+  }
+  grapheme_columns(text)
     .next()
-    .map(|g| g.display_width.max(1))
+    .map(|(_, display_width)| display_width.max(1))
     .unwrap_or(1)
 }
 
@@ -457,13 +569,12 @@ fn write_cell(
   frame: &mut impl CompositionTarget,
   x: u16,
   y: u16,
-  source: &CanvasCell,
+  mut cell: CanvasCell,
   cell_source: Option<CellSource>,
 ) {
   let Some(existing_bg) = frame.background(x, y) else {
     return;
   };
-  let mut cell = source.clone();
   if matches!(cell.style.background, Some(TextColor::Transparent)) {
     cell.style.background = existing_bg;
   }
@@ -581,6 +692,46 @@ mod tests {
     assert_eq!(text_at(&frame, 1, 0), "C");
     assert_eq!(text_at(&frame, 2, 0), "O");
     assert_eq!(text_at(&frame, 3, 0), "P");
+  }
+
+  #[test]
+  fn popup_capture_composes_underlay_once_and_returns_matching_frames() {
+    let mut canvas = CanvasService::new();
+    canvas.resize_physical(4, 1);
+    let base = canvas.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    canvas.draw_styled_text(base, 0, 0, "base", TextStyle::default());
+    let popup = canvas.create_layer(LayerSpec::new(
+      LayerGroupId::SYSTEM_POPUP,
+      LayerBand::SystemPopup,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+      },
+    ));
+    canvas.draw_styled_text(popup, 0, 0, "P", TextStyle::default());
+
+    let compositor = FrameCompositor::new();
+    canvas.set_layer_visible(popup, false);
+    let expected_capture = compositor.compose(&canvas);
+    canvas.set_layer_visible(popup, true);
+    let expected_presented = compositor.compose(&canvas);
+
+    let (presented, capture, _dirty_rows) = compositor.compose_with_popup_capture(&canvas, true);
+    assert_eq!(capture, Some(expected_capture));
+    assert_eq!(presented, expected_presented);
+
+    let (presented_without_capture, capture, _) =
+      compositor.compose_with_popup_capture(&canvas, false);
+    assert!(capture.is_none());
+    assert_eq!(presented_without_capture, expected_presented);
   }
 
   #[test]

@@ -17,6 +17,7 @@ use tg_service_terminal::TerminalService;
 /// The frame presenter representation used by this module.
 pub struct FramePresenter {
   previous: Option<ComposedFrame>,
+  previous_cursor: Option<(u16, u16)>,
   force_full_redraw: bool,
   output_buffer: Vec<u8>,
 }
@@ -32,6 +33,7 @@ impl FramePresenter {
   pub fn new() -> Self {
     Self {
       previous: None,
+      previous_cursor: None,
       force_full_redraw: true,
       output_buffer: Vec::new(),
     }
@@ -148,7 +150,25 @@ impl FramePresenter {
     Ok(())
   }
 
-  fn present_to_writer(
+  /// Encode a frame relative to the last successful presentation and flush it to a writer.
+  ///
+  /// Request a full redraw when switching output destinations or color capabilities.
+  ///
+  /// # Arguments
+  ///
+  /// * `frame` - The composed terminal-cell frame.
+  /// * `writer` - The destination for encoded terminal commands.
+  /// * `text_force_redraw` - Whether to redraw every cell regardless of previous output.
+  /// * `final_cursor` - Optional cursor position to restore after drawing.
+  /// * `truecolor` - Whether the destination supports 24-bit colors.
+  /// * `dirty_rows` - Optional packed mask from [`crate::FrameCompositor::dirty_rows`].
+  ///   Include every changed row or pass `None` to compare all rows.
+  ///
+  /// # Errors
+  ///
+  /// Propagate encoding, write and flush errors. A failed write or flush forces a full redraw
+  /// on the next presentation.
+  pub fn present_to_writer(
     &mut self,
     frame: &ComposedFrame,
     writer: &mut impl Write,
@@ -166,15 +186,27 @@ impl FramePresenter {
     let mut output = std::mem::take(&mut self.output_buffer);
     output.clear();
     let encode_result = (|| {
-      self.present_cells(&mut output, frame, full_redraw, truecolor, dirty_rows)?;
-      output.queue(ResetColor)?;
-      if let Some((x, y)) = final_cursor {
+      let active_style =
+        self.present_cells(&mut output, frame, full_redraw, truecolor, dirty_rows)?;
+      if active_style.is_some_and(|style| style != TextStyle::default()) {
+        output.queue(ResetColor)?;
+      }
+      if let Some((x, y)) = final_cursor
+        && (full_redraw || self.previous_cursor != final_cursor)
+      {
         output.queue(MoveTo(x, y))?;
       }
       Ok::<(), io::Error>(())
     })();
     self.output_buffer = output;
     encode_result?;
+
+    if self.output_buffer.is_empty() {
+      self.previous = Some(frame.clone());
+      self.previous_cursor = final_cursor;
+      self.force_full_redraw = false;
+      return Ok(());
+    }
 
     if let Err(error) = writer.write_all(&self.output_buffer) {
       self.force_full_redraw = true;
@@ -186,6 +218,7 @@ impl FramePresenter {
     }
 
     self.previous = Some(frame.clone());
+    self.previous_cursor = final_cursor;
     self.force_full_redraw = false;
 
     Ok(())
@@ -193,12 +226,12 @@ impl FramePresenter {
 
   fn present_cells(
     &self,
-    stdout: &mut impl Write,
+    stdout: &mut Vec<u8>,
     frame: &ComposedFrame,
     full_redraw: bool,
     truecolor: bool,
     dirty_rows: Option<&[u64]>,
-  ) -> io::Result<()> {
+  ) -> io::Result<Option<TextStyle>> {
     let mut active_style: Option<TextStyle> = None;
     let mut cursor_pos: Option<(u16, u16)> = None;
 
@@ -292,7 +325,7 @@ impl FramePresenter {
       }
     }
 
-    Ok(())
+    Ok(active_style)
   }
 
   fn previous_cell(&self, x: u16, y: u16) -> &ComposedCell {
@@ -306,7 +339,7 @@ impl FramePresenter {
 
 #[allow(clippy::too_many_arguments)]
 fn queue_text_run_delta(
-  stdout: &mut impl Write,
+  stdout: &mut Vec<u8>,
   frame: &ComposedFrame,
   y: u16,
   start: u16,
@@ -338,7 +371,7 @@ fn queue_text_run_delta(
     if let Some(ComposedCell::Text(cell)) = frame.get(x, y)
       && !cell.is_continuation()
     {
-      stdout.write_all(cell.text.as_bytes())?;
+      stdout.extend_from_slice(cell.text.as_bytes());
     }
   }
   *cursor_pos = Some((end, y));
@@ -348,7 +381,7 @@ fn queue_text_run_delta(
 
 #[cfg(test)]
 fn queue_text_run(
-  stdout: &mut impl Write,
+  stdout: &mut Vec<u8>,
   frame: &ComposedFrame,
   y: u16,
   start: u16,
@@ -698,7 +731,7 @@ mod tests {
       .present_to_writer(&frame, &mut writer, false, None, true, None)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m");
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB");
     assert_eq!(writer.writes, 1);
     assert_eq!(writer.flushes, 1);
     assert_eq!(presenter.previous.as_ref(), Some(&frame));
@@ -714,8 +747,8 @@ mod tests {
       .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true, None)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m\x1b[1;2H");
-    assert_eq!(writer.bytes.len(), 22);
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[1;2H");
+    assert_eq!(writer.bytes.len(), 18);
     assert_eq!(writer.writes, 1);
     assert_eq!(writer.flushes, 1);
   }
@@ -733,7 +766,7 @@ mod tests {
       .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true, None)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[0m\x1b[1;2H");
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mAB\x1b[1;2H");
     assert_eq!(writer.writes, writer.bytes.len().div_ceil(3));
     assert_eq!(writer.flushes, 1);
     assert_eq!(presenter.previous.as_ref(), Some(&frame));
@@ -813,29 +846,42 @@ mod tests {
       .present_to_writer(&changed, &mut full_writer, true, Some((1, 0)), true, None)
       .unwrap();
 
-    let measurements = [
-      (
+    assert_eq!(static_writer.bytes, b"\x1b[1;2H");
+    assert_eq!(local_writer.bytes, b"\x1b[1;2H\x1b[0mC");
+    assert_eq!(full_writer.bytes, b"\x1b[1;1H\x1b[0mAC\x1b[1;2H");
+    assert_eq!(
+      [
         static_writer.bytes.len(),
-        static_writer.writes,
-        static_writer.flushes,
-      ),
-      (
         local_writer.bytes.len(),
-        local_writer.writes,
-        local_writer.flushes,
-      ),
-      (
         full_writer.bytes.len(),
-        full_writer.writes,
-        full_writer.flushes,
-      ),
-    ];
-    assert!(
-      [&static_writer, &local_writer, &full_writer]
-        .into_iter()
-        .all(|writer| writer.bytes.ends_with(b"\x1b[0m\x1b[1;2H"))
+      ],
+      [6, 11, 18]
     );
-    assert_eq!(measurements, [(10, 1, 1), (21, 1, 1), (22, 1, 1)]);
+  }
+
+  #[test]
+  fn unchanged_frame_and_cursor_skip_write_and_flush() {
+    let frame = text_frame("AB");
+    let mut presenter = FramePresenter::new();
+    presenter
+      .present_to_writer(
+        &frame,
+        &mut TrackingWriter::default(),
+        false,
+        Some((1, 0)),
+        true,
+        None,
+      )
+      .unwrap();
+
+    let mut writer = TrackingWriter::default();
+    presenter
+      .present_to_writer(&frame, &mut writer, false, Some((1, 0)), true, None)
+      .unwrap();
+
+    assert!(writer.bytes.is_empty());
+    assert_eq!(writer.writes, 0);
+    assert_eq!(writer.flushes, 0);
   }
 
   #[test]
@@ -948,7 +994,7 @@ mod tests {
       .present_to_writer(&cleared, &mut writer, false, None, true, None)
       .unwrap();
 
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m \x1b[0m");
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0m ");
   }
 
   #[test]
@@ -978,11 +1024,7 @@ mod tests {
       .present_to_writer(&narrow, &mut writer, false, None, true, None)
       .unwrap();
 
-    assert!(
-      String::from_utf8(writer.bytes)
-        .unwrap()
-        .ends_with("A \x1b[0m")
-    );
+    assert!(String::from_utf8(writer.bytes).unwrap().ends_with("A "));
   }
 
   #[test]
@@ -1039,7 +1081,7 @@ mod tests {
 
     let output = String::from_utf8(writer.bytes).unwrap();
     assert!(output.contains("BC"));
-    assert!(output.ends_with("\x1b[0m\x1b[1;2H"));
+    assert!(output.ends_with("\x1b[1;2H"));
   }
 
   #[test]
@@ -1183,7 +1225,7 @@ mod tests {
     presenter
       .present_to_writer(&frame, &mut writer, false, None, true, None)
       .unwrap();
-    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mHI\x1b[0m");
+    assert_eq!(writer.bytes, b"\x1b[1;1H\x1b[0mHI");
     assert!(!presenter.force_full_redraw);
   }
 

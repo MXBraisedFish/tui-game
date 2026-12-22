@@ -292,23 +292,35 @@ pub(super) fn presentation_limit(services: &EngineServices, world: &RuntimeWorld
   }
 }
 
+pub(super) fn host_wait_duration(
+  schedule: &FrameScheduler,
+  limit: Option<u16>,
+  next_update: Option<Instant>,
+  active_script: bool,
+  now: Instant,
+) -> Duration {
+  // The input and async queues have separate producers. Bound polling latency without
+  // sleeping through a presentation deadline or spinning while on a capped display.
+  const POLL_INTERVAL: Duration = Duration::from_millis(4);
+  let presentation = match schedule.deadline(limit) {
+    Some(deadline) => deadline.saturating_duration_since(now),
+    None if limit.is_none() && !active_script => POLL_INTERVAL,
+    None => Duration::ZERO,
+  };
+  let update = next_update.map_or(POLL_INTERVAL, |time| time.saturating_duration_since(now));
+  presentation.min(update).min(POLL_INTERVAL)
+}
+
 pub(super) fn wait_for_host_work(
   schedule: &FrameScheduler,
   limit: Option<u16>,
   next_update: Option<Instant>,
+  active_script: bool,
 ) {
-  // The input and async queues have separate producers. Bound polling latency without
-  // sleeping through a presentation deadline or spinning while on a capped display.
-  const POLL_INTERVAL: Duration = Duration::from_millis(4);
-  if let Some(deadline) = schedule.deadline(limit) {
-    let deadline = next_update.map_or(deadline, |update| deadline.min(update));
-    let wait = deadline
-      .saturating_duration_since(Instant::now())
-      .min(POLL_INTERVAL);
-    if !wait.is_zero() {
-      std::thread::sleep(wait);
-    }
-  } else {
+  let wait = host_wait_duration(schedule, limit, next_update, active_script, Instant::now());
+  if !wait.is_zero() {
+    std::thread::sleep(wait);
+  } else if active_script && limit.is_none() {
     std::thread::yield_now();
   }
 }

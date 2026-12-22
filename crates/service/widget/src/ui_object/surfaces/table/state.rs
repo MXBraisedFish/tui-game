@@ -9,8 +9,9 @@ use super::{TableId, TableOptions};
 /// # Fields
 ///
 /// * `options` - The table options carried by this table state.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct TableState {
+  pub(super) measurements: std::cell::RefCell<Option<super::Measurements>>,
   /// The table options carried by this table state.
   pub options: TableOptions,
 }

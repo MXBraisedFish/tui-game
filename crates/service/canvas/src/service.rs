@@ -2,7 +2,7 @@
 
 mod cell_sources;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use tg_core_geometry::{Rect, Size};
 use tg_core_style::{CanvasCell, TextColor, TextStyle};
@@ -626,7 +626,7 @@ impl CanvasService {
     let Some(parent_geom) = self.layer_geometry(parent) else {
       return false;
     };
-    let Some(child_snapshot) = self.layers.get(&child).cloned() else {
+    let Some(child_snapshot) = self.layers.get(&child) else {
       return false;
     };
     if !child_snapshot.spec.visible {
@@ -642,7 +642,9 @@ impl CanvasService {
       return false;
     };
     let parent_viewport = self.group_viewport(parent_group);
-    let Some(parent_layer) = self.layers.get_mut(&parent) else {
+    let [Some(child_snapshot), Some(parent_layer)] =
+      self.layers.get_disjoint_mut([&child, &parent])
+    else {
       return false;
     };
     if !parent_layer.spec.visible {
@@ -824,38 +826,43 @@ impl CanvasService {
 
   /// Return the visible physical rectangle of `id` after viewport, ancestor, and screen clipping.
   pub fn resolved_layer_clip(&self, id: LayerId) -> Option<Rect> {
-    let mut visited = HashSet::new();
-    self.resolved_layer_clip_inner(id, &mut visited)
-  }
+    let mut current = id;
+    let mut resolved = None;
 
-  fn resolved_layer_clip_inner(&self, id: LayerId, visited: &mut HashSet<LayerId>) -> Option<Rect> {
-    if !visited.insert(id) {
-      return None;
+    // A valid parent chain cannot contain more layers than the canvas. Stop after that many
+    // steps to reject cycles without allocating a visited set for each clip query.
+    for _ in 0..self.layers.len() {
+      let layer = self.layers.get(&current)?;
+      if !layer.spec.visible {
+        return None;
+      }
+      let viewport = self.group_viewport(layer.spec.group);
+      let raw = Rect {
+        x: viewport.x.saturating_add(layer.spec.rect.x),
+        y: viewport.y.saturating_add(layer.spec.rect.y),
+        width: layer.spec.rect.width,
+        height: layer.spec.rect.height,
+      };
+      let screen = Rect {
+        x: 0,
+        y: 0,
+        width: self.background.size.width,
+        height: self.background.size.height,
+      };
+      let layer_clip = intersect_rects(raw, viewport)?;
+      let physical_clip = intersect_rects(layer_clip, screen)?;
+      resolved = Some(match resolved {
+        Some(child_clip) => intersect_rects(physical_clip, child_clip)?,
+        None => physical_clip,
+      });
+
+      let Some(parent) = layer.spec.parent else {
+        return resolved;
+      };
+      current = parent;
     }
-    let layer = self.layers.get(&id)?;
-    if !layer.spec.visible {
-      return None;
-    }
-    let viewport = self.group_viewport(layer.spec.group);
-    let raw = Rect {
-      x: viewport.x.saturating_add(layer.spec.rect.x),
-      y: viewport.y.saturating_add(layer.spec.rect.y),
-      width: layer.spec.rect.width,
-      height: layer.spec.rect.height,
-    };
-    let screen = Rect {
-      x: 0,
-      y: 0,
-      width: self.background.size.width,
-      height: self.background.size.height,
-    };
-    let mut clip = intersect_rects(raw, viewport)?;
-    clip = intersect_rects(clip, screen)?;
-    if let Some(parent) = layer.spec.parent {
-      let parent_clip = self.resolved_layer_clip_inner(parent, visited)?;
-      clip = intersect_rects(clip, parent_clip)?;
-    }
-    Some(clip)
+
+    None
   }
 
   /// Resolve the physical clip rect, logical content origin, and hit rank for `id`.
@@ -1311,6 +1318,37 @@ mod tests {
       canvas.pointer_layers_at(6, 4),
       vec![(child, 1, 1), (parent, 4, 2)]
     );
+  }
+
+  #[test]
+  fn parent_clip_cycle_is_rejected_without_traversing_forever() {
+    let mut canvas = CanvasService::new();
+    canvas.resize_physical(4, 2);
+    let first = canvas.create_layer(LayerSpec::new(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 2,
+      },
+    ));
+    let second = canvas.create_layer(LayerSpec::new(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 2,
+      },
+    ));
+    canvas.layer_mut(first).unwrap().spec.parent = Some(second);
+    canvas.layer_mut(second).unwrap().spec.parent = Some(first);
+
+    assert_eq!(canvas.resolved_layer_clip(first), None);
+    assert_eq!(canvas.resolved_layer_clip(second), None);
   }
 
   #[test]

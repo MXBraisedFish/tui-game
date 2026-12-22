@@ -7,6 +7,24 @@ use crate::host_engine::services::{
 use crate::host_engine::services::{PackageId, PackageSource};
 
 #[test]
+fn unlimited_idle_host_sleeps_until_update_or_four_milliseconds() {
+  let now = Instant::now();
+  let scheduler = FrameScheduler::default();
+  let wait = |update, active| host_wait_duration(&scheduler, None, update, active, now);
+  assert_eq!(wait(None, false), Duration::from_millis(4));
+  assert_eq!(
+    wait(Some(now + Duration::from_secs(1)), false),
+    Duration::from_millis(4)
+  );
+  assert_eq!(
+    wait(Some(now + Duration::from_millis(1)), false),
+    Duration::from_millis(1)
+  );
+  assert_eq!(wait(Some(now), false), Duration::ZERO);
+  assert_eq!(wait(None, true), Duration::ZERO);
+}
+
+#[test]
 fn presentation_owner_and_fixed_update_clock_survive_screensaver_and_faults() {
   let nonce = SystemTime::now()
     .duration_since(UNIX_EPOCH)

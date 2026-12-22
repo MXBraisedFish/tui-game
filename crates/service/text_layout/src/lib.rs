@@ -22,13 +22,15 @@
 //! ```
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
-use tg_core_unicode::graphemes;
+use tg_core_unicode::grapheme_columns;
 use tg_service_rich_text::{
   RichTextParams, RichTextSegment, RichTextService, TextColor, TextMode, TextStyle,
 };
-use unicode_linebreak::BreakOpportunity;
 
 /// Horizontal alignment within the longest resolved line of a text block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,7 +85,7 @@ pub enum TextWrapMode {
 /// * `reverse` - Whether the reverse text style is enabled.
 /// * `hidden` - Whether the hidden text style is enabled.
 /// * `dim` - Whether the dim text style is enabled.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawTextParams {
   /// The horizontal coordinate in terminal cells.
   pub x: u16,
@@ -218,7 +220,7 @@ impl DrawTextParams {
 /// * `text` - The text to process or display.
 /// * `width` - The width in terminal columns.
 /// * `style` - The text style applied to the rendered content.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StyledGrapheme {
   /// The source byte offset; generated hyphens inherit their anchor, other markers use None.
   pub source_offset: Option<usize>,
@@ -230,16 +232,52 @@ pub struct StyledGrapheme {
   pub style: TextStyle,
 }
 
+/// Shared graphemes of a resolved line. Mutation detaches the line from cached copies.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LayoutItems(Arc<Vec<StyledGrapheme>>);
+
+impl std::ops::Deref for LayoutItems {
+  type Target = Vec<StyledGrapheme>;
+
+  fn deref(&self) -> &Self::Target {
+    &self.0
+  }
+}
+
+impl std::ops::DerefMut for LayoutItems {
+  fn deref_mut(&mut self) -> &mut Self::Target {
+    Arc::make_mut(&mut self.0)
+  }
+}
+
+impl IntoIterator for LayoutItems {
+  type Item = StyledGrapheme;
+  type IntoIter = std::vec::IntoIter<Self::Item>;
+
+  fn into_iter(self) -> Self::IntoIter {
+    Arc::unwrap_or_clone(self.0).into_iter()
+  }
+}
+
+impl<'a> IntoIterator for &'a LayoutItems {
+  type Item = &'a StyledGrapheme;
+  type IntoIter = std::slice::Iter<'a, StyledGrapheme>;
+
+  fn into_iter(self) -> Self::IntoIter {
+    self.iter()
+  }
+}
+
 /// One resolved line of styled graphemes and its occupied terminal width.
 ///
 /// # Fields
 ///
 /// * `items` - The ordered items retained by this owner.
 /// * `width` - The width in terminal columns.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LayoutLine {
-  /// The ordered items retained by this owner.
-  pub items: Vec<StyledGrapheme>,
+  /// The ordered graphemes, shared until mutated or consumed by value.
+  pub items: LayoutItems,
   /// The width in terminal columns.
   pub width: usize,
 }
@@ -257,11 +295,87 @@ enum TextToken {
   Newline,
 }
 
+struct CachedLayout {
+  params: DrawTextParams,
+  segments: Option<Vec<RichTextSegment>>,
+  lines: Vec<LayoutLine>,
+  size: (u16, u16),
+}
+
+// Hashes select a bucket only. Compare the complete key, including parameter maps and styles.
+const BUCKETS: usize = 128;
+const BUCKET_LIMIT: usize = 8;
+thread_local! {
+  static LAYOUTS: RefCell<[VecDeque<CachedLayout>; BUCKETS]> =
+    RefCell::new(std::array::from_fn(|_| VecDeque::new()));
+}
+
+fn resolved_layout<T>(
+  params: &DrawTextParams,
+  segments: Option<&[RichTextSegment]>,
+  read: impl FnOnce(&[LayoutLine], (u16, u16)) -> T,
+) -> T {
+  let mut hash = DefaultHasher::new();
+  params.text.hash(&mut hash);
+  params.max_width.hash(&mut hash);
+  let mut bytes = params.text.len();
+  if let Some(parts) = segments {
+    for part in parts {
+      part.text.hash(&mut hash);
+      bytes += part.text.len();
+    }
+  }
+  let index = hash.finish() as usize % BUCKETS;
+  LAYOUTS.with_borrow_mut(|cache| {
+    let bucket = &mut cache[index];
+    let cacheable = bytes <= 4096 && segments.is_none_or(|parts| parts.len() <= 512);
+    if cacheable
+      && let Some(hit) = bucket.iter().rev().find(|entry| {
+        entry.params == *params
+          && match (entry.segments.as_deref(), segments) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+              a.len() == b.len()
+                && a
+                  .iter()
+                  .zip(b)
+                  .all(|(a, b)| a.text == b.text && a.style == b.style)
+            }
+            _ => false,
+          }
+      })
+    {
+      return read(&hit.lines, hit.size);
+    }
+    let style = params.text_style();
+    let tokens = match segments {
+      Some(parts) => build_segment_tokens(parts, &style),
+      None => build_text_tokens(params, &style),
+    };
+    let lines = layout_tokens(tokens, params, &style);
+    let size = measure_lines(&lines);
+    let result = read(&lines, size);
+    if cacheable
+      && lines.len() <= 512
+      && lines.iter().map(|line| line.items.len()).sum::<usize>() <= 4096
+    {
+      if bucket.len() == BUCKET_LIMIT {
+        bucket.pop_front();
+      }
+      bucket.push_back(CachedLayout {
+        params: params.clone(),
+        segments: segments.map(<[_]>::to_vec),
+        lines,
+        size,
+      });
+    }
+    result
+  })
+}
+
 /// Lay out text into styled terminal lines using the requested wrapping and clipping.
 pub fn layout_text_lines(params: &DrawTextParams) -> Vec<LayoutLine> {
-  let default_style = params.text_style();
-  let tokens = build_text_tokens(params, &default_style);
-  layout_tokens(&tokens, params, &default_style)
+  resolved_layout(params, None, |lines, _| lines.to_vec())
 }
 
 /// Lay out styled segments while preserving grapheme widths and formatting boundaries.
@@ -269,9 +383,7 @@ pub fn layout_rich_text_segments(
   segments: &[RichTextSegment],
   params: &DrawTextParams,
 ) -> Vec<LayoutLine> {
-  let default_style = params.text_style();
-  let tokens = build_segment_tokens(segments, &default_style);
-  layout_tokens(&tokens, params, &default_style)
+  resolved_layout(params, Some(segments), |lines, _| lines.to_vec())
 }
 
 /// Measure the terminal-cell footprint of text after draw-parameter resolution.
@@ -279,8 +391,7 @@ pub fn layout_rich_text_segments(
 /// The width is the longest visible resolved line, which also sets the horizontal alignment
 /// bounds. A width limit controls wrapping and clipping without padding the text block.
 pub fn measure_draw_text(params: &DrawTextParams) -> (u16, u16) {
-  let lines = layout_text_lines(params);
-  measure_lines(&lines)
+  resolved_layout(params, None, |_, size| size)
 }
 
 /// Measure the terminal-cell footprint of styled text segments.
@@ -288,8 +399,7 @@ pub fn measure_rich_text_segments(
   segments: &[RichTextSegment],
   params: &DrawTextParams,
 ) -> (u16, u16) {
-  let lines = layout_rich_text_segments(segments, params);
-  measure_lines(&lines)
+  resolved_layout(params, Some(segments), |_, size| size)
 }
 
 /// Measure text lines previously resolved by the layout service.
@@ -312,6 +422,11 @@ pub fn measure_lines(lines: &[LayoutLine]) -> (u16, u16) {
 /// Parse styled graphemes into wrapping tokens while retaining hard line breaks and display
 /// widths.
 fn build_text_tokens(params: &DrawTextParams, style: &TextStyle) -> Vec<TextToken> {
+  if let Some(plain) = params.direct_plain_text() {
+    let mut tokens = Vec::new();
+    append_tokens(&mut tokens, plain, *style, 0);
+    return tokens;
+  }
   let rich_text =
     RichTextService::new().parse_mode(&params.text, params.params.as_ref(), params.text_mode);
   build_segment_tokens(&rich_text.segments, style)
@@ -323,22 +438,31 @@ fn build_segment_tokens(segments: &[RichTextSegment], style: &TextStyle) -> Vec<
   let mut source_offset = 0;
   for segment in segments {
     let merged = merge_style(style, &segment.style);
-    for g in graphemes(&segment.text) {
-      if g.text == "\n" {
-        tokens.push(TextToken::Newline);
-      } else {
-        tokens.push(TextToken::Grapheme(StyledGrapheme {
-          source_offset: Some(source_offset),
-          text: g.text.clone(),
-          width: g.display_width,
-          style: merged,
-        }));
-      }
-      source_offset += g.text.len();
-    }
+    append_tokens(&mut tokens, &segment.text, merged, source_offset);
+    source_offset += segment.text.len();
   }
-
   tokens
+}
+
+fn append_tokens(
+  tokens: &mut Vec<TextToken>,
+  text: &str,
+  style: TextStyle,
+  mut source_offset: usize,
+) {
+  for (g, width) in grapheme_columns(text) {
+    if g == "\n" {
+      tokens.push(TextToken::Newline);
+    } else {
+      tokens.push(TextToken::Grapheme(StyledGrapheme {
+        source_offset: Some(source_offset),
+        text: g.to_owned(),
+        width,
+        style,
+      }));
+    }
+    source_offset += g.len();
+  }
 }
 
 /// Resolve token line breaks within the requested terminal width and wrapping policy.
@@ -349,7 +473,7 @@ fn build_segment_tokens(segments: &[RichTextSegment], style: &TextStyle) -> Vec<
 /// * `params` - The formatting or rendering parameters.
 /// * `default_style` - The default style.
 fn layout_tokens(
-  tokens: &[TextToken],
+  tokens: Vec<TextToken>,
   params: &DrawTextParams,
   default_style: &TextStyle,
 ) -> Vec<LayoutLine> {
@@ -371,7 +495,8 @@ fn layout_tokens(
   let mut overflow = false;
   let mut overflow_style = None;
 
-  for (index, token) in tokens.iter().enumerate() {
+  let mut tokens = tokens.into_iter();
+  while let Some(token) = tokens.next() {
     match token {
       TextToken::Newline => {
         if params.wrap_mode == TextWrapMode::None {
@@ -379,10 +504,8 @@ fn layout_tokens(
         }
         lines.push(std::mem::take(&mut current));
         if lines.len() >= max_lines {
-          overflow = tokens[index + 1..]
-            .iter()
-            .any(|token| matches!(token, TextToken::Grapheme(_)));
-          overflow_style = first_grapheme_style(&tokens[index + 1..]);
+          overflow_style = first_grapheme_style(tokens.as_slice());
+          overflow = overflow_style.is_some();
           break;
         }
       }
@@ -410,7 +533,7 @@ fn layout_tokens(
           }
         }
 
-        current.push(item.clone());
+        current.push(item);
       }
     }
   }
@@ -432,7 +555,7 @@ fn layout_tokens(
 }
 
 fn layout_tokens_auto(
-  tokens: &[TextToken],
+  tokens: Vec<TextToken>,
   params: &DrawTextParams,
   default_style: &TextStyle,
 ) -> Vec<LayoutLine> {
@@ -441,7 +564,7 @@ fn layout_tokens_auto(
 
   for token in tokens {
     match token {
-      TextToken::Grapheme(item) => paragraph.push(item.clone()),
+      TextToken::Grapheme(item) => paragraph.push(item),
       TextToken::Newline => {
         lines.extend(wrap_paragraph(
           &paragraph,
@@ -469,7 +592,7 @@ fn wrap_paragraph(items: &[StyledGrapheme], max_width: Option<usize>) -> Vec<Lay
   }
 
   let mut lines = Vec::new();
-  let breaks = line_breaks(items);
+  let breaks = std::cell::OnceCell::new();
   let mut start = 0usize;
   let mut remaining_width = item_width(items);
   let mut word_end = 0;
@@ -488,19 +611,23 @@ fn wrap_paragraph(items: &[StyledGrapheme], max_width: Option<usize>) -> Vec<Lay
       break;
     }
 
-    let (line, next_start) =
-      if let Some((break_index, trim_end)) = best_break(items, &breaks, start, max_width) {
-        (line_from_items(&items[start..trim_end]), break_index)
-      } else {
-        // Consecutive wraps inside a long word can reuse its original end.
-        if start >= word_end && max_width > 1 {
-          word_end = english_word_end(items, start);
-        }
-        hyphenate_english_word(items, start, word_end, max_width).unwrap_or_else(|| {
-          let next_start = hard_break(items, start, max_width);
-          (line_from_items(&items[start..next_start]), next_start)
-        })
-      };
+    let (line, next_start) = if let Some((break_index, trim_end)) = best_break(
+      items,
+      breaks.get_or_init(|| line_breaks(items)),
+      start,
+      max_width,
+    ) {
+      (line_from_items(&items[start..trim_end]), break_index)
+    } else {
+      // Consecutive wraps inside a long word can reuse its original end.
+      if start >= word_end && max_width > 1 {
+        word_end = english_word_end(items, start);
+      }
+      hyphenate_english_word(items, start, word_end, max_width).unwrap_or_else(|| {
+        let next_start = hard_break(items, start, max_width);
+        (line_from_items(&items[start..next_start]), next_start)
+      })
+    };
     lines.push(line);
     remaining_width -= item_width(&items[start..next_start]);
     start = next_start;
@@ -509,35 +636,31 @@ fn wrap_paragraph(items: &[StyledGrapheme], max_width: Option<usize>) -> Vec<Lay
   lines
 }
 
-fn line_breaks(items: &[StyledGrapheme]) -> HashSet<usize> {
+fn line_breaks(items: &[StyledGrapheme]) -> Vec<bool> {
   let plain = items
     .iter()
     .map(|item| item.text.as_str())
     .collect::<String>();
-  let boundaries = byte_boundaries(items);
-  let mut breaks = unicode_linebreak::linebreaks(&plain)
-    .filter_map(|(byte, opportunity)| match opportunity {
-      BreakOpportunity::Mandatory | BreakOpportunity::Allowed => boundaries.get(&byte).copied(),
-    })
-    .collect::<HashSet<_>>();
-  breaks.insert(items.len());
-  breaks
-}
-
-fn byte_boundaries(items: &[StyledGrapheme]) -> HashMap<usize, usize> {
-  let mut map = HashMap::new();
+  let mut breaks = vec![false; items.len() + 1];
+  let mut index = 0;
   let mut byte = 0usize;
-  map.insert(byte, 0);
-  for (index, item) in items.iter().enumerate() {
-    byte += item.text.len();
-    map.insert(byte, index + 1);
+  // Both iterators advance in byte order. Ignore breaks inside a grapheme.
+  for (boundary, _) in unicode_linebreak::linebreaks(&plain) {
+    while byte < boundary {
+      byte += items[index].text.len();
+      index += 1;
+    }
+    if byte == boundary {
+      breaks[index] = true;
+    }
   }
-  map
+  breaks[items.len()] = true;
+  breaks
 }
 
 fn best_break(
   items: &[StyledGrapheme],
-  breaks: &HashSet<usize>,
+  breaks: &[bool],
   start: usize,
   max_width: usize,
 ) -> Option<(usize, usize)> {
@@ -546,7 +669,7 @@ fn best_break(
 
   for index in start + 1..=items.len() {
     width += items[index - 1].width;
-    if breaks.contains(&index) {
+    if breaks[index] {
       if is_inside_english_word_break(items, index) {
         continue;
       }
@@ -556,10 +679,7 @@ fn best_break(
         best = Some((index, trim_end));
       }
     }
-    if width > max_width && !is_whitespace(&items[index - 1]) {
-      break;
-    }
-    if width > max_width && is_whitespace(&items[index - 1]) {
+    if width > max_width {
       break;
     }
   }
@@ -816,15 +936,15 @@ fn apply_overflow_marker(
 fn marker_graphemes(marker: &str, max_width: usize, style: &TextStyle) -> Vec<StyledGrapheme> {
   let mut result = Vec::new();
   let mut width = 0usize;
-  for g in graphemes(marker) {
-    if width + g.display_width > max_width {
+  for (g, columns) in grapheme_columns(marker) {
+    if width + columns > max_width {
       break;
     }
-    width += g.display_width;
+    width += columns;
     result.push(StyledGrapheme {
       source_offset: None,
-      text: g.text,
-      width: g.display_width,
+      text: g.to_owned(),
+      width: columns,
       style: *style,
     });
   }
@@ -873,6 +993,38 @@ fn merge_style(base: &TextStyle, overrides: &TextStyle) -> TextStyle {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn cached_layout_matches_builder_and_detaches_mutations() {
+    let mut p = DrawTextParams::new(0, 0, "f%{value:x} world");
+    p.params = Some(RichTextParams::default());
+    for change in 0..8 {
+      match change {
+        0 => {
+          p.params
+            .as_mut()
+            .unwrap()
+            .values
+            .insert("x".into(), "中文".into());
+        }
+        1 => p.bold = true,
+        2 => p.max_width = Some(4),
+        3 => p.overflow_marker = Some("…".into()),
+        4 => p.wrap_mode = TextWrapMode::Auto,
+        5 => p.max_height = Some(1),
+        6 => p.text_mode = TextMode::Plain,
+        _ => p.text.push('!'),
+      }
+      let style = p.text_style();
+      let expected = layout_tokens(build_text_tokens(&p, &style), &p, &style);
+      assert_eq!(measure_draw_text(&p), measure_lines(&expected));
+      let mut first = layout_text_lines(&p);
+      let second = layout_text_lines(&p);
+      assert!(Arc::ptr_eq(&first[0].items.0, &second[0].items.0));
+      first[0].items.clear();
+      assert_eq!(layout_text_lines(&p), expected);
+    }
+  }
   use tg_service_rich_text::{TerminalColor, TextColor};
 
   fn auto_lines(text: &str, width: u16) -> Vec<String> {
@@ -889,7 +1041,7 @@ mod tests {
   }
 
   fn line_width(text: &str) -> usize {
-    graphemes(text).iter().map(|g| g.display_width).sum()
+    grapheme_columns(text).map(|(_, width)| width).sum()
   }
 
   #[test]

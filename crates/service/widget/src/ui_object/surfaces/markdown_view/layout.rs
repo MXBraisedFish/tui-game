@@ -4,12 +4,22 @@ use super::super::table::{
   TableBorderStyle, format_table_border, resolve_balanced_column_widths, table_box_glyphs,
 };
 use super::*;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+// Explicit layout callers need the same reuse as retained views, including across scroll frames.
+struct Document {
+  options: MarkdownViewOptions,
+  width: u16,
+  overflow: bool,
+  layout: MarkdownLayout,
+}
 
 /// Laid-out Markdown rows with exact link rectangles and measured content dimensions.
 #[derive(Clone, Debug, Default)]
 pub struct MarkdownLayout {
-  rows: Vec<Row>,
+  rows: Arc<Vec<Row>>,
   size: Size,
 }
 #[derive(Clone, Debug, Default)]
@@ -34,7 +44,7 @@ impl MarkdownLayout {
         .sum::<usize>()
         .min(u16::MAX as usize) as u16,
     );
-    self.rows.push(row);
+    Arc::make_mut(&mut self.rows).push(row);
     self.size.height = self.rows.len() as u16;
   }
 }
@@ -48,6 +58,51 @@ impl MarkdownService {
   /// * `allow_overflow` - Whether to preserve natural line widths instead of soft wrapping.
   /// * `code` - The syntax highlighting service.
   pub fn layout(
+    &self,
+    options: &MarkdownViewOptions,
+    width: u16,
+    allow_overflow: bool,
+    code: &CodeHighlightService,
+  ) -> MarkdownLayout {
+    // Rust 1.93 reports the generated thread_local! initializer even with an explicit const block.
+    #[expect(clippy::missing_const_for_thread_local)]
+    {
+      thread_local! {
+        static DOCUMENTS: RefCell<VecDeque<Document>> = const { RefCell::new(VecDeque::new()) };
+      }
+      DOCUMENTS.with_borrow_mut(|docs| {
+        if let Some(hit) = docs.iter().rev().find(|doc| {
+          doc.width == width && doc.overflow == allow_overflow && doc.options == *options
+        }) {
+          return hit.layout.clone();
+        }
+        let layout = self.build_layout(options, width, allow_overflow, code);
+        if options.markdown.len() > 512 * 1024 || layout.rows.len() > 4096 {
+          return layout;
+        }
+        let retained_bytes = layout
+          .rows
+          .iter()
+          .flat_map(|row| &row.segments)
+          .map(|segment| segment.text.len())
+          .sum::<usize>();
+        if retained_bytes <= 1024 * 1024 {
+          if docs.len() == 4 {
+            docs.pop_front();
+          }
+          docs.push_back(Document {
+            options: options.clone(),
+            width,
+            overflow: allow_overflow,
+            layout: layout.clone(),
+          });
+        }
+        layout
+      })
+    }
+  }
+
+  fn build_layout(
     &self,
     options: &MarkdownViewOptions,
     width: u16,
@@ -83,30 +138,13 @@ impl MarkdownService {
         } => {
           let mut content = MarkdownLayout::default();
           let inner = width.saturating_sub(2).max(1);
-          for line in source.trim_end_matches('\n').split('\n') {
-            let expanded = line.replace('\t', "    ");
-            let line = expanded.as_str();
-            let segments = language
-              .as_deref()
-              .and_then(|name| code.language_from_name(name))
-              .map(|language| code.highlight_segments(line, language, &options.code_theme))
-              .unwrap_or_else(|| {
-                vec![RichTextSegment {
-                  text: line.into(),
-                  style: options.theme.code_block,
-                }]
-              });
-            let indent = line
-              .chars()
-              .take_while(|character| character.is_whitespace())
-              .map(|character| {
-                if character == '\t' {
-                  "    ".to_string()
-                } else {
-                  character.to_string()
-                }
-              })
-              .collect::<String>();
+          let expanded = source.trim_end_matches('\n').replace('\t', "    ");
+          for (line, segments) in
+            expanded
+              .split('\n')
+              .zip(code_rows(&expanded, language.as_deref(), options, code))
+          {
+            let indent = line[..line.len() - line.trim_start().len()].to_owned();
             text_rows(
               &mut content,
               &segments,
@@ -140,7 +178,7 @@ impl MarkdownService {
             format_table_border(TableBorderStyle::Single, &[columns], BoxGridEdge::Top)
           };
           result.push(row(top, &options.theme.code_border));
-          for mut line in content.rows {
+          for mut line in Arc::unwrap_or_clone(content.rows) {
             let line_width = line
               .segments
               .iter()
@@ -193,7 +231,7 @@ impl MarkdownService {
                   widths[column],
                   allow_overflow,
                 );
-                lines.rows
+                Arc::unwrap_or_clone(lines.rows)
               })
               .collect::<Vec<_>>();
             let height = laid.iter().map(Vec::len).max().unwrap_or(1).max(1);
@@ -303,12 +341,12 @@ impl MarkdownService {
           language,
           code: source,
         } => {
-          for line in source.trim_end_matches('\n').split('\n') {
-            let parts = language
-              .as_deref()
-              .and_then(|name| code.language_from_name(name))
-              .map(|language| code.highlight_segments(line, language, &options.code_theme))
-              .unwrap_or_else(|| vec![segment(line, &options.theme.code_block)]);
+          for parts in code_rows(
+            source.trim_end_matches('\n'),
+            language.as_deref(),
+            &options,
+            &code,
+          ) {
             for part in parts {
               append_rich(&mut output, &part);
             }
@@ -338,6 +376,52 @@ impl MarkdownService {
   }
 }
 
+fn code_rows(
+  source: &str,
+  language: Option<&str>,
+  options: &MarkdownViewOptions,
+  code: &CodeHighlightService,
+) -> Vec<Vec<RichTextSegment>> {
+  let Some(lang) = language.and_then(|name| code.language_from_name(name)) else {
+    return source
+      .split('\n')
+      .map(|line| vec![segment(line, &options.theme.code_block)])
+      .collect();
+  };
+  let mut rows = vec![Vec::new()];
+  for part in code.highlight_segments(source, lang, &options.code_theme) {
+    for (index, piece) in part.text.split('\n').enumerate() {
+      if index > 0 {
+        rows.push(Vec::new());
+      }
+      if !piece.is_empty() {
+        rows.last_mut().unwrap().push(segment(piece, &part.style));
+      }
+    }
+  }
+  // Tree-sitter can change leaf categories across newlines (including error recovery).
+  // Check each distinct isolated line once on cold layout to preserve legacy styles.
+  if rows.len() > 1 {
+    let mut isolated = HashMap::new();
+    for (row, line) in rows.iter_mut().zip(source.split('\n')) {
+      let expected = isolated
+        .entry(line)
+        .or_insert_with(|| code.highlight_segments(line, lang, &options.code_theme));
+      if row.len() != expected.len()
+        || row
+          .iter()
+          .zip(expected.iter())
+          .any(|(a, b)| a.style != b.style || a.text != b.text)
+      {
+        row.clone_from(expected);
+      }
+    }
+  } else if source.is_empty() {
+    rows[0].push(segment("", &options.code_theme.text));
+  }
+  rows
+}
+
 pub(super) fn render_layout(
   pool: &mut UiObjectPool,
   id: MarkdownViewId,
@@ -350,7 +434,19 @@ pub(super) fn render_layout(
     return false;
   };
   state.hits.clear();
-  for (index, row) in layout.rows.iter().enumerate() {
+  let Some(geometry) = canvas.layer_geometry(layer) else {
+    return true;
+  };
+  let clip = geometry.physical_clip;
+  let top = i64::from(clip.y) - i64::from(geometry.content_origin.1);
+  let bottom = top + i64::from(clip.height);
+  let start = (top - i64::from(params.y)).max(0) as usize;
+  let end = if bottom > i64::from(u16::MAX) {
+    layout.rows.len()
+  } else {
+    (bottom - i64::from(params.y)).max(0) as usize
+  };
+  for (index, row) in layout.rows.iter().enumerate().take(end).skip(start) {
     let y = params.y.saturating_add(index as u16);
     if params
       .max_height
@@ -560,6 +656,74 @@ mod tests {
   use super::*;
   fn text(row: &Row) -> String {
     row.segments.iter().map(|part| part.text.as_str()).collect()
+  }
+  #[test]
+  fn retained_rows_match_fresh_layout_after_edits_and_scroll() {
+    let service = MarkdownService::new();
+    let code = CodeHighlightService::new();
+    let mut options =
+      MarkdownViewOptions::new("# A\n\n[link](url)\n\n```rust\n/* comment\nlet x = 1;\n*/\n```");
+    let mut width = 16;
+    let mut previous = service.layout(&options, width, false, &code);
+    for step in 0..5 {
+      match step {
+        0 => width = 12,
+        1 => options.markdown.push_str("\nmore"),
+        2 => options.theme.code_block.bold = !options.theme.code_block.bold,
+        3 => options.code_theme.text.bold = !options.code_theme.text.bold,
+        _ => (),
+      }
+      let overflow = step == 4;
+      let cold = service.build_layout(&options, width, overflow, &code);
+      let next = service.layout(&options, width, overflow, &code);
+      assert!(!Arc::ptr_eq(&previous.rows, &next.rows));
+      assert!(Arc::ptr_eq(
+        &next.rows,
+        &service.layout(&options, width, overflow, &code).rows
+      ));
+      assert_eq!(format!("{next:?}"), format!("{cold:?}"));
+      previous = next;
+    }
+    let mut pool = UiObjectPool::new();
+    let id = service.create(&mut pool, options.clone()).unwrap();
+    let mut canvas = CanvasService::new();
+    let mut geometry = tg_service_layout::LayoutService::new();
+    geometry.resize_physical(width, 3);
+    canvas.begin_frame(&geometry);
+    let layer = pool.prepare_canvas(&mut canvas, &geometry);
+    let mut spec = canvas.layer(layer).unwrap().spec.clone();
+    let fresh = service.build_layout(&options, width, true, &code);
+    for offset in 0..fresh.size.height {
+      spec.source_y = offset;
+      canvas.upsert_layer(layer, spec.clone());
+      pool.begin_render();
+      assert!(service.render_layout(&mut pool, id, layer, &previous, &mut canvas));
+      let expected = fresh
+        .rows
+        .iter()
+        .skip(offset as usize)
+        .take(3)
+        .map(|row| row.links.len())
+        .sum::<usize>();
+      assert_eq!(pool.markdown_views.views[&id].hits.len(), expected);
+    }
+  }
+
+  #[test]
+  fn multiline_code_keeps_isolated_line_styles() {
+    let options = MarkdownViewOptions::new("");
+    let code = CodeHighlightService::new();
+    let source = "/* comment\nlet x = 1;\n\n*/\nfn (";
+    let rows = code_rows(source, Some("rust"), &options, &code);
+    assert_eq!(rows.len(), source.lines().count());
+    for (row, line) in rows.iter().zip(source.lines()) {
+      let expected = code.highlight_segments(
+        line,
+        code.language_from_name("rust").unwrap(),
+        &options.code_theme,
+      );
+      assert_eq!(format!("{row:?}"), format!("{expected:?}"));
+    }
   }
   #[test]
   fn continuation_prefixes_and_link_rows_match_layout() {

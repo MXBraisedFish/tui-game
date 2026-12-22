@@ -52,6 +52,9 @@ fn plain_text(text: &str) -> RichText {
 }
 
 fn parse_formatted_text(text: &str, params: Option<&RichTextParams>) -> RichText {
+  if !text.is_empty() && !text.contains(['<', '\\', '{']) {
+    return plain_text(text);
+  }
   let mut segments = Vec::new();
 
   let mut output = String::new();
@@ -297,6 +300,18 @@ fn apply_tag(tag: &str, current_style: &mut TextStyle) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn plain_formatted_fast_path_preserves_escapes_and_empty_segments() {
+    assert!(parse_auto("f%", None).segments.is_empty());
+    for (source, visible) in [
+      ("f%a{value:x}", "a{value:x}"),
+      (r"f%a\<b>", "a<b>"),
+      ("f%{<b>}", "{<b>}"),
+    ] {
+      assert_eq!(parse_auto(source, None).segments[0].text, visible);
+    }
+  }
   use crate::{TerminalColor, TextColor};
   use std::collections::HashMap;
 

@@ -22,6 +22,16 @@ use tg_service_text_layout::{self as text_layout, DrawTextParams, TextWrapMode};
 #[derive(Default)]
 pub struct TableService;
 
+#[derive(Clone, Debug)]
+struct Measurements {
+  width: u16,
+  rows: Vec<TableRow>,
+  columns: Vec<EffectiveColumn>,
+  header: Vec<TableCell>,
+  header_height: u16,
+  heights: Vec<std::cell::OnceCell<u16>>,
+}
+
 #[derive(Clone, Copy)]
 struct TablePosition {
   x: u16,
@@ -39,7 +49,13 @@ impl TableService {
     validate_options(&options).then(|| {
       let id = TableId(pool.tables.next_id);
       pool.tables.next_id += 1;
-      pool.tables.tables.insert(id, TableState { options });
+      pool.tables.tables.insert(
+        id,
+        TableState {
+          options,
+          measurements: Default::default(),
+        },
+      );
       id
     })
   }
@@ -77,7 +93,10 @@ impl TableService {
     if !validate_options(&options) {
       return false;
     }
-    state.options.columns = options.columns;
+    if state.options.columns != options.columns {
+      state.measurements.take();
+      state.options.columns = options.columns;
+    }
     true
   }
 
@@ -92,7 +111,10 @@ impl TableService {
     let Some(state) = pool.tables.tables.get_mut(&id) else {
       return false;
     };
-    state.options.style = style;
+    if state.options.style != style {
+      state.measurements.take();
+      state.options.style = style;
+    }
     true
   }
 
@@ -129,20 +151,46 @@ impl TableService {
     if params.width == 0 || params.height == 0 {
       return false;
     }
-    let Some(options) = self.options(pool, params.id) else {
+    let Some(state) = pool.tables.tables.get(&params.id) else {
       return false;
     };
+    let options = &state.options;
     if options.columns.is_empty() {
       return false;
     }
 
-    let columns = effective_columns(
-      &options.columns,
-      &options.style,
-      params.width,
-      params.rows,
-      options.style.show_header,
-    );
+    let mut slot = state.measurements.borrow_mut();
+    if slot
+      .as_ref()
+      .is_some_and(|m| m.width != params.width || m.rows != params.rows)
+    {
+      *slot = None;
+    }
+    let measured = slot.get_or_insert_with(|| {
+      let columns = effective_columns(
+        &options.columns,
+        &options.style,
+        params.width,
+        params.rows,
+        options.style.show_header,
+      );
+      let header = options
+        .columns
+        .iter()
+        .map(|column| TableCell {
+          text: column.title.clone(),
+        })
+        .collect::<Vec<_>>();
+      Measurements {
+        width: params.width,
+        rows: params.rows.to_vec(),
+        header_height: row_height(&columns, &header),
+        header,
+        columns,
+        heights: vec![Default::default(); params.rows.len()],
+      }
+    });
+    let columns = &measured.columns;
     let mut y = params.y;
     let bottom = params.y.saturating_add(params.height);
 
@@ -154,7 +202,7 @@ impl TableService {
         canvas,
         target,
         TablePosition { x: params.x, y },
-        &columns,
+        columns,
         &options.style,
         BoxGridEdge::Top,
       );
@@ -166,14 +214,8 @@ impl TableService {
         canvas,
         target,
         TablePosition { x: params.x, y },
-        &columns,
-        &options
-          .columns
-          .iter()
-          .map(|column| TableCell {
-            text: column.title.clone(),
-          })
-          .collect::<Vec<_>>(),
+        columns,
+        (&measured.header, measured.header_height),
         &options.style,
       );
       y = y.saturating_add(header_height);
@@ -192,12 +234,12 @@ impl TableService {
             canvas,
             target,
             TablePosition { x: params.x, y },
-            &columns,
+            columns,
             &options.style,
             BoxGridEdge::Middle,
           );
         }
-        _ => self.draw_header_line(canvas, target, params.x, y, &columns, &options.style),
+        _ => self.draw_header_line(canvas, target, params.x, y, columns, &options.style),
       }
       y = y.saturating_add(1);
     }
@@ -211,7 +253,7 @@ impl TableService {
             x: content_x(params.x, &options.style),
             y,
             text: options.style.empty_message.clone(),
-            max_width: Some(content_width(&columns, &options.style)),
+            max_width: Some(content_width(columns, &options.style)),
             max_height: Some(1),
             overflow_marker: Some("...".to_string()),
             ..Default::default()
@@ -219,7 +261,12 @@ impl TableService {
         );
       }
     } else {
-      for row in params.rows.iter().skip(params.row_offset) {
+      for (row, height) in params
+        .rows
+        .iter()
+        .zip(&measured.heights)
+        .skip(params.row_offset)
+      {
         if y >= bottom {
           break;
         }
@@ -227,8 +274,11 @@ impl TableService {
           canvas,
           target,
           TablePosition { x: params.x, y },
-          &columns,
-          &row.cells,
+          columns,
+          (
+            &row.cells,
+            *height.get_or_init(|| row_height(columns, &row.cells)),
+          ),
           &options.style,
         );
         y = y.saturating_add(row_height);
@@ -243,7 +293,7 @@ impl TableService {
           x: params.x,
           y: bottom.saturating_sub(1),
         },
-        &columns,
+        columns,
         &options.style,
         BoxGridEdge::Bottom,
       );
@@ -258,11 +308,10 @@ impl TableService {
     target: LayerId,
     position: TablePosition,
     columns: &[EffectiveColumn],
-    cells: &[TableCell],
+    (cells, row_height): (&[TableCell], u16),
     style: &TableStyle,
   ) -> u16 {
     let TablePosition { x, y } = position;
-    let row_height = row_height(columns, cells);
     let mut cursor = x;
     if style.border_mode == TableBorderMode::Full {
       self.draw_vertical(
@@ -783,6 +832,61 @@ mod tests {
     assert!(service.exists(&pool, id));
     assert!(service.remove(&mut pool, id));
     assert!(!service.exists(&pool, id));
+  }
+
+  #[test]
+  fn measurements_follow_rows_width_columns_and_style() {
+    let (service, mut pool, id) = table();
+    let mut layout = tg_service_layout::LayoutService::new();
+    layout.resize_physical(20, 10);
+    let mut canvas = CanvasService::new();
+    let layer = pool.prepare_canvas(&mut canvas, &layout);
+    let mut rows = vec![TableRow::from_texts(["abc", "two"])];
+    for width in [11, 14, 14] {
+      assert!(service.draw(
+        &pool,
+        &mut canvas,
+        layer,
+        TableDrawParams {
+          id,
+          x: 0,
+          y: 0,
+          width,
+          height: 6,
+          rows: &rows,
+          row_offset: 0
+        }
+      ));
+      let slot = pool.tables.tables[&id].measurements.borrow();
+      let m = slot.as_ref().unwrap();
+      assert_eq!(m.width, width);
+      assert_eq!(m.rows, rows);
+      assert_eq!(
+        m.heights[0].get(),
+        Some(&row_height(&m.columns, &rows[0].cells))
+      );
+      rows[0].cells[0].text.push('x');
+    }
+    let mut style = service.options(&pool, id).unwrap().style.clone();
+    style.show_header = false;
+    assert!(service.set_style(&mut pool, id, style));
+    assert!(pool.tables.tables[&id].measurements.borrow().is_none());
+    assert!(service.draw(
+      &pool,
+      &mut canvas,
+      layer,
+      TableDrawParams {
+        id,
+        x: 0,
+        y: 0,
+        width: 14,
+        height: 6,
+        rows: &rows,
+        row_offset: 0
+      }
+    ));
+    assert!(service.set_columns(&mut pool, id, vec![TableColumn::fixed("c", "C", 6)]));
+    assert!(pool.tables.tables[&id].measurements.borrow().is_none());
   }
 
   #[test]

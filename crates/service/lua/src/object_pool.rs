@@ -98,6 +98,7 @@ pub(crate) fn shared_lua_object_pool() -> SharedLuaObjectPool {
 
 /// UI and runtime objects owned by exactly one Lua session.
 pub struct LuaObjectPool {
+  scene: scene::SceneScratch,
   pub(crate) ui: UiObjectPool,
   runtime: RuntimeObjectPool,
   /// The timer parameters retained by this session.
@@ -138,6 +139,7 @@ impl LuaObjectPool {
   pub fn new() -> Self {
     Self {
       ui: UiObjectPool::new(),
+      scene: scene::SceneScratch::default(),
       runtime: RuntimeObjectPool::new(),
       timers: BTreeMap::new(),
       animations: BTreeMap::new(),

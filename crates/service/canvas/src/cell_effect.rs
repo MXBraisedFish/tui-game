@@ -85,15 +85,24 @@ impl CanvasBuffer {
 
   /// Return selected original graphemes and unwritten cells in row order without mutating them.
   pub(crate) fn select_region(&self, region: CellEffectRegion) -> Vec<CellEffectCell> {
+    let mut originals = Vec::with_capacity(
+      usize::from(region.width.min(self.width())) * usize::from(region.height.min(self.height())),
+    );
+    self.visit_region(region, |cell| originals.push(cell));
+    originals
+  }
+
+  pub(crate) fn visit_region(
+    &self,
+    region: CellEffectRegion,
+    mut visit: impl FnMut(CellEffectCell),
+  ) {
     let start_x = i64::from(region.x).clamp(0, i64::from(self.width())) as u16;
     let start_y = i64::from(region.y).clamp(0, i64::from(self.height())) as u16;
     let end_x =
       (i64::from(region.x) + i64::from(region.width)).clamp(0, i64::from(self.width())) as u16;
     let end_y =
       (i64::from(region.y) + i64::from(region.height)).clamp(0, i64::from(self.height())) as u16;
-    let mut originals = Vec::with_capacity(
-      usize::from(end_x.saturating_sub(start_x)) * usize::from(end_y.saturating_sub(start_y)),
-    );
     for y in start_y..end_y {
       let mut previous = None;
       for x in start_x..end_x {
@@ -119,7 +128,7 @@ impl CanvasBuffer {
         if !written {
           cell.text.clear();
         }
-        originals.push(CellEffectCell {
+        visit(CellEffectCell {
           x: i32::from(head),
           y: i32::from(y),
           cell,
@@ -128,7 +137,6 @@ impl CanvasBuffer {
         });
       }
     }
-    originals
   }
 
   /// Transform selected cells and report source-preserving changes for frame snapshots.
@@ -191,6 +199,15 @@ impl CanvasBuffer {
     if y >= self.height() || u32::from(x) + width as u32 > u32::from(self.width()) {
       return;
     }
+    if write.written
+      && width == 1
+      && self
+        .get(x, y)
+        .is_some_and(|cell| !cell.is_continuation() && cell.text.is_ascii())
+    {
+      self.set_composited(x, y, write.cell, write.source);
+      return;
+    }
     for offset in 0..width {
       self.erase_grapheme(x + offset as u16, y);
     }
@@ -217,6 +234,9 @@ impl CanvasBuffer {
 }
 
 fn cell_width(text: &str) -> usize {
+  if text.is_ascii() {
+    return 1;
+  }
   grapheme_columns(text)
     .next()
     .map_or(1, |(_, width)| width.max(1))

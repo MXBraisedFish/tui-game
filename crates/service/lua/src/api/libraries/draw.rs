@@ -341,10 +341,11 @@ pub(super) fn draw(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
         }
       }
 
-      enqueue_draw(
+      enqueue_draw_with_bytes(
         &grid_state,
         method,
         LuaDrawCommand::Grid { target, x, y, runs },
+        total_bytes,
       )
     })?,
   )?;
@@ -358,7 +359,7 @@ pub(super) fn enqueue_draw(
 ) -> mlua::Result<()> {
   let text_bytes = match &command {
     LuaDrawCommand::Text { params, .. } => params.text.len(),
-    LuaDrawCommand::Grid { runs, .. } => runs.iter().map(|r| r.text.len()).sum(),
+    LuaDrawCommand::Grid { .. } => unreachable!("grid parsing supplies its validated byte count"),
     LuaDrawCommand::Table { id, .. } => with_pool(state, method, |pool| {
       Ok(pool.tables.get(id).map_or(0, |binding| binding.text_bytes))
     })?,
@@ -372,6 +373,15 @@ pub(super) fn enqueue_draw(
     })?,
     _ => 0,
   };
+  enqueue_draw_with_bytes(state, method, command, text_bytes)
+}
+
+fn enqueue_draw_with_bytes(
+  state: &SharedApiState,
+  method: &str,
+  command: LuaDrawCommand,
+  text_bytes: usize,
+) -> mlua::Result<()> {
   let mut state = state.borrow_mut();
   if state.draw_command_count >= 4096 {
     state.fatal_api_error = true;

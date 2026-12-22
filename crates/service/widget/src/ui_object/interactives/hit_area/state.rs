@@ -54,6 +54,8 @@ pub(crate) struct HitAreaObjects {
   pub areas: HashMap<HitAreaId, HitAreaState>,
   /// The hovered.
   pub hovered: Vec<HitAreaId>,
+  pub candidates: Vec<HitAreaId>,
+  pub captured: Vec<(HitAreaId, PressState)>,
   /// The pressed indexed by their declared keys.
   pub pressed: HashMap<(MouseButton, HitAreaId), PressState>,
   /// The pointer.
@@ -69,6 +71,8 @@ impl HitAreaObjects {
       next_id: 1,
       areas: HashMap::new(),
       hovered: Vec::new(),
+      candidates: Vec::new(),
+      captured: Vec::new(),
       pressed: HashMap::new(),
       pointer: None,
       physical_pointer: None,

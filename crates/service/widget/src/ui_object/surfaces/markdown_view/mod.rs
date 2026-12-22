@@ -92,6 +92,7 @@ impl MarkdownService {
     pool.markdown_views.views.insert(
       id,
       MarkdownViewState {
+        layout: Default::default(),
         options,
         hits: Vec::new(),
         pressed: None,
@@ -157,7 +158,10 @@ impl MarkdownService {
     };
     state.hits.clear();
     state.pressed = None;
-    state.options.markdown = markdown;
+    if state.options.markdown != markdown {
+      state.layout.take();
+      state.options.markdown = markdown;
+    }
     true
   }
 
@@ -177,7 +181,10 @@ impl MarkdownService {
     let Some(state) = pool.markdown_views.views.get_mut(&id) else {
       return false;
     };
-    state.options.theme = theme;
+    if state.options.theme != theme {
+      state.layout.take();
+      state.options.theme = theme;
+    }
     true
   }
 
@@ -197,7 +204,10 @@ impl MarkdownService {
     let Some(state) = pool.markdown_views.views.get_mut(&id) else {
       return false;
     };
-    state.options.code_theme = theme;
+    if state.options.code_theme != theme {
+      state.layout.take();
+      state.options.code_theme = theme;
+    }
     true
   }
 
@@ -217,11 +227,25 @@ impl MarkdownService {
     code_highlight: &CodeHighlightService,
   ) -> Option<Size> {
     let state = pool.markdown_views.views.get(&id)?;
-    Some(
-      self
-        .layout(&state.options, width, false, code_highlight)
-        .size(),
-    )
+    Some(self.view_layout(state, width, code_highlight).size())
+  }
+
+  fn view_layout(
+    &self,
+    state: &MarkdownViewState,
+    width: u16,
+    code: &CodeHighlightService,
+  ) -> MarkdownLayout {
+    let mut slot = state.layout.borrow_mut();
+    if let Some((w, layout)) = slot.as_ref()
+      && *w == width
+    {
+      return layout.clone();
+    }
+    let layout = self.layout(&state.options, width, false, code);
+    // Retain only the current width, even for documents too large for the shared cache.
+    *slot = Some((width, layout.clone()));
+    layout
   }
 
   /// Render the markdown service into its requested terminal-cell surface.
@@ -255,15 +279,10 @@ impl MarkdownService {
     if params.width == 0 {
       return false;
     }
-    let Some(options) = pool
-      .markdown_views
-      .views
-      .get(&id)
-      .map(|state| state.options.clone())
-    else {
+    let Some(state) = pool.markdown_views.views.get(&id) else {
       return false;
     };
-    let layout = self.layout(&options, params.width, false, code_highlight);
+    let layout = self.view_layout(state, params.width, code_highlight);
     layout::render_layout(pool, id, layer, &layout, params, canvas)
   }
 

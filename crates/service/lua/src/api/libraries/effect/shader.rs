@@ -6,8 +6,48 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use tg_core_style::{TerminalColor, TextColor};
+use tg_core_style::{TerminalColor, TextColor, TextStyle};
 use tg_service_canvas::buffer::CanvasBuffer;
+use tg_service_canvas::{CellEffectCell, CellEffectChange};
+
+// Slice passes stage writes until all budget checks succeed. Canvas passes write directly.
+#[inline]
+fn write_style(
+  buffer: &mut CanvasBuffer,
+  changes: &mut Option<&mut Vec<CellEffectChange>>,
+  index: usize,
+  x: u16,
+  y: u16,
+  style: TextStyle,
+) {
+  let written = buffer.written_slice()[index];
+  let output_written = written || style != TextStyle::default();
+  let Some(changes) = changes else {
+    buffer.cells_slice_mut()[index].style = style;
+    if !written && output_written {
+      buffer.written_slice_mut()[index] = true;
+    }
+    return;
+  };
+  let cell = &buffer.cells_slice()[index];
+  if cell.style == style && written == output_written {
+    return;
+  }
+  let original = CellEffectCell {
+    x: i32::from(x),
+    y: i32::from(y),
+    cell: cell.clone(),
+    written,
+    source: buffer.cell_source(x, y),
+  };
+  let output = output_written.then(|| {
+    let mut output = original.clone();
+    output.cell.style = style;
+    output.written = true;
+    output
+  });
+  changes.push(CellEffectChange { original, output });
+}
 
 /// Filter controlling which cells inside a shader region are processed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,9 +110,10 @@ impl NativeEffectPass {
       u64::MAX,
       u32::MAX,
     );
-    let _ = self.apply_with_budget(buffer, origin_x, origin_y, width, height, &mut budget);
+    let _ = self.apply_with_budget(buffer, origin_x, origin_y, width, height, &mut budget, None);
   }
 
+  #[allow(clippy::too_many_arguments)]
   pub(crate) fn apply_with_budget(
     &self,
     buffer: &mut CanvasBuffer,
@@ -81,6 +122,7 @@ impl NativeEffectPass {
     width: u16,
     height: u16,
     budget: &mut ShaderWorkBudget,
+    mut changes: Option<&mut Vec<CellEffectChange>>,
   ) -> Result<(), String> {
     budget.begin_pass()?;
     let bw = i32::from(buffer.width());
@@ -104,7 +146,7 @@ impl NativeEffectPass {
         budget.visit_cell()?;
         let idx = row_base + usize::from(x);
         let written = buffer.written_slice()[idx];
-        let cell = &mut buffer.cells_slice_mut()[idx];
+        let cell = &buffer.cells_slice()[idx];
         if cell.is_continuation() {
           continue;
         }
@@ -142,12 +184,13 @@ impl NativeEffectPass {
         };
         let t = (base_t * intensity).clamp(0.0, 1.0);
 
+        let mut style = cell.style;
         if let Some((tr, tg, tb)) = self.tint_fg {
           let (br, bg, bb) = color_to_rgb(cell.style.foreground, (220, 220, 220));
           let nr = lerp_u8(br, tr, t);
           let ng = lerp_u8(bg, tg, t);
           let nb = lerp_u8(bb, tb, t);
-          cell.style.foreground = Some(TextColor::Rgb {
+          style.foreground = Some(TextColor::Rgb {
             r: nr,
             g: ng,
             b: nb,
@@ -158,7 +201,7 @@ impl NativeEffectPass {
           let nr = lerp_u8(br, tr, t);
           let ng = lerp_u8(bg, tg, t);
           let nb = lerp_u8(bb, tb, t);
-          cell.style.background = Some(TextColor::Rgb {
+          style.background = Some(TextColor::Rgb {
             r: nr,
             g: ng,
             b: nb,
@@ -167,24 +210,24 @@ impl NativeEffectPass {
         if self.invert_rgb
           && t > 0.0
           && let Some(TextColor::Rgb { r, g, b } | TextColor::ForceRgb { r, g, b }) =
-            &mut cell.style.foreground
+            &mut style.foreground
         {
           *r = lerp_u8(*r, 255 - *r, t);
           *g = lerp_u8(*g, 255 - *g, t);
           *b = lerp_u8(*b, 255 - *b, t);
         }
         if let Some(bold_th) = self.inner_bold {
-          cell.style.bold = base_t >= bold_th;
+          style.bold = base_t >= bold_th;
         }
         if let Some(dim_th) = self.outer_dim {
           let is_bold = self.inner_bold.is_some_and(|th| base_t >= th);
-          cell.style.dim = !is_bold && base_t <= dim_th;
+          style.dim = !is_bold && base_t <= dim_th;
         }
-        if !written && cell.style != tg_core_style::TextStyle::default() {
-          buffer.written_slice_mut()[idx] = true;
-        }
+        write_style(buffer, &mut changes, idx, x, y, style);
       }
-      buffer.mark_dirty_row(y);
+      if changes.is_none() {
+        buffer.mark_dirty_row(y);
+      }
     }
     Ok(())
   }
@@ -317,6 +360,7 @@ pub struct CompiledCellShader {
   ops: Vec<Op>,
   uniform_names: Vec<String>,
   write_mask: u16,
+  read_mask: u32,
 }
 
 impl CompiledCellShader {
@@ -336,6 +380,7 @@ impl CompiledCellShader {
       ops: compiler.ops,
       uniform_names: compiler.uniform_names,
       write_mask: compiler.write_mask,
+      read_mask: compiler.read_mask,
     })
   }
 
@@ -381,6 +426,7 @@ impl CompiledCellShader {
       filter,
       uniforms,
       &mut budget,
+      None,
     );
   }
 
@@ -395,6 +441,7 @@ impl CompiledCellShader {
     filter: ShaderCellFilter,
     uniforms: &[f32; MAX_UNIFORMS],
     budget: &mut ShaderWorkBudget,
+    mut changes: Option<&mut Vec<CellEffectChange>>,
   ) -> Result<(), String> {
     budget.begin_pass()?;
     let bw = i32::from(buffer.width());
@@ -412,16 +459,25 @@ impl CompiledCellShader {
     let rh = f32::from(height);
     let ops = self.ops.as_slice();
     let write_mask = self.write_mask;
+    // A partial RGB assignment preserves the two other input channels. Read-only
+    // fields are also needed when an expression uses them to compute another output.
+    let read_fg = write_mask & WRITE_FG != 0 || self.read_mask & (7 << REG_FG_R) != 0;
+    let read_bg = write_mask & WRITE_BG != 0 || self.read_mask & (7 << REG_BG_R) != 0;
+    let read_flags = self.read_mask >> REG_BOLD != 0;
+    // All locals and temporaries are assigned before use in the straight-line program.
+    let mut r = [0.0_f32; MAX_REGS];
+    r[REG_W as usize] = rw;
+    r[REG_H as usize] = rh;
 
     for y in start_y..end_y {
-      let fy = f32::from(y);
-      let fry = (i32::from(y) - origin_y) as f32;
+      r[REG_Y as usize] = f32::from(y);
+      r[REG_RY as usize] = (i32::from(y) - origin_y) as f32;
       let row_base = usize::from(y) * w_usize;
       for x in start_x..end_x {
         budget.visit_cell()?;
         let idx = row_base + usize::from(x);
         let written = buffer.written_slice()[idx];
-        let cell = &mut buffer.cells_slice_mut()[idx];
+        let cell = &buffer.cells_slice()[idx];
         if cell.is_continuation() {
           continue;
         }
@@ -436,30 +492,32 @@ impl CompiledCellShader {
           _ => {}
         }
 
-        let (fr, fg, fb) = color_to_rgb(cell.style.foreground, (220, 220, 220));
-        let (br, bg, bb) = color_to_rgb(cell.style.background, (0, 0, 0));
-        let mut r = [0.0_f32; MAX_REGS];
+        let mut style = cell.style;
         r[REG_X as usize] = f32::from(x);
-        r[REG_Y as usize] = fy;
         r[REG_RX as usize] = (i32::from(x) - origin_x) as f32;
-        r[REG_RY as usize] = fry;
-        r[REG_W as usize] = rw;
-        r[REG_H as usize] = rh;
         r[REG_WRITTEN as usize] = if written { 1.0 } else { 0.0 };
-        r[REG_FG_R as usize] = f32::from(fr);
-        r[REG_FG_G as usize] = f32::from(fg);
-        r[REG_FG_B as usize] = f32::from(fb);
-        r[REG_BG_R as usize] = f32::from(br);
-        r[REG_BG_G as usize] = f32::from(bg);
-        r[REG_BG_B as usize] = f32::from(bb);
-        r[REG_BOLD as usize] = if cell.style.bold { 1.0 } else { 0.0 };
-        r[REG_DIM as usize] = if cell.style.dim { 1.0 } else { 0.0 };
-        r[REG_ITALIC as usize] = if cell.style.italic { 1.0 } else { 0.0 };
-        r[REG_UNDERLINE as usize] = if cell.style.underline { 1.0 } else { 0.0 };
-        r[REG_REVERSE as usize] = if cell.style.reverse { 1.0 } else { 0.0 };
-        r[REG_STRIKE as usize] = if cell.style.strike { 1.0 } else { 0.0 };
-        r[REG_BLINK as usize] = if cell.style.blink { 1.0 } else { 0.0 };
-        r[REG_HIDDEN as usize] = if cell.style.hidden { 1.0 } else { 0.0 };
+        if read_fg {
+          let (fr, fg, fb) = color_to_rgb(style.foreground, (220, 220, 220));
+          r[REG_FG_R as usize] = f32::from(fr);
+          r[REG_FG_G as usize] = f32::from(fg);
+          r[REG_FG_B as usize] = f32::from(fb);
+        }
+        if read_bg {
+          let (br, bg, bb) = color_to_rgb(style.background, (0, 0, 0));
+          r[REG_BG_R as usize] = f32::from(br);
+          r[REG_BG_G as usize] = f32::from(bg);
+          r[REG_BG_B as usize] = f32::from(bb);
+        }
+        if read_flags {
+          r[REG_BOLD as usize] = if cell.style.bold { 1.0 } else { 0.0 };
+          r[REG_DIM as usize] = if cell.style.dim { 1.0 } else { 0.0 };
+          r[REG_ITALIC as usize] = if cell.style.italic { 1.0 } else { 0.0 };
+          r[REG_UNDERLINE as usize] = if cell.style.underline { 1.0 } else { 0.0 };
+          r[REG_REVERSE as usize] = if cell.style.reverse { 1.0 } else { 0.0 };
+          r[REG_STRIKE as usize] = if cell.style.strike { 1.0 } else { 0.0 };
+          r[REG_BLINK as usize] = if cell.style.blink { 1.0 } else { 0.0 };
+          r[REG_HIDDEN as usize] = if cell.style.hidden { 1.0 } else { 0.0 };
+        }
 
         for &op in ops {
           match op {
@@ -555,48 +613,48 @@ impl CompiledCellShader {
         }
 
         if (write_mask & WRITE_FG) != 0 {
-          cell.style.foreground = Some(TextColor::Rgb {
+          style.foreground = Some(TextColor::Rgb {
             r: clamp_u8(r[REG_FG_R as usize]),
             g: clamp_u8(r[REG_FG_G as usize]),
             b: clamp_u8(r[REG_FG_B as usize]),
           });
         }
         if (write_mask & WRITE_BG) != 0 {
-          cell.style.background = Some(TextColor::Rgb {
+          style.background = Some(TextColor::Rgb {
             r: clamp_u8(r[REG_BG_R as usize]),
             g: clamp_u8(r[REG_BG_G as usize]),
             b: clamp_u8(r[REG_BG_B as usize]),
           });
         }
         if (write_mask & WRITE_BOLD) != 0 {
-          cell.style.bold = r[REG_BOLD as usize] >= 0.5;
+          style.bold = r[REG_BOLD as usize] >= 0.5;
         }
         if (write_mask & WRITE_DIM) != 0 {
-          cell.style.dim = r[REG_DIM as usize] >= 0.5;
+          style.dim = r[REG_DIM as usize] >= 0.5;
         }
         if (write_mask & WRITE_ITALIC) != 0 {
-          cell.style.italic = r[REG_ITALIC as usize] >= 0.5;
+          style.italic = r[REG_ITALIC as usize] >= 0.5;
         }
         if (write_mask & WRITE_UNDERLINE) != 0 {
-          cell.style.underline = r[REG_UNDERLINE as usize] >= 0.5;
+          style.underline = r[REG_UNDERLINE as usize] >= 0.5;
         }
         if (write_mask & WRITE_REVERSE) != 0 {
-          cell.style.reverse = r[REG_REVERSE as usize] >= 0.5;
+          style.reverse = r[REG_REVERSE as usize] >= 0.5;
         }
         if (write_mask & WRITE_STRIKE) != 0 {
-          cell.style.strike = r[REG_STRIKE as usize] >= 0.5;
+          style.strike = r[REG_STRIKE as usize] >= 0.5;
         }
         if (write_mask & WRITE_BLINK) != 0 {
-          cell.style.blink = r[REG_BLINK as usize] >= 0.5;
+          style.blink = r[REG_BLINK as usize] >= 0.5;
         }
         if (write_mask & WRITE_HIDDEN) != 0 {
-          cell.style.hidden = r[REG_HIDDEN as usize] >= 0.5;
+          style.hidden = r[REG_HIDDEN as usize] >= 0.5;
         }
-        if !written && cell.style != tg_core_style::TextStyle::default() {
-          buffer.written_slice_mut()[idx] = true;
-        }
+        write_style(buffer, &mut changes, idx, x, y, style);
       }
-      buffer.mark_dirty_row(y);
+      if changes.is_none() {
+        buffer.mark_dirty_row(y);
+      }
     }
     Ok(())
   }
@@ -770,6 +828,7 @@ struct Compiler {
   uniform_names: Vec<String>,
   uniform_map: HashMap<String, u8>,
   write_mask: u16,
+  read_mask: u32,
   parse_depth: usize,
 }
 
@@ -810,6 +869,7 @@ impl Compiler {
       uniform_names: Vec::new(),
       uniform_map: HashMap::new(),
       write_mask: 0,
+      read_mask: 0,
       parse_depth: 0,
     }
   }
@@ -1071,11 +1131,15 @@ impl Compiler {
           self.emit(op)?;
           return Ok(dst);
         }
-        self
+        let reg = self
           .vars
           .get(&name)
           .copied()
-          .ok_or_else(|| format!("unknown shader variable '{name}'"))
+          .ok_or_else(|| format!("unknown shader variable '{name}'"))?;
+        if reg < FIRST_LOCAL_REG {
+          self.read_mask |= 1 << reg;
+        }
+        Ok(reg)
       }
       other => Err(format!("unexpected token {other:?}")),
     }

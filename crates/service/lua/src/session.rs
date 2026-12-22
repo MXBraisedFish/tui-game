@@ -871,7 +871,7 @@ impl LuaSession {
     let objects = self.objects.clone();
     let budget = self.policy.budget(LuaBudgetKind::Render);
     let native_deadline = Instant::now() + budget.hard_duration;
-    let mut steps = Some(steps);
+    let mut steps = steps;
     self.api_state.borrow_mut().phase = LuaCallPhase::Effect;
     let outcome = self.lua.scope(|scope| {
       enum PendingCanvasEffect {
@@ -886,7 +886,7 @@ impl LuaSession {
           MAX_NATIVE_SHADER_PASSES,
         );
         let mut canvas_effects: Vec<PendingCanvasEffect> = Vec::new();
-        for step in steps.take().unwrap_or_default() {
+        for step in steps.drain(..) {
           match step {
             crate::object_pool::ReplayStep::Effect(request) => {
               if skipped > 0 {
@@ -922,7 +922,7 @@ impl LuaSession {
               }
               if rust_effect.scope() == crate::LuaEffectScope::Canvas {
                 canvas_effects.push(PendingCanvasEffect::Rust(rust_effect));
-              } else if let Some(pool) = objects.borrow().as_ref() {
+              } else if let Some(pool) = objects.borrow_mut().as_mut() {
                 pool
                   .apply_rust_slice_effect(canvas, &rust_effect, &mut native_budget)
                   .map_err(mlua::Error::RuntimeError)?;
@@ -948,7 +948,7 @@ impl LuaSession {
               }
               PendingCanvasEffect::Rust(rust_effect) => {
                 rust_effect
-                  .apply_to_buffer_with_budget(&mut buffer, (0, 0), &mut native_budget)
+                  .apply_to_buffer_with_budget(&mut buffer, (0, 0), &mut native_budget, None)
                   .map_err(mlua::Error::RuntimeError)?;
               }
             }
@@ -966,6 +966,8 @@ impl LuaSession {
         &self.api_state,
       ))
     });
+    steps.clear();
+    self.with_objects_mut(|pool| pool.recycle_steps(steps));
     self.api_state.borrow_mut().phase = LuaCallPhase::Idle;
     let result = match outcome {
       Ok(Ok((_, stats))) => {

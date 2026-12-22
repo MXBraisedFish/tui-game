@@ -567,7 +567,12 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
           .redraw_cached(&mut services.terminal, force, cursor)
           .unwrap_or_else(|error| panic!("cached frame presentation failed: {error}"));
       });
-      wait_for_host_work(&scheduler, limit, next_update);
+      wait_for_host_work(
+        &scheduler,
+        limit,
+        next_update,
+        owner.is_some() && services.terminal.is_active(),
+      );
       continue;
     }
     if view_changed {
@@ -612,12 +617,12 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     let (composed, capture_without_popups) =
       with_fault_domain(HostFaultDomain::TerminalRender, || {
         let popup_layout = services.popup.layout(services.layout.physical_size());
-        let capture_without_popups = (capture_allowed && !popup_layout.items.is_empty())
-          .then(|| services.compositor.compose(&services.canvas));
+        let capture_popup_free = capture_allowed && !popup_layout.items.is_empty();
         draw_popup(services, popup_layout);
         let text_force_redraw = services.canvas.take_render_requested();
-        let dirty_rows = services.compositor.dirty_rows(&services.canvas);
-        let composed = services.compositor.compose(&services.canvas);
+        let (composed, capture_without_popups, dirty_rows) = services
+          .compositor
+          .compose_with_popup_capture(&services.canvas, capture_popup_free);
         services.canvas.clear_dirty_tracking();
         services
           .presenter
@@ -647,7 +652,12 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
           .record_presented_frame(token.kind, completed);
       }
     }
-    wait_for_host_work(&scheduler, presentation_limit(services, world), next_update);
+    wait_for_host_work(
+      &scheduler,
+      presentation_limit(services, world),
+      next_update,
+      visible_script(world).is_some() && services.terminal.is_active(),
+    );
   }
 
   // Detach broker task ownership and request cancellation before shutdown waits for work whose

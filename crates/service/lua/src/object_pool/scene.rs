@@ -2,13 +2,22 @@
 
 use super::*;
 use crate::{LuaDrawCommand, LuaDrawTarget};
-use tg_service_canvas::CanvasService;
+use tg_service_canvas::{CanvasService, CellEffectChange};
 use tg_service_layout::Size;
 use tg_service_render::RenderService;
 use tg_service_text_layout::{self as text_layout, LayoutLine, TextAlign};
 use tg_service_widget::{SliceId, SliceLength, SliceService, clip_rect};
 
 type Commands = HashMap<LuaDrawTarget, Vec<SceneCommand>>;
+
+#[derive(Default)]
+pub(super) struct SceneScratch {
+  grouped: Commands,
+  measured: std::collections::HashSet<SliceId>,
+  scrollboxes: Vec<SliceId>,
+  steps: Vec<ReplayStep>,
+  changes: Vec<CellEffectChange>,
+}
 
 // Bound the temporary layout memory independently of the script's submission quota.
 const MAX_RETAINED_LAYOUT_ITEMS: usize = 16_384;
@@ -65,7 +74,7 @@ impl RustEffectStep {
       u64::MAX,
       u32::MAX,
     );
-    let _ = self.apply_to_buffer_with_budget(buffer, offset, &mut budget);
+    let _ = self.apply_to_buffer_with_budget(buffer, offset, &mut budget, None);
   }
 
   pub(crate) fn apply_to_buffer_with_budget(
@@ -73,6 +82,7 @@ impl RustEffectStep {
     buffer: &mut tg_service_canvas::buffer::CanvasBuffer,
     offset: (i32, i32),
     budget: &mut crate::api::ShaderWorkBudget,
+    changes: Option<&mut Vec<CellEffectChange>>,
   ) -> Result<(), String> {
     match self {
       Self::Native {
@@ -90,6 +100,7 @@ impl RustEffectStep {
           *width,
           *height,
           budget,
+          changes,
         )?;
       }
       Self::Compiled {
@@ -111,6 +122,7 @@ impl RustEffectStep {
           *filter,
           uniforms,
           budget,
+          changes,
         )?;
       }
     }
@@ -159,7 +171,7 @@ impl LuaObjectPool {
         "cell shaders require LuaSession::replay_draw_commands".into(),
       ));
     }
-    let steps = self.prepare_draw_commands(canvas, commands);
+    let mut steps = self.prepare_draw_commands(canvas, commands);
     let mut skipped = 0;
     let mut native_budget = crate::api::ShaderWorkBudget::new(
       std::time::Instant::now() + std::time::Duration::from_millis(75),
@@ -167,7 +179,7 @@ impl LuaObjectPool {
       256,
     );
     let mut canvas_rust_effects = Vec::new();
-    for step in steps {
+    for step in steps.drain(..) {
       match step {
         ReplayStep::RustEffect(effect) => {
           if skipped > 0 {
@@ -184,6 +196,7 @@ impl LuaObjectPool {
         other => self.replay_step(render, canvas, other, &mut skipped),
       }
     }
+    self.recycle_steps(steps);
     let group = self.ui.layer_group();
     if !canvas_rust_effects.is_empty() {
       if canvas.is_primary_only(group) && canvas.group_composed_override(group).is_none() {
@@ -207,10 +220,9 @@ impl LuaObjectPool {
     Ok(())
   }
 
-  /// Apply one Rust-native or compiled SLICE shader step while keeping embedded child layers
-  /// independent (compositing a temporary subtree buffer when descendants are present).
+  // The staged changes use the composed cell's original owner, including flattened children.
   pub(crate) fn apply_rust_slice_effect(
-    &self,
+    &mut self,
     canvas: &mut CanvasService,
     effect: &RustEffectStep,
     budget: &mut crate::api::ShaderWorkBudget,
@@ -218,26 +230,34 @@ impl LuaObjectPool {
     let Some(layer) = self.resolve_target_layer(effect.target()) else {
       return Ok(());
     };
-    if canvas.layer_descendants(layer).is_empty() {
-      let before_after = canvas.cell_effect_buffer(layer).map(|(buffer, offset)| {
-        let before = buffer.clone();
-        let mut after = before.clone();
-        let result = effect.apply_to_buffer_with_budget(&mut after, offset, budget);
-        (before, after, result)
-      });
-      if let Some((before, after, result)) = before_after {
-        result?;
-        canvas.apply_subtree_buffer_diff(layer, &before, &after);
-      }
-    } else if let Some(mut subtree) =
-      tg_service_render_pipeline::FrameCompositor::new().compose_layer_subtree(canvas, layer)
-    {
-      let before = subtree.clone();
+    let mut subtree;
+    let (buffer, offset) = if canvas.layer_descendants(layer).is_empty() {
+      let Some(target) = canvas.cell_effect_buffer(layer) else {
+        return Ok(());
+      };
+      target
+    } else {
+      let Some(composed) =
+        tg_service_render_pipeline::FrameCompositor::new().compose_layer_subtree(canvas, layer)
+      else {
+        return Ok(());
+      };
+      subtree = composed;
       let offset = canvas.layer_source_origin(layer).unwrap_or((0, 0));
-      effect.apply_to_buffer_with_budget(&mut subtree, offset, budget)?;
-      canvas.apply_subtree_buffer_diff(layer, &before, &subtree);
+      (&mut subtree, offset)
+    };
+    let changes = &mut self.scene.changes;
+    let result = effect.apply_to_buffer_with_budget(buffer, offset, budget, Some(changes));
+    if result.is_ok() && !changes.is_empty() {
+      canvas.apply_subtree_cell_changes(layer, changes);
     }
-    Ok(())
+    changes.clear();
+    result
+  }
+
+  pub(crate) fn recycle_steps(&mut self, steps: Vec<ReplayStep>) {
+    debug_assert!(steps.is_empty());
+    self.scene.steps = steps;
   }
 
   pub(crate) fn prepare_draw_commands(
@@ -245,7 +265,7 @@ impl LuaObjectPool {
     canvas: &mut CanvasService,
     commands: Vec<LuaDrawCommand>,
   ) -> Vec<ReplayStep> {
-    let mut grouped = Commands::new();
+    let mut grouped = std::mem::take(&mut self.scene.grouped);
     let mut canvas_effects = Vec::new();
     for command in commands {
       let command = match command {
@@ -309,6 +329,8 @@ impl LuaObjectPool {
           layout: None,
         });
     }
+    // Drop inactive targets so changing slice IDs cannot grow the cache indefinitely.
+    grouped.retain(|_, commands| !commands.is_empty());
     for binding in self.scrollboxes.values_mut() {
       binding.widget.begin_frame();
     }
@@ -317,7 +339,7 @@ impl LuaObjectPool {
       width: viewport.width,
       height: viewport.height,
     };
-    let mut measured = std::collections::HashSet::new();
+    let mut measured = std::mem::take(&mut self.scene.measured);
     let mut layout_budget = MAX_RETAINED_LAYOUT_ITEMS;
     self.measure_surface(
       LuaDrawTarget::Base,
@@ -328,12 +350,9 @@ impl LuaObjectPool {
       0,
     );
     // Undrawn containers still retain the bounds of content submitted to them this frame.
-    for surface in self
-      .scrollboxes
-      .values()
-      .map(|binding| binding.surface)
-      .collect::<Vec<_>>()
-    {
+    let mut scrollboxes = std::mem::take(&mut self.scene.scrollboxes);
+    scrollboxes.extend(self.scrollboxes.values().map(|binding| binding.surface));
+    for surface in scrollboxes.drain(..) {
       self.measure_surface(
         LuaDrawTarget::Slice(surface),
         size,
@@ -343,6 +362,9 @@ impl LuaObjectPool {
         0,
       );
     }
+    self.scene.scrollboxes = scrollboxes;
+    measured.clear();
+    self.scene.measured = measured;
     for (id, placement) in &self.surface_placements {
       if placement.parent != LuaDrawTarget::Base
         && let Some(layer) = self.ui.unbind_slice_layer(*id)
@@ -352,7 +374,7 @@ impl LuaObjectPool {
     }
     self.ui.refresh_pointer_surfaces(canvas);
     let ordered_slices = SliceService::new().ids_by_layer(&self.ui);
-    let mut steps = Vec::new();
+    let mut steps = std::mem::take(&mut self.scene.steps);
     self.plan_surface(
       LuaDrawTarget::Base,
       &mut grouped,
@@ -376,6 +398,10 @@ impl LuaObjectPool {
       }
     }
     steps.extend(canvas_effects);
+    for commands in grouped.values_mut() {
+      commands.clear();
+    }
+    self.scene.grouped = grouped;
     steps
   }
 
@@ -636,7 +662,8 @@ impl LuaObjectPool {
       return;
     }
     let mut effects = Vec::new();
-    for SceneCommand { draw, layout } in commands.remove(&target).into_iter().flatten() {
+    let mut local_commands = commands.remove(&target).unwrap_or_default();
+    for SceneCommand { draw, layout } in local_commands.drain(..) {
       match (draw, layout) {
         (
           LuaDrawCommand::Text {
@@ -706,6 +733,9 @@ impl LuaObjectPool {
         })),
         (command, _) => steps.push(ReplayStep::Draw(command)),
       }
+    }
+    if local_commands.capacity() > 0 {
+      commands.insert(target, local_commands);
     }
     // User slices keep their explicit layer order above ordinary parent drawing.
     if target != LuaDrawTarget::Base {
@@ -1006,5 +1036,153 @@ fn command_target(command: &LuaDrawCommand) -> LuaDrawTarget {
     | LuaDrawCommand::FillRect { target, .. }
     | LuaDrawCommand::StrokeRect { target, .. }
     | LuaDrawCommand::EraseRect { target, .. } => *target,
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::api::ShaderWorkBudget;
+  use crate::{
+    CompiledCellShader, LuaEffectScope, NativeEffectPass, NativePattern, ShaderCellFilter,
+  };
+  use std::time::{Duration, Instant};
+  use tg_service_canvas::{
+    CanvasCell, CellEffectRegion, CellSurface, LayerBand, LayerGroupId, LayerSpec,
+  };
+  use tg_service_render_pipeline::FrameCompositor;
+
+  #[test]
+  fn clipped_leaf_and_occluded_subtree_passes_commit_atomically() {
+    let group = LayerGroupId::DEFAULT_SESSION;
+    for nested in [false, true] {
+      let mut pool = LuaObjectPool::new();
+      let mut canvas = CanvasService::new();
+      canvas.resize_physical(8, 2);
+      let mut rect = canvas.group_viewport(group);
+      let root = canvas.create_layer(LayerSpec::new(group, LayerBand::Session, rect));
+      let target = LuaDrawTarget::Slice(SliceId(1));
+      pool.ui.bind_slice_layer(SliceId(1), root);
+      let child = nested.then(|| {
+        rect.x = 1;
+        rect.width = 2;
+        let mut spec = LayerSpec::new(group, LayerBand::Session, rect);
+        spec.parent = Some(root);
+        spec.layer_order = 1;
+        canvas.create_layer(spec)
+      });
+      canvas.begin_cell_source_tracking(group);
+      let (buffer, _) = canvas.cell_effect_buffer(root).unwrap();
+      buffer.set(1, 0, CanvasCell::new("P"));
+      buffer.set(3, 0, CanvasCell::new("界"));
+      buffer.set(4, 0, CanvasCell::continuation());
+      if let Some(id) = child {
+        canvas
+          .cell_effect_buffer(id)
+          .unwrap()
+          .0
+          .set(0, 0, CanvasCell::new("C"));
+      }
+      let passes = [
+        RustEffectStep::Native {
+          scope: LuaEffectScope::Slice,
+          target,
+          x: -1,
+          y: 0,
+          width: 5,
+          height: 1,
+          pass: NativeEffectPass {
+            pattern: NativePattern::Uniform,
+            filter: ShaderCellFilter::All,
+            tint_fg: None,
+            tint_bg: None,
+            intensity: 1.0,
+            inner_bold: Some(0.5),
+            outer_dim: None,
+            invert_rgb: false,
+          },
+        },
+        RustEffectStep::Compiled {
+          scope: LuaEffectScope::Slice,
+          target,
+          x: 1,
+          y: 0,
+          width: 4,
+          height: 1,
+          shader: Rc::new(CompiledCellShader::compile("fg_r = bold * 80 + rx; dim = 1;").unwrap()),
+          filter: ShaderCellFilter::All,
+          uniforms: [0.0; 16],
+        },
+      ];
+      let mut expected = canvas.clone();
+      let compositor = FrameCompositor::new();
+      for pass in passes {
+        let original = canvas.clone();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for (mut budget, message) in [
+          (
+            ShaderWorkBudget::new(deadline, 3, 1),
+            "native shader cell visit budget exceeded",
+          ),
+          (
+            ShaderWorkBudget::new(deadline, 4, 0),
+            "native shader effect pass budget exceeded",
+          ),
+          (
+            ShaderWorkBudget::new(Instant::now(), 4, 1),
+            "native shader render deadline exceeded",
+          ),
+        ] {
+          assert_eq!(
+            pool
+              .apply_rust_slice_effect(&mut canvas, &pass, &mut budget)
+              .unwrap_err(),
+            message
+          );
+          assert_eq!(canvas, original);
+          assert!(pool.scene.changes.is_empty());
+        }
+        // Compare both the live buffer and the independent source mirror with the full diff.
+        let before = if nested {
+          compositor.compose_layer_subtree(&expected, root).unwrap()
+        } else {
+          expected.layer(root).unwrap().buffer.clone()
+        };
+        let mut after = before.clone();
+        pass.apply_to_buffer(&mut after, (0, 0));
+        expected.apply_subtree_buffer_diff(root, &before, &after);
+        let mut budget = ShaderWorkBudget::new(deadline, 4, 1);
+        pool
+          .apply_rust_slice_effect(&mut canvas, &pass, &mut budget)
+          .unwrap();
+        assert_eq!(canvas, expected);
+      }
+      assert!(canvas.layer(root).unwrap().buffer.is_written(0, 0));
+      assert!(canvas.layer_cell(root, 4, 0).unwrap().is_continuation());
+      assert!(!canvas.layer(root).unwrap().buffer.is_written(5, 0));
+      let composed = compositor.compose_group(&canvas, group);
+      let snapshot = canvas.snapshot_cells(group, &composed);
+      let cell = |id, x| {
+        snapshot
+          .cells(
+            Some(CellSurface(id)),
+            CellEffectRegion {
+              x,
+              y: 0,
+              width: 1,
+              height: 1,
+              include_continuation: false,
+            },
+          )
+          .remove(0)
+          .cell
+      };
+      assert_eq!(cell(root, 1).text, "P");
+      assert_eq!(cell(root, 1).style.bold, !nested);
+      if let Some(id) = child {
+        assert_eq!(cell(id, 0).text, "C");
+        assert!(cell(id, 0).style.dim);
+      }
+    }
   }
 }

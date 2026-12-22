@@ -11,7 +11,7 @@ use tg_core_input::ActionMapEntry;
 /// * `values` - The values indexed by their declared keys.
 /// * `key_actions` - The key actions indexed by their declared keys.
 /// * `key_default_actions` - The key default actions indexed by their declared keys.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RichTextParams {
   /// The values indexed by their declared keys.
   pub values: HashMap<String, String>,

@@ -222,15 +222,16 @@ impl CanvasService {
         surfaces: HashMap::new(),
       };
     }
-    for cell in composed.select_region(CellEffectRegion {
-      x: 0,
-      y: 0,
-      width: composed.width(),
-      height: composed.height(),
-      include_continuation: false,
-    }) {
-      self.project_cell(&cell);
-    }
+    composed.visit_region(
+      CellEffectRegion {
+        x: 0,
+        y: 0,
+        width: composed.width(),
+        height: composed.height(),
+        include_continuation: false,
+      },
+      |cell| self.project_cell(&cell),
+    );
     let mut surfaces = HashMap::new();
     for layer in self.layers.values() {
       if layer.spec.group == group

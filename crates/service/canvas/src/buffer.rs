@@ -259,38 +259,30 @@ impl CanvasBuffer {
 
   /// Start retaining source identities, assigning unwritten positions to the fallback surface.
   pub fn track_cell_sources(&mut self, surface: CellSurface) {
-    let sources = (0..self.height)
-      .flat_map(|y| {
-        (0..self.width).map(move |x| {
-          Some(CellSource {
-            surface,
-            x: i32::from(x),
-            y: i32::from(y),
-          })
-        })
-      })
-      .collect();
     self.sources = Some(BufferCellSources {
-      sources,
+      sources: self.source_grid(surface, (0, 0)),
       owned: None,
     });
   }
 
+  fn source_grid(&self, surface: CellSurface, offset: (i32, i32)) -> Vec<Option<CellSource>> {
+    let mut sources = Vec::with_capacity(self.cells.len());
+    for y in 0..self.height {
+      for x in 0..self.width {
+        sources.push(Some(CellSource {
+          surface,
+          x: i32::from(x) + offset.0,
+          y: i32::from(y) + offset.1,
+        }));
+      }
+    }
+    sources
+  }
+
   pub(crate) fn track_surface(&mut self, surface: CellSurface, offset: (i32, i32)) {
     let original = self.without_cell_sources();
-    let sources = (0..self.height)
-      .flat_map(|y| {
-        (0..self.width).map(move |x| {
-          Some(CellSource {
-            surface,
-            x: i32::from(x) + offset.0,
-            y: i32::from(y) + offset.1,
-          })
-        })
-      })
-      .collect();
     self.sources = Some(BufferCellSources {
-      sources,
+      sources: self.source_grid(surface, offset),
       owned: Some(OwnedCellBuffer {
         surface,
         offset,

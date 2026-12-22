@@ -12,6 +12,10 @@ pub fn char_width(ch: char) -> usize {
 
 /// Return the terminal column width of the supplied text.
 pub fn display_width(text: &str) -> usize {
+  // UnicodeWidthStr counts ASCII controls as one column, with CRLF as one unit.
+  if text.is_ascii() {
+    return text.len() - text.matches("\r\n").count();
+  }
   UnicodeWidthStr::width(text)
 }
 
@@ -26,13 +30,36 @@ pub fn graphemes(text: &str) -> Vec<GraphemeInfo> {
 }
 
 /// Iterate over borrowed grapheme clusters and their terminal column widths.
-pub fn grapheme_columns(text: &str) -> impl Iterator<Item = (&str, usize)> {
-  UnicodeSegmentation::graphemes(text, true).map(|grapheme| (grapheme, display_width(grapheme)))
+pub fn grapheme_columns(mut text: &str) -> impl Iterator<Item = (&str, usize)> {
+  let mut unicode = (!text.is_ascii()).then(|| UnicodeSegmentation::graphemes(text, true));
+  std::iter::from_fn(move || {
+    if let Some(iter) = &mut unicode {
+      return iter.next().map(|g| (g, UnicodeWidthStr::width(g)));
+    }
+    if text.is_empty() {
+      return None;
+    }
+    let (cluster, rest) = text.split_at(if text.starts_with("\r\n") { 2 } else { 1 });
+    text = rest;
+    Some((cluster, 1))
+  })
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn ascii_controls_and_mixed_clusters_match_unicode_rules() {
+    let ascii: String = (0..=127).map(char::from).collect();
+    for text in ["", &ascii, "\r\r\n\r\n\t\0", "a\r\ne\u{301}世👩‍💻"] {
+      assert_eq!(display_width(text), UnicodeWidthStr::width(text));
+      assert!(
+        grapheme_columns(text)
+          .eq(UnicodeSegmentation::graphemes(text, true).map(|g| (g, UnicodeWidthStr::width(g))))
+      );
+    }
+  }
 
   #[test]
   fn zero_width_zwj() {

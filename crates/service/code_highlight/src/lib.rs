@@ -21,7 +21,13 @@
 //! }
 //! ```
 
-use std::{collections::HashSet, path::Path, sync::OnceLock};
+use std::{
+  cell::RefCell,
+  collections::{HashSet, VecDeque},
+  hash::{DefaultHasher, Hash, Hasher},
+  path::Path,
+  sync::OnceLock,
+};
 
 use serde::Deserialize;
 use tg_core_style::{RichTextSegment, TextColor, TextStyle};
@@ -155,6 +161,73 @@ pub struct CodeHighlightTheme {
 /// The public entry point for code highlight operations.
 pub struct CodeHighlightService;
 
+struct Highlight {
+  hash: u64,
+  language: CodeLanguage,
+  source: String,
+  tokens: Vec<CodeHighlightToken>,
+  styled: Option<(CodeHighlightTheme, Vec<RichTextSegment>)>,
+}
+
+#[derive(Default)]
+struct Highlighter {
+  parser: Parser,
+  language: Option<CodeLanguage>,
+  entries: VecDeque<Highlight>,
+}
+
+thread_local! {
+  static HIGHLIGHTER: RefCell<Highlighter> = RefCell::new(Highlighter::default());
+}
+
+fn cached<T>(source: &str, language: CodeLanguage, read: impl FnOnce(&mut Highlight) -> T) -> T {
+  let mut hash = DefaultHasher::new();
+  source.hash(&mut hash);
+  let hash = hash.finish();
+  HIGHLIGHTER.with_borrow_mut(|state| {
+    if let Some(entry) = state
+      .entries
+      .iter_mut()
+      .rev()
+      .find(|e| e.hash == hash && e.language == language && e.source == source)
+    {
+      return read(entry);
+    }
+    let tokens = state.parse(source, language).unwrap_or_default();
+    let mut entry = Highlight {
+      hash,
+      language,
+      source: String::new(),
+      tokens,
+      styled: None,
+    };
+    let result = read(&mut entry);
+    if source.len() <= 32768 && entry.tokens.len() <= 4096 {
+      if state.entries.len() == 128 {
+        state.entries.pop_front();
+      }
+      entry.source = source.to_owned();
+      state.entries.push_back(entry);
+    }
+    result
+  })
+}
+
+impl Highlighter {
+  fn parse(&mut self, source: &str, language: CodeLanguage) -> Option<Vec<CodeHighlightToken>> {
+    if self.language != Some(language) {
+      self
+        .parser
+        .set_language(&tree_sitter_language(language)?)
+        .ok()?;
+      self.language = Some(language);
+    }
+    self.parser.reset();
+    let tree = self.parser.parse(source, None)?;
+    Some(collect_tokens(&tree, source, language))
+  }
+}
+
 #[derive(Deserialize)]
 struct CodeLightWords {
   keywords: Vec<String>,
@@ -206,17 +279,7 @@ impl CodeHighlightService {
 
   /// Return syntax categories and byte spans for source text in the selected language.
   pub fn highlight(&self, source: &str, language: CodeLanguage) -> Vec<CodeHighlightToken> {
-    let Some(lang) = tree_sitter_language(language) else {
-      return Vec::new();
-    };
-    let mut parser = Parser::new();
-    if parser.set_language(&lang).is_err() {
-      return Vec::new();
-    }
-    let Some(tree) = parser.parse(source, None) else {
-      return Vec::new();
-    };
-    collect_tokens(&tree, source, language)
+    cached(source, language, |entry| entry.tokens.clone())
   }
 
   /// Convert source text into styled segments without inserting text-format tags.
@@ -232,38 +295,56 @@ impl CodeHighlightService {
     language: CodeLanguage,
     theme: &CodeHighlightTheme,
   ) -> Vec<RichTextSegment> {
-    let tokens = self.highlight(source, language);
-    if tokens.is_empty() {
-      return vec![RichTextSegment {
-        text: source.to_string(),
-        style: theme.text,
-      }];
-    }
-
-    let mut segments = Vec::new();
-    let mut cursor = 0usize;
-    for token in tokens {
-      if token.start_byte > cursor {
-        push_segment(
-          &mut segments,
-          &source[cursor..token.start_byte],
-          &theme.text,
-        );
+    cached(source, language, |entry| {
+      if let Some((key, segments)) = &entry.styled
+        && key == theme
+      {
+        return segments.clone();
       }
-      if token.end_byte > token.start_byte && token.end_byte <= source.len() {
-        push_segment(
-          &mut segments,
-          &source[token.start_byte..token.end_byte],
-          theme.style(token.kind),
-        );
-        cursor = token.end_byte;
+      let segments = styled_segments(source, &entry.tokens, theme);
+      if source.len() <= 32768 && entry.tokens.len() <= 4096 {
+        entry.styled = Some((theme.clone(), segments.clone()));
       }
-    }
-    if cursor < source.len() {
-      push_segment(&mut segments, &source[cursor..], &theme.text);
-    }
-    segments
+      segments
+    })
   }
+}
+
+fn styled_segments(
+  source: &str,
+  tokens: &[CodeHighlightToken],
+  theme: &CodeHighlightTheme,
+) -> Vec<RichTextSegment> {
+  if tokens.is_empty() {
+    return vec![RichTextSegment {
+      text: source.to_string(),
+      style: theme.text,
+    }];
+  }
+
+  let mut segments = Vec::new();
+  let mut cursor = 0usize;
+  for token in tokens {
+    if token.start_byte > cursor {
+      push_segment(
+        &mut segments,
+        &source[cursor..token.start_byte],
+        &theme.text,
+      );
+    }
+    if token.end_byte > token.start_byte && token.end_byte <= source.len() {
+      push_segment(
+        &mut segments,
+        &source[token.start_byte..token.end_byte],
+        theme.style(token.kind),
+      );
+      cursor = token.end_byte;
+    }
+  }
+  if cursor < source.len() {
+    push_segment(&mut segments, &source[cursor..], &theme.text);
+  }
+  segments
 }
 
 impl Default for CodeHighlightService {
@@ -615,6 +696,31 @@ fn fg(r: u8, g: u8, b: u8) -> TextStyle {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn cache_respects_theme_language_and_source() {
+    let service = super::CodeHighlightService::new();
+    let mut theme = super::CodeHighlightTheme::default();
+    for language in [super::CodeLanguage::Lua, super::CodeLanguage::Rust] {
+      for source in ["let x = 1;", "let x = (", "let x = 1;"] {
+        let tokens = super::Highlighter::default()
+          .parse(source, language)
+          .unwrap();
+        assert_eq!(service.highlight(source, language), tokens);
+        for bold in [true, false] {
+          theme.text.bold = bold;
+          let actual = service.highlight_segments(source, language, &theme);
+          let expected = super::styled_segments(source, &tokens, &theme);
+          assert_eq!(actual.len(), expected.len());
+          assert!(
+            actual
+              .iter()
+              .zip(expected)
+              .all(|(a, b)| a.text == b.text && a.style == b.style)
+          );
+        }
+      }
+    }
+  }
   use super::*;
 
   #[test]

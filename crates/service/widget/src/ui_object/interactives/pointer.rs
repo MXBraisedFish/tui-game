@@ -86,9 +86,10 @@ pub(crate) fn top_hits_sorted<T>(
   y: u16,
   candidates: impl IntoIterator<Item = (T, PointerHit)>,
 ) -> Vec<T> {
+  let top = pool.pointer_order_at(x, y);
   let mut matched = candidates
     .into_iter()
-    .filter(|(_, hit)| hit.is_top_at(pool, x, y))
+    .filter(|(_, hit)| hit.contains(x, y) && top.is_none_or(|order| hit.z_key() >= order))
     .map(|(item, hit)| (item, hit.z_key()))
     .collect::<Vec<_>>();
   matched.sort_by_key(|(_, key)| Reverse(*key));

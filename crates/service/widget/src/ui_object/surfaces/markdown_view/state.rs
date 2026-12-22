@@ -12,8 +12,9 @@ use crate::ui_object::interactives::pointer::PointerHit;
 /// * `options` - The markdown view options carried by this markdown view state.
 /// * `hits` - The ordered hits retained by this owner.
 /// * `pressed` - The pressed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct MarkdownViewState {
+  pub layout: std::cell::RefCell<Option<(u16, super::MarkdownLayout)>>,
   /// The markdown view options carried by this markdown view state.
   pub options: MarkdownViewOptions,
   /// The ordered hits retained by this owner.

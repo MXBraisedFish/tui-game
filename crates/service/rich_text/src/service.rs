@@ -106,8 +106,12 @@ impl RichTextService {
     }
 
     let rich_text = self.parse_mode(text, params, mode);
-    let mut result = String::new();
-    for segment in &rich_text.segments {
+    let mut segments = rich_text.segments.into_iter();
+    let mut result = segments
+      .next()
+      .map(|segment| segment.text)
+      .unwrap_or_default();
+    for segment in segments {
       result.push_str(&segment.text);
     }
     result
