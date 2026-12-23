@@ -1,8 +1,8 @@
 //! Security settings page state, user commands, and terminal-cell presentation.
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -183,7 +183,7 @@ impl SecuritySettingsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -191,7 +191,8 @@ impl SecuritySettingsUi {
   ) {
     let viewport = layout.developer_viewport_rect();
     let title = i18n.get_runtime_text(NS, "security_settings.title");
-    let title_w = layout.get_text_width(&title, None).min(viewport.width);
+    let title_w =
+      crate::host_engine::services::measure_text_width(&title, None).min(viewport.width);
     let title_x =
       viewport
         .x
@@ -199,16 +200,16 @@ impl SecuritySettingsUi {
     let title_y = viewport.y.saturating_add(1);
     let hint = self.hint(i18n);
     let params = RichTextParams::from_action_map(&Self::action_map(), "security_settings.");
-    let hint_w = layout
-      .get_text_width(&hint, Some(&params))
-      .min(viewport.width);
+    let hint_w =
+      crate::host_engine::services::measure_text_width(&hint, Some(&params)).min(viewport.width);
     let hint_x =
       viewport
         .x
         .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, hint_w, 0));
     let hint_y = viewport.y.saturating_add(viewport.height.saturating_sub(1));
     let rows = self.rows(i18n, layout);
-    let widths: [u16; ROW_LEN] = std::array::from_fn(|i| layout.get_text_width(&rows[i], None));
+    let widths: [u16; ROW_LEN] =
+      std::array::from_fn(|i| crate::host_engine::services::measure_text_width(&rows[i], None));
     let default_row_width = self.default_row_width(i18n, layout);
     let start_y = title_y.saturating_add(1).saturating_add(
       hint_y
@@ -219,7 +220,7 @@ impl SecuritySettingsUi {
     );
 
     if viewport.width > 0 && viewport.height > 0 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -248,7 +249,7 @@ impl SecuritySettingsUi {
       if y >= hint_y || width == 0 {
         continue;
       }
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -276,7 +277,7 @@ impl SecuritySettingsUi {
       }
     }
     if viewport.width > 0 && viewport.height > 0 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -302,18 +303,20 @@ impl SecuritySettingsUi {
     })
   }
 
-  fn rows(&self, i18n: &I18nService, layout: &LayoutService) -> [String; ROW_LEN] {
+  fn rows(&self, i18n: &I18nService, _layout: &LayoutService) -> [String; ROW_LEN] {
     let labels: [String; ROW_LEN] =
       std::array::from_fn(|index| i18n.get_runtime_text(NS, LABEL_KEYS[index]));
     let label_width = labels
       .iter()
       .skip(DEFAULT_START)
-      .map(|label| layout.get_text_width(label, None))
+      .map(|label| crate::host_engine::services::measure_text_width(label, None))
       .max()
       .unwrap_or_default();
     let bracket_width = (DEFAULT_START..ROW_LEN)
       .filter_map(|index| self.value_key(index))
-      .map(|key| layout.get_text_width(&i18n.get_runtime_text(NS, key), None))
+      .map(|key| {
+        crate::host_engine::services::measure_text_width(&i18n.get_runtime_text(NS, key), None)
+      })
       .max()
       .unwrap_or_default()
       .saturating_add(2);
@@ -327,9 +330,10 @@ impl SecuritySettingsUi {
       };
       let prefix = if focused { "❯ " } else { "  " };
       let suffix = if focused { " ❮" } else { "  " };
-      let width = layout.get_text_width(&labels[index], None);
+      let width = crate::host_engine::services::measure_text_width(&labels[index], None);
       let value = i18n.get_runtime_text(NS, key);
-      let current_bracket_width = layout.get_text_width(&value, None).saturating_add(2);
+      let current_bracket_width =
+        crate::host_engine::services::measure_text_width(&value, None).saturating_add(2);
       let padding = " ".repeat(
         label_width
           .saturating_sub(width)
@@ -343,16 +347,20 @@ impl SecuritySettingsUi {
     })
   }
 
-  fn default_row_width(&self, i18n: &I18nService, layout: &LayoutService) -> u16 {
+  fn default_row_width(&self, i18n: &I18nService, _layout: &LayoutService) -> u16 {
     let label_width = LABEL_KEYS
       .iter()
       .skip(DEFAULT_START)
-      .map(|key| layout.get_text_width(&i18n.get_runtime_text(NS, key), None))
+      .map(|key| {
+        crate::host_engine::services::measure_text_width(&i18n.get_runtime_text(NS, key), None)
+      })
       .max()
       .unwrap_or_default();
     let bracket_width = (DEFAULT_START..ROW_LEN)
       .filter_map(|index| self.value_key(index))
-      .map(|key| layout.get_text_width(&i18n.get_runtime_text(NS, key), None))
+      .map(|key| {
+        crate::host_engine::services::measure_text_width(&i18n.get_runtime_text(NS, key), None)
+      })
       .max()
       .unwrap_or_default()
       .saturating_add(2);
@@ -526,7 +534,7 @@ mod tests {
     );
 
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
     let i18n = I18nService::new();
     for (w, h) in [(80u16, 24u16), (24, 10), (10, 6), (4, 3)] {

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  CanvasService, DrawTextParams, I18nService, LayerId, LayoutService, ProgressBarFillOrigin,
+  DrawTextParams, I18nService, LayerId, LayerService, LayoutService, ProgressBarFillOrigin,
   ProgressBarId, ProgressBarOptions, ProgressBarSegmentStyle, ProgressBarService, Rect,
   RenderService, RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle,
   TimeService, TimerId, UiObjectPool, UiObjectPoolOwner,
@@ -76,7 +76,7 @@ impl LanguageLoadingUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -92,9 +92,9 @@ impl LanguageLoadingUi {
       i18n.get_runtime_text("language_loading", "language_loading.tip"),
       ".".repeat((elapsed.as_millis() / 500 % 3 + 1) as usize),
     );
-    let tip_w = layout.get_text_width(&tip, None);
+    let tip_w = crate::host_engine::services::measure_text_width(&tip, None);
     let start_y = size.height.saturating_sub(3) / 2;
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {

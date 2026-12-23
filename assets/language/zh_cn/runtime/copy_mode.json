@@ -1,9 +1,9 @@
 {
   "copy_mode.guide": "f%复制模式。拖动鼠标框选，或右键打开菜单。按 {key:host_key.copy_mode} 退出。",
-  "copy_mode.menu.copy": "复制纯文本 {key:copy_mode.copy}",
-  "copy_mode.menu.copy_rich_text": "复制富文本 {key:copy_mode.copy_rich_text}",
-  "copy_mode.menu.select_all": "全选 {key:copy_mode.select_all}",
-  "copy_mode.menu.exit": "退出复制模式 {key:copy_mode.exit}",
+  "copy_mode.menu.copy": "f%复制纯文本 {key:copy_mode.copy}",
+  "copy_mode.menu.copy_rich_text": "f%复制富文本 {key:copy_mode.copy_rich_text}",
+  "copy_mode.menu.select_all": "f%全选 {key:copy_mode.select_all}",
+  "copy_mode.menu.exit": "f%退出复制模式 {key:copy_mode.exit}",
   "copy_mode.copied": "已复制到剪贴板",
   "copy_mode.copy_failed": "复制到剪贴板失败"
 }

@@ -28,11 +28,12 @@ tg-service-file = { path = "../file" }
 tg-service-input-method = { path = "../input_method" }
 tg-service-image = { path = "../image" }
 tg-service-layout = { path = "../layout" }
+tg-service-layer = { path = "../layer" }
 tg-service-log = { path = "../log" }
 tg-service-package = { path = "../package" }
 tg-core-random = { path = "../../core/random" }
 tg-service-render = { path = "../render" }
-tg-service-render-pipeline = { path = "../render_pipeline" }
+tg-service-compositor = { path = "../compositor" }
 tg-service-rich-text = { path = "../rich_text" }
 tg-service-text-layout = { path = "../text_layout" }
 tg-service-time = { path = "../time" }

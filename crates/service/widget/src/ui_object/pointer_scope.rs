@@ -28,7 +28,7 @@ impl UiObjectPool {
   pub fn route_mouse_event(
     &mut self,
     text_input: &mut crate::TextInputService,
-    canvas: &tg_service_canvas::CanvasService,
+    canvas: &tg_service_layer::LayerService,
     scrollboxes: &mut [&mut crate::ScrollBoxWidget],
     event: tg_core_input::MouseEvent,
   ) -> bool {
@@ -163,11 +163,16 @@ impl UiObjectPool {
     order
   }
   /// Refresh root-layer occlusion after detaching embedded surfaces from global composition.
-  pub fn refresh_pointer_surfaces(&self, canvas: &tg_service_canvas::CanvasService) {
+  pub fn refresh_pointer_surfaces(&self, canvas: &tg_service_layer::LayerService) {
     let mut surfaces = Vec::new();
-    for layer in canvas.pointer_layers() {
-      if layer.group == self.layer_group && layer.hit_rank > 0 {
-        surfaces.push((layer.rect, layer.hit_rank, layer.event_passthrough));
+    for layer in canvas.ordered_group_layers(self.layer_group) {
+      let Some(meta) = self.layer_pointer_meta(layer.id) else {
+        continue;
+      };
+      if meta.hit_rank > 0
+        && let Some(rect) = canvas.resolved_layer_clip(layer.id)
+      {
+        surfaces.push((rect, meta.hit_rank, meta.event_passthrough));
       }
     }
     let viewport = canvas.group_viewport(self.layer_group);

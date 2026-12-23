@@ -10,7 +10,7 @@ use std::{
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
-use tg_service_canvas::CanvasService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{
   LuaDrawCommand, LuaEventBroker, LuaEventData, LuaEventRoute, LuaService, LuaSessionKind,
@@ -114,7 +114,7 @@ fn main() {
       save_best_enabled: false,
     })
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut layout = LayoutService::new();
   layout.resize_physical(8, 6);
   layout.set_developer_viewport(Rect {

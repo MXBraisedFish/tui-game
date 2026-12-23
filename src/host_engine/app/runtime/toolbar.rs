@@ -146,11 +146,10 @@ impl TopToolbarRuntime {
     );
     spec.band_priority = 10;
     spec.opaque = false;
-    spec.event_passthrough = true;
-    let layer = services.canvas.create_layer(spec);
+    let layer = services.layers.create_layer(spec);
 
-    services.render.draw_formatted_text(
-      &mut services.canvas,
+    services.render.draw_text(
+      &mut services.layers,
       layer,
       &DrawTextParams {
         x: separator.x,
@@ -210,9 +209,9 @@ impl TopToolbarRuntime {
   }
 
   fn draw_centered(&self, services: &mut EngineServices, layer: LayerId, rect: Rect, text: String) {
-    let width = services.layout.get_text_width(&text, None).min(rect.width);
-    services.render.draw_formatted_text(
-      &mut services.canvas,
+    let width = crate::host_engine::services::measure_text_width(&text, None).min(rect.width);
+    services.render.draw_text(
+      &mut services.layers,
       layer,
       &DrawTextParams {
         x: rect.x.saturating_add(rect.width.saturating_sub(width) / 2),

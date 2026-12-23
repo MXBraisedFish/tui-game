@@ -6,14 +6,14 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DisplaySourceMode, DrawTextParams, HitAreaEvent,
-  HitAreaId, HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayoutService,
+  ActionMapEntry, BorderStyle, DisplaySourceMode, DrawTextParams, HitAreaEvent, HitAreaId,
+  HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayerService, LayoutService,
   LogService, MouseButton, Overflow, PackageId, PackageListEntry, PackageService, PackageSource,
   Rect, RenderService, RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner,
   ScrollBoxId, ScrollBoxOptions, ScrollBoxService, ScrollbarPolicy, ScrollbarVisibility,
   StorageService, TerminalColor, TextAlign, TextColor, TextInputCursorShape, TextInputEvent,
-  TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams, TextInputService, TextStyle,
-  UiEvent, UiObjectPool, UiObjectPoolOwner,
+  TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams, TextInputService, TextMode,
+  TextStyle, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
 /// An application request produced by game list interactions.
@@ -137,7 +137,7 @@ pub(crate) struct GameListRenderContext<'a> {
   /// The &'a mut render service instance used by this owner.
   pub(crate) render: &'a mut RenderService,
   /// The &'a mut canvas service instance used by this owner.
-  pub(crate) canvas: &'a mut CanvasService,
+  pub(crate) layers: &'a mut LayerService,
   /// The destination host layer slice.
   pub(crate) layer: LayerId,
   /// The &'a layout service instance used by this owner.
@@ -657,7 +657,7 @@ impl GameListUi {
       info_content_height,
       context.layout,
     );
-    let base_layer = self.objects.prepare_canvas(context.canvas, context.layout);
+    let base_layer = self.objects.prepare_canvas(context.layers, context.layout);
     // Keep the page background below the detail surface so it cannot block its wheel input.
     context.hit_area.render(
       &mut self.objects,
@@ -668,7 +668,7 @@ impl GameListUi {
         height: viewport.height,
         ..Default::default()
       },
-      context.canvas,
+      context.layers,
     );
     if let Some(info_layer) = self.objects.scroll_box_layer(self.info_scroll) {
       context.hit_area.render(
@@ -680,7 +680,7 @@ impl GameListUi {
           height: info_content_height.max(positions.right_inner.height),
           ..Default::default()
         },
-        context.canvas,
+        context.layers,
       );
     }
 
@@ -688,7 +688,7 @@ impl GameListUi {
     let input_cursor = self.draw_left_panel(context, &positions);
     self.draw_action_hint(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       context.i18n,
       context.text_input,
@@ -701,7 +701,7 @@ impl GameListUi {
         self.flip_forward_area,
         context.layer,
         positions.flip_forward_rect,
-        context.canvas,
+        context.layers,
       );
     }
     if self.page < self.total_pages() {
@@ -710,7 +710,7 @@ impl GameListUi {
         self.flip_backward_area,
         context.layer,
         positions.flip_backward_rect,
-        context.canvas,
+        context.layers,
       );
     }
     context.hit_area.render(
@@ -718,14 +718,14 @@ impl GameListUi {
       self.order_area,
       context.layer,
       positions.order_rect,
-      context.canvas,
+      context.layers,
     );
     context.hit_area.render(
       &mut self.objects,
       self.sort_area,
       context.layer,
       positions.sort_rect,
-      context.canvas,
+      context.layers,
     );
 
     let entries_len = self.page_entries().len();
@@ -751,7 +751,7 @@ impl GameListUi {
           width: positions.left_inner.width,
           height: positions.list_item_height,
         },
-        context.canvas,
+        context.layers,
       );
     }
 
@@ -817,10 +817,10 @@ impl GameListUi {
     };
 
     let sort_text = self.sort_bar_text(i18n);
-    let order_w = layout
-      .get_text_width(&self.order_bar_text(i18n), None)
-      .saturating_add(2);
-    let sort_w = layout.get_text_width(&sort_text, None);
+    let order_w =
+      crate::host_engine::services::measure_text_width(&self.order_bar_text(i18n), None)
+        .saturating_add(2);
+    let sort_w = crate::host_engine::services::measure_text_width(&sort_text, None);
     let sort_bar_y = search_rect.y.saturating_add(1);
     let order_rect = Rect {
       x: left_rect.x.saturating_add(1),
@@ -919,7 +919,7 @@ impl GameListUi {
     pos: &GameListLayout,
   ) -> Option<(u16, u16)> {
     context.render.draw_border_rect(
-      context.canvas,
+      context.layers,
       context.layer,
       i32::from(pos.left_rect.x),
       i32::from(pos.left_rect.y),
@@ -933,7 +933,7 @@ impl GameListUi {
     );
     self.draw_panel_title(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       pos.left_rect,
       &context.i18n.get_runtime_text("game_list", "game_list.list"),
@@ -957,11 +957,11 @@ impl GameListUi {
         placeholder_fg: Some(TextColor::Terminal(TerminalColor::BrightBlack)),
         ..Default::default()
       },
-      context.canvas,
+      context.layers,
     );
     self.draw_sort_separator(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       context.i18n,
       pos,
@@ -979,12 +979,10 @@ impl GameListUi {
       let text = context
         .i18n
         .get_runtime_text("game_list", "game_list.no.pack");
-      let width = context
-        .layout
-        .get_text_width(&text, None)
-        .min(pos.left_inner.width);
-      context.render.draw_formatted_text(
-        context.canvas,
+      let width =
+        crate::host_engine::services::measure_text_width(&text, None).min(pos.left_inner.width);
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos
@@ -1015,8 +1013,8 @@ impl GameListUi {
     }
     let key_params = RichTextParams::from_action_map(&Self::action_map(), "game_list.");
     if self.page > 1 {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos.flip_forward_rect.x,
@@ -1034,8 +1032,8 @@ impl GameListUi {
       );
     }
     if self.page < total {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos.flip_backward_rect.x,
@@ -1077,10 +1075,10 @@ impl GameListUi {
         text_align: TextAlign::Right,
         ..Default::default()
       },
-      context.canvas,
+      context.layers,
     );
-    context.render.draw_formatted_text(
-      context.canvas,
+    context.render.draw_text(
+      context.layers,
       context.layer,
       &DrawTextParams {
         x: pos.page_separator_x,
@@ -1089,8 +1087,8 @@ impl GameListUi {
         ..Default::default()
       },
     );
-    context.render.draw_formatted_text(
-      context.canvas,
+    context.render.draw_text(
+      context.layers,
       context.layer,
       &DrawTextParams {
         x: pos.total_page_x,
@@ -1126,9 +1124,7 @@ impl GameListUi {
     } else {
       String::new()
     };
-    let source_width = context
-      .layout
-      .get_text_width(&source_text, None)
+    let source_width = crate::host_engine::services::measure_text_width(&source_text, None)
       .min(pos.left_inner.width);
     let source_x = pos
       .left_inner
@@ -1138,8 +1134,8 @@ impl GameListUi {
     let title_x = marker_x.saturating_add(1);
     let title_width = source_x.saturating_sub(title_x).max(1);
 
-    context.render.draw_formatted_text(
-      context.canvas,
+    context.render.draw_text(
+      context.layers,
       context.layer,
       &DrawTextParams {
         x: marker_x,
@@ -1155,8 +1151,8 @@ impl GameListUi {
       },
     );
 
-    context.render.draw_formatted_text(
-      context.canvas,
+    context.render.draw_text(
+      context.layers,
       context.layer,
       &DrawTextParams {
         x: title_x,
@@ -1170,8 +1166,8 @@ impl GameListUi {
       },
     );
     if show_source {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: source_x,
@@ -1187,7 +1183,7 @@ impl GameListUi {
 
   fn draw_right_panel(&mut self, context: &mut GameListRenderContext<'_>, pos: &GameListLayout) {
     context.render.draw_border_rect(
-      context.canvas,
+      context.layers,
       context.layer,
       i32::from(pos.right_rect.x),
       i32::from(pos.right_rect.y),
@@ -1201,7 +1197,7 @@ impl GameListUi {
     );
     self.draw_panel_title(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       pos.right_rect,
       &context.i18n.get_runtime_text("game_list", "game_list.info"),
@@ -1220,14 +1216,14 @@ impl GameListUi {
 
     self.draw_info_value(
       context.render,
-      context.canvas,
+      context.layers,
       info_layer,
       width,
       &mut y,
       Self::game_display_name(&entry),
       &params,
     );
-    self.draw_info_separator(context.render, context.canvas, info_layer, width, &mut y);
+    self.draw_info_separator(context.render, context.layers, info_layer, width, &mut y);
     self.draw_info_pair(
       context,
       info_layer,
@@ -1261,21 +1257,21 @@ impl GameListUi {
       &entry.title,
       &params,
     );
-    self.draw_info_separator(context.render, context.canvas, info_layer, width, &mut y);
+    self.draw_info_separator(context.render, context.layers, info_layer, width, &mut y);
 
     let warnings = self.info_warnings(context, &entry);
     if !warnings.is_empty() {
       for warning in warnings {
         self.draw_info_warning(
           context.render,
-          context.canvas,
+          context.layers,
           info_layer,
           width,
           &mut y,
           warning,
         );
       }
-      self.draw_info_separator(context.render, context.canvas, info_layer, width, &mut y);
+      self.draw_info_separator(context.render, context.layers, info_layer, width, &mut y);
     }
 
     if entry.score_enabled {
@@ -1290,12 +1286,12 @@ impl GameListUi {
         Some(&score_params),
         None,
       );
-      self.draw_info_separator(context.render, context.canvas, info_layer, width, &mut y);
+      self.draw_info_separator(context.render, context.layers, info_layer, width, &mut y);
     }
 
     self.draw_info_description_label(
       context.render,
-      context.canvas,
+      context.layers,
       info_layer,
       &mut y,
       context.i18n,
@@ -1314,12 +1310,12 @@ impl GameListUi {
   fn draw_panel_title(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     rect: Rect,
     title: &str,
   ) {
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -1335,7 +1331,7 @@ impl GameListUi {
   fn draw_sort_separator(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     pos: &GameListLayout,
@@ -1350,7 +1346,7 @@ impl GameListUi {
       .width()
       .min(pos.left_rect.width.saturating_sub(2) as usize);
     let line_w = pos.left_rect.width.saturating_sub(2 + label_w as u16) as usize;
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -1371,7 +1367,7 @@ impl GameListUi {
   fn draw_action_hint(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     text_input: &TextInputService,
@@ -1385,10 +1381,18 @@ impl GameListUi {
     {
       let width = UnicodeWidthStr::width(
         RichTextService::new()
-          .visible_text(line, Some(&params))
+          .visible_text(
+            line,
+            if line.starts_with("f%") || line.starts_with(r"\f") {
+              TextMode::Auto
+            } else {
+              TextMode::Rich
+            },
+            Some(&params),
+          )
           .as_str(),
       ) as u16;
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -1416,7 +1420,15 @@ impl GameListUi {
   }
 
   fn package_visible_text(entry: &PackageListEntry, text: &str) -> String {
-    RichTextService::new().visible_text(text, Some(&Self::package_rich_params(entry)))
+    RichTextService::new().visible_text(
+      text,
+      if text.starts_with("f%") || text.starts_with(r"\f") {
+        TextMode::Auto
+      } else {
+        TextMode::Rich
+      },
+      Some(&Self::package_rich_params(entry)),
+    )
   }
 
   fn selected_entry(&self) -> Option<PackageListEntry> {
@@ -1543,22 +1555,21 @@ impl GameListUi {
 
   fn measure_info_text(
     &self,
-    layout: &LayoutService,
+    _layout: &LayoutService,
     width: u16,
     text: String,
     wrap_mode: TextWrapMode,
     params: Option<&RichTextParams>,
   ) -> u16 {
-    layout
-      .get_draw_text_size(&DrawTextParams {
-        text,
-        params: params.cloned(),
-        wrap_mode,
-        max_width: Some(width),
-        ..Default::default()
-      })
-      .height
-      .max(1)
+    crate::host_engine::services::measure_draw_text_size(&DrawTextParams {
+      text,
+      params: params.cloned(),
+      wrap_mode,
+      max_width: Some(width),
+      ..Default::default()
+    })
+    .height
+    .max(1)
   }
 
   /// Return enabled game warnings using physical terminal dimensions and startup reservations.
@@ -1616,7 +1627,7 @@ impl GameListUi {
   fn draw_info_separator(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     width: u16,
     y: &mut u16,
@@ -1639,7 +1650,7 @@ impl GameListUi {
   fn draw_info_value(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     width: u16,
     y: &mut u16,
@@ -1674,9 +1685,10 @@ impl GameListUi {
     params: &RichTextParams,
   ) {
     let label_text = format!("f%<fg:bright_blue>{}</fg>", label);
-    let label_width = context.layout.get_text_width(&label_text, None).min(width);
+    let label_width =
+      crate::host_engine::services::measure_text_width(&label_text, None).min(width);
     context.render.draw_text(
-      context.canvas,
+      context.layers,
       layer,
       &DrawTextParams {
         y: *y,
@@ -1688,7 +1700,7 @@ impl GameListUi {
     );
     if label_width < width {
       context.render.draw_text(
-        context.canvas,
+        context.layers,
         layer,
         &DrawTextParams {
           x: label_width,
@@ -1708,7 +1720,7 @@ impl GameListUi {
   fn draw_info_warning(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     width: u16,
     y: &mut u16,
@@ -1734,7 +1746,7 @@ impl GameListUi {
   fn draw_info_description_label(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     y: &mut u16,
     i18n: &I18nService,
@@ -1781,11 +1793,9 @@ impl GameListUi {
     };
     context
       .render
-      .draw_text(context.canvas, layer, &draw_params);
+      .draw_text(context.layers, layer, &draw_params);
     *y = (*y).saturating_add(
-      context
-        .layout
-        .get_draw_text_size(&draw_params)
+      crate::host_engine::services::measure_draw_text_size(&draw_params)
         .height
         .max(1),
     );
@@ -2042,7 +2052,19 @@ impl GameListUi {
     let mut current_width = 0usize;
     let limit = max_width as usize;
     for item in items {
-      let item_w = UnicodeWidthStr::width(rich.visible_text(&item, Some(&params)).as_str());
+      let item_w = UnicodeWidthStr::width(
+        rich
+          .visible_text(
+            &item,
+            if item.starts_with("f%") || item.starts_with(r"\f") {
+              TextMode::Auto
+            } else {
+              TextMode::Rich
+            },
+            Some(&params),
+          )
+          .as_str(),
+      );
       let gap = usize::from(current_width > 0) * 2;
       if current_width > 0 && current_width.saturating_add(gap).saturating_add(item_w) > limit {
         lines.push(String::new());
@@ -2104,7 +2126,7 @@ mod tests {
     let mut ui = GameListUi::init(&hit_area, &text_input, &scroll_box);
     let mut layout = LayoutService::new();
     layout.resize_physical(110, 40);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut render = RenderService::new();
     let mut i18n = I18nService::new();
     i18n.insert_runtime_namespace(
@@ -2140,13 +2162,9 @@ mod tests {
         false,
         None,
       );
-      if let Some(slice) = canvas.layer_mut(layer) {
-        slice.spec.hit_rank = usize::MAX;
-        slice.spec.event_passthrough = true;
-      }
       ui.render(&mut GameListRenderContext {
         render: &mut render,
-        canvas: &mut canvas,
+        layers: &mut canvas,
         layer,
         layout: &layout,
         i18n: &i18n,
@@ -2254,7 +2272,7 @@ mod tests {
     let mut ui = GameListUi::init(&hit_area, &text_input, &scroll_box);
     let mut layout = LayoutService::new();
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut i18n = I18nService::new();
     let package = PackageService::new();
     let storage = StorageService::from_root_for_test(std::env::temp_dir());
@@ -2350,7 +2368,7 @@ mod tests {
         );
         let context = GameListRenderContext {
           render: &mut render,
-          canvas: &mut canvas,
+          layers: &mut canvas,
           layer,
           layout: &layout,
           i18n: &i18n,
@@ -2366,8 +2384,8 @@ mod tests {
         };
         let warnings = ui.info_warnings(&context, &entry);
         let expected_text = expected.map(|(w, h)| match language {
-          "zh_cn" => format!("该游戏需要至少 {w}x{h} 的终端尺寸才可以运行"),
-          _ => format!("This game requires a terminal size of at least {w}x{h} to run"),
+          "zh_cn" => format!("f%该游戏需要至少 {w}x{h} 的终端尺寸才可以运行"),
+          _ => format!("f%This game requires a terminal size of at least {w}x{h} to run"),
         });
         assert_eq!(warnings, expected_text.into_iter().collect::<Vec<_>>());
         let visible_height = ui.info_content_height(&context, 80);
@@ -2439,8 +2457,14 @@ mod tests {
     );
     let visible_score = |ui: &GameListUi| {
       let entry = &ui.entries[0];
+      let text = entry.best_string.as_ref().unwrap();
       RichTextService::new().visible_text(
-        entry.best_string.as_ref().unwrap(),
+        text,
+        if text.starts_with("f%") || text.starts_with(r"\f") {
+          TextMode::Auto
+        } else {
+          TextMode::Rich
+        },
         Some(&GameListUi::best_rich_params(entry)),
       )
     };
@@ -2532,7 +2556,7 @@ mod tests {
     }
     let mut layout = LayoutService::new();
     layout.resize_physical(110, 40);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut render = RenderService::new();
     let mut i18n = I18nService::new();
     i18n.load_embedded_fallback();
@@ -2555,13 +2579,9 @@ mod tests {
           false,
           None,
         );
-        if let Some(slice) = canvas.layer_mut(layer) {
-          slice.spec.hit_rank = usize::MAX;
-          slice.spec.event_passthrough = true;
-        }
         ui.render(&mut GameListRenderContext {
           render: &mut render,
-          canvas: &mut canvas,
+          layers: &mut canvas,
           layer,
           layout: &layout,
           i18n: &i18n,

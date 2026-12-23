@@ -198,7 +198,7 @@ impl LuaSessionController {
   pub(super) fn replay_draw_commands(
     &mut self,
     render: &mut tg_service_render::RenderService,
-    canvas: &mut tg_service_canvas::CanvasService,
+    canvas: &mut tg_service_layer::LayerService,
   ) -> Result<(), LuaSessionError> {
     self.session.as_mut().map_or(Ok(()), |session| {
       session.replay_draw_commands(render, canvas)
@@ -355,7 +355,7 @@ macro_rules! session_operations {
     pub fn replay_draw_commands(
       &mut self,
       render: &mut tg_service_render::RenderService,
-      canvas: &mut tg_service_canvas::CanvasService,
+      canvas: &mut tg_service_layer::LayerService,
     ) -> Result<(), LuaSessionError> {
       self.controller.replay_draw_commands(render, canvas)
     }

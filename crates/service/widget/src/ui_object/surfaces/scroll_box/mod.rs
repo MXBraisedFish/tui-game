@@ -23,7 +23,7 @@ pub use self::types::{
 use super::surface::{ResolvedScrollBoxLayout, SurfaceId};
 use crate::UiObjectPool;
 use tg_core_input::{MouseEvent, MouseEventKind};
-use tg_service_canvas::CanvasService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 
 /// The public entry point for scroll box operations.
@@ -771,7 +771,7 @@ impl ScrollBoxService {
   pub fn route_mouse_event(
     &self,
     pool: &mut UiObjectPool,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     layout: &LayoutService,
     event: MouseEvent,
   ) -> bool {
@@ -807,7 +807,7 @@ impl ScrollBoxService {
   fn route_wheel(
     &self,
     pool: &mut UiObjectPool,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     layout: &LayoutService,
     event: MouseEvent,
   ) -> bool {
@@ -849,7 +849,7 @@ impl ScrollBoxService {
   fn route_press(
     &self,
     pool: &mut UiObjectPool,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     layout: &LayoutService,
     event: MouseEvent,
   ) -> bool {
@@ -1235,7 +1235,7 @@ fn scrollbar_physical_rect(rect: Rect, viewport: Rect) -> Rect {
 
 fn find_scroll_box_for_interaction(
   pool: &UiObjectPool,
-  canvas: &CanvasService,
+  canvas: &LayerService,
   _layout: &LayoutService,
   x: u16,
   y: u16,
@@ -1260,7 +1260,7 @@ mod tests {
   use super::*;
   use crate::{SliceOptions, SliceService};
   use tg_core_input::{MouseButton, ScrollDirection};
-  use tg_service_canvas::CanvasService;
+  use tg_service_layer::LayerService;
 
   #[test]
   fn create_rejects_zero_wheel_step_and_allows_horizontal_overflow() {
@@ -1506,7 +1506,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
 
@@ -1569,7 +1569,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
 
@@ -1610,7 +1610,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
 
@@ -1667,7 +1667,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
 
@@ -1713,7 +1713,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
 

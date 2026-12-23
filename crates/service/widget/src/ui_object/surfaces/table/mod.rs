@@ -14,7 +14,7 @@ pub use self::types::{
 };
 use crate::UiObjectPool;
 pub use grid::{GridAlign, GridAlignment, GridLimit, TableGrid, TableGridOptions};
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_render::{BoxGridEdge, BoxGridGlyphs, BoxGridStyle, RenderService};
 use tg_service_text_layout::{self as text_layout, DrawTextParams, TextWrapMode};
 
@@ -134,7 +134,7 @@ impl TableService {
   pub fn draw(
     &self,
     pool: &UiObjectPool,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     params: TableDrawParams<'_>,
   ) -> bool {
@@ -144,7 +144,7 @@ impl TableService {
   fn draw_to(
     &self,
     pool: &UiObjectPool,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     target: LayerId,
     params: TableDrawParams<'_>,
   ) -> bool {
@@ -304,7 +304,7 @@ impl TableService {
 
   fn draw_row(
     &self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     target: LayerId,
     position: TablePosition,
     columns: &[EffectiveColumn],
@@ -358,7 +358,7 @@ impl TableService {
 
   fn draw_cell(
     &self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     target: LayerId,
     position: TablePosition,
     height: u16,
@@ -410,7 +410,7 @@ impl TableService {
 
   fn draw_vertical(
     &self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     target: LayerId,
     x: u16,
     y: u16,
@@ -424,7 +424,7 @@ impl TableService {
 
   fn draw_header_line(
     &self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     target: LayerId,
     x: u16,
     y: u16,
@@ -445,7 +445,7 @@ impl TableService {
 
   fn draw_full_border_line(
     &self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     target: LayerId,
     position: TablePosition,
     columns: &[EffectiveColumn],
@@ -461,7 +461,7 @@ impl TableService {
     self.draw_plain(canvas, target, x, y, &line);
   }
 
-  fn draw_plain(&self, canvas: &mut CanvasService, target: LayerId, x: u16, y: u16, text: &str) {
+  fn draw_plain(&self, canvas: &mut LayerService, target: LayerId, x: u16, y: u16, text: &str) {
     self.draw_text(
       canvas,
       target,
@@ -475,7 +475,7 @@ impl TableService {
     );
   }
 
-  fn draw_text(&self, canvas: &mut CanvasService, target: LayerId, params: &DrawTextParams) {
+  fn draw_text(&self, canvas: &mut LayerService, target: LayerId, params: &DrawTextParams) {
     RenderService::new().draw_text(canvas, target, params);
   }
 }
@@ -764,7 +764,7 @@ fn pad_rich_text(text: &str, left: usize, right: usize) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use tg_service_canvas::CanvasService;
+  use tg_service_layer::LayerService;
 
   #[test]
   fn right_aligned_cells_preserve_a_literal_rich_text_header() {
@@ -839,7 +839,7 @@ mod tests {
     let (service, mut pool, id) = table();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(20, 10);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let layer = pool.prepare_canvas(&mut canvas, &layout);
     let mut rows = vec![TableRow::from_texts(["abc", "two"])];
     for width in [11, 14, 14] {
@@ -894,7 +894,7 @@ mod tests {
     let (service, pool, id) = table();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(20, 10);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let primary = pool.prepare_canvas(&mut canvas, &layout);
     let rows = vec![TableRow::from_texts(["one", "two"])];
     assert!(service.draw(
@@ -920,7 +920,7 @@ mod tests {
     let (service, pool, id) = table_with_border_style(TableBorderStyle::Double);
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(20, 10);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let primary = pool.prepare_canvas(&mut canvas, &layout);
     assert!(service.draw(
       &pool,
@@ -948,7 +948,7 @@ mod tests {
     let (service, pool, id) = table_with_border_style(TableBorderStyle::DoubleOuterSingleInner);
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(20, 10);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let primary = pool.prepare_canvas(&mut canvas, &layout);
     assert!(service.draw(
       &pool,

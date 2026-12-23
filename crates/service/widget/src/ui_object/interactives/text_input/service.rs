@@ -11,7 +11,7 @@ use super::types::{
   TextInputRenderParams,
 };
 use crate::UiObjectPool;
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 
 const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -91,7 +91,7 @@ impl TextInputService {
     id: TextInputId,
     layer: LayerId,
     params: &TextInputRenderParams,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> Option<(u16, u16)> {
     self.render_at(
       pool,
@@ -117,7 +117,7 @@ impl TextInputService {
   /// # Examples
   ///
   /// ```rust
-  /// use tg_service_canvas::CanvasService;
+  /// use tg_service_layer::LayerService;
   /// use tg_service_layout::{LayoutService, Rect};
   /// use tg_service_widget::{TextInputOptions, TextInputRenderParams, TextInputService, UiObjectPool};
   /// let mut pool = UiObjectPool::new();
@@ -125,7 +125,7 @@ impl TextInputService {
   /// let id = input.create(&mut pool, TextInputOptions { initial_text: "ab".into(), ..Default::default() });
   /// let mut layout = LayoutService::new();
   /// layout.resize_physical(20, 10);
-  /// let mut canvas = CanvasService::new();
+  /// let mut canvas = LayerService::new();
   /// let primary = pool.prepare_canvas(&mut canvas, &layout);
   /// let params = TextInputRenderParams { rect: Rect { x: 0, y: 0, width: 4, height: 1 }, ..Default::default() };
   /// input.render_at(&mut pool, id, primary, (-1, 0), &params, &mut canvas);
@@ -138,7 +138,7 @@ impl TextInputService {
     layer: LayerId,
     position: (i32, i32),
     params: &TextInputRenderParams,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> Option<(u16, u16)> {
     self.render_target(
       pool,
@@ -244,7 +244,7 @@ impl TextInputService {
     pool: &mut UiObjectPool,
     id: TextInputId,
     params: &TextInputRenderParams,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     surface: LayerOrigin,
   ) -> Option<(u16, u16)> {
     if params.rect.width == 0 || params.rect.height == 0 {
@@ -259,7 +259,7 @@ impl TextInputService {
     };
     let position = surface.origin;
     let Some((physical_rect, parent_origin, surface_rank)) =
-      canvas.layer_hit_rect_at(surface.layer, position, size)
+      pool.layer_hit_rect_at(canvas, surface.layer, position, size)
     else {
       if let Some(state) = pool.text_inputs.inputs.get_mut(&id) {
         state.hit = None;
@@ -508,7 +508,7 @@ mod tests {
   use super::*;
   use tg_service_layout::{LayoutService, Rect};
 
-  fn test_canvas() -> (CanvasService, LayoutService) {
+  fn test_canvas() -> (LayerService, LayoutService) {
     let mut layout = LayoutService::new();
     layout.resize_physical(80, 24);
     layout.set_developer_viewport(Rect {
@@ -518,7 +518,7 @@ mod tests {
       height: 12,
     });
 
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     (canvas, layout)
   }
@@ -596,7 +596,7 @@ mod tests {
 
   #[test]
   fn host_cursor_stays_in_physical_coordinates_and_zero_rect_hides_it() {
-    use tg_service_canvas::{LayerBand, LayerGroupId};
+    use tg_service_layer::{LayerBand, LayerGroupId};
 
     let (mut canvas, layout) = test_canvas();
     let mut pool = UiObjectPool::new();

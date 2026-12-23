@@ -9,13 +9,13 @@ use std::{
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tg_core_style::{ComposedCell, ComposedFrame};
-use tg_service_canvas::CanvasService;
+use tg_service_compositor::FrameCompositor;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{
   LuaService, LuaSession, LuaSessionError, LuaSessionKind, LuaSessionSpec, LuaSessionState,
 };
 use tg_service_render::RenderService;
-use tg_service_render_pipeline::FrameCompositor;
 
 struct Deployment(PathBuf);
 impl Drop for Deployment {
@@ -26,7 +26,7 @@ impl Drop for Deployment {
 
 struct Harness {
   session: LuaSession,
-  canvas: CanvasService,
+  canvas: LayerService,
   layout: LayoutService,
   _deployment: Deployment,
 }
@@ -69,7 +69,7 @@ impl Harness {
     });
     Self {
       session,
-      canvas: CanvasService::new(),
+      canvas: LayerService::new(),
       layout,
       _deployment: deployment,
     }
@@ -90,8 +90,8 @@ impl Harness {
       })
       .unwrap();
     let host_layer = self.canvas.ensure_primary_layer(
-      tg_service_canvas::LayerGroupId::HOST_CHROME,
-      tg_service_canvas::LayerBand::HostChrome,
+      tg_service_layer::LayerGroupId::HOST_CHROME,
+      tg_service_layer::LayerBand::HostChrome,
       0,
       false,
       None,

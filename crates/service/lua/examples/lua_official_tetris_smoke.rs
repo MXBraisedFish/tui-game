@@ -10,8 +10,8 @@ use std::{
   time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tg_service_async::{AsyncRuntime, TaskStatusEvent};
-use tg_service_canvas::CanvasService;
 use tg_service_file::FileEvent;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Size};
 use tg_service_log::LogService;
 use tg_service_lua::{
@@ -243,7 +243,7 @@ fn check_package(root: &Path, locale: &str) {
   }
 
   let mut layout = LayoutService::new();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut render = RenderService::new();
   session.update().unwrap();
   for width in [100, 116, 102, 120, 100] {
@@ -268,7 +268,7 @@ fn check_package(root: &Path, locale: &str) {
     session
       .replay_draw_commands(&mut render, &mut canvas)
       .expect("replay official Tetris frame");
-    let viewport = canvas.group_viewport(tg_service_canvas::LayerGroupId::DEFAULT_SESSION);
+    let viewport = canvas.group_viewport(tg_service_layer::LayerGroupId::DEFAULT_SESSION);
     assert_eq!(
       Size {
         width: viewport.width,

@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, StorageScan, StorageService,
   TableBorderMode, TableColumn, TableDrawParams, TableId, TableOptions, TableOverflow, TableRow,
   TableService, TableStyle, USAGE_PATHS, UiEvent, UiObjectPool, UiObjectPoolOwner,
@@ -263,7 +263,7 @@ impl StorageManagementViewUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -362,7 +362,7 @@ impl StorageManagementViewUi {
       .max(layout.developer_width().min(48));
 
     let title = i18n.get_runtime_text(NS, "storage_management_view.title");
-    let title_w = layout.get_text_width(&title, None);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None);
     let title_x =
       viewport
         .x
@@ -370,7 +370,7 @@ impl StorageManagementViewUi {
     let title_y = viewport.y.saturating_add(1);
 
     let hint = self.hint(i18n);
-    let hint_w = layout.get_text_width(&hint, Some(&params));
+    let hint_w = crate::host_engine::services::measure_text_width(&hint, Some(&params));
     let hint_x =
       viewport
         .x
@@ -380,7 +380,7 @@ impl StorageManagementViewUi {
       .saturating_add(layout.developer_height().saturating_sub(1));
 
     let tip = i18n.get_runtime_text(NS, "storage_management_view.tip");
-    let tip_w = layout.get_text_width(&tip, None);
+    let tip_w = crate::host_engine::services::measure_text_width(&tip, None);
     let tip_x = viewport
       .x
       .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, tip_w, 0));
@@ -389,8 +389,13 @@ impl StorageManagementViewUi {
     let name_col = self
       .rows
       .iter()
-      .map(|row| layout.get_text_width(&i18n.get_runtime_text(NS, row.label_key), None))
-      .chain([layout.get_text_width(
+      .map(|row| {
+        crate::host_engine::services::measure_text_width(
+          &i18n.get_runtime_text(NS, row.label_key),
+          None,
+        )
+      })
+      .chain([crate::host_engine::services::measure_text_width(
         &i18n.get_runtime_text(NS, "storage_management_view.name"),
         None,
       )])
@@ -400,8 +405,10 @@ impl StorageManagementViewUi {
     let size_col = self
       .rows
       .iter()
-      .map(|row| layout.get_text_width(&self.format_size(row.bytes, i18n), None))
-      .chain([layout.get_text_width(
+      .map(|row| {
+        crate::host_engine::services::measure_text_width(&self.format_size(row.bytes, i18n), None)
+      })
+      .chain([crate::host_engine::services::measure_text_width(
         &i18n.get_runtime_text(NS, "storage_management_view.size"),
         None,
       )])
@@ -411,8 +418,8 @@ impl StorageManagementViewUi {
     let desired_path = self
       .rows
       .iter()
-      .map(|row| layout.get_text_width(&row.display_path, None))
-      .chain([layout.get_text_width(
+      .map(|row| crate::host_engine::services::measure_text_width(&row.display_path, None))
+      .chain([crate::host_engine::services::measure_text_width(
         &i18n.get_runtime_text(NS, "storage_management_view.path"),
         None,
       )])
@@ -465,7 +472,7 @@ impl StorageManagementViewUi {
   fn draw_content(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     positions: &StorageManagementViewLayout,
     i18n: &I18nService,
@@ -507,7 +514,7 @@ impl StorageManagementViewUi {
 
   fn draw_table(
     &mut self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     positions: &StorageManagementViewLayout,
     i18n: &I18nService,
@@ -618,7 +625,7 @@ impl StorageManagementViewUi {
   fn draw_text(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     x: u16,
     y: u16,
@@ -631,14 +638,14 @@ impl StorageManagementViewUi {
   fn draw_text_with_params(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     x: u16,
     y: u16,
     text: impl Into<String>,
     params: Option<RichTextParams>,
   ) {
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {

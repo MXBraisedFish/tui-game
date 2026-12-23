@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::{LuaDrawCommand, LuaDrawTarget};
-use tg_service_canvas::{CanvasService, CellEffectChange};
+use tg_service_canvas::CellEffectChange;
+use tg_service_layer::LayerService;
 use tg_service_layout::Size;
 use tg_service_render::RenderService;
 use tg_service_text_layout::{self as text_layout, LayoutLine, TextAlign};
@@ -160,7 +161,7 @@ impl LuaObjectPool {
   pub fn replay_draw_commands(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     commands: Vec<LuaDrawCommand>,
   ) -> mlua::Result<()> {
     if commands
@@ -208,8 +209,7 @@ impl LuaObjectPool {
           }
         }
       } else {
-        let mut buffer =
-          tg_service_render_pipeline::FrameCompositor::new().compose_group(canvas, group);
+        let mut buffer = tg_service_compositor::FrameCompositor::new().compose_group(canvas, group);
         for effect in &canvas_rust_effects {
           effect.apply_to_buffer(&mut buffer, (0, 0));
         }
@@ -223,7 +223,7 @@ impl LuaObjectPool {
   // The staged changes use the composed cell's original owner, including flattened children.
   pub(crate) fn apply_rust_slice_effect(
     &mut self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     effect: &RustEffectStep,
     budget: &mut crate::api::ShaderWorkBudget,
   ) -> Result<(), String> {
@@ -231,14 +231,14 @@ impl LuaObjectPool {
       return Ok(());
     };
     let mut subtree;
-    let (buffer, offset) = if canvas.layer_descendants(layer).is_empty() {
+    let (buffer, offset) = if canvas.descendant_layers(layer).is_empty() {
       let Some(target) = canvas.cell_effect_buffer(layer) else {
         return Ok(());
       };
       target
     } else {
       let Some(composed) =
-        tg_service_render_pipeline::FrameCompositor::new().compose_layer_subtree(canvas, layer)
+        tg_service_compositor::FrameCompositor::new().compose_layer_subtree(canvas, layer)
       else {
         return Ok(());
       };
@@ -262,7 +262,7 @@ impl LuaObjectPool {
 
   pub(crate) fn prepare_draw_commands(
     &mut self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     commands: Vec<LuaDrawCommand>,
   ) -> Vec<ReplayStep> {
     let mut grouped = std::mem::take(&mut self.scene.grouped);
@@ -781,7 +781,7 @@ impl LuaObjectPool {
   pub(crate) fn replay_step(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     step: ReplayStep,
     skipped: &mut usize,
   ) {
@@ -800,7 +800,11 @@ impl LuaObjectPool {
             && let Some(child_layer) = self.ui.slice_layer(id)
             && let Some(parent_layer) = self.resolve_target_layer(placement.parent)
           {
-            canvas.flatten_layer_into(child_layer, parent_layer);
+            tg_service_compositor::FrameCompositor::new().flatten_layer_into(
+              canvas,
+              child_layer,
+              parent_layer,
+            );
             canvas.set_layer_visible(child_layer, false);
           }
           self.ui.end_pointer_scope();
@@ -808,7 +812,7 @@ impl LuaObjectPool {
       }
       ReplayStep::SliceText(id, origin, align, lines) if *skipped == 0 => {
         if let Some(layer) = self.ui.slice_layer(id) {
-          canvas.draw_layout_lines(layer, origin.0, origin.1, align, &lines);
+          render.draw_layout_lines(canvas, layer, origin.0, origin.1, align, &lines);
         }
       }
       ReplayStep::Draw(command) if *skipped == 0 => self.replay_command(render, canvas, command),
@@ -829,7 +833,7 @@ impl LuaObjectPool {
     false
   }
 
-  fn begin_embedded(&mut self, id: SliceId, canvas: &mut CanvasService) -> bool {
+  fn begin_embedded(&mut self, id: SliceId, canvas: &mut LayerService) -> bool {
     let Some(placement) = self.surface_placements.get(&id).copied() else {
       return false;
     };
@@ -846,11 +850,14 @@ impl LuaObjectPool {
         return false;
       };
       let Some(child_layer) =
-        canvas.create_embedded_layer(parent_layer, view.clip, view.origin, view.rank, None, false)
+        canvas.create_embedded_layer(parent_layer, view.clip, view.origin, None, false)
       else {
         self.ui.end_pointer_scope();
         return false;
       };
+      self
+        .ui
+        .set_layer_pointer_meta(child_layer, view.rank, false);
       child_layer
     } else {
       let service = SliceService::new();
@@ -888,21 +895,26 @@ impl LuaObjectPool {
         return false;
       }
       let passthrough = service.event_passthrough(&self.ui, id).unwrap_or(false);
+      let parent_rank = self
+        .ui
+        .layer_pointer_meta(parent_layer)
+        .map_or(0, |meta| meta.hit_rank);
       if !passthrough {
-        self.ui.register_pointer_region(parent_geom.hit_rank, clip);
+        self.ui.register_pointer_region(parent_rank, clip);
       }
       let Some(child_layer) = canvas.create_embedded_layer(
         parent_layer,
         clip,
         (origin.0 as i32, origin.1 as i32),
-        parent_geom.hit_rank,
         service.background(&self.ui, id).flatten(),
         service.is_opaque(&self.ui, id),
       ) else {
         self.ui.end_pointer_scope();
         return false;
       };
-      canvas.set_layer_event_passthrough(child_layer, passthrough);
+      self
+        .ui
+        .set_layer_pointer_meta(child_layer, parent_rank, passthrough);
       child_layer
     };
     self.ui.bind_slice_layer(id, child_layer);
@@ -925,7 +937,7 @@ impl LuaObjectPool {
   fn replay_command(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     command: LuaDrawCommand,
   ) {
     match command {
@@ -938,7 +950,8 @@ impl LuaObjectPool {
           return;
         };
         for run in &runs {
-          canvas.draw_styled_text(
+          render.draw_styled_text(
+            canvas,
             layer,
             x.saturating_add(run.dx),
             y.saturating_add(run.dy),
@@ -1047,17 +1060,16 @@ mod tests {
     CompiledCellShader, LuaEffectScope, NativeEffectPass, NativePattern, ShaderCellFilter,
   };
   use std::time::{Duration, Instant};
-  use tg_service_canvas::{
-    CanvasCell, CellEffectRegion, CellSurface, LayerBand, LayerGroupId, LayerSpec,
-  };
-  use tg_service_render_pipeline::FrameCompositor;
+  use tg_service_canvas::{CanvasCell, CellEffectRegion, CellSurface};
+  use tg_service_compositor::FrameCompositor;
+  use tg_service_layer::{LayerBand, LayerGroupId, LayerId, LayerSpec};
 
   #[test]
   fn clipped_leaf_and_occluded_subtree_passes_commit_atomically() {
     let group = LayerGroupId::DEFAULT_SESSION;
     for nested in [false, true] {
       let mut pool = LuaObjectPool::new();
-      let mut canvas = CanvasService::new();
+      let mut canvas = LayerService::new();
       canvas.resize_physical(8, 2);
       let mut rect = canvas.group_viewport(group);
       let root = canvas.create_layer(LayerSpec::new(group, LayerBand::Session, rect));
@@ -1162,10 +1174,10 @@ mod tests {
       assert!(!canvas.layer(root).unwrap().buffer.is_written(5, 0));
       let composed = compositor.compose_group(&canvas, group);
       let snapshot = canvas.snapshot_cells(group, &composed);
-      let cell = |id, x| {
+      let cell = |id: LayerId, x| {
         snapshot
           .cells(
-            Some(CellSurface(id)),
+            Some(CellSurface(id.0)),
             CellEffectRegion {
               x,
               y: 0,

@@ -4,8 +4,8 @@ use std::path::Path;
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect,
+  ActionMapEntry, BorderStyle, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
+  HitAreaService, I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect,
   RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextInputCursorShape,
   TextInputEvent, TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams, UiEvent,
   UiObjectPool, UiObjectPoolOwner,
@@ -521,7 +521,7 @@ impl ExportSettingsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -534,9 +534,9 @@ impl ExportSettingsUi {
     let params = Self::key_params();
 
     let title = i18n.get_runtime_text(NS, "export_settings.title");
-    let title_w = layout.get_text_width(&title, None).min(size.width);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None).min(size.width);
     if size.width > 0 && size.height > 1 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -620,19 +620,24 @@ impl ExportSettingsUi {
     let name_placeholder = i18n.get_runtime_text(NS, "export_settings.set.name.default");
     let path_placeholder = i18n.get_runtime_text(NS, "export_settings.set.path.default");
 
-    let name_label_w = layout.get_text_width(&name_label, None);
-    let name_valid_w = layout.get_text_width(&name_valid_label, Some(&params));
+    let name_label_w = crate::host_engine::services::measure_text_width(&name_label, None);
+    let name_valid_w =
+      crate::host_engine::services::measure_text_width(&name_valid_label, Some(&params));
     let name_line_w = name_label_w + 1 + name_valid_w;
 
-    let path_label_w = layout.get_text_width(&path_label, None);
-    let path_valid_w = layout.get_text_width(&path_valid_label, Some(&params));
+    let path_label_w = crate::host_engine::services::measure_text_width(&path_label, None);
+    let path_valid_w =
+      crate::host_engine::services::measure_text_width(&path_valid_label, Some(&params));
     let path_line_w = path_label_w + 1 + path_valid_w;
 
-    let name_hint_w = layout.get_text_width(&name_hint_raw, Some(&params));
-    let path_hint_w = layout.get_text_width(&path_hint_raw, Some(&params));
+    let name_hint_w =
+      crate::host_engine::services::measure_text_width(&name_hint_raw, Some(&params));
+    let path_hint_w =
+      crate::host_engine::services::measure_text_width(&path_hint_raw, Some(&params));
 
     let type_line_plain = format!("❯ {} [{}]", type_label, format_label);
-    let type_line_w = layout.get_text_width(&type_line_plain, Some(&params));
+    let type_line_w =
+      crate::host_engine::services::measure_text_width(&type_line_plain, Some(&params));
 
     let margin = if size.width >= 64 {
       32
@@ -690,7 +695,7 @@ impl ExportSettingsUi {
     let name_focused = text_input.is_focused(&self.objects, self.name_input_id);
     let path_focused = text_input.is_focused(&self.objects, self.path_input_id);
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -720,7 +725,7 @@ impl ExportSettingsUi {
       None,
     );
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -748,7 +753,7 @@ impl ExportSettingsUi {
       canvas,
     );
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -762,7 +767,7 @@ impl ExportSettingsUi {
       },
     );
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -792,7 +797,7 @@ impl ExportSettingsUi {
       None,
     );
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -820,7 +825,7 @@ impl ExportSettingsUi {
       canvas,
     );
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -839,7 +844,7 @@ impl ExportSettingsUi {
     } else {
       "white"
     };
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -907,11 +912,12 @@ impl ExportSettingsUi {
     }
 
     let hint = self.bottom_hint(i18n);
-    let hint_w = layout.get_text_width(&hint, Some(&params)).min(size.width);
+    let hint_w =
+      crate::host_engine::services::measure_text_width(&hint, Some(&params)).min(size.width);
     let hint_x = size.width.saturating_sub(hint_w) / 2;
     let hint_y = size.height.saturating_sub(1);
     if size.width > 0 && size.height > 0 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -1116,7 +1122,7 @@ mod tests {
     ui.start(ExportType::Data, dir.clone(), &text_input);
 
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
     let i18n = I18nService::new();
     for (w, h) in [(80u16, 24u16), (36, 16), (14, 12), (6, 6)] {

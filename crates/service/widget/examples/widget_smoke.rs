@@ -34,7 +34,7 @@ fn main() {
   ));
   let mut layout = tg_service_layout::LayoutService::new();
   layout.resize_physical(40, 20);
-  let mut canvas = tg_service_canvas::CanvasService::new();
+  let mut canvas = tg_service_layer::LayerService::new();
   canvas.begin_frame(&layout);
   let primary = pool.prepare_canvas(&mut canvas, &layout);
   assert!(hitboxes.render_at(
@@ -218,7 +218,7 @@ fn main() {
 fn table_grid() {
   use std::{num::NonZeroU16, time::Duration};
   use tg_core_style::parse_text_color;
-  use tg_service_canvas::CanvasService;
+  use tg_service_layer::LayerService;
   use tg_service_layout::{LayoutService, Size};
   use tg_service_widget::{GridAlign, GridAlignment, GridLimit, TableGrid, TableGridOptions};
 
@@ -248,11 +248,11 @@ fn table_grid() {
   );
   let mut layout = LayoutService::new();
   layout.resize_physical(12, 8);
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   let primary = canvas.ensure_primary_layer(
-    tg_service_canvas::LayerGroupId::DEFAULT_SESSION,
-    tg_service_canvas::LayerBand::Session,
+    tg_service_layer::LayerGroupId::DEFAULT_SESSION,
+    tg_service_layer::LayerBand::Session,
     0,
     true,
     None,
@@ -274,7 +274,7 @@ fn pointer_passthrough() {
   let mut pool = UiObjectPool::new();
   let mut layout = tg_service_layout::LayoutService::new();
   layout.resize_physical(20, 10);
-  let mut canvas = tg_service_canvas::CanvasService::new();
+  let mut canvas = tg_service_layer::LayerService::new();
   canvas.begin_frame(&layout);
   let primary = pool.prepare_canvas(&mut canvas, &layout);
   let service = HitAreaService::new();

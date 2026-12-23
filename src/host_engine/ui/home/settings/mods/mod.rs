@@ -8,15 +8,15 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, ImageConvertParams, KeyState, LayerId,
-  LayoutService, LogService, MouseButton, Overflow, PackageAsset, PackageId, PackageListEntry,
+  ActionMapEntry, BorderStyle, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
+  HitAreaService, I18nService, ImageConvertParams, KeyState, LayerId, LayerService, LayoutService,
+  LogService, MouseButton, Overflow, PackageAsset, PackageId, PackageListEntry,
   PackagePreviewCache, PackageService, Rect, RenderService, RichTextParams, RichTextService,
   RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxId, ScrollBoxOptions, ScrollBoxService,
   ScrollbarPolicy, ScrollbarVisibility, StorageService, TerminalColor, TextAlign, TextColor,
   TextInputCursorShape, TextInputEvent, TextInputId, TextInputMode, TextInputOptions,
-  TextInputRenderParams, TextInputService, TextStyle, UiEvent, UiObjectPool, UiObjectPoolOwner,
-  package_image_convert_mode,
+  TextInputRenderParams, TextInputService, TextMode, TextStyle, UiEvent, UiObjectPool,
+  UiObjectPoolOwner, package_image_convert_mode,
 };
 
 pub mod game;
@@ -57,7 +57,7 @@ pub(crate) struct PackageListRenderContext<'a> {
   /// The &'a mut render service instance used by this owner.
   pub(crate) render: &'a mut RenderService,
   /// The &'a mut canvas service instance used by this owner.
-  pub(crate) canvas: &'a mut CanvasService,
+  pub(crate) layers: &'a mut LayerService,
   /// The destination host layer slice.
   pub(crate) layer: LayerId,
   /// The &'a layout service instance used by this owner.
@@ -270,7 +270,7 @@ impl ModsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -290,15 +290,16 @@ impl ModsUi {
     let params = self.build_key_params();
     let viewport = layout.developer_viewport_rect();
     let title = i18n.get_runtime_text("mods", "mods.title");
-    let title_w = layout.get_text_width(&title, None);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None);
     let title_x =
       viewport
         .x
         .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, title_w, 0));
     let title_y = viewport.y.saturating_add(1);
     let menu_items = self.menu_items(i18n);
-    let menu_item_widths: [u16; MODS_MENU_LEN] =
-      std::array::from_fn(|i| layout.get_text_width(&menu_items[i], None));
+    let menu_item_widths: [u16; MODS_MENU_LEN] = std::array::from_fn(|i| {
+      crate::host_engine::services::measure_text_width(&menu_items[i], None)
+    });
     let menu_item_xs: [u16; MODS_MENU_LEN] = std::array::from_fn(|i| {
       viewport.x.saturating_add(layout.resolve_x(
         LayoutService::ALIGN_CENTER,
@@ -314,7 +315,7 @@ impl ModsUi {
       i18n.get_runtime_text("mods", "mods.action.confirm"),
       i18n.get_runtime_text("mods", "mods.action.back"),
     );
-    let hint_w = layout.get_text_width(&hint, Some(&params));
+    let hint_w = crate::host_engine::services::measure_text_width(&hint, Some(&params));
     let hint_x =
       viewport
         .x
@@ -404,13 +405,13 @@ impl ModsUi {
   fn draw_content(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     positions: &ModsLayout,
     i18n: &I18nService,
   ) {
     let title = i18n.get_runtime_text("mods", "mods.title");
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -423,7 +424,7 @@ impl ModsUi {
     );
     let menu_items = self.menu_items(i18n);
     for (i, item) in menu_items.iter().enumerate() {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -442,7 +443,7 @@ impl ModsUi {
       i18n.get_runtime_text("mods", "mods.action.confirm"),
       i18n.get_runtime_text("mods", "mods.action.back"),
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -997,7 +998,7 @@ impl PackageManagerCore {
       self.page_area,
       context.layer,
       context.layout.developer_viewport_rect(),
-      context.canvas,
+      context.layers,
     );
 
     let viewport = context.layout.developer_viewport_rect();
@@ -1021,7 +1022,7 @@ impl PackageManagerCore {
       info_content_height,
       context.layout,
     );
-    self.objects.prepare_canvas(context.canvas, context.layout);
+    self.objects.prepare_canvas(context.layers, context.layout);
 
     let info_scroll_y = context
       .scroll_box
@@ -1031,7 +1032,7 @@ impl PackageManagerCore {
     let input_cursor = self.draw_left_panel(context, &positions);
     self.draw_action_hint(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       context.i18n,
       context.text_input,
@@ -1044,7 +1045,7 @@ impl PackageManagerCore {
         self.flip_forward_area,
         context.layer,
         positions.flip_forward_rect,
-        context.canvas,
+        context.layers,
       );
     }
     if self.page < self.total_pages() && positions.flip_backward_rect.width > 0 {
@@ -1053,7 +1054,7 @@ impl PackageManagerCore {
         self.flip_backward_area,
         context.layer,
         positions.flip_backward_rect,
-        context.canvas,
+        context.layers,
       );
     }
     if positions.order_rect.width > 0 {
@@ -1062,7 +1063,7 @@ impl PackageManagerCore {
         self.order_area,
         context.layer,
         positions.order_rect,
-        context.canvas,
+        context.layers,
       );
     }
     if positions.sort_rect.width > 0 {
@@ -1071,7 +1072,7 @@ impl PackageManagerCore {
         self.sort_area,
         context.layer,
         positions.sort_rect,
-        context.canvas,
+        context.layers,
       );
     }
 
@@ -1098,7 +1099,7 @@ impl PackageManagerCore {
           width: positions.left_inner.width,
           height: positions.list_item_height,
         },
-        context.canvas,
+        context.layers,
       );
     }
 
@@ -1128,10 +1129,10 @@ impl PackageManagerCore {
     };
 
     let sort_text = self.sort_bar_text(i18n);
-    let order_w = layout
-      .get_text_width(&self.order_bar_text(i18n), None)
-      .saturating_add(2);
-    let sort_w = layout.get_text_width(&sort_text, None);
+    let order_w =
+      crate::host_engine::services::measure_text_width(&self.order_bar_text(i18n), None)
+        .saturating_add(2);
+    let sort_w = crate::host_engine::services::measure_text_width(&sort_text, None);
     let sort_bar_y = search_rect.y.saturating_add(1).min(
       left_inner
         .y
@@ -1196,18 +1197,18 @@ impl PackageManagerCore {
 
     let forward_label = i18n.get_runtime_text(ns, &self.kind.key("flip.forward"));
     let backward_label = i18n.get_runtime_text(ns, &self.kind.key("flip.backward"));
-    let forward_w = layout
-      .get_text_width(&forward_label, Some(&key_params))
-      .max(1)
-      .min(jump_rect.x.saturating_sub(left_inner.x));
+    let forward_w =
+      crate::host_engine::services::measure_text_width(&forward_label, Some(&key_params))
+        .max(1)
+        .min(jump_rect.x.saturating_sub(left_inner.x));
     let backward_max_w = left_inner
       .x
       .saturating_add(left_inner.width)
       .saturating_sub(total_page_x.saturating_add(1));
-    let backward_w = layout
-      .get_text_width(&backward_label, Some(&key_params))
-      .max(1)
-      .min(backward_max_w);
+    let backward_w =
+      crate::host_engine::services::measure_text_width(&backward_label, Some(&key_params))
+        .max(1)
+        .min(backward_max_w);
 
     let flip_forward_rect = Rect {
       x: left_inner.x,
@@ -1263,7 +1264,7 @@ impl PackageManagerCore {
       return None;
     }
     context.render.draw_border_rect(
-      context.canvas,
+      context.layers,
       context.layer,
       i32::from(pos.left_rect.x),
       i32::from(pos.left_rect.y),
@@ -1277,7 +1278,7 @@ impl PackageManagerCore {
     );
     self.draw_panel_title(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       pos.left_rect,
       &context.i18n.get_runtime_text(ns, &self.kind.key("list")),
@@ -1302,14 +1303,14 @@ impl PackageManagerCore {
           placeholder_fg: Some(TextColor::Terminal(TerminalColor::BrightBlack)),
           ..Default::default()
         },
-        context.canvas,
+        context.layers,
       )
     } else {
       None
     };
     self.draw_sort_separator(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       context.i18n,
       pos,
@@ -1329,12 +1330,10 @@ impl PackageManagerCore {
 
     if entries.is_empty() && pos.list_area_height > 0 && pos.left_inner.width > 0 {
       let text = context.i18n.get_runtime_text(ns, &self.kind.key("no.pack"));
-      let width = context
-        .layout
-        .get_text_width(&text, None)
-        .min(pos.left_inner.width);
-      context.render.draw_formatted_text(
-        context.canvas,
+      let width =
+        crate::host_engine::services::measure_text_width(&text, None).min(pos.left_inner.width);
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos
@@ -1366,8 +1365,8 @@ impl PackageManagerCore {
     let key_params =
       RichTextParams::from_action_map(&Self::action_map(self.kind), self.kind.prefix());
     if self.page > 1 && pos.flip_forward_rect.width > 0 {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos.flip_forward_rect.x,
@@ -1385,8 +1384,8 @@ impl PackageManagerCore {
       );
     }
     if self.page < total && pos.flip_backward_rect.width > 0 {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos.flip_backward_rect.x,
@@ -1429,14 +1428,14 @@ impl PackageManagerCore {
           text_align: TextAlign::Right,
           ..Default::default()
         },
-        context.canvas,
+        context.layers,
       )
     } else {
       None
     };
     if pos.left_inner.width > 0 && pos.left_inner.height > 0 {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos.page_separator_x,
@@ -1452,8 +1451,8 @@ impl PackageManagerCore {
         .saturating_add(pos.left_inner.width)
         .saturating_sub(pos.total_page_x);
       if total_max_w > 0 {
-        context.render.draw_formatted_text(
-          context.canvas,
+        context.render.draw_text(
+          context.layers,
           context.layer,
           &DrawTextParams {
             x: pos.total_page_x,
@@ -1488,8 +1487,8 @@ impl PackageManagerCore {
     let text_width = right_edge_x.saturating_sub(text_x);
 
     for row in 0..4 {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: marker_x,
@@ -1506,7 +1505,7 @@ impl PackageManagerCore {
 
     if icon_w > 0 {
       context.render.draw_filled_rect(
-        context.canvas,
+        context.layers,
         context.layer,
         i32::from(image_x),
         i32::from(y),
@@ -1577,8 +1576,8 @@ impl PackageManagerCore {
       ),
     ];
     for (row, text) in lines.into_iter().enumerate() {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: text_x,
@@ -1622,8 +1621,8 @@ impl PackageManagerCore {
       .saturating_add(pos.left_inner.width.saturating_sub(right_width));
     let text_width = right_x.saturating_sub(text_x);
 
-    context.render.draw_formatted_text(
-      context.canvas,
+    context.render.draw_text(
+      context.layers,
       context.layer,
       &DrawTextParams {
         x: marker_x,
@@ -1649,8 +1648,8 @@ impl PackageManagerCore {
       } else {
         entry.title.clone()
       };
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: text_x,
@@ -1671,8 +1670,8 @@ impl PackageManagerCore {
       } else {
         "bright_red"
       };
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: right_x,
@@ -1708,8 +1707,8 @@ impl PackageManagerCore {
         },
       )
     {
-      context.render.draw_formatted_text(
-        context.canvas,
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x,
@@ -1734,8 +1733,8 @@ impl PackageManagerCore {
     };
     for (row, line) in lines.iter().take(4).enumerate() {
       if line.trim_start().starts_with("f%") {
-        context.render.draw_formatted_text(
-          context.canvas,
+        context.render.draw_text(
+          context.layers,
           context.layer,
           &DrawTextParams {
             x,
@@ -1750,7 +1749,7 @@ impl PackageManagerCore {
         );
       } else {
         context.render.draw_styled_text(
-          context.canvas,
+          context.layers,
           context.layer,
           i32::from(x),
           i32::from(y.saturating_add(row as u16)),
@@ -1772,7 +1771,7 @@ impl PackageManagerCore {
       return;
     }
     context.render.draw_border_rect(
-      context.canvas,
+      context.layers,
       context.layer,
       i32::from(pos.right_rect.x),
       i32::from(pos.right_rect.y),
@@ -1786,7 +1785,7 @@ impl PackageManagerCore {
     );
     self.draw_panel_title(
       context.render,
-      context.canvas,
+      context.layers,
       context.layer,
       pos.right_rect,
       &context.i18n.get_runtime_text(ns, &self.kind.key("info")),
@@ -1798,12 +1797,10 @@ impl PackageManagerCore {
     let page_entries = self.page_entries();
     let Some(entry) = page_entries.get(self.selected_index) else {
       let text = context.i18n.get_runtime_text(ns, &self.kind.key("no.info"));
-      let width = context
-        .layout
-        .get_text_width(&text, None)
-        .min(pos.right_inner.width);
-      context.render.draw_formatted_text(
-        context.canvas,
+      let width =
+        crate::host_engine::services::measure_text_width(&text, None).min(pos.right_inner.width);
+      context.render.draw_text(
+        context.layers,
         context.layer,
         &DrawTextParams {
           x: pos
@@ -2031,7 +2028,7 @@ impl PackageManagerCore {
     y += 1;
     if let Some(info_layer) = self.objects.scroll_box_layer(self.info_scroll) {
       let _ = context.render.draw_text(
-        context.canvas,
+        context.layers,
         info_layer,
         &DrawTextParams {
           x: 0,
@@ -2118,7 +2115,7 @@ impl PackageManagerCore {
     line: &str,
     full_text_is_rich: bool,
     width: u16,
-    layout: &LayoutService,
+    _layout: &LayoutService,
     params: Option<&RichTextParams>,
   ) -> String {
     let source = if full_text_is_rich && !line.starts_with("f%") {
@@ -2132,7 +2129,8 @@ impl PackageManagerCore {
 
     let body = body.trim_end();
     let rich_body = format!("f%{}", body);
-    let text_width = layout.get_text_width(&rich_body, params).min(width);
+    let text_width =
+      crate::host_engine::services::measure_text_width(&rich_body, params).min(width);
     let padding = width.saturating_sub(text_width);
     let left = padding.saturating_add(1) / 2;
     let right = padding.saturating_sub(left);
@@ -2251,7 +2249,7 @@ impl PackageManagerCore {
     text: &str,
     params: Option<&RichTextParams>,
   ) {
-    let width = context.layout.get_text_width(text, params);
+    let width = crate::host_engine::services::measure_text_width(text, params);
     let x = area.rect.width.saturating_sub(width.min(area.rect.width)) / 2;
     self.draw_info_rich_text(
       context,
@@ -2278,8 +2276,8 @@ impl PackageManagerCore {
       return;
     }
     let max_width = area.rect.width.saturating_sub(position.x);
-    context.render.draw_formatted_text(
-      context.canvas,
+    context.render.draw_text(
+      context.layers,
       context.layer,
       &DrawTextParams {
         x: area.rect.x.saturating_add(position.x),
@@ -2322,8 +2320,8 @@ impl PackageManagerCore {
     let max_width = max_width
       .map(|limit| limit.min(clamped_width))
       .or(Some(clamped_width));
-    context.render.draw_formatted_text(
-      context.canvas,
+    context.render.draw_text(
+      context.layers,
       context.layer,
       &DrawTextParams {
         x: area.rect.x.saturating_add(position.x),
@@ -2359,7 +2357,7 @@ impl PackageManagerCore {
   fn draw_panel_title(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     rect: Rect,
     title: &str,
@@ -2367,7 +2365,7 @@ impl PackageManagerCore {
     if rect.width < 3 {
       return;
     }
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -2383,7 +2381,7 @@ impl PackageManagerCore {
   fn draw_sort_separator(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     pos: &PackageManagerLayout,
@@ -2398,7 +2396,7 @@ impl PackageManagerCore {
       .width()
       .min(pos.left_rect.width.saturating_sub(2) as usize);
     let line_w = pos.left_rect.width.saturating_sub(2 + label_w as u16) as usize;
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -2419,7 +2417,7 @@ impl PackageManagerCore {
   fn draw_action_hint(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     text_input: &TextInputService,
@@ -2437,10 +2435,18 @@ impl PackageManagerCore {
     {
       let width = UnicodeWidthStr::width(
         RichTextService::new()
-          .visible_text(line, Some(&params))
+          .visible_text(
+            line,
+            if line.starts_with("f%") || line.starts_with(r"\f") {
+              TextMode::Auto
+            } else {
+              TextMode::Rich
+            },
+            Some(&params),
+          )
           .as_str(),
       ) as u16;
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -2462,7 +2468,15 @@ impl PackageManagerCore {
   }
 
   fn package_visible_text(entry: &PackageListEntry, text: &str) -> String {
-    RichTextService::new().visible_text(text, Some(&Self::package_rich_params(entry)))
+    RichTextService::new().visible_text(
+      text,
+      if text.starts_with("f%") || text.starts_with(r"\f") {
+        TextMode::Auto
+      } else {
+        TextMode::Rich
+      },
+      Some(&Self::package_rich_params(entry)),
+    )
   }
 
   fn focus_previous(&mut self) {
@@ -2564,21 +2578,20 @@ impl PackageManagerCore {
     }
   }
 
-  fn info_content_height(&self, layout: &LayoutService, width: u16) -> u16 {
+  fn info_content_height(&self, _layout: &LayoutService, width: u16) -> u16 {
     let page_entries = self.page_entries();
     let Some(entry) = page_entries.get(self.selected_index) else {
       return 1;
     };
-    let description_lines = layout
-      .get_draw_text_size(&DrawTextParams {
-        text: entry.description.clone(),
-        params: Some(Self::package_rich_params(entry)),
-        wrap_mode: TextWrapMode::Auto,
-        max_width: Some(width.max(1)),
-        ..Default::default()
-      })
-      .height
-      .max(1);
+    let description_lines = crate::host_engine::services::measure_draw_text_size(&DrawTextParams {
+      text: entry.description.clone(),
+      params: Some(Self::package_rich_params(entry)),
+      wrap_mode: TextWrapMode::Auto,
+      max_width: Some(width.max(1)),
+      ..Default::default()
+    })
+    .height
+    .max(1);
     let config_rows = if self.kind.shows_mouse_and_language() {
       8
     } else {
@@ -2824,7 +2837,19 @@ impl PackageManagerCore {
     let mut current_width = 0usize;
     let limit = max_width as usize;
     for item in items {
-      let item_w = UnicodeWidthStr::width(rich.visible_text(&item, Some(&params)).as_str());
+      let item_w = UnicodeWidthStr::width(
+        rich
+          .visible_text(
+            &item,
+            if item.starts_with("f%") || item.starts_with(r"\f") {
+              TextMode::Auto
+            } else {
+              TextMode::Rich
+            },
+            Some(&params),
+          )
+          .as_str(),
+      );
       let gap = usize::from(current_width > 0) * 2;
       if current_width > 0 && current_width.saturating_add(gap).saturating_add(item_w) > limit {
         lines.push(String::new());
@@ -3098,7 +3123,7 @@ mod shared_list_tests {
     let scroll_box = ScrollBoxService::new();
     let package = PackageService::new();
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut previews = PackagePreviewCache::new();
 
     let mut game_ui = game::GamePackageUi::init(&hit_area, &text_input, &scroll_box);
@@ -3185,7 +3210,7 @@ mod shared_list_tests {
         );
         let mut ctx = PackageListRenderContext {
           render: &mut render,
-          canvas: &mut canvas,
+          layers: &mut canvas,
           layer,
           layout: &layout,
           i18n: &i18n,
@@ -3210,7 +3235,7 @@ mod shared_list_tests {
         );
         let mut ctx = PackageListRenderContext {
           render: &mut render,
-          canvas: &mut canvas,
+          layers: &mut canvas,
           layer,
           layout: &layout,
           i18n: &i18n,
@@ -3578,7 +3603,7 @@ mod shared_list_tests {
     let i18n = I18nService::new();
     let package = PackageService::new();
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut previews = PackagePreviewCache::new();
 
     let mut game_ui = game::GamePackageUi::init(&hit_area, &text_input, &scroll_box);
@@ -3679,7 +3704,7 @@ mod shared_list_tests {
       );
       let mut ctx = PackageListRenderContext {
         render: &mut render,
-        canvas: &mut canvas,
+        layers: &mut canvas,
         layer,
         layout: &layout,
         i18n: &i18n,
@@ -3714,7 +3739,7 @@ mod shared_list_tests {
       );
       let mut ctx = PackageListRenderContext {
         render: &mut render,
-        canvas: &mut canvas,
+        layers: &mut canvas,
         layer,
         layout: &layout,
         i18n: &i18n,
@@ -3882,7 +3907,7 @@ mod shared_list_tests {
     let scroll_box = ScrollBoxService::new();
     let mut layout = LayoutService::new();
     layout.resize_physical(80, 24);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let i18n = I18nService::new();
 
     for i in 0..100 {

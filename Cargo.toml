@@ -37,7 +37,9 @@ tg-service-input = { path = "crates/service/input" }
 tg-service-package = { path = "crates/service/package" }
 tg-service-copy-mode = { path = "crates/service/copy_mode" }
 tg-service-export = { path = "crates/service/export" }
-tg-service-render-pipeline = { path = "crates/service/render_pipeline" }
+tg-service-layer = { path = "crates/service/layer" }
+tg-service-compositor = { path = "crates/service/compositor" }
+tg-service-presenter = { path = "crates/service/presenter" }
 tg-service-render = { path = "crates/service/render" }
 tg-service-i18n = { path = "crates/service/i18n" }
 tg-service-layout = { path = "crates/service/layout" }

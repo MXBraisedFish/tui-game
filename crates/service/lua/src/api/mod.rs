@@ -642,7 +642,7 @@ pub(crate) struct LuaApiState {
   /// The immutable cells from this session's most recently completed rendering frame.
   pub completed_frame: Option<Rc<tg_service_canvas::CellFrameSnapshot>>,
   /// Mapping from Lua draw targets to the unified layer IDs captured in `completed_frame`.
-  pub completed_frame_layers: HashMap<LuaDrawTarget, tg_service_canvas::LayerId>,
+  pub completed_frame_layers: HashMap<LuaDrawTarget, tg_service_layer::LayerId>,
   /// The ordered loader stack retained by this owner.
   pub loader_stack: Vec<PathBuf>,
   /// The loader source measured in bytes.

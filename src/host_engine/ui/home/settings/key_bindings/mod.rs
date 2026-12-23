@@ -9,9 +9,9 @@ pub use global::{GlobalKeyBindingsCommand, GlobalKeyBindingsUi};
 use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
-  RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
+  RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, TextMode, UiEvent,
   UiObjectPool, UiObjectPoolOwner,
 };
 
@@ -150,7 +150,7 @@ impl KeyBindingsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -159,12 +159,12 @@ impl KeyBindingsUi {
     let viewport = layout.developer_viewport_rect();
     hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     let title = i18n.get_runtime_text("key_bindings", "key_bindings.title");
-    let title_width = layout.get_text_width(&title, None);
+    let title_width = crate::host_engine::services::measure_text_width(&title, None);
     let title_x =
       viewport
         .x
         .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, title_width, 0));
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -207,7 +207,7 @@ impl KeyBindingsUi {
       } else {
         label
       };
-      let width = layout.get_text_width(&text, None);
+      let width = crate::host_engine::services::measure_text_width(&text, None);
       let x = viewport
         .x
         .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, width, 0));
@@ -217,7 +217,7 @@ impl KeyBindingsUi {
         width,
         height: 1,
       };
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -238,8 +238,8 @@ impl KeyBindingsUi {
 
     for (index, line) in hint_lines.iter().enumerate() {
       let text = format!("f%<fg:rgb(85,87,83)>{line}</fg>");
-      let width = layout.get_text_width(&text, Some(&params));
-      render.draw_formatted_text(
+      let width = crate::host_engine::services::measure_text_width(&text, Some(&params));
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -271,7 +271,19 @@ fn wrap_hint_items(
   let mut lines = vec![String::new()];
   let mut width = 0usize;
   for item in items {
-    let item_width = UnicodeWidthStr::width(rich.visible_text(&item, Some(params)).as_str());
+    let item_width = UnicodeWidthStr::width(
+      rich
+        .visible_text(
+          &item,
+          if item.starts_with("f%") || item.starts_with(r"\f") {
+            TextMode::Auto
+          } else {
+            TextMode::Rich
+          },
+          Some(params),
+        )
+        .as_str(),
+    );
     let gap = usize::from(width > 0) * 2;
     if width > 0 && width.saturating_add(gap).saturating_add(item_width) > limit {
       lines.push(String::new());

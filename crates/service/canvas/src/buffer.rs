@@ -105,13 +105,13 @@ impl CanvasBuffer {
   /// Return the packed 64-row dirty bitmask for this buffer.
   #[inline]
   #[allow(dead_code)]
-  pub(crate) fn dirty_row_mask(&self) -> &[u64] {
+  pub fn dirty_row_mask(&self) -> &[u64] {
     &self.dirty_rows
   }
 
   /// Clear all dirty-row bits.
   #[inline]
-  pub(crate) fn clear_dirty_rows(&mut self) {
+  pub fn clear_dirty_rows(&mut self) {
     self.dirty_rows.fill(0);
   }
 
@@ -166,10 +166,11 @@ impl CanvasBuffer {
     self.mark_dirty_row(y);
   }
 
-  /// Bulk-write a clipped slice of printable ASCII bytes onto row `y` starting at `x_start`.
+  /// Bulk-write a clipped slice of printable ASCII bytes onto row `y`.
   ///
-  /// Avoids per-cell bounds checks, Unicode segmentation, and heap allocations.
-  pub(crate) fn write_ascii_span(&mut self, x_start: u16, y: u16, bytes: &[u8], style: TextStyle) {
+  /// This path avoids Unicode segmentation, per-cell bounds checks, and temporary strings.
+  /// Source tracking and transparent-background inheritance remain equivalent to [`Self::set`].
+  pub fn write_ascii_span(&mut self, x_start: u16, y: u16, bytes: &[u8], style: TextStyle) {
     if y >= self.height || x_start >= self.width || bytes.is_empty() {
       return;
     }
@@ -279,7 +280,7 @@ impl CanvasBuffer {
     sources
   }
 
-  pub(crate) fn track_surface(&mut self, surface: CellSurface, offset: (i32, i32)) {
+  pub fn track_surface(&mut self, surface: CellSurface, offset: (i32, i32)) {
     let original = self.without_cell_sources();
     self.sources = Some(BufferCellSources {
       sources: self.source_grid(surface, offset),
@@ -324,15 +325,15 @@ impl CanvasBuffer {
     self.mark_dirty_row(y);
   }
 
-  pub(crate) fn owned_cells(&self) -> Option<&OwnedCellBuffer> {
+  pub fn owned_cells(&self) -> Option<&OwnedCellBuffer> {
     self.sources.as_ref()?.owned.as_ref()
   }
 
-  pub(crate) fn owned_cells_mut(&mut self) -> Option<&mut OwnedCellBuffer> {
+  pub fn owned_cells_mut(&mut self) -> Option<&mut OwnedCellBuffer> {
     self.sources.as_mut()?.owned.as_mut()
   }
 
-  pub(crate) fn without_cell_sources(&self) -> Self {
+  pub fn without_cell_sources(&self) -> Self {
     Self {
       width: self.width,
       height: self.height,
@@ -344,15 +345,7 @@ impl CanvasBuffer {
     }
   }
 
-  pub(crate) fn resolve_transparent_backgrounds_to_none(&mut self) {
-    for (cell, &written) in self.cells.iter_mut().zip(&self.written) {
-      if written && matches!(cell.style.background, Some(TextColor::Transparent)) {
-        cell.style.background = None;
-      }
-    }
-  }
-
-  pub(crate) fn resolve_default_background(&mut self, background: Option<TextColor>) {
+  pub fn resolve_default_background(&mut self, background: Option<TextColor>) {
     for cell in &mut self.cells {
       if cell.style.background.is_none() {
         cell.style.background = background;

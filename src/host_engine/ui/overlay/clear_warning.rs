@@ -4,10 +4,10 @@ use std::{path::PathBuf, time::Duration};
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, InputService, Key, KeyEventKind, LayerId, LayoutService,
-  MouseButton, Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner,
-  UiEvent, UiObjectPool, UiObjectPoolOwner,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, InputService, Key, KeyEventKind, LayerId, LayerService, LayoutService, MouseButton,
+  Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent,
+  UiObjectPool, UiObjectPoolOwner,
 };
 
 const CONFIRM_DELAY: Duration = Duration::from_secs(3);
@@ -153,7 +153,7 @@ impl ClearWarningUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -163,9 +163,9 @@ impl ClearWarningUi {
     let size = layout.physical_size();
     let params = Self::key_params();
     let title = i18n.get_runtime_text(NS, "clear_warning.title");
-    let title_w = layout.get_text_width(&title, None).min(size.width);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None).min(size.width);
     if size.width > 0 && size.height > 1 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -186,7 +186,7 @@ impl ClearWarningUi {
     };
     let max_w = size.width.saturating_sub(margin).max(1);
     let desc = i18n.get_runtime_text(NS, target.description_key());
-    let desc_size = layout.get_draw_text_size(&DrawTextParams {
+    let desc_size = crate::host_engine::services::measure_draw_text_size(&DrawTextParams {
       text: desc.clone(),
       params: Some(params.clone()),
       wrap_mode: TextWrapMode::Auto,
@@ -203,11 +203,11 @@ impl ClearWarningUi {
       i18n.get_runtime_text(NS, "clear_warning.no")
     );
     let yes_text = self.yes_text(i18n);
-    let no_width = layout.get_text_width(&no_text, Some(&params));
-    let yes_width = layout.get_text_width(&yes_text, Some(&params));
+    let no_width = crate::host_engine::services::measure_text_width(&no_text, Some(&params));
+    let yes_width = crate::host_engine::services::measure_text_width(&yes_text, Some(&params));
     let block_w = [
       desc_size.width.max(1),
-      layout.get_text_width(&path_text, Some(&params)).min(max_w),
+      crate::host_engine::services::measure_text_width(&path_text, Some(&params)).min(max_w),
       no_width,
       yes_width,
     ]
@@ -224,7 +224,7 @@ impl ClearWarningUi {
       .max(min_y)
       .min(size.height.saturating_sub(1));
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -290,7 +290,7 @@ impl ClearWarningUi {
   #[allow(clippy::too_many_arguments)]
   fn draw_line(
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     x: u16,
     y: u16,
@@ -298,7 +298,7 @@ impl ClearWarningUi {
     width: u16,
     params: &RichTextParams,
   ) {
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -316,7 +316,7 @@ impl ClearWarningUi {
   fn register_area(
     &mut self,
     hit_area: &HitAreaService,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     layer: LayerId,
     id: HitAreaId,
     x: u16,
@@ -486,7 +486,7 @@ mod tests {
     let mut ui = ClearWarningUi::init(&hit_area);
     ui.start(ClearWarningTarget::Log, PathBuf::from("data/logs"));
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
     let i18n = I18nService::new();
     for (w, h) in [(80u16, 24u16), (36, 12), (16, 8), (6, 4)] {

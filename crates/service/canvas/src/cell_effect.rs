@@ -84,7 +84,7 @@ impl CanvasBuffer {
   }
 
   /// Return selected original graphemes and unwritten cells in row order without mutating them.
-  pub(crate) fn select_region(&self, region: CellEffectRegion) -> Vec<CellEffectCell> {
+  pub fn select_region(&self, region: CellEffectRegion) -> Vec<CellEffectCell> {
     let mut originals = Vec::with_capacity(
       usize::from(region.width.min(self.width())) * usize::from(region.height.min(self.height())),
     );
@@ -92,11 +92,7 @@ impl CanvasBuffer {
     originals
   }
 
-  pub(crate) fn visit_region(
-    &self,
-    region: CellEffectRegion,
-    mut visit: impl FnMut(CellEffectCell),
-  ) {
+  pub fn visit_region(&self, region: CellEffectRegion, mut visit: impl FnMut(CellEffectCell)) {
     let start_x = i64::from(region.x).clamp(0, i64::from(self.width())) as u16;
     let start_y = i64::from(region.y).clamp(0, i64::from(self.height())) as u16;
     let end_x =
@@ -175,7 +171,7 @@ impl CanvasBuffer {
     Ok(changes)
   }
 
-  pub(crate) fn erase_grapheme(&mut self, x: u16, y: u16) {
+  pub fn erase_grapheme(&mut self, x: u16, y: u16) {
     let Some(cell) = self.get(x, y) else {
       return;
     };
@@ -191,7 +187,7 @@ impl CanvasBuffer {
     }
   }
 
-  pub(crate) fn write_effect_cell(&mut self, write: CellEffectCell) {
+  pub fn write_effect_cell(&mut self, write: CellEffectCell) {
     let (Ok(x), Ok(y)) = (u16::try_from(write.x), u16::try_from(write.y)) else {
       return;
     };

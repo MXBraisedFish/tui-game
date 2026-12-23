@@ -187,11 +187,11 @@ impl LuaObjectPool {
     &mut self.runtime
   }
 
-  /// Resolve a Lua draw target to the unified [`tg_service_canvas::LayerId`] bound in this pool.
+  /// Resolve a Lua draw target to the unified [`tg_service_layer::LayerId`] bound in this pool.
   pub(crate) fn resolve_target_layer(
     &self,
     target: crate::LuaDrawTarget,
-  ) -> Option<tg_service_canvas::LayerId> {
+  ) -> Option<tg_service_layer::LayerId> {
     match target {
       crate::LuaDrawTarget::Base => self.ui.primary_layer(),
       crate::LuaDrawTarget::Slice(id) => self.ui.slice_layer(id),
@@ -201,7 +201,7 @@ impl LuaObjectPool {
   /// Snapshot all active `LuaDrawTarget -> LayerId` bindings for completed-frame cell queries.
   pub(crate) fn snapshot_target_layers(
     &self,
-  ) -> HashMap<crate::LuaDrawTarget, tg_service_canvas::LayerId> {
+  ) -> HashMap<crate::LuaDrawTarget, tg_service_layer::LayerId> {
     let mut map = HashMap::new();
     if let Some(primary) = self.ui.primary_layer() {
       map.insert(crate::LuaDrawTarget::Base, primary);
@@ -225,7 +225,7 @@ impl LuaObjectPool {
     id: u64,
     target: crate::LuaDrawTarget,
     position: (i32, i32),
-    canvas: &tg_service_canvas::CanvasService,
+    canvas: &tg_service_layer::LayerService,
   ) {
     let layer = self.resolve_target_layer(target);
     if let Some(binding) = self.hitboxes.get_mut(&id) {
@@ -254,7 +254,7 @@ impl LuaObjectPool {
   /// * `event` - The physical terminal pointer event.
   pub fn route_hitbox_mouse(
     &mut self,
-    canvas: &tg_service_canvas::CanvasService,
+    canvas: &tg_service_layer::LayerService,
     event: tg_core_input::MouseEvent,
   ) -> Vec<LuaEventData> {
     self.route_widget_mouse(canvas, event)
@@ -266,7 +266,7 @@ impl LuaObjectPool {
   /// drag positions even outside the viewport so every target reports the same movement.
   pub fn route_canvas_mouse(
     &mut self,
-    canvas: &tg_service_canvas::CanvasService,
+    canvas: &tg_service_layer::LayerService,
     event: MouseEvent,
   ) -> Vec<LuaEventData> {
     let point = (event.x, event.y);
@@ -306,11 +306,24 @@ impl LuaObjectPool {
     let slices = SliceService::new();
     let primary = self.ui.primary_layer();
     let mut events = Vec::new();
-    for layer in canvas.pointer_layers().into_iter().rev() {
-      if layer.group != group || Some(layer.id) == primary || !layer.rect.contains(event.x, event.y)
-      {
+    for layer in canvas.ordered_group_layers(group).into_iter().rev() {
+      let Some(rect) = canvas.resolved_layer_clip(layer.id) else {
+        continue;
+      };
+      if Some(layer.id) == primary || !rect.contains(event.x, event.y) {
         continue;
       }
+      let Some(geometry) = canvas.layer_geometry(layer.id) else {
+        continue;
+      };
+      let meta =
+        self
+          .ui
+          .layer_pointer_meta(layer.id)
+          .unwrap_or(tg_service_widget::LayerPointerMeta {
+            hit_rank: 0,
+            event_passthrough: false,
+          });
       let Some(id) = self.ui.slice_for_layer(layer.id) else {
         continue;
       };
@@ -318,8 +331,8 @@ impl LuaObjectPool {
         continue;
       }
       let local = (
-        i32::from(event.x) - layer.origin.0,
-        i32::from(event.y) - layer.origin.1,
+        i32::from(event.x) - geometry.content_origin.0,
+        i32::from(event.y) - geometry.content_origin.1,
       );
       events.push(LuaEventData::mouse_on_slice(
         event,
@@ -328,7 +341,7 @@ impl LuaObjectPool {
         base,
         delta,
       ));
-      if !layer.event_passthrough {
+      if !meta.event_passthrough {
         return events;
       }
     }
@@ -345,7 +358,7 @@ impl LuaObjectPool {
   /// Route a physical pointer event through this session's submitted hitboxes and inputs.
   pub fn route_widget_mouse(
     &mut self,
-    canvas: &tg_service_canvas::CanvasService,
+    canvas: &tg_service_layer::LayerService,
     event: tg_core_input::MouseEvent,
   ) -> Vec<LuaEventData> {
     let mut boxes = self

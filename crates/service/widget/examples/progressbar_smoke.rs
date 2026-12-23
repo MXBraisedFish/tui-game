@@ -2,7 +2,7 @@
 //!
 //! Run `cargo run -p tg-service-widget --example progressbar_smoke --locked`.
 //! No terminal or external devices are required.
-use tg_service_canvas::CanvasService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect};
 use tg_service_widget::{
   ProgressBarFillOrigin, ProgressBarOptions, ProgressBarService, SliceLength, SliceOptions,
@@ -39,7 +39,7 @@ fn main() {
     width: 12,
     height: 4,
   });
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   let primary = pool.prepare_canvas(&mut canvas, &layout);
   let slice_layer = pool.slice_layer(slice).unwrap();
@@ -49,8 +49,9 @@ fn main() {
     .collect::<String>();
   assert_eq!(text, "CPPPRRRR");
   assert!(service.render_at(&pool, id, slice_layer, (-2, 0), 10, &mut canvas));
-  let hit = canvas
+  let hit = pool
     .layer_hit_rect(
+      &canvas,
       slice_layer,
       Rect {
         x: 0,

@@ -3,8 +3,9 @@
 //! Run `cargo run -p tg-service-widget --example markdown_smoke --locked`.
 //! No terminal or external applications are required; pointer events are injected.
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
-use tg_service_canvas::CanvasService;
 use tg_service_code_highlight::CodeHighlightService;
+use tg_service_compositor::FrameCompositor;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Size};
 use tg_service_widget::{
   MarkdownEvent, MarkdownService, MarkdownViewOptions, ScrollBoxWidget, ScrollBoxWidgetOptions,
@@ -34,7 +35,7 @@ fn main() {
   scroll.set_extent(layout.size());
   let mut geometry = LayoutService::new();
   geometry.resize_physical(20, 10);
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&geometry);
   pool.begin_render();
   let primary = pool.prepare_canvas(&mut canvas, &geometry);
@@ -42,10 +43,11 @@ fn main() {
     .begin_draw(&mut pool, &mut canvas, primary, (1, 1))
     .unwrap();
   let child = canvas
-    .create_embedded_layer(primary, view.clip, view.origin, view.rank, None, false)
+    .create_embedded_layer(primary, view.clip, view.origin, None, false)
     .unwrap();
+  pool.set_layer_pointer_meta(child, view.rank, false);
   assert!(service.render_layout(&mut pool, id, child, &layout, &mut canvas));
-  canvas.flatten_layer_into(child, primary);
+  FrameCompositor::new().flatten_layer_into(&mut canvas, child, primary);
   canvas.set_layer_visible(child, false);
   pool.end_pointer_scope();
   assert_eq!(canvas.layer_cell(primary, 1, 1).unwrap().text, "O");
@@ -71,7 +73,8 @@ fn main() {
   assert!(service.remove(&mut pool, id));
   assert!(!service.exists(&pool, id));
   let rich = service.markdown_to_rich_text("**bold**");
-  canvas.draw_text(
+  tg_service_render::RenderService::new().draw_text(
+    &mut canvas,
     primary,
     &tg_service_text_layout::DrawTextParams::new(0, 8, rich),
   );

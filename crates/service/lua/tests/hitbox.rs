@@ -18,7 +18,7 @@ impl Drop for Deployment {
 #[test]
 fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geometry() {
   use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
-  use tg_service_canvas::CanvasService;
+  use tg_service_layer::LayerService;
   use tg_service_layout::{LayoutService, Rect};
   use tg_service_lua::{
     LuaDrawCommand, LuaEventBroker, LuaEventData, LuaEventRoute, LuaSessionToken,
@@ -116,7 +116,7 @@ fn slice_targets_passthrough_coordinates_and_hidden_frames_follow_rendered_geome
     width: 10,
     height: 6,
   });
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let token = LuaSessionToken {
     kind: LuaSessionKind::Game,
     generation: 1,

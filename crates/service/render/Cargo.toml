@@ -7,4 +7,5 @@ edition.workspace = true
 tg-core-style = { path = "../../core/style" }
 tg-core-unicode = { path = "../../core/unicode" }
 tg-service-canvas = { path = "../canvas" }
+tg-service-layer = { path = "../layer" }
 tg-service-text-layout = { path = "../text_layout" }

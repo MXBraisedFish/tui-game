@@ -16,30 +16,62 @@ enum TagReadResult {
   Broken(String),
 }
 
+#[derive(Clone)]
+pub(super) struct ParsedTemplate {
+  parts: Vec<TemplatePart>,
+  literal_bytes: usize,
+}
+
+impl ParsedTemplate {
+  pub(super) fn estimated_bytes(&self) -> usize {
+    self.parts.iter().fold(self.literal_bytes, |total, part| {
+      let part_bytes = match part {
+        TemplatePart::Literal(_) => 0,
+        TemplatePart::Parameter(name) => name.len(),
+        TemplatePart::Tag(CompiledTag::Unknown(tag)) => tag.len(),
+        TemplatePart::Tag(_) => 0,
+      };
+      total.saturating_add(part_bytes)
+    })
+  }
+}
+
+#[derive(Clone)]
+enum TemplatePart {
+  Literal(String),
+  Parameter(String),
+  Tag(CompiledTag),
+}
+
+#[derive(Clone)]
+enum CompiledTag {
+  Reset,
+  ClearForeground,
+  ClearBackground,
+  Enable(&'static str),
+  Disable(&'static str),
+  SetForeground(super::TextColor),
+  ReverseForeground,
+  SetBackground(super::TextColor),
+  ReverseBackground,
+  Unknown(String),
+}
+
 /// Parse tagged text only when automatic-mode syntax explicitly enables rich formatting.
-pub(super) fn parse_auto(text: &str, params: Option<&RichTextParams>) -> RichText {
-  text.strip_prefix(RICH_TEXT_PREFIX).map_or_else(
-    || plain_text(unescape_initial_f(text)),
-    |body| parse_formatted_text(body, params),
-  )
+#[cfg(test)]
+fn parse_auto(text: &str, params: Option<&RichTextParams>) -> RichText {
+  if let Some(body) = text.strip_prefix(RICH_TEXT_PREFIX) {
+    render_template(&compile_template(body), params)
+  } else if text.starts_with(r"\f") {
+    plain_text(&text[1..])
+  } else {
+    plain_text(text)
+  }
 }
 
 /// Treat the input as literal text without interpreting formatting tags.
 pub(super) fn parse_plain(text: &str) -> RichText {
   plain_text(text)
-}
-
-/// Parse formatting tags and substitutions into styled text segments.
-pub(super) fn parse_rich(text: &str, params: Option<&RichTextParams>) -> RichText {
-  parse_formatted_text(unescape_initial_f(text), params)
-}
-
-pub(super) fn unescape_initial_f(text: &str) -> &str {
-  if text.starts_with(r"\f") {
-    &text[1..]
-  } else {
-    text
-  }
 }
 
 fn plain_text(text: &str) -> RichText {
@@ -51,24 +83,18 @@ fn plain_text(text: &str) -> RichText {
   }
 }
 
-fn parse_formatted_text(text: &str, params: Option<&RichTextParams>) -> RichText {
-  if !text.is_empty() && !text.contains(['<', '\\', '{']) {
-    return plain_text(text);
-  }
-  let mut segments = Vec::new();
-
-  let mut output = String::new();
-
-  let mut current_style = TextStyle::default();
-
+pub(super) fn compile_template(text: &str) -> ParsedTemplate {
+  let mut parts = Vec::new();
+  let mut literal = String::new();
+  let mut literal_bytes = 0;
   let mut chars = text.chars().peekable();
 
   while let Some(ch) = chars.next() {
     if ch == '\\' {
       if let Some(escaped) = read_escaped_char(&mut chars) {
-        output.push(escaped);
+        literal.push(escaped);
       } else {
-        output.push(ch);
+        literal.push(ch);
       }
       continue;
     }
@@ -76,11 +102,12 @@ fn parse_formatted_text(text: &str, params: Option<&RichTextParams>) -> RichText
     if ch == '{' {
       match read_parameter_name(&mut chars) {
         ParameterReadResult::Closed(name) => {
-          write_resolved_parameter(&mut output, &name, params);
+          push_template_literal(&mut parts, &mut literal, &mut literal_bytes);
+          parts.push(TemplatePart::Parameter(name));
         }
         ParameterReadResult::Broken(content) => {
-          output.push('{');
-          output.push_str(&content);
+          literal.push('{');
+          literal.push_str(&content);
         }
       }
       continue;
@@ -89,27 +116,58 @@ fn parse_formatted_text(text: &str, params: Option<&RichTextParams>) -> RichText
     if ch == '<' {
       match read_tag(&mut chars) {
         TagReadResult::Closed(tag) => {
-          flush_segment(&mut segments, &mut output, &current_style);
-
-          if !apply_tag(&tag, &mut current_style) {
-            output.push('<');
-            output.push_str(&tag);
-            output.push('>');
-          }
+          push_template_literal(&mut parts, &mut literal, &mut literal_bytes);
+          parts.push(TemplatePart::Tag(compile_tag(&tag)));
         }
         TagReadResult::Broken(content) => {
-          output.push('<');
-          output.push_str(&content);
+          literal.push('<');
+          literal.push_str(&content);
         }
       }
       continue;
     }
 
-    output.push(ch);
+    literal.push(ch);
+  }
+
+  push_template_literal(&mut parts, &mut literal, &mut literal_bytes);
+  ParsedTemplate {
+    parts,
+    literal_bytes,
+  }
+}
+
+fn push_template_literal(
+  parts: &mut Vec<TemplatePart>,
+  literal: &mut String,
+  byte_count: &mut usize,
+) {
+  if !literal.is_empty() {
+    *byte_count = byte_count.saturating_add(literal.len());
+    parts.push(TemplatePart::Literal(std::mem::take(literal)));
+  }
+}
+
+pub(super) fn render_template(
+  template: &ParsedTemplate,
+  params: Option<&RichTextParams>,
+) -> RichText {
+  let mut segments = Vec::with_capacity(template.parts.len());
+  let mut output = String::with_capacity(template.literal_bytes);
+  let mut current_style = TextStyle::default();
+
+  for part in &template.parts {
+    match part {
+      TemplatePart::Literal(text) => output.push_str(text),
+      TemplatePart::Parameter(name) => write_resolved_parameter(&mut output, name, params),
+      TemplatePart::Tag(tag) => {
+        flush_segment(&mut segments, &mut output, &current_style);
+        apply_compiled_tag(tag, &mut current_style, &mut output);
+      }
+    }
   }
 
   flush_segment(&mut segments, &mut output, &current_style);
-
   RichText { segments }
 }
 
@@ -248,53 +306,83 @@ fn flush_segment(segments: &mut Vec<RichTextSegment>, output: &mut String, style
   });
 }
 
-fn apply_tag(tag: &str, current_style: &mut TextStyle) -> bool {
-  let tag = tag.trim();
-
-  if tag == "reset" {
-    current_style.reset();
-    return true;
+fn compile_tag(tag: &str) -> CompiledTag {
+  let normalized = tag.trim();
+  match normalized {
+    "reset" => return CompiledTag::Reset,
+    "/fg" => return CompiledTag::ClearForeground,
+    "/bg" => return CompiledTag::ClearBackground,
+    _ => {}
   }
 
-  if tag == "/fg" {
-    current_style.clear_foreground();
-    return true;
+  if let Some(name) = normalized.strip_prefix('/') {
+    return known_style_tag(name.trim()).map_or_else(
+      || CompiledTag::Unknown(tag.to_string()),
+      CompiledTag::Disable,
+    );
   }
 
-  if tag == "/bg" {
-    current_style.clear_background();
-    return true;
+  if let Some(color_value) = normalized.strip_prefix("fg:") {
+    return match color_value.trim() {
+      "reverse" => CompiledTag::ReverseForeground,
+      _ => parse_text_color(color_value).map_or_else(
+        || CompiledTag::Unknown(tag.to_string()),
+        CompiledTag::SetForeground,
+      ),
+    };
   }
 
-  if let Some(style_name) = tag.strip_prefix('/') {
-    return current_style.disable_style(style_name.trim());
+  if let Some(color_value) = normalized.strip_prefix("bg:") {
+    return match color_value.trim() {
+      "reverse" => CompiledTag::ReverseBackground,
+      _ => parse_text_color(color_value).map_or_else(
+        || CompiledTag::Unknown(tag.to_string()),
+        CompiledTag::SetBackground,
+      ),
+    };
   }
 
-  if let Some(color_value) = tag.strip_prefix("fg:") {
-    if color_value.trim() == "reverse" {
-      current_style.reverse_foreground();
-      return true;
+  known_style_tag(normalized).map_or_else(
+    || CompiledTag::Unknown(tag.to_string()),
+    CompiledTag::Enable,
+  )
+}
+
+fn known_style_tag(name: &str) -> Option<&'static str> {
+  match name {
+    "bold" | "b" => Some("bold"),
+    "italic" | "i" => Some("italic"),
+    "underline" | "u" => Some("underline"),
+    "strike" | "s" => Some("strike"),
+    "blink" | "l" => Some("blink"),
+    "reverse" | "r" => Some("reverse"),
+    "hidden" | "h" => Some("hidden"),
+    "dim" | "d" => Some("dim"),
+    _ => None,
+  }
+}
+
+fn apply_compiled_tag(tag: &CompiledTag, current_style: &mut TextStyle, output: &mut String) {
+  match tag {
+    CompiledTag::Reset => current_style.reset(),
+    CompiledTag::ClearForeground => current_style.clear_foreground(),
+    CompiledTag::ClearBackground => current_style.clear_background(),
+    CompiledTag::Enable(name) => {
+      current_style.enable_style(name);
     }
-    if let Some(color) = parse_text_color(color_value) {
-      current_style.set_foreground(color);
-      return true;
+    CompiledTag::Disable(name) => {
+      current_style.disable_style(name);
     }
-    return false;
+    CompiledTag::SetForeground(color) => current_style.set_foreground(*color),
+    CompiledTag::ReverseForeground => current_style.reverse_foreground(),
+    CompiledTag::SetBackground(color) => current_style.set_background(*color),
+    CompiledTag::ReverseBackground => current_style.reverse_background(),
+    CompiledTag::Unknown(tag) => {
+      output.push('<');
+      output.push_str(tag);
+      output.push('>');
+    }
   }
-
-  if let Some(color_value) = tag.strip_prefix("bg:") {
-    if color_value.trim() == "reverse" {
-      current_style.reverse_background();
-      return true;
-    }
-    if let Some(color) = parse_text_color(color_value) {
-      current_style.set_background(color);
-      return true;
-    }
-    return false;
-  }
-
-  current_style.enable_style(tag)
 }
 
 #[cfg(test)]

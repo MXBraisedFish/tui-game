@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -224,7 +224,7 @@ impl StorageManagementExportUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -247,7 +247,7 @@ impl StorageManagementExportUi {
     let params = self.build_key_params();
     let viewport = layout.developer_viewport_rect();
     let title = i18n.get_runtime_text(NS, "storage_management_export.title");
-    let title_w = layout.get_text_width(&title, None);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None);
     let title_x =
       viewport
         .x
@@ -255,8 +255,9 @@ impl StorageManagementExportUi {
     let title_y = viewport.y.saturating_add(1);
 
     let menu_items = self.menu_items(i18n);
-    let menu_item_widths: [u16; MENU_LEN] =
-      std::array::from_fn(|i| layout.get_text_width(&menu_items[i], None));
+    let menu_item_widths: [u16; MENU_LEN] = std::array::from_fn(|i| {
+      crate::host_engine::services::measure_text_width(&menu_items[i], None)
+    });
     let menu_item_xs: [u16; MENU_LEN] = std::array::from_fn(|i| {
       viewport.x.saturating_add(layout.resolve_x(
         LayoutService::ALIGN_CENTER,
@@ -266,7 +267,7 @@ impl StorageManagementExportUi {
     });
 
     let hint = self.hint(i18n);
-    let hint_w = layout.get_text_width(&hint, Some(&params));
+    let hint_w = crate::host_engine::services::measure_text_width(&hint, Some(&params));
     let hint_x =
       viewport
         .x
@@ -347,13 +348,13 @@ impl StorageManagementExportUi {
   fn draw_content(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     positions: &StorageManagementExportLayout,
     i18n: &I18nService,
   ) {
     let title = i18n.get_runtime_text(NS, "storage_management_export.title");
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -366,7 +367,7 @@ impl StorageManagementExportUi {
     );
 
     for (i, item) in self.menu_items(i18n).iter().enumerate() {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -378,7 +379,7 @@ impl StorageManagementExportUi {
       );
     }
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {

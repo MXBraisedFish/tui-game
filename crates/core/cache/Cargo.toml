@@ -1,0 +1,6 @@
+[package]
+name = "tg-core-cache"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

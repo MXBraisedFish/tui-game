@@ -3,7 +3,7 @@
 use tg_core_input::ScrollDirection;
 use tg_core_style::TextColor;
 use tg_core_unicode::char_width;
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::{Rect, Size};
 use tg_service_render::RenderService;
 
@@ -230,7 +230,7 @@ pub fn clip_rect(origin: (i64, i64), size: Size, clip: Rect) -> Rect {
 /// * `fallback_bg` - Optional background color applied when a bar style leaves background unset.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_scrollbars(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
   frame_origin: (i32, i32),
   layer_origin: (i32, i32),

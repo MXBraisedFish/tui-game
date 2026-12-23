@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DisplayFpsLimit, DisplayLogoMode, DisplayOrderMode,
-  DisplaySettingsProfile, DisplaySourceMode, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect,
-  RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
+  ActionMapEntry, DisplayFpsLimit, DisplayLogoMode, DisplayOrderMode, DisplaySettingsProfile,
+  DisplaySourceMode, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
+  RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
 
@@ -258,7 +258,7 @@ impl DisplaySettingsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -268,13 +268,13 @@ impl DisplaySettingsUi {
     let rows = self.rows(i18n, layout);
     let row_width = rows
       .iter()
-      .map(|row| layout.get_text_width(row, None))
+      .map(|row| crate::host_engine::services::measure_text_width(row, None))
       .max()
       .unwrap_or_default();
     let title = i18n.get_runtime_text(NS, "display_settings.title");
     let title_x = viewport.x.saturating_add(layout.resolve_x(
       LayoutService::ALIGN_CENTER,
-      layout.get_text_width(&title, None),
+      crate::host_engine::services::measure_text_width(&title, None),
       0,
     ));
     let title_y = viewport.y.saturating_add(1);
@@ -282,7 +282,7 @@ impl DisplaySettingsUi {
     let params = self.build_key_params();
     let hint_x = viewport.x.saturating_add(layout.resolve_x(
       LayoutService::ALIGN_CENTER,
-      layout.get_text_width(&hint, Some(&params)),
+      crate::host_engine::services::measure_text_width(&hint, Some(&params)),
       0,
     ));
     let hint_y = viewport.y.saturating_add(viewport.height.saturating_sub(1));
@@ -295,7 +295,7 @@ impl DisplaySettingsUi {
       title_y.saturating_add(1)
     };
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -310,7 +310,7 @@ impl DisplaySettingsUi {
     hit_area.render(&mut self.objects, self.back_area, layer, viewport, canvas);
     for (index, row) in rows.iter().enumerate() {
       let draw_width = if index == 2 {
-        layout.get_text_width(row, None)
+        crate::host_engine::services::measure_text_width(row, None)
       } else {
         row_width
       };
@@ -319,7 +319,7 @@ impl DisplaySettingsUi {
           .x
           .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, draw_width, 0));
       let y = start_y.saturating_add(index as u16);
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -353,7 +353,7 @@ impl DisplaySettingsUi {
       );
     }
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -432,7 +432,7 @@ impl DisplaySettingsUi {
     index != 2 || self.top_toolbar
   }
 
-  fn rows(&self, i18n: &I18nService, layout: &LayoutService) -> [String; MENU_LEN] {
+  fn rows(&self, i18n: &I18nService, _layout: &LayoutService) -> [String; MENU_LEN] {
     let labels: [String; MENU_LEN] =
       std::array::from_fn(|index| i18n.get_runtime_text(NS, LABEL_KEYS[index]));
     let values: [String; MENU_LEN] = std::array::from_fn(|index| {
@@ -444,12 +444,12 @@ impl DisplaySettingsUi {
     });
     let label_width = labels
       .iter()
-      .map(|label| layout.get_text_width(label, None))
+      .map(|label| crate::host_engine::services::measure_text_width(label, None))
       .max()
       .unwrap_or_default();
     let bracket_width = values
       .iter()
-      .map(|value| layout.get_text_width(value, None))
+      .map(|value| crate::host_engine::services::measure_text_width(value, None))
       .max()
       .unwrap_or_default()
       .saturating_add(2);
@@ -466,10 +466,9 @@ impl DisplaySettingsUi {
       let prefix = if focused { "❯ " } else { "  " };
       let suffix = if focused { " ❮" } else { "  " };
       let value_key = self.value_key(index);
-      let width = layout.get_text_width(&labels[index], None);
-      let current_bracket_width = layout
-        .get_text_width(&values[index], None)
-        .saturating_add(2);
+      let width = crate::host_engine::services::measure_text_width(&labels[index], None);
+      let current_bracket_width =
+        crate::host_engine::services::measure_text_width(&values[index], None).saturating_add(2);
       let padding = " ".repeat(
         label_width
           .saturating_sub(width)

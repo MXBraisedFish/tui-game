@@ -2,8 +2,8 @@
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, I18nService, KeyState, LayerId, LayoutService,
-  RenderService, RichTextParams, TerminalColor, TextAlign, UiEvent,
+  ActionMapEntry, DrawTextParams, I18nService, KeyState, LayerId, LayerService, LayoutService,
+  RenderService, RichTextParams, TerminalColor, TextAlign, TextMode, UiEvent,
 };
 
 const NS: &str = "exit_warning";
@@ -68,7 +68,7 @@ impl ExitWarningUi {
   pub fn render(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -100,14 +100,14 @@ impl ExitWarningUi {
   fn draw_title(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     text: String,
     color: TerminalColor,
   ) {
-    let width = layout.get_text_width(&text, Some(&self.params));
-    render.draw_formatted_text(
+    let width = crate::host_engine::services::measure_text_width(&text, Some(&self.params));
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -123,7 +123,7 @@ impl ExitWarningUi {
   fn draw_centered_text_block(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     lines: &[String],
@@ -141,23 +141,24 @@ impl ExitWarningUi {
       .saturating_add(gap.saturating_mul(lines.len().saturating_sub(1) as u16));
     let mut y = layout.physical_height().saturating_sub(height) / 2;
     for (line, line_height) in lines.iter().zip(heights) {
-      let line_width = layout
-        .get_draw_text_size(&DrawTextParams {
-          text: line.clone(),
-          params: Some(self.params.clone()),
-          wrap_mode: TextWrapMode::Auto,
-          max_width: Some(width),
-          ..Default::default()
-        })
-        .width
-        .max(1);
-      render.draw_formatted_text(
+      let line_width = crate::host_engine::services::measure_draw_text_size(&DrawTextParams {
+        text: line.clone(),
+        text_mode: TextMode::Rich,
+        params: Some(self.params.clone()),
+        wrap_mode: TextWrapMode::Auto,
+        max_width: Some(width),
+        ..Default::default()
+      })
+      .width
+      .max(1);
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
           x: layout.resolve_host_x(LayoutService::ALIGN_CENTER, line_width, 0),
           y,
           text: line.clone(),
+          text_mode: TextMode::Rich,
           params: Some(self.params.clone()),
           line_align: TextAlign::Center,
           wrap_mode: TextWrapMode::Auto,
@@ -169,17 +170,17 @@ impl ExitWarningUi {
     }
   }
 
-  fn wrapped_height(&self, layout: &LayoutService, text: &str, width: u16) -> u16 {
-    layout
-      .get_draw_text_size(&DrawTextParams {
-        text: text.to_string(),
-        params: Some(self.params.clone()),
-        wrap_mode: TextWrapMode::Auto,
-        max_width: Some(width),
-        ..Default::default()
-      })
-      .height
-      .max(1)
+  fn wrapped_height(&self, _layout: &LayoutService, text: &str, width: u16) -> u16 {
+    crate::host_engine::services::measure_draw_text_size(&DrawTextParams {
+      text: text.to_string(),
+      text_mode: TextMode::Rich,
+      params: Some(self.params.clone()),
+      wrap_mode: TextWrapMode::Auto,
+      max_width: Some(width),
+      ..Default::default()
+    })
+    .height
+    .max(1)
   }
 }
 
@@ -192,7 +193,7 @@ fn content_width(layout: &LayoutService, preferred: u16) -> u16 {
 }
 
 fn color_text(text: String, color: TerminalColor) -> String {
-  format!("f%<fg:{}>{text}</fg>", terminal_color_name(color))
+  format!("<fg:{}>{text}</fg>", terminal_color_name(color))
 }
 
 fn terminal_color_name(color: TerminalColor) -> &'static str {

@@ -456,8 +456,8 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     services.input.poll_resize_events(|w, h| {
       with_fault_domain(HostFaultDomain::TerminalRender, || {
         services.layout.resize_physical(w, h);
-        services.canvas.resize_physical(w, h);
-        services.canvas.request_render();
+        services.layers.resize_physical(w, h);
+        services.layers.request_render();
         services.presenter.request_render();
       });
       let _ = sessions.lua_events.push_system(
@@ -559,7 +559,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         .deadline(limit)
         .is_some_and(|deadline| now < deadline)
     {
-      let force = services.canvas.take_render_requested();
+      let force = services.layers.take_render_requested();
       let cursor = cursor_when_terminal_focused(previous_cursor, services.input.is_focused());
       with_fault_domain(HostFaultDomain::TerminalRender, || {
         services
@@ -583,15 +583,15 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
     sessions.frame = frame;
     sessions.lua_events.set_current_frame(frame);
     with_fault_domain(HostFaultDomain::TerminalRender, || {
-      services.canvas.begin_frame(&services.layout);
+      services.layers.begin_frame(&services.layout);
       services
-        .canvas
+        .layers
         .clear_group_layers(crate::host_engine::services::LayerGroupId::HOST_CHROME);
       services
-        .canvas
+        .layers
         .clear_group_layers(crate::host_engine::services::LayerGroupId::OVERLAY);
       services
-        .canvas
+        .layers
         .clear_group_layers(crate::host_engine::services::LayerGroupId::SYSTEM_POPUP);
     });
     render_lua_session(services, world, &mut sessions.lua_events, owner);
@@ -619,11 +619,11 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         let popup_layout = services.popup.layout(services.layout.physical_size());
         let capture_popup_free = capture_allowed && !popup_layout.items.is_empty();
         draw_popup(services, popup_layout);
-        let text_force_redraw = services.canvas.take_render_requested();
+        let text_force_redraw = services.layers.take_render_requested();
         let (composed, capture_without_popups, dirty_rows) = services
           .compositor
-          .compose_with_popup_capture(&services.canvas, capture_popup_free);
-        services.canvas.clear_dirty_tracking();
+          .compose_with_popup_capture(&services.layers, capture_popup_free);
+        services.layers.clear_dirty_tracking();
         services
           .presenter
           .present_with_dirty_rows(
@@ -757,8 +757,8 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
     services.input.poll();
     services.input.poll_resize_events(|width, height| {
       services.layout.resize_physical(width, height);
-      services.canvas.resize_physical(width, height);
-      services.canvas.request_render();
+      services.layers.resize_physical(width, height);
+      services.layers.request_render();
       services.presenter.request_render();
     });
     services.input.poll_system_events();
@@ -775,20 +775,20 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
       break;
     }
 
-    services.canvas.begin_frame(&services.layout);
+    services.layers.begin_frame(&services.layout);
     services
-      .canvas
+      .layers
       .clear_group_layers(crate::host_engine::services::LayerGroupId::DEFAULT_SESSION);
     services
-      .canvas
+      .layers
       .clear_group_layers(crate::host_engine::services::LayerGroupId::HOST_CHROME);
     services
-      .canvas
+      .layers
       .clear_group_layers(crate::host_engine::services::LayerGroupId::OVERLAY);
     services
-      .canvas
+      .layers
       .clear_group_layers(crate::host_engine::services::LayerGroupId::SYSTEM_POPUP);
-    let layer = services.canvas.ensure_primary_layer(
+    let layer = services.layers.ensure_primary_layer(
       crate::host_engine::services::LayerGroupId::OVERLAY,
       crate::host_engine::services::LayerBand::Overlay,
       60,
@@ -797,16 +797,16 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
     );
     ui.render(
       &mut services.render,
-      &mut services.canvas,
+      &mut services.layers,
       layer,
       &services.layout,
       &services.i18n,
       mode,
     );
-    let force_redraw = services.canvas.take_render_requested();
-    let dirty_rows = services.compositor.dirty_rows(&services.canvas);
-    let composed = services.compositor.compose(&services.canvas);
-    services.canvas.clear_dirty_tracking();
+    let force_redraw = services.layers.take_render_requested();
+    let dirty_rows = services.compositor.dirty_rows(&services.layers);
+    let composed = services.compositor.compose(&services.layers);
+    services.layers.clear_dirty_tracking();
     if let Err(error) = services.presenter.present_with_dirty_rows(
       &composed,
       &dirty_rows,
@@ -841,10 +841,10 @@ fn draw_popup(services: &mut EngineServices, layout: tg_service_popup::PopupFram
     spec.layer_order = index as i32;
     spec.opaque = true;
     spec.background = popup.background;
-    let layer = services.canvas.create_layer(spec);
+    let layer = services.layers.create_layer(spec);
     if popup.bordered {
       services.render.draw_border_rect(
-        &mut services.canvas,
+        &mut services.layers,
         layer,
         0,
         0,
@@ -859,7 +859,7 @@ fn draw_popup(services: &mut EngineServices, layout: tg_service_popup::PopupFram
     }
     for line in popup.lines {
       services.render.draw_layout_lines(
-        &mut services.canvas,
+        &mut services.layers,
         layer,
         i32::from(line.x.saturating_sub(rect.x)),
         i32::from(line.y.saturating_sub(rect.y)),

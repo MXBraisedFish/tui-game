@@ -5,15 +5,52 @@ use super::super::table::{
 };
 use super::*;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use tg_core_cache::{CacheConfig, CacheOwnerId, CacheStats, RuntimeCache};
 
 // Explicit layout callers need the same reuse as retained views, including across scroll frames.
 struct Document {
+  layout: MarkdownLayout,
+}
+
+#[derive(Clone)]
+struct DocumentKey {
+  owner: CacheOwnerId,
   options: MarkdownViewOptions,
   width: u16,
   overflow: bool,
-  layout: MarkdownLayout,
+}
+
+impl PartialEq for DocumentKey {
+  fn eq(&self, other: &Self) -> bool {
+    self.owner == other.owner
+      && self.options == other.options
+      && self.width == other.width
+      && self.overflow == other.overflow
+  }
+}
+
+impl Eq for DocumentKey {}
+
+impl Hash for DocumentKey {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.owner.hash(state);
+    self.options.markdown.hash(state);
+    self.width.hash(state);
+    self.overflow.hash(state);
+  }
+}
+
+thread_local! {
+  static DOCUMENTS: RefCell<RuntimeCache<DocumentKey, Document>> = RefCell::new(RuntimeCache::new(
+    CacheConfig {
+      max_entries: 4,
+      max_bytes: 32 * 1024 * 1024,
+      protected_ratio_percent: 75,
+    },
+  ));
 }
 
 /// Laid-out Markdown rows with exact link rectangles and measured content dimensions.
@@ -64,42 +101,56 @@ impl MarkdownService {
     allow_overflow: bool,
     code: &CodeHighlightService,
   ) -> MarkdownLayout {
-    // Rust 1.93 reports the generated thread_local! initializer even with an explicit const block.
-    #[expect(clippy::missing_const_for_thread_local)]
-    {
-      thread_local! {
-        static DOCUMENTS: RefCell<VecDeque<Document>> = const { RefCell::new(VecDeque::new()) };
+    self.layout_owned(0, options, width, allow_overflow, code)
+  }
+
+  /// Lay out a Markdown document and associate any retained result with `owner`.
+  pub fn layout_owned(
+    &self,
+    owner: CacheOwnerId,
+    options: &MarkdownViewOptions,
+    width: u16,
+    allow_overflow: bool,
+    code: &CodeHighlightService,
+  ) -> MarkdownLayout {
+    let key = DocumentKey {
+      owner,
+      options: options.clone(),
+      width,
+      overflow: allow_overflow,
+    };
+    DOCUMENTS.with_borrow_mut(|documents| {
+      if let Some(hit) = documents.get(&key) {
+        return hit.layout.clone();
       }
-      DOCUMENTS.with_borrow_mut(|docs| {
-        if let Some(hit) = docs.iter().rev().find(|doc| {
-          doc.width == width && doc.overflow == allow_overflow && doc.options == *options
-        }) {
-          return hit.layout.clone();
-        }
-        let layout = self.build_layout(options, width, allow_overflow, code);
-        if options.markdown.len() > 512 * 1024 || layout.rows.len() > 4096 {
-          return layout;
-        }
-        let retained_bytes = layout
-          .rows
-          .iter()
-          .flat_map(|row| &row.segments)
-          .map(|segment| segment.text.len())
-          .sum::<usize>();
-        if retained_bytes <= 1024 * 1024 {
-          if docs.len() == 4 {
-            docs.pop_front();
-          }
-          docs.push_back(Document {
-            options: options.clone(),
-            width,
-            overflow: allow_overflow,
+
+      let layout = self.build_layout(options, width, allow_overflow, code);
+      if options.markdown.len() > 512 * 1024 || layout.rows.len() > 4096 {
+        return layout;
+      }
+      let retained_bytes = document_weight(options, &layout);
+      if retained_bytes <= 1024 * 1024 {
+        documents.insert_owned(
+          owner,
+          key,
+          Document {
             layout: layout.clone(),
-          });
-        }
-        layout
-      })
-    }
+          },
+          retained_bytes,
+        );
+      }
+      layout
+    })
+  }
+
+  /// Remove cached Markdown layouts associated with `owner` and return the number removed.
+  pub fn evict_cache_owner(&self, owner: CacheOwnerId) -> usize {
+    DOCUMENTS.with_borrow_mut(|documents| documents.evict_owner(owner))
+  }
+
+  /// Return lookup counters and resident capacity estimates for Markdown layouts.
+  pub fn cache_stats(&self) -> CacheStats {
+    DOCUMENTS.with_borrow(|documents| documents.stats())
   }
 
   fn build_layout(
@@ -302,7 +353,7 @@ impl MarkdownService {
     id: MarkdownViewId,
     layer: LayerId,
     layout: &MarkdownLayout,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> bool {
     render_layout(
       pool,
@@ -376,6 +427,34 @@ impl MarkdownService {
   }
 }
 
+fn document_weight(options: &MarkdownViewOptions, layout: &MarkdownLayout) -> usize {
+  layout.rows.iter().fold(
+    std::mem::size_of::<MarkdownViewOptions>()
+      .saturating_add(std::mem::size_of::<MarkdownLayout>())
+      .saturating_add(options.markdown.len()),
+    |total, row| {
+      let segment_bytes = row.segments.iter().fold(
+        row
+          .segments
+          .len()
+          .saturating_mul(std::mem::size_of::<RichTextSegment>()),
+        |bytes, segment| bytes.saturating_add(segment.text.len()),
+      );
+      let link_bytes = row.links.iter().fold(
+        row
+          .links
+          .len()
+          .saturating_mul(std::mem::size_of::<(u16, u16, String, String)>()),
+        |bytes, (_, _, href, text)| bytes.saturating_add(href.len()).saturating_add(text.len()),
+      );
+      total
+        .saturating_add(std::mem::size_of::<Row>())
+        .saturating_add(segment_bytes)
+        .saturating_add(link_bytes)
+    },
+  )
+}
+
 fn code_rows(
   source: &str,
   language: Option<&str>,
@@ -428,7 +507,7 @@ pub(super) fn render_layout(
   layer: LayerId,
   layout: &MarkdownLayout,
   params: MarkdownRenderParams,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
 ) -> bool {
   let Some(state) = pool.markdown_views.views.get_mut(&id) else {
     return false;
@@ -454,7 +533,8 @@ pub(super) fn render_layout(
     {
       break;
     }
-    let hit = canvas.layer_hit_rect(
+    let hit = pool.layer_hit_rect(
+      canvas,
       layer,
       Rect {
         x: params.x,
@@ -686,7 +766,7 @@ mod tests {
     }
     let mut pool = UiObjectPool::new();
     let id = service.create(&mut pool, options.clone()).unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut geometry = tg_service_layout::LayoutService::new();
     geometry.resize_physical(width, 3);
     canvas.begin_frame(&geometry);
@@ -707,6 +787,21 @@ mod tests {
         .sum::<usize>();
       assert_eq!(pool.markdown_views.views[&id].hits.len(), expected);
     }
+  }
+
+  #[test]
+  fn owned_document_cache_reports_hits_and_reclaims_owner() {
+    let service = MarkdownService::new();
+    let code = CodeHighlightService::new();
+    let options = MarkdownViewOptions::new("# owned cache\n\nretained **text**");
+    let owner = 9173;
+
+    let first = service.layout_owned(owner, &options, 24, false, &code);
+    let second = service.layout_owned(owner, &options, 24, false, &code);
+    assert_eq!(format!("{first:?}"), format!("{second:?}"));
+    assert!(service.cache_stats().hits > 0);
+    assert_eq!(service.evict_cache_owner(owner), 1);
+    assert_eq!(service.cache_stats().entries, 0);
   }
 
   #[test]
@@ -763,10 +858,10 @@ mod tests {
   }
   #[test]
   fn rich_conversion_escapes_markup_and_leaves_text_unwrapped() {
-    use tg_service_canvas::{LayerBand, LayerGroupId};
+    use tg_service_layer::{LayerBand, LayerGroupId};
 
     let rich = MarkdownService::new().markdown_to_rich_text("**bold** `<fg:red>{value}` \\ path");
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.resize_physical(40, 4);
     let layer = canvas.ensure_primary_layer(
       LayerGroupId::DEFAULT_SESSION,
@@ -775,7 +870,7 @@ mod tests {
       true,
       None,
     );
-    canvas.draw_text(layer, &DrawTextParams::new(0, 0, rich));
+    RenderService::new().draw_text(&mut canvas, layer, &DrawTextParams::new(0, 0, rich));
     assert_eq!(canvas.layer_cell(layer, 0, 0).unwrap().text, "b");
     assert!(canvas.layer_cell(layer, 0, 0).unwrap().style.bold);
     let text = (0..40)

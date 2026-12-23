@@ -4,8 +4,6 @@ use std::collections::HashMap;
 
 use super::types::{Position, Rect, Size};
 use super::{measure, position};
-use tg_service_rich_text::RichTextParams;
-use tg_service_text_layout::DrawTextParams;
 
 /// Identifier for an independently positioned logical viewport within the physical terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,36 +40,6 @@ impl LayoutService {
       group_requests: HashMap::new(),
       group_viewports: HashMap::new(),
     }
-  }
-
-  /// Measure visible text as terminal columns and rows.
-  pub fn get_text_size(&self, text: &str, params: Option<&RichTextParams>) -> Size {
-    measure::get_text_size(text, params)
-  }
-
-  /// Return the maximum visible line width in terminal columns.
-  pub fn get_text_width(&self, text: &str, params: Option<&RichTextParams>) -> u16 {
-    measure::get_text_width(text, params)
-  }
-
-  /// Return the visible text height in terminal rows.
-  pub fn get_text_height(&self, text: &str, params: Option<&RichTextParams>) -> u16 {
-    measure::get_text_height(text, params)
-  }
-
-  /// Measure the terminal-cell footprint after applying draw parameters.
-  pub fn get_draw_text_size(&self, params: &DrawTextParams) -> Size {
-    measure::get_draw_text_size(params)
-  }
-
-  /// Return the column width after wrapping and draw-parameter resolution.
-  pub fn get_draw_text_width(&self, params: &DrawTextParams) -> u16 {
-    measure::get_draw_text_width(params)
-  }
-
-  /// Return the row height after wrapping and draw-parameter resolution.
-  pub fn get_draw_text_height(&self, params: &DrawTextParams) -> u16 {
-    measure::get_draw_text_height(params)
   }
 
   /// Return the current physical size.

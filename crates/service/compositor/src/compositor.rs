@@ -5,10 +5,8 @@ use std::collections::HashSet;
 use tg_core_geometry::Rect;
 use tg_core_style::{CanvasCell, ComposedCell, ComposedFrame, TextColor};
 use tg_core_unicode::grapheme_columns;
-use tg_service_canvas::buffer::CanvasBuffer;
-use tg_service_canvas::{
-  CanvasService, CellSource, CellSurface, LayerBand, LayerGroupId, LayerId, LayerSlice,
-};
+use tg_service_canvas::{CanvasBuffer, CellSource, CellSurface};
+use tg_service_layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSlice};
 
 trait CompositionTarget {
   fn background(&self, x: u16, y: u16) -> Option<Option<TextColor>>;
@@ -69,7 +67,7 @@ impl FrameCompositor {
 
   /// Combine all visible layer slices over the non-drawable background base in strict host band
   /// order: `Session < HostChrome < Overlay < SystemPopup`.
-  pub fn compose(&self, canvas: &CanvasService) -> ComposedFrame {
+  pub fn compose(&self, canvas: &LayerService) -> ComposedFrame {
     let layers = canvas.ordered_layers();
     self.compose_ordered_layers(canvas, &layers)
   }
@@ -91,10 +89,11 @@ impl FrameCompositor {
   ///
   /// ```rust
   /// use tg_core_geometry::Rect;
-  /// use tg_service_canvas::{CanvasService, LayerBand, LayerGroupId, LayerSpec};
-  /// use tg_service_render_pipeline::FrameCompositor;
+  /// use tg_core_style::{CanvasCell, TextStyle};
+  /// use tg_service_layer::{LayerBand, LayerGroupId, LayerService, LayerSpec};
+  /// use tg_service_compositor::FrameCompositor;
   ///
-  /// let mut canvas = CanvasService::new();
+  /// let mut canvas = LayerService::new();
   /// canvas.resize_physical(4, 1);
   /// let session = canvas.ensure_primary_layer(
   ///     LayerGroupId::DEFAULT_SESSION,
@@ -103,13 +102,13 @@ impl FrameCompositor {
   ///     true,
   ///     None,
   /// );
-  /// canvas.draw_styled_text(session, 0, 0, "base", Default::default());
+  /// canvas.set_cell(session, 0, 0, CanvasCell::styled("b", TextStyle::default()));
   /// let popup = canvas.create_layer(LayerSpec::new(
   ///     LayerGroupId::SYSTEM_POPUP,
   ///     LayerBand::SystemPopup,
   ///     Rect { x: 0, y: 0, width: 1, height: 1 },
   /// ));
-  /// canvas.draw_styled_text(popup, 0, 0, "P", Default::default());
+  /// canvas.set_cell(popup, 0, 0, CanvasCell::styled("P", TextStyle::default()));
   ///
   /// let (presented, capture, _dirty_rows) =
   ///     FrameCompositor::new().compose_with_popup_capture(&canvas, true);
@@ -119,7 +118,7 @@ impl FrameCompositor {
   /// ```
   pub fn compose_with_popup_capture(
     &self,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     capture_popup_free: bool,
   ) -> (ComposedFrame, Option<ComposedFrame>, Vec<u64>) {
     let layers = canvas.ordered_layers();
@@ -151,11 +150,7 @@ impl FrameCompositor {
     (frame, capture, dirty_rows)
   }
 
-  fn compose_ordered_layers(
-    &self,
-    canvas: &CanvasService,
-    layers: &[&LayerSlice],
-  ) -> ComposedFrame {
+  fn compose_ordered_layers(&self, canvas: &LayerService, layers: &[&LayerSlice]) -> ComposedFrame {
     let mut composed = Self::new_presentation_frame(canvas);
     self.compose_layers_into(
       canvas,
@@ -167,7 +162,7 @@ impl FrameCompositor {
     composed
   }
 
-  fn new_presentation_frame(canvas: &CanvasService) -> ComposedFrame {
+  fn new_presentation_frame(canvas: &LayerService) -> ComposedFrame {
     let backdrop = canvas.background();
     let width = backdrop.size.width;
     let height = backdrop.size.height;
@@ -182,7 +177,7 @@ impl FrameCompositor {
 
   fn compose_layers_into(
     &self,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     layers: &[&LayerSlice],
     composed: &mut ComposedFrame,
     overridden_groups: &mut HashSet<LayerGroupId>,
@@ -262,15 +257,99 @@ impl FrameCompositor {
     }
   }
 
-  /// Compose only the visible layers belonging to `group` in group-local coordinates.
+  /// Flatten a visible child layer into its parent while retaining source ownership.
+  pub fn flatten_layer_into(
+    &self,
+    layers: &mut LayerService,
+    child: LayerId,
+    parent: LayerId,
+  ) -> bool {
+    if child == parent {
+      return false;
+    }
+    let Some(child_geometry) = layers.layer_geometry(child) else {
+      return false;
+    };
+    let Some(parent_geometry) = layers.layer_geometry(parent) else {
+      return false;
+    };
+    let Some(child_snapshot) = layers.layer(child).cloned() else {
+      return false;
+    };
+    if !child_snapshot.spec.visible {
+      return false;
+    }
+    let Some(overlap) =
+      intersect_rects(child_geometry.physical_clip, parent_geometry.physical_clip)
+    else {
+      return true;
+    };
+    let child_viewport = layers.group_viewport(child_snapshot.spec.group);
+    let child_phys_x = i32::from(child_viewport.x) + i32::from(child_snapshot.spec.rect.x);
+    let child_phys_y = i32::from(child_viewport.y) + i32::from(child_snapshot.spec.rect.y);
+    let Some(parent_snapshot) = layers.layer(parent).cloned() else {
+      return false;
+    };
+    if !parent_snapshot.spec.visible {
+      return false;
+    }
+    let parent_viewport = layers.group_viewport(parent_snapshot.spec.group);
+    let parent_phys_x = i32::from(parent_viewport.x) + i32::from(parent_snapshot.spec.rect.x);
+    let parent_phys_y = i32::from(parent_viewport.y) + i32::from(parent_snapshot.spec.rect.y);
+    let Some(parent_layer) = layers.layer_mut(parent) else {
+      return false;
+    };
+    for py in overlap.y..overlap.y.saturating_add(overlap.height) {
+      let py_i32 = i32::from(py);
+      let src_y = (py_i32 - child_phys_y + i32::from(child_snapshot.spec.scroll_y)) as u16;
+      if !child_snapshot.spec.opaque && !child_snapshot.buffer.is_row_written(src_y) {
+        continue;
+      }
+      let dst_y = (py_i32 - parent_phys_y + i32::from(parent_layer.spec.scroll_y)) as u16;
+      for px in overlap.x..overlap.x.saturating_add(overlap.width) {
+        let px_i32 = i32::from(px);
+        let src_x = (px_i32 - child_phys_x + i32::from(child_snapshot.spec.scroll_x)) as u16;
+        let written = child_snapshot.buffer.is_written(src_x, src_y);
+        if !child_snapshot.spec.opaque && !written {
+          continue;
+        }
+        let Some(src_cell) = child_snapshot.buffer.get(src_x, src_y) else {
+          continue;
+        };
+        let dst_x = (px_i32 - parent_phys_x + i32::from(parent_layer.spec.scroll_x)) as u16;
+        let mut cell = src_cell.clone();
+        if !written {
+          cell.text.clear();
+        }
+        if cell.style.background.is_none() {
+          cell.style.background = child_snapshot.spec.background;
+        }
+        if matches!(cell.style.background, Some(TextColor::Transparent)) {
+          cell.style.background = parent_layer
+            .buffer
+            .get(dst_x, dst_y)
+            .and_then(|existing| existing.style.background);
+        }
+        parent_layer.buffer.set_composited(
+          dst_x,
+          dst_y,
+          cell,
+          child_snapshot.buffer.cell_source(src_x, src_y),
+        );
+      }
+    }
+    true
+  }
+
+  /// Compose only the visible layers belonging to a group in group-local coordinates.
   ///
   /// Preserves unwritten cells and original [`CellSource`] ownership so per-session shaders and
   /// completed-frame queries remain isolated from other sessions and host bands.
-  pub fn compose_group(&self, canvas: &CanvasService, group: LayerGroupId) -> CanvasBuffer {
+  pub fn compose_group(&self, canvas: &LayerService, group: LayerGroupId) -> CanvasBuffer {
     let viewport = canvas.group_viewport(group);
     let mut frame = CanvasBuffer::new(viewport.width, viewport.height);
     if let Some(primary) = canvas.primary_layer(group) {
-      frame.track_cell_sources(CellSurface(primary));
+      frame.track_cell_sources(CellSurface(primary.0));
     }
     for layer in canvas.ordered_group_layers(group) {
       if !layer.spec.visible {
@@ -303,7 +382,7 @@ impl FrameCompositor {
   /// child characters and project updates back to each cell's original owning layer.
   pub fn compose_layer_subtree(
     &self,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     root: LayerId,
   ) -> Option<CanvasBuffer> {
     let root_layer = canvas.layer(root)?;
@@ -315,7 +394,7 @@ impl FrameCompositor {
     let root_origin_y = i32::from(root_viewport.y) + i32::from(root_layer.spec.rect.y);
 
     let mut frame = CanvasBuffer::new(root_layer.buffer.width(), root_layer.buffer.height());
-    frame.track_cell_sources(CellSurface(root));
+    frame.track_cell_sources(CellSurface(root.0));
 
     let root_clip = Rect {
       x: 0,
@@ -325,7 +404,7 @@ impl FrameCompositor {
     };
     composite_layer(&mut frame, root_layer, root_clip, 0, 0);
 
-    for child_id in canvas.layer_descendants(root) {
+    for child_id in canvas.descendant_layers(root) {
       let Some(child) = canvas.layer(child_id) else {
         continue;
       };
@@ -381,12 +460,12 @@ impl FrameCompositor {
 
   /// Compute the packed 64-row physical dirty bitmask from topology state and every visible
   /// layer's [`CanvasBuffer::is_row_dirty`] bits.
-  pub fn dirty_rows(&self, canvas: &CanvasService) -> Vec<u64> {
+  pub fn dirty_rows(&self, canvas: &LayerService) -> Vec<u64> {
     let layers = canvas.ordered_layers();
     Self::dirty_rows_for_layers(canvas, &layers)
   }
 
-  fn dirty_rows_for_layers(canvas: &CanvasService, layers: &[&LayerSlice]) -> Vec<u64> {
+  fn dirty_rows_for_layers(canvas: &LayerService, layers: &[&LayerSlice]) -> Vec<u64> {
     let height = usize::from(canvas.background().size.height);
     let words = height.div_ceil(64);
     if canvas.topology_dirty() {
@@ -600,8 +679,26 @@ fn intersect_rects(a: Rect, b: Rect) -> Option<Rect> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use tg_core_style::{TerminalColor, TextStyle};
-  use tg_service_canvas::LayerSpec;
+  use tg_core_style::{CanvasCell, TerminalColor, TextStyle};
+  use tg_service_layer::LayerSpec;
+
+  fn write_text(
+    canvas: &mut LayerService,
+    layer: LayerId,
+    x: u16,
+    y: u16,
+    text: &str,
+    style: TextStyle,
+  ) {
+    for (offset, character) in text.chars().enumerate() {
+      let _ = canvas.set_cell(
+        layer,
+        x.saturating_add(offset as u16),
+        y,
+        CanvasCell::styled(character.to_string(), style),
+      );
+    }
+  }
 
   fn text_at(frame: &ComposedFrame, x: u16, y: u16) -> &str {
     match frame.get(x, y) {
@@ -612,7 +709,7 @@ mod tests {
 
   #[test]
   fn concurrent_session_groups_compose_into_independent_viewports() {
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.resize_physical(12, 4);
 
     let left = canvas.create_group(
@@ -636,8 +733,22 @@ mod tests {
 
     let left_primary = canvas.ensure_primary_layer(left, LayerBand::Session, 0, true, None);
     let right_primary = canvas.ensure_primary_layer(right, LayerBand::Session, 0, true, None);
-    canvas.draw_styled_text(left_primary, 0, 0, "LEFT", TextStyle::default());
-    canvas.draw_styled_text(right_primary, 0, 0, "RIGHT", TextStyle::default());
+    write_text(
+      &mut canvas,
+      left_primary,
+      0,
+      0,
+      "LEFT",
+      TextStyle::default(),
+    );
+    write_text(
+      &mut canvas,
+      right_primary,
+      0,
+      0,
+      "RIGHT",
+      TextStyle::default(),
+    );
 
     let compositor = FrameCompositor::new();
     let frame = compositor.compose(&canvas);
@@ -654,7 +765,7 @@ mod tests {
 
   #[test]
   fn host_bands_enforce_strict_preemption_over_session_layers() {
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.resize_physical(10, 3);
     let rect = Rect {
       x: 0,
@@ -666,26 +777,26 @@ mod tests {
     let mut session_spec = LayerSpec::new(LayerGroupId::DEFAULT_SESSION, LayerBand::Session, rect);
     session_spec.layer_order = i32::MAX;
     let session = canvas.create_layer(session_spec);
-    canvas.draw_styled_text(session, 0, 0, "SSSS", TextStyle::default());
+    write_text(&mut canvas, session, 0, 0, "SSSS", TextStyle::default());
 
     let chrome = canvas.create_layer(LayerSpec::new(
       LayerGroupId::HOST_CHROME,
       LayerBand::HostChrome,
       rect,
     ));
-    canvas.draw_styled_text(chrome, 1, 0, "CCC", TextStyle::default());
+    write_text(&mut canvas, chrome, 1, 0, "CCC", TextStyle::default());
 
     let mut overlay_spec = LayerSpec::new(LayerGroupId::OVERLAY, LayerBand::Overlay, rect);
     overlay_spec.band_priority = 40;
     let overlay = canvas.create_layer(overlay_spec);
-    canvas.draw_styled_text(overlay, 2, 0, "OO", TextStyle::default());
+    write_text(&mut canvas, overlay, 2, 0, "OO", TextStyle::default());
 
     let popup = canvas.create_layer(LayerSpec::new(
       LayerGroupId::SYSTEM_POPUP,
       LayerBand::SystemPopup,
       rect,
     ));
-    canvas.draw_styled_text(popup, 3, 0, "P", TextStyle::default());
+    write_text(&mut canvas, popup, 3, 0, "P", TextStyle::default());
 
     let frame = FrameCompositor::new().compose(&canvas);
     assert_eq!(text_at(&frame, 0, 0), "S");
@@ -696,7 +807,7 @@ mod tests {
 
   #[test]
   fn popup_capture_composes_underlay_once_and_returns_matching_frames() {
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.resize_physical(4, 1);
     let base = canvas.ensure_primary_layer(
       LayerGroupId::DEFAULT_SESSION,
@@ -705,7 +816,7 @@ mod tests {
       true,
       None,
     );
-    canvas.draw_styled_text(base, 0, 0, "base", TextStyle::default());
+    write_text(&mut canvas, base, 0, 0, "base", TextStyle::default());
     let popup = canvas.create_layer(LayerSpec::new(
       LayerGroupId::SYSTEM_POPUP,
       LayerBand::SystemPopup,
@@ -716,7 +827,7 @@ mod tests {
         height: 1,
       },
     ));
-    canvas.draw_styled_text(popup, 0, 0, "P", TextStyle::default());
+    write_text(&mut canvas, popup, 0, 0, "P", TextStyle::default());
 
     let compositor = FrameCompositor::new();
     canvas.set_layer_visible(popup, false);
@@ -736,7 +847,7 @@ mod tests {
 
   #[test]
   fn parent_slice_subtree_shader_reads_embedded_child_and_projects_back_by_source() {
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.resize_physical(8, 2);
     let parent = canvas.create_layer(LayerSpec::new(
       LayerGroupId::DEFAULT_SESSION,
@@ -763,7 +874,7 @@ mod tests {
     let child = canvas.create_layer(child_spec);
 
     canvas.begin_cell_source_tracking(LayerGroupId::DEFAULT_SESSION);
-    canvas.draw_styled_text(child, 0, 0, "A", TextStyle::default());
+    write_text(&mut canvas, child, 0, 0, "A", TextStyle::default());
 
     let compositor = FrameCompositor::new();
     let mut subtree = compositor.compose_layer_subtree(&canvas, parent).unwrap();
@@ -792,7 +903,7 @@ mod tests {
     let composed = compositor.compose_group(&canvas, LayerGroupId::DEFAULT_SESSION);
     let snapshot = canvas.snapshot_cells(LayerGroupId::DEFAULT_SESSION, &composed);
     let child_cells = snapshot.cells(
-      Some(CellSurface(child)),
+      Some(CellSurface(child.0)),
       tg_service_canvas::CellEffectRegion {
         x: 0,
         y: 0,

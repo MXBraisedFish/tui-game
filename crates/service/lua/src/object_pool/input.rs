@@ -59,7 +59,7 @@ impl LuaObjectPool {
     id: u64,
     target: crate::LuaDrawTarget,
     position: (i32, i32),
-    canvas: &mut tg_service_canvas::CanvasService,
+    canvas: &mut tg_service_layer::LayerService,
   ) {
     let Some(layer) = self.resolve_target_layer(target) else {
       return;

@@ -414,7 +414,7 @@ fn load_action_map(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::host_engine::services::RichTextService;
+  use crate::host_engine::services::{RichTextService, TextMode};
 
   #[test]
   fn host_rich_text_uses_user_and_default_global_maps_independently() {
@@ -431,6 +431,7 @@ mod tests {
     let params = host_key_rich_text_params(&profile);
     let visible = RichTextService::new().visible_text(
       "f%{key:host_key.copy_mode}|{key_default:host_key.copy_mode}",
+      TextMode::Auto,
       Some(&params),
     );
 

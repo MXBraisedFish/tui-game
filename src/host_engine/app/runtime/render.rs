@@ -3,7 +3,7 @@
 use super::host_viewport::apply_host_viewport;
 use super::*;
 use crate::host_engine::services::{
-  CanvasService, LayerBand, LayerGroupId, LayerId, UiObjectPoolOwner,
+  LayerBand, LayerGroupId, LayerId, LayerService, TextMode, UiObjectPoolOwner,
 };
 use tg_service_popup::{PopupPriority, PopupSpec};
 
@@ -12,7 +12,7 @@ const OVERLAY_PRIORITY_SCREENSAVER: u16 = 25;
 const OVERLAY_PRIORITY_WINDOW_SIZE: u16 = 30;
 const OVERLAY_PRIORITY_COPY_MODE: u16 = 40;
 
-pub(crate) fn ensure_host_page_layer(canvas: &mut CanvasService) -> LayerId {
+pub(crate) fn ensure_host_page_layer(canvas: &mut LayerService) -> LayerId {
   let layer = canvas.ensure_primary_layer(
     LayerGroupId::HOST_CHROME,
     LayerBand::HostChrome,
@@ -20,14 +20,10 @@ pub(crate) fn ensure_host_page_layer(canvas: &mut CanvasService) -> LayerId {
     false,
     None,
   );
-  if let Some(slice) = canvas.layer_mut(layer) {
-    slice.spec.hit_rank = usize::MAX;
-    slice.spec.event_passthrough = true;
-  }
   layer
 }
 
-pub(crate) fn ensure_overlay_layer(canvas: &mut CanvasService, priority: u16) -> LayerId {
+pub(crate) fn ensure_overlay_layer(canvas: &mut LayerService, priority: u16) -> LayerId {
   let layer = canvas.ensure_primary_layer(
     LayerGroupId::OVERLAY,
     LayerBand::Overlay,
@@ -35,9 +31,6 @@ pub(crate) fn ensure_overlay_layer(canvas: &mut CanvasService, priority: u16) ->
     true,
     None,
   );
-  if let Some(slice) = canvas.layer_mut(layer) {
-    slice.spec.hit_rank = usize::MAX;
-  }
   layer
 }
 
@@ -77,11 +70,11 @@ pub(super) fn route_render(
     window_size_ui.objects_mut().begin_render();
     window_size_ui
       .objects()
-      .prepare_canvas(ctx.canvas, ctx.layout);
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_WINDOW_SIZE);
+      .prepare_canvas(ctx.layers, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_WINDOW_SIZE);
     window_size_ui.render(
       ctx.render,
-      ctx.canvas,
+      ctx.layers,
       layer,
       ctx.layout,
       ctx.i18n,
@@ -99,12 +92,12 @@ pub(super) fn route_render(
   if world.state.current_overlay_kind() == Some(OverlayKind::CopyMode) {
     apply_host_viewport(services, false);
     let ctx = services.session_render_context();
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_COPY_MODE);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_COPY_MODE);
     sessions
       .copy_mode
       .as_mut()
       .unwrap()
-      .render(ctx.render, ctx.canvas, layer, ctx.layout, ctx.i18n);
+      .render(ctx.render, ctx.layers, layer, ctx.layout, ctx.i18n);
     return None;
   }
 
@@ -120,11 +113,11 @@ pub(super) fn route_render(
     game_warning_ui.objects_mut().begin_render();
     game_warning_ui
       .objects()
-      .prepare_canvas(ctx.canvas, ctx.layout);
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
+      .prepare_canvas(ctx.layers, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_ORDINARY);
     game_warning_ui.render(
       ctx.render,
-      ctx.canvas,
+      ctx.layers,
       layer,
       ctx.layout,
       ctx.i18n,
@@ -147,12 +140,12 @@ pub(super) fn route_render(
           objects.ui_mut().begin_render();
           objects
             .ui()
-            .prepare_canvas(&mut services.canvas, &services.layout);
+            .prepare_canvas(&mut services.layers, &services.layout);
         });
       if let Err(error) = world.lua_sessions.replay_draw_commands(
         LuaSessionKind::Screensaver,
         &mut services.render,
-        &mut services.canvas,
+        &mut services.layers,
       ) {
         handle_lua_fault(services, world, error);
       }
@@ -167,9 +160,9 @@ pub(super) fn route_render(
       screensaver_overlay_ui.objects_mut().begin_render();
       screensaver_overlay_ui
         .objects()
-        .prepare_canvas(ctx.canvas, ctx.layout);
-      let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_SCREENSAVER);
-      screensaver_overlay_ui.render(ctx.render, ctx.canvas, layer, ctx.layout, ctx.i18n);
+        .prepare_canvas(ctx.layers, ctx.layout);
+      let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_SCREENSAVER);
+      screensaver_overlay_ui.render(ctx.render, ctx.layers, layer, ctx.layout, ctx.i18n);
     }
     return None;
   }
@@ -186,11 +179,11 @@ pub(super) fn route_render(
     language_loading_ui.objects_mut().begin_render();
     language_loading_ui
       .objects()
-      .prepare_canvas(ctx.canvas, ctx.layout);
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
+      .prepare_canvas(ctx.layers, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_ORDINARY);
     language_loading_ui.render(
       ctx.render,
-      ctx.canvas,
+      ctx.layers,
       layer,
       ctx.layout,
       ctx.i18n,
@@ -212,11 +205,11 @@ pub(super) fn route_render(
     export_loading_ui.objects_mut().begin_render();
     export_loading_ui
       .objects()
-      .prepare_canvas(ctx.canvas, ctx.layout);
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
+      .prepare_canvas(ctx.layers, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_ORDINARY);
     export_loading_ui.render(
       ctx.render,
-      ctx.canvas,
+      ctx.layers,
       layer,
       ctx.layout,
       ctx.i18n,
@@ -238,11 +231,11 @@ pub(super) fn route_render(
     clear_warning_ui.objects_mut().begin_render();
     clear_warning_ui
       .objects()
-      .prepare_canvas(ctx.canvas, ctx.layout);
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
+      .prepare_canvas(ctx.layers, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_ORDINARY);
     clear_warning_ui.render(
       ctx.render,
-      ctx.canvas,
+      ctx.layers,
       layer,
       ctx.layout,
       ctx.i18n,
@@ -259,7 +252,7 @@ pub(super) fn route_render(
       .continue_package_id()
       .and_then(|slot| ctx.package.find_by_id(&slot))
       .and_then(|package| package.game.map(|game| game.name))
-      .map(|name| ctx.rich_text.visible_text(&name, None))
+      .map(|name| ctx.rich_text.visible_text(&name, TextMode::Auto, None))
       .or_else(|| ctx.storage.continue_package_id().map(|slot| slot.mod_id))
       .unwrap_or_default();
     let cover_continue_ui = sessions.cover_continue.as_mut().unwrap();
@@ -272,11 +265,11 @@ pub(super) fn route_render(
     cover_continue_ui.objects_mut().begin_render();
     cover_continue_ui
       .objects()
-      .prepare_canvas(ctx.canvas, ctx.layout);
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
+      .prepare_canvas(ctx.layers, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_ORDINARY);
     cover_continue_ui.render(
       ctx.render,
-      ctx.canvas,
+      ctx.layers,
       layer,
       ctx.layout,
       ctx.i18n,
@@ -297,11 +290,11 @@ pub(super) fn route_render(
     export_settings_ui.objects_mut().begin_render();
     export_settings_ui
       .objects()
-      .prepare_canvas(ctx.canvas, ctx.layout);
-    let layer = ensure_overlay_layer(ctx.canvas, OVERLAY_PRIORITY_ORDINARY);
+      .prepare_canvas(ctx.layers, ctx.layout);
+    let layer = ensure_overlay_layer(ctx.layers, OVERLAY_PRIORITY_ORDINARY);
     return export_settings_ui.render(
       ctx.render,
-      ctx.canvas,
+      ctx.layers,
       layer,
       ctx.layout,
       ctx.i18n,
@@ -322,12 +315,12 @@ pub(super) fn route_render(
         objects.ui_mut().begin_render();
         objects
           .ui()
-          .prepare_canvas(&mut services.canvas, &services.layout);
+          .prepare_canvas(&mut services.layers, &services.layout);
       });
     if let Err(error) = world.lua_sessions.replay_draw_commands(
       LuaSessionKind::Game,
       &mut services.render,
-      &mut services.canvas,
+      &mut services.layers,
     ) {
       handle_lua_fault(services, world, error);
       return None;
@@ -359,10 +352,10 @@ pub(super) fn route_render(
     }
     if let Some(objects) = sessions.active_page_pool_mut(world) {
       objects.begin_render();
-      objects.prepare_canvas(ctx.canvas, ctx.layout);
+      objects.prepare_canvas(ctx.layers, ctx.layout);
     }
 
-    let host_layer = ensure_host_page_layer(ctx.canvas);
+    let host_layer = ensure_host_page_layer(ctx.layers);
     match world.state.current_ui_kind() {
       Some(UiNodeKind::Home) => {
         if let Some(home_ui) = sessions.home.as_mut() {
@@ -377,7 +370,7 @@ pub(super) fn route_render(
           );
           home_ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -389,7 +382,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.settings.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -401,7 +394,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.key_bindings.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -413,7 +406,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.global_key_bindings.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -425,7 +418,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.game_key_bindings.as_mut() {
           input_cursor = ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -439,7 +432,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.display_settings.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -451,7 +444,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.toolbar_custom.as_mut() {
           input_cursor = ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -463,7 +456,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.screensaver_list.as_mut() {
           input_cursor = ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -477,7 +470,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.security_settings.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -489,7 +482,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.storage_management.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -501,7 +494,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.storage_management_clear.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -513,7 +506,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.storage_management_export.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -525,7 +518,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.storage_management_view.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -538,7 +531,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.language_select.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -550,7 +543,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.mods.as_mut() {
           ui.render(
             ctx.render,
-            ctx.canvas,
+            ctx.layers,
             host_layer,
             ctx.layout,
             ctx.i18n,
@@ -562,7 +555,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.game_list.as_mut() {
           input_cursor = ui.render(&mut GameListRenderContext {
             render: ctx.render,
-            canvas: ctx.canvas,
+            layers: ctx.layers,
             layer: host_layer,
             layout: ctx.layout,
             i18n: ctx.i18n,
@@ -582,7 +575,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.game_package.as_mut() {
           input_cursor = ui.render(&mut PackageListRenderContext {
             render: ctx.render,
-            canvas: ctx.canvas,
+            layers: ctx.layers,
             layer: host_layer,
             layout: ctx.layout,
             i18n: ctx.i18n,
@@ -603,7 +596,7 @@ pub(super) fn route_render(
         if let Some(ui) = sessions.screensaver_package.as_mut() {
           input_cursor = ui.render(&mut PackageListRenderContext {
             render: ctx.render,
-            canvas: ctx.canvas,
+            layers: ctx.layers,
             layer: host_layer,
             layout: ctx.layout,
             i18n: ctx.i18n,
@@ -622,7 +615,7 @@ pub(super) fn route_render(
       }
       Some(UiNodeKind::TerminalCheck) => {
         if let Some(ui) = sessions.terminal_check.as_mut() {
-          ui.render(ctx.render, ctx.canvas, host_layer, ctx.layout, ctx.i18n);
+          ui.render(ctx.render, ctx.layers, host_layer, ctx.layout, ctx.i18n);
         }
       }
       Some(UiNodeKind::About) => {}
@@ -753,7 +746,7 @@ fn refresh_continue(
 #[cfg(test)]
 fn apply_lua_draw_commands(
   render: &mut crate::host_engine::services::RenderService,
-  canvas: &mut crate::host_engine::services::CanvasService,
+  canvas: &mut crate::host_engine::services::LayerService,
   commands: Vec<tg_service_lua::LuaDrawCommand>,
   objects: &mut tg_service_lua::LuaObjectPool,
 ) {
@@ -766,7 +759,7 @@ fn apply_lua_draw_commands(
 mod tests {
   use super::*;
   use crate::host_engine::services::{
-    CanvasService, ComposedCell, FrameCompositor, LayoutService, RenderService, Size,
+    ComposedCell, FrameCompositor, LayerService, LayoutService, RenderService, Size,
   };
   use std::time::{Duration, SystemTime, UNIX_EPOCH};
   use tg_service_lua::{LuaPolicy, LuaService, LuaSessionKind, LuaSessionSpec};
@@ -840,7 +833,7 @@ mod tests {
         width: 6,
         height: 4,
       });
-      let mut canvas = CanvasService::new();
+      let mut canvas = LayerService::new();
       canvas.begin_frame(&layout);
       session.with_objects_mut(|objects| {
         objects.ui_mut().begin_render();objects.ui().prepare_canvas(&mut canvas,&layout);
@@ -909,7 +902,7 @@ mod tests {
         width: 6,
         height: 4,
       });
-      let mut canvas = CanvasService::new();
+      let mut canvas = LayerService::new();
       canvas.begin_frame(&layout);
       session
         .with_objects_mut(|objects| {
@@ -975,7 +968,7 @@ mod tests {
         width: 6,
         height: 4,
       });
-      let mut canvas = CanvasService::new();
+      let mut canvas = LayerService::new();
       canvas.begin_frame(&layout);
       session.with_objects_mut(|objects| {
         objects.ui_mut().begin_render();
@@ -1066,7 +1059,7 @@ mod tests {
 
       let mut layout = LayoutService::new();
       layout.resize_physical(12, 6);
-      let mut canvas = CanvasService::new();
+      let mut canvas = LayerService::new();
       canvas.begin_frame(&layout);
       session
         .with_objects(|objects| objects.ui().prepare_canvas(&mut canvas, &layout))

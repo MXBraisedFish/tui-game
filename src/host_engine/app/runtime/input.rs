@@ -93,7 +93,7 @@ pub(super) fn cancel_interrupted_capture(
     services.input.take_raw_key_events();
     services.input.clear();
     apply_input_mode_policy(services, input_mode_policy(world));
-    services.canvas.request_render();
+    services.layers.request_render();
   }
 }
 
@@ -237,7 +237,7 @@ pub(super) fn route_frame_input(
     };
     if let Some(finished) = capture_finished {
       if finished {
-        services.canvas.request_render();
+        services.layers.request_render();
         let _ = services.input.disable_raw_key_capture();
       }
       // Binding capture owns raw key events and must not trigger host shortcuts or page actions.
@@ -482,8 +482,8 @@ pub(super) fn route_frame_input(
         let events = world
           .lua_sessions
           .with_objects_mut(LuaSessionKind::Game, |objects| {
-            let mut events = objects.route_widget_mouse(&services.canvas, mouse);
-            events.extend(objects.route_canvas_mouse(&services.canvas, mouse));
+            let mut events = objects.route_widget_mouse(&services.layers, mouse);
+            events.extend(objects.route_canvas_mouse(&services.layers, mouse));
             events
           })
           .unwrap_or_default();

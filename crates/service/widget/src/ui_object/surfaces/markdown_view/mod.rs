@@ -16,8 +16,8 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Par
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_core_style::{RichTextSegment, TextColor, TextStyle};
 use tg_core_unicode::display_width;
-use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_code_highlight::CodeHighlightService;
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::{Rect, Size};
 use tg_service_render::{BoxGridEdge, RenderService};
 use tg_service_text_layout::{self as text_layout, DrawTextParams, TextAlign, TextWrapMode};
@@ -273,7 +273,7 @@ impl MarkdownService {
     id: MarkdownViewId,
     layer: LayerId,
     params: MarkdownRenderParams,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     code_highlight: &CodeHighlightService,
   ) -> bool {
     if params.width == 0 {
@@ -571,7 +571,7 @@ fn register_links(
   x: u16,
   y: u16,
   layer: LayerId,
-  canvas: &CanvasService,
+  canvas: &LayerService,
 ) {
   for link in links {
     let Ok(start) = u16::try_from(link.start) else {
@@ -587,7 +587,7 @@ fn register_links(
       width,
       height: 1,
     };
-    let Some(resolved) = canvas.layer_hit_rect(layer, rect) else {
+    let Some(resolved) = pool.layer_hit_rect(canvas, layer, rect) else {
       continue;
     };
     let order = pool.next_render_order();
@@ -617,18 +617,19 @@ fn markdown_hits(pool: &UiObjectPool, x: u16, y: u16) -> Vec<(MarkdownViewId, us
 }
 
 fn draw_segments(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
   segments: &[RichTextSegment],
   params: &DrawTextParams,
 ) -> bool {
-  RenderService::new().draw_rich_text_segments_at(
+  let lines = text_layout::layout_rich_text_segments(segments, params);
+  RenderService::new().draw_layout_lines(
     canvas,
     layer,
     i32::from(params.x),
     i32::from(params.y),
-    segments,
-    params,
+    params.line_align,
+    &lines,
   )
 }
 
@@ -799,7 +800,7 @@ mod tests {
         MarkdownViewOptions::new("[Open](https://example.com)"),
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(40, 10);
     canvas.begin_frame(&layout);
@@ -848,7 +849,7 @@ mod tests {
       .unwrap();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(40, 10);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let params = MarkdownRenderParams {
       x: 0,
       y: 0,
@@ -921,7 +922,7 @@ mod tests {
         MarkdownViewOptions::new("| A | B |\n|---|---|\n| 1 | 2 |"),
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(40, 10);
     canvas.begin_frame(&layout);
@@ -986,7 +987,7 @@ mod tests {
     let id = service
       .create(&mut pool, MarkdownViewOptions::new(source))
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(60, 10);
     canvas.begin_frame(&layout);

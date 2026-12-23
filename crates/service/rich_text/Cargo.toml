@@ -4,5 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+tg-core-cache = { path = "../../core/cache" }
 tg-core-input = { path = "../../core/input" }
 tg-core-style = { path = "../../core/style" }

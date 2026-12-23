@@ -1,36 +1,236 @@
 //! Service support for the rich text service.
 
+use std::{cell::RefCell, sync::Arc};
+
+use tg_core_cache::{CacheConfig, CacheOwnerId, CacheStats, RuntimeCache};
+
 use super::{RichText, RichTextParams, parser};
 
 /// The plain, explicit rich, or prefix-triggered automatic parsing mode.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum TextMode {
-  /// The auto setting for text mode.
+  /// Parse rich markup only when the text starts with `f%`; otherwise keep it literal.
   #[default]
   Auto,
-  /// The plain setting for text mode.
+  /// Keep the input unchanged as literal text.
   Plain,
-  /// The rich setting for text mode.
+  /// Parse style tags and substitutions directly from the input.
   Rich,
 }
 
+/// The template and static-result cache statistics maintained by [`RichTextService`].
+///
+/// # Fields
+///
+/// * `templates` - Statistics for compiled rich-text templates.
+/// * `results` - Statistics for parameter-free parsed results.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RichTextCacheStats {
+  /// Statistics for compiled rich-text templates.
+  pub templates: CacheStats,
+  /// Statistics for parameter-free parsed results.
+  pub results: CacheStats,
+}
+
+struct RichTextCaches {
+  templates: RuntimeCache<String, Arc<parser::ParsedTemplate>>,
+  results: RuntimeCache<String, Arc<RichText>>,
+}
+
+impl Default for RichTextCaches {
+  fn default() -> Self {
+    Self {
+      templates: RuntimeCache::new(CacheConfig {
+        max_entries: 2048,
+        max_bytes: 8 * 1024 * 1024,
+        protected_ratio_percent: 75,
+      }),
+      results: RuntimeCache::new(CacheConfig {
+        max_entries: 4096,
+        max_bytes: 16 * 1024 * 1024,
+        protected_ratio_percent: 75,
+      }),
+    }
+  }
+}
+
+thread_local! {
+  static CACHES: RefCell<RichTextCaches> = RefCell::new(RichTextCaches::default());
+}
+
 /// The public entry point for rich text operations.
+#[derive(Clone, Copy, Debug)]
 pub struct RichTextService;
 
 impl RichTextService {
-  /// Create a rich text service with its initial state.
+  /// Create a rich text service handle.
   pub fn new() -> Self {
     Self
   }
 
-  /// Parse host text, explicitly enabling substitutions when parameters are supplied.
+  /// Parse text using automatic prefix-based mode selection.
+  ///
+  /// The `f%` prefix enables style tags and substitutions. Other text is preserved literally,
+  /// except that an initial `\\f` is reduced to `f` as an explicit plain-text escape.
+  ///
+  /// # Arguments
+  ///
+  /// * `text` - The source text to parse.
+  /// * `params` - Optional values and key bindings used by rich substitutions.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_rich_text::{RichTextParams, RichTextService};
+  /// let service = RichTextService::new();
+  /// let mut params = RichTextParams::default();
+  /// params.values.insert("name".into(), "Ada".into());
+  /// let parsed = service.parse("f%Hello {value:name}", Some(&params));
+  /// assert_eq!(parsed.segments[0].text, "Hello Ada");
+  /// ```
   pub fn parse(&self, text: &str, params: Option<&RichTextParams>) -> RichText {
-    parser::parse_auto(text, params)
+    self.parse_mode(text, TextMode::Auto, params)
+  }
+
+  /// Parse text in an explicit mode, using shared unowned cache entries.
+  ///
+  /// `Plain` never interprets syntax or removes a prefix. `Rich` parses the entire input without
+  /// consuming leading characters. `Auto` enables rich parsing only for `f%` and treats initial
+  /// `\\f` as a plain-text escape.
+  ///
+  /// # Arguments
+  ///
+  /// * `text` - The source text to parse.
+  /// * `mode` - The requested text interpretation mode.
+  /// * `params` - Optional values and key bindings used by rich substitutions.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_rich_text::{RichTextService, TextMode};
+  /// let service = RichTextService::new();
+  /// let plain = service.parse_mode(r"f%<b>A</b>", TextMode::Plain, None);
+  /// assert_eq!(plain.segments[0].text, r"f%<b>A</b>");
+  /// let rich = service.parse_mode(r"\f%<b>A</b>", TextMode::Rich, None);
+  /// assert_eq!(rich.segments[0].text, r"\f%");
+  /// assert!(rich.segments[1].style.bold);
+  /// ```
+  pub fn parse_mode(
+    &self,
+    text: &str,
+    mode: TextMode,
+    params: Option<&RichTextParams>,
+  ) -> RichText {
+    self.parse_mode_owned(0, text, mode, params)
+  }
+
+  /// Parse text in an explicit mode and associate newly cached entries with `owner`.
+  ///
+  /// Use [`Self::evict_cache_owner`] when an owning page or session ends. The cache keys and parser
+  /// output are otherwise identical to [`Self::parse_mode`].
+  ///
+  /// # Arguments
+  ///
+  /// * `owner` - The caller-defined cache owner; zero denotes shared data.
+  /// * `text` - The source text to parse.
+  /// * `mode` - The requested text interpretation mode.
+  /// * `params` - Optional values and key bindings used by rich substitutions.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_rich_text::{RichTextService, TextMode};
+  /// let service = RichTextService::new();
+  /// let _ = service.parse_mode_owned(7, "f%<b>ready</b>", TextMode::Auto, None);
+  /// assert!(service.evict_cache_owner(7) > 0);
+  /// ```
+  pub fn parse_mode_owned(
+    &self,
+    owner: CacheOwnerId,
+    text: &str,
+    mode: TextMode,
+    params: Option<&RichTextParams>,
+  ) -> RichText {
+    let (effective_mode, body) = match mode {
+      TextMode::Plain => (TextMode::Plain, text),
+      TextMode::Rich => (TextMode::Rich, text),
+      TextMode::Auto if text.starts_with(parser::RICH_TEXT_PREFIX) => {
+        (TextMode::Rich, &text[parser::RICH_TEXT_PREFIX.len()..])
+      }
+      TextMode::Auto if text.starts_with(r"\f") => (TextMode::Plain, &text[1..]),
+      TextMode::Auto => (TextMode::Plain, text),
+    };
+
+    // Literal mode does not scan, hash, or retain caller text.
+    if effective_mode == TextMode::Plain {
+      return parser::parse_plain(body);
+    }
+
+    if params.is_none() {
+      let key = owned_cache_key(owner, effective_mode, body);
+      if let Some(result) = CACHES.with_borrow_mut(|caches| caches.results.get(&key).cloned()) {
+        return (*result).clone();
+      }
+      let parsed = match effective_mode {
+        TextMode::Plain => parser::parse_plain(body),
+        TextMode::Rich => self.parse_rich_body(body, owner),
+        TextMode::Auto => unreachable!("text mode was resolved before parsing"),
+      };
+      CACHES.with_borrow_mut(|caches| {
+        let size = key.len().saturating_add(estimate_rich_text_bytes(&parsed));
+        caches
+          .results
+          .insert_owned(owner, key, Arc::new(parsed.clone()), size);
+      });
+      return parsed;
+    }
+
+    match effective_mode {
+      TextMode::Plain => parser::parse_plain(body),
+      TextMode::Rich => self.parse_rich_body_with_params(body, params, owner),
+      TextMode::Auto => unreachable!("text mode was resolved before parsing"),
+    }
+  }
+
+  fn parse_rich_body(&self, body: &str, owner: CacheOwnerId) -> RichText {
+    self.parse_rich_body_with_params(body, None, owner)
+  }
+
+  fn parse_rich_body_with_params(
+    &self,
+    body: &str,
+    params: Option<&RichTextParams>,
+    owner: CacheOwnerId,
+  ) -> RichText {
+    let key = owned_cache_key(owner, TextMode::Rich, body);
+    let template = CACHES.with_borrow_mut(|caches| {
+      if let Some(template) = caches.templates.get(&key).cloned() {
+        return template;
+      }
+      let template = Arc::new(parser::compile_template(body));
+      let weight = key.len().saturating_add(template.estimated_bytes());
+      caches
+        .templates
+        .insert_owned(owner, key, Arc::clone(&template), weight);
+      template
+    });
+    parser::render_template(&template, params)
   }
 
   /// Encode literal text for a field that accepts automatic rich-text markup.
   ///
-  /// Preserve delimiters, escapes, and parameter-looking text as visible characters.
+  /// Escape delimiters and backslashes so the returned `f%`-prefixed string renders `text`
+  /// literally when parsed in [`TextMode::Auto`].
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_rich_text::RichTextService;
+  /// let service = RichTextService::new();
+  /// let text = r"<b>{name}\\folder";
+  /// let literal = service.literal_markup(text);
+  /// assert_eq!(service.parse(&literal, None).segments[0].text, text);
+  /// ```
   pub fn literal_markup(&self, text: &str) -> String {
     let mut markup = String::with_capacity(text.len() + 2);
     markup.push_str("f%");
@@ -43,79 +243,69 @@ impl RichTextService {
     markup
   }
 
-  /// Return literal text directly when no rich-text parsing is required for `mode`.
-  ///
-  /// Return `None` when tag or parameter parsing must run.
-  pub fn resolve_plain_text(text: &str, mode: TextMode) -> Option<&str> {
-    match mode {
-      TextMode::Plain => Some(text),
-      TextMode::Auto if !text.starts_with(parser::RICH_TEXT_PREFIX) => {
-        Some(parser::unescape_initial_f(text))
-      }
-      TextMode::Auto | TextMode::Rich => None,
-    }
-  }
-
-  /// Resolve the effective parsing mode for host-formatted text.
-  ///
-  /// Host strings carrying formatting parameters promote automatic mode to rich mode unless
-  /// prefixed with `f%` or escaped with `\f`.
+  /// Return visible text after applying the explicitly selected mode.
   ///
   /// # Arguments
   ///
-  /// * `text` - The text to classify.
-  /// * `mode` - The caller-requested text mode.
-  /// * `has_params` - Whether named host formatting parameters are supplied.
-  pub fn resolve_host_mode(text: &str, mode: TextMode, has_params: bool) -> TextMode {
-    if has_params
-      && mode == TextMode::Auto
-      && !text.starts_with(parser::RICH_TEXT_PREFIX)
-      && !text.starts_with(r"\f")
-    {
-      TextMode::Rich
-    } else {
-      mode
-    }
-  }
-
-  /// Parse literal or tagged text according to the explicitly selected mode.
+  /// * `text` - The source text to parse.
+  /// * `mode` - The requested text interpretation mode.
+  /// * `params` - Optional values and key bindings used by rich substitutions.
   ///
-  /// # Arguments
+  /// # Examples
   ///
-  /// * `text` - The text to process or display.
-  /// * `params` - The formatting or rendering parameters.
-  /// * `mode` - The mode.
-  pub fn parse_mode(
+  /// ```rust
+  /// use tg_service_rich_text::{RichTextService, TextMode};
+  /// let service = RichTextService::new();
+  /// assert_eq!(service.visible_text("f%<b>hello</b>", TextMode::Auto, None), "hello");
+  /// ```
+  pub fn visible_text(
     &self,
     text: &str,
-    params: Option<&RichTextParams>,
     mode: TextMode,
-  ) -> RichText {
-    match mode {
-      TextMode::Auto => parser::parse_auto(text, params),
-      TextMode::Plain => parser::parse_plain(text),
-      TextMode::Rich => parser::parse_rich(text, params),
-    }
-  }
-
-  /// Return rendered text with formatting directives removed.
-  pub fn visible_text(&self, text: &str, params: Option<&RichTextParams>) -> String {
-    let mode = Self::resolve_host_mode(text, TextMode::Auto, params.is_some());
-    if let Some(plain) = Self::resolve_plain_text(text, mode) {
-      return plain.to_string();
-    }
-
-    let rich_text = self.parse_mode(text, params, mode);
-    let mut segments = rich_text.segments.into_iter();
-    let mut result = segments
-      .next()
+    params: Option<&RichTextParams>,
+  ) -> String {
+    self
+      .parse_mode(text, mode, params)
+      .segments
+      .into_iter()
       .map(|segment| segment.text)
-      .unwrap_or_default();
-    for segment in segments {
-      result.push_str(&segment.text);
-    }
-    result
+      .collect()
   }
+
+  /// Remove all cached entries associated with `owner` and return the number removed.
+  pub fn evict_cache_owner(&self, owner: CacheOwnerId) -> usize {
+    CACHES.with_borrow_mut(|caches| {
+      caches.templates.evict_owner(owner) + caches.results.evict_owner(owner)
+    })
+  }
+
+  /// Return snapshots for the compiled-template and static-result caches.
+  pub fn cache_stats(&self) -> RichTextCacheStats {
+    CACHES.with_borrow(|caches| RichTextCacheStats {
+      templates: caches.templates.stats(),
+      results: caches.results.stats(),
+    })
+  }
+}
+
+fn owned_cache_key(owner: CacheOwnerId, mode: TextMode, text: &str) -> String {
+  let mode_marker = match mode {
+    TextMode::Auto => 'a',
+    TextMode::Plain => 'p',
+    TextMode::Rich => 'r',
+  };
+  let mut key = owner.to_string();
+  key.push(':');
+  key.push(mode_marker);
+  key.push('\0');
+  key.push_str(text);
+  key
+}
+
+fn estimate_rich_text_bytes(text: &RichText) -> usize {
+  text.segments.iter().fold(0usize, |total, segment| {
+    total.saturating_add(segment.text.len())
+  })
 }
 
 impl Default for RichTextService {
@@ -128,74 +318,77 @@ impl Default for RichTextService {
 mod tests {
   use super::*;
 
-  #[test]
-  fn leading_f_escape_uses_the_original_string_start() {
-    let service = RichTextService::new();
-    let plain = service.parse_mode(r"\f%<b>A</b>", None, TextMode::Plain);
-    assert_eq!(plain.segments[0].text, r"\f%<b>A</b>");
-
-    let auto = service.parse(r"\f%<b>A</b>", None);
-    assert_eq!(auto.segments[0].text, "f%<b>A</b>");
-
-    let rich = service.parse_mode(r"\f%<b>A</b>\f", None, TextMode::Rich);
-    assert_eq!(rich.segments[0].text, "f%");
-    assert!(rich.segments[1].style.bold);
-    assert_eq!(rich.segments[1].text, "A");
-    assert_eq!(rich.segments[2].text, r"\f");
-
-    assert_eq!(service.visible_text(r"f%\f%", None), r"\f%");
-    assert_eq!(service.visible_text(r"A \f%", None), r"A \f%");
-    assert_eq!(
-      service.visible_text(r"\f%<b>A</b>", Some(&RichTextParams::default())),
-      "f%<b>A</b>"
-    );
+  fn visible(
+    service: &RichTextService,
+    text: &str,
+    mode: TextMode,
+    params: Option<&RichTextParams>,
+  ) -> String {
+    service.visible_text(text, mode, params)
   }
 
   #[test]
-  fn literal_markup_preserves_delimiters_and_parameter_spelling() {
+  fn plain_mode_keeps_prefixes_and_markup_literal() {
     let service = RichTextService::new();
-    let text = r"f%<b>name</b>\folder\{value:name}{key:confirm}<unknown>";
-    let markup = service.literal_markup(text);
+    for text in ["f%<b>{value:name}</b>", r"\f%<b>literal</b>"] {
+      assert_eq!(visible(&service, text, TextMode::Plain, None), text);
+    }
+    assert_eq!(service.cache_stats().results.entries, 0);
+  }
+
+  #[test]
+  fn auto_prefix_enables_tags_and_parameter_substitution_together() {
+    let service = RichTextService::new();
     let mut params = RichTextParams::default();
-    params.values.insert("name".into(), "replacement".into());
-    let parsed = service.parse(&markup, Some(&params));
-    assert_eq!(parsed.segments.len(), 1);
-    assert_eq!(parsed.segments[0].text, text);
-    assert!(!parsed.segments[0].style.bold);
-  }
-
-  #[test]
-  fn repeated_colors_and_reset_keep_existing_close_semantics() {
-    let service = RichTextService::new();
-    let parsed = service.parse("f%<fg:red>A<fg:blue>B</fg>C<b>D<reset>E", None);
-    let segments = parsed.segments;
+    params.values.insert("score".into(), "42".into());
+    let parsed = service.parse("f%<b>Score {value:score}</b>", Some(&params));
     assert_eq!(
-      segments
+      parsed
+        .segments
         .iter()
         .map(|part| part.text.as_str())
         .collect::<String>(),
-      "ABCDE"
+      "Score 42"
     );
-    assert!(segments[0].style.foreground.is_some());
-    assert_ne!(segments[0].style.foreground, segments[1].style.foreground);
-    assert!(segments[2].style.foreground.is_none());
-    assert!(segments[3].style.bold);
-    assert!(!segments[4].style.bold);
+    assert!(parsed.segments.iter().all(|part| part.style.bold));
+    assert_eq!(service.cache_stats().templates.entries, 1);
   }
 
   #[test]
-  fn host_visible_text_resolves_unprefixed_parameters() {
-    let mut params = RichTextParams::default();
-    params.values.insert("action".into(), "[Enter]".into());
+  fn explicit_rich_mode_does_not_strip_leading_escape_prefix() {
+    let service = RichTextService::new();
+    let parsed = service.parse_mode(r"\f%<b>value</b>", TextMode::Rich, None);
+    assert_eq!(
+      parsed
+        .segments
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<String>(),
+      r"\f%value"
+    );
+    assert!(parsed.segments.last().is_some_and(|part| part.style.bold));
+  }
 
-    let rich = RichTextService::new();
-    assert_eq!(
-      rich.visible_text("{value:action}", Some(&params)),
-      "[Enter]"
-    );
-    assert_eq!(
-      rich.visible_text("f%{value:action}", Some(&params)),
-      "[Enter]"
-    );
+  #[test]
+  fn changing_parameters_reuses_compiled_template_and_owner_eviction_clears_both_caches() {
+    let service = RichTextService::new();
+    let mut params = RichTextParams::default();
+    params.values.insert("score".into(), "1".into());
+    let first = service.parse_mode_owned(73, "<b>{value:score}</b>", TextMode::Rich, Some(&params));
+    params.values.insert("score".into(), "2".into());
+    let second =
+      service.parse_mode_owned(73, "<b>{value:score}</b>", TextMode::Rich, Some(&params));
+    assert_eq!(first.segments[0].text, "1");
+    assert_eq!(second.segments[0].text, "2");
+
+    let stats = service.cache_stats();
+    assert_eq!(stats.templates.entries, 1);
+    assert!(stats.templates.hits >= 1);
+    assert_eq!(stats.results.entries, 0);
+
+    let _ = service.parse_mode_owned(73, "<b>static</b>", TextMode::Rich, None);
+    assert!(service.evict_cache_owner(73) >= 2);
+    assert_eq!(service.cache_stats().templates.entries, 0);
+    assert_eq!(service.cache_stats().results.entries, 0);
   }
 }

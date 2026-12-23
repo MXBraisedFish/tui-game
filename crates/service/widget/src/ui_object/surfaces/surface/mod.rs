@@ -6,7 +6,7 @@ use super::scroll_box::resolve_scroll_box_layout;
 use super::slice::resolve_rect_with_source;
 use crate::UiObjectPool;
 use tg_core_style::{TextColor, TextStyle};
-use tg_service_canvas::{CanvasService, LayerId, LayerSpec};
+use tg_service_layer::{LayerId, LayerService, LayerSpec};
 use tg_service_layout::{LayoutService, Rect, Size};
 
 /// The identity of a slice within its owning pool or session.
@@ -186,14 +186,14 @@ impl UiObjectPool {
   ///
   /// Return the provisioned primary `"base"` [`LayerId`] for this pool's group. Existing layers
   /// in other sessions, host chrome, overlays, or popups are preserved untouched.
-  pub fn prepare_canvas(&self, canvas: &mut CanvasService, layout: &LayoutService) -> LayerId {
+  pub fn prepare_canvas(&self, canvas: &mut LayerService, layout: &LayoutService) -> LayerId {
     let physical = layout.physical_size();
     if canvas.background().size != physical {
       canvas.resize_physical(physical.width, physical.height);
     }
-    if self.layer_group == tg_service_canvas::LayerGroupId::DEFAULT_SESSION {
-      canvas.ensure_group(
-        tg_service_canvas::LayerGroupId::DEFAULT_SESSION,
+    if self.layer_group == tg_service_layer::LayerGroupId::DEFAULT_SESSION {
+      canvas.set_group_viewport(
+        tg_service_layer::LayerGroupId::DEFAULT_SESSION,
         layout.developer_viewport_rect(),
         0,
       );
@@ -219,6 +219,7 @@ impl UiObjectPool {
 
     let mut next_slices = HashMap::with_capacity(self.slices.slices.len());
     let mut next_scroll_boxes = HashMap::with_capacity(self.scroll_boxes.boxes.len());
+    self.set_layer_pointer_meta(primary, 0, false);
 
     for (index, surface) in self.surfaces.iter().enumerate() {
       let rank = index + 1;
@@ -242,8 +243,6 @@ impl UiObjectPool {
           spec.visible = visible;
           spec.opaque = state.opaque;
           spec.background = state.background;
-          spec.event_passthrough = state.event_passthrough;
-          spec.hit_rank = rank;
 
           let layer_id = match previous.slices.get(&id).copied() {
             Some(existing) if canvas.layer(existing).is_some() => {
@@ -252,6 +251,7 @@ impl UiObjectPool {
             _ => canvas.create_layer(spec),
           };
           kept.insert(layer_id);
+          self.set_layer_pointer_meta(layer_id, rank, state.event_passthrough);
           next_slices.insert(id, layer_id);
         }
         SurfaceId::ScrollBox(id) => {
@@ -275,8 +275,6 @@ impl UiObjectPool {
           content_spec.scroll_y = state.scroll_y;
           content_spec.visible = options.visible;
           content_spec.opaque = options.opaque;
-          content_spec.event_passthrough = false;
-          content_spec.hit_rank = rank;
 
           let prev_sb = previous.scroll_boxes.get(&id).copied();
           let content_layer = match prev_sb.map(|binding| binding.content_layer) {
@@ -286,6 +284,7 @@ impl UiObjectPool {
             _ => canvas.create_layer(content_spec),
           };
           kept.insert(content_layer);
+          self.set_layer_pointer_meta(content_layer, rank, false);
 
           let has_chrome = options.visible
             && (resolved.vertical_track_rect.is_some() || resolved.horizontal_track_rect.is_some())
@@ -302,8 +301,6 @@ impl UiObjectPool {
             };
             chrome_spec.visible = true;
             chrome_spec.opaque = false;
-            chrome_spec.event_passthrough = true;
-            chrome_spec.hit_rank = rank;
 
             let layer_id = match prev_sb.and_then(|binding| binding.chrome_layer) {
               Some(existing) if canvas.layer(existing).is_some() => {
@@ -313,6 +310,7 @@ impl UiObjectPool {
             };
             draw_scroll_box_chrome(canvas, layer_id, &resolved, &options.scrollbar_style);
             kept.insert(layer_id);
+            self.set_layer_pointer_meta(layer_id, rank, true);
             Some(layer_id)
           } else {
             None
@@ -333,6 +331,10 @@ impl UiObjectPool {
     }
 
     canvas.retain_group_layers(self.layer_group, |id| kept.contains(&id));
+    self
+      .layer_pointer_meta
+      .borrow_mut()
+      .retain(|id, _| kept.contains(id));
     previous.primary = Some(primary);
     previous.slices = next_slices;
     previous.scroll_boxes = next_scroll_boxes;
@@ -402,7 +404,7 @@ impl UiObjectPool {
   }
 
   /// Return the visible prepared rectangle of slice `id` in group-local coordinates.
-  pub fn prepared_slice_rect(&self, id: SliceId, canvas: &CanvasService) -> Option<Rect> {
+  pub fn prepared_slice_rect(&self, id: SliceId, canvas: &LayerService) -> Option<Rect> {
     let layer_id = self.slice_layer(id)?;
     let clip = canvas.resolved_layer_clip(layer_id)?;
     let viewport = canvas.group_viewport(self.layer_group);
@@ -415,7 +417,7 @@ impl UiObjectPool {
   }
 
   /// Return the visible prepared size of slice `id`.
-  pub fn prepared_slice_size(&self, id: SliceId, canvas: &CanvasService) -> Option<Size> {
+  pub fn prepared_slice_size(&self, id: SliceId, canvas: &LayerService) -> Option<Size> {
     let rect = self.prepared_slice_rect(id, canvas)?;
     Some(Size {
       width: rect.width,
@@ -424,7 +426,7 @@ impl UiObjectPool {
   }
 
   /// Return the visible prepared rectangle of scroll box `id` in group-local coordinates.
-  pub fn prepared_scroll_box_rect(&self, id: ScrollBoxId, canvas: &CanvasService) -> Option<Rect> {
+  pub fn prepared_scroll_box_rect(&self, id: ScrollBoxId, canvas: &LayerService) -> Option<Rect> {
     let bindings = self.layer_bindings.borrow();
     let binding = bindings.scroll_boxes.get(&id)?;
     if !binding.visible {
@@ -438,7 +440,7 @@ impl UiObjectPool {
   }
 
   /// Return the visible prepared size of scroll box `id`.
-  pub fn prepared_scroll_box_size(&self, id: ScrollBoxId, canvas: &CanvasService) -> Option<Size> {
+  pub fn prepared_scroll_box_size(&self, id: ScrollBoxId, canvas: &LayerService) -> Option<Size> {
     let rect = self.prepared_scroll_box_rect(id, canvas)?;
     Some(Size {
       width: rect.width,
@@ -451,16 +453,16 @@ impl UiObjectPool {
     &self,
     id: ScrollBoxId,
     local_rect: Rect,
-    canvas: &CanvasService,
+    canvas: &LayerService,
   ) -> Option<(Rect, (i32, i32), usize)> {
     let layer_id = self.scroll_box_layer(id)?;
-    canvas.layer_hit_rect(layer_id, local_rect)
+    self.layer_hit_rect(canvas, layer_id, local_rect)
   }
 
   /// Return the topmost visible scroll box covering physical coordinate `(x, y)` in this pool.
   ///
   /// Return `None` if an opaque non-passthrough slice above the scroll box covers `(x, y)`.
-  pub fn top_scroll_box_at(&self, canvas: &CanvasService, x: u16, y: u16) -> Option<ScrollBoxId> {
+  pub fn top_scroll_box_at(&self, canvas: &LayerService, x: u16, y: u16) -> Option<ScrollBoxId> {
     let viewport = canvas.group_viewport(self.layer_group);
     let bindings = self.layer_bindings.borrow();
     for surface in self.surfaces.iter().rev() {
@@ -469,10 +471,14 @@ impl UiObjectPool {
           let Some(layer_id) = bindings.slices.get(&id).copied() else {
             continue;
           };
-          let Some(layer) = canvas.layer(layer_id) else {
+          let Some(_layer) = canvas.layer(layer_id) else {
             continue;
           };
-          if !layer.spec.event_passthrough
+          if !self
+            .slices
+            .slices
+            .get(&id)
+            .is_some_and(|slice| slice.event_passthrough)
             && canvas
               .resolved_layer_clip(layer_id)
               .is_some_and(|clip| clip.contains(x, y))
@@ -504,7 +510,7 @@ impl UiObjectPool {
 }
 
 fn draw_scroll_box_chrome(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   chrome_layer: LayerId,
   layout: &ResolvedScrollBoxLayout,
   style: &ScrollbarStyle,
@@ -533,7 +539,7 @@ mod tests {
     Overflow, ScrollBoxOptions, ScrollBoxService, ScrollbarPolicy, ScrollbarVisibility,
     SliceLength, SliceOptions, SliceRect, SliceService, UiObjectPool,
   };
-  use tg_service_canvas::CanvasService;
+  use tg_service_layer::LayerService;
   use tg_service_layout::{LayoutService, Rect, Size};
 
   #[test]
@@ -555,7 +561,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
 
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
@@ -599,7 +605,7 @@ mod tests {
       )
       .unwrap();
     assert!(service.set_frame_scoped(&mut pool, slice, true));
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
 
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
@@ -643,7 +649,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
 
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
@@ -693,7 +699,7 @@ mod tests {
         },
       )
       .unwrap();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
 

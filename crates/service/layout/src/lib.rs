@@ -1,9 +1,9 @@
-//! Terminal-cell measurements and coordinates within physical and developer viewports.
+//! Resolve terminal-cell coordinates within physical and developer viewports.
 //!
 //! # Examples
 //!
 //! ```rust
-//! use tg_core_geometry::Rect;
+//! use tg_core_geometry::{Rect, Size};
 //! use tg_service_layout::LayoutService;
 //!
 //! fn main() {
@@ -22,6 +22,10 @@
 //!   );
 //!   let x = layout.resolve_x(LayoutService::ALIGN_CENTER, 10, 0);
 //!   assert_eq!(x, 40);
+//!   assert_eq!(
+//!     LayoutService::resolve_x_in(Size { width: 20, height: 5 }, LayoutService::ALIGN_RIGHT, 4, 1),
+//!     15
+//!   );
 //!   println!(
 //!     "layout ok: viewport {:?}, centered x {x}",
 //!     layout.developer_viewport_rect()

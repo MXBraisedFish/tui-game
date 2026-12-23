@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, KeyState, LanguageRegistryEntry, LayerId,
+  ActionMapEntry, BorderStyle, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
+  HitAreaService, I18nService, KeyState, LanguageRegistryEntry, LayerId, LayerService,
   LayoutService, LogService, LogSource, MouseButton, Rect, RenderService, RichTextParams,
   RuntimeObjectPool, RuntimeObjectPoolOwner, StorageService, TerminalColor, TextColor, UiEvent,
   UiObjectPool, UiObjectPoolOwner,
@@ -380,19 +380,18 @@ impl LanguageSelectUi {
     }
   }
 
-  fn flip_forward_rect(&self, layout: &LayoutService, pos: &LanguageSelectLayout) -> Option<Rect> {
+  fn flip_forward_rect(&self, _layout: &LayoutService, pos: &LanguageSelectLayout) -> Option<Rect> {
     if pos.page <= 1 {
       return None;
     }
     let cur_str = pos.page.to_string();
     let cur_x = pos.page_center.saturating_sub(cur_str.len() as u16);
     let avail = cur_x.saturating_sub(pos.flip_forward_x);
-    let width = layout
-      .get_text_width(
-        &self.get_text("language.flip.forward"),
-        Some(&self.build_key_params()),
-      )
-      .min(avail);
+    let width = crate::host_engine::services::measure_text_width(
+      &self.get_text("language.flip.forward"),
+      Some(&self.build_key_params()),
+    )
+    .min(avail);
     (width > 0).then_some(Rect {
       x: pos.flip_forward_x,
       y: pos.page_y,
@@ -401,7 +400,11 @@ impl LanguageSelectUi {
     })
   }
 
-  fn flip_backward_rect(&self, layout: &LayoutService, pos: &LanguageSelectLayout) -> Option<Rect> {
+  fn flip_backward_rect(
+    &self,
+    _layout: &LayoutService,
+    pos: &LanguageSelectLayout,
+  ) -> Option<Rect> {
     if pos.page >= pos.pages {
       return None;
     }
@@ -412,9 +415,11 @@ impl LanguageSelectUi {
       .saturating_add(tot_str.len() as u16);
     let avail = pos.flip_backward_max_x.saturating_sub(tot_end_x);
     let key_params = self.build_key_params();
-    let width = layout
-      .get_text_width(&self.get_text("language.flip.backward"), Some(&key_params))
-      .min(avail);
+    let width = crate::host_engine::services::measure_text_width(
+      &self.get_text("language.flip.backward"),
+      Some(&key_params),
+    )
+    .min(avail);
     (width > 0).then_some(Rect {
       x: pos.flip_backward_max_x.saturating_sub(width),
       y: pos.page_y,
@@ -442,7 +447,7 @@ impl LanguageSelectUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     _i18n: &I18nService,
@@ -498,7 +503,7 @@ impl LanguageSelectUi {
           wrap_mode: TextWrapMode::None,
           ..Default::default()
         };
-        layout.get_draw_text_width(&dp)
+        crate::host_engine::services::measure_draw_text_width(&dp)
       })
       .collect();
     let max_name_w = name_widths
@@ -545,7 +550,7 @@ impl LanguageSelectUi {
       cell_text_xs.push(tx);
     }
     let title = self.get_text("language.title");
-    let title_w = layout.get_text_width(&title, None).min(term_w);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None).min(term_w);
     let title_x =
       viewport
         .x
@@ -562,7 +567,8 @@ impl LanguageSelectUi {
       self.get_text(self.confirm_hint_key()),
       self.get_text(self.back_hint_key()),
     );
-    let hint_w = layout.get_text_width(&hint, Some(&key_params)).min(term_w);
+    let hint_w =
+      crate::host_engine::services::measure_text_width(&hint, Some(&key_params)).min(term_w);
     let hint_x =
       viewport
         .x
@@ -712,14 +718,14 @@ impl LanguageSelectUi {
   fn draw_content(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     pos: &LanguageSelectLayout,
   ) {
     let key_params = self.build_key_params();
     let title = self.get_text("language.title");
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -761,7 +767,7 @@ impl LanguageSelectUi {
 
       let inner_w = r.width.saturating_sub(2).min(MAX_NAME_LEN);
       if inner_w > 0 {
-        render.draw_formatted_text(
+        render.draw_text(
           canvas,
           layer,
           &DrawTextParams {
@@ -783,7 +789,7 @@ impl LanguageSelectUi {
     let sep_x = pos.page_center;
     let tot_x = pos.page_center + 1;
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -793,7 +799,7 @@ impl LanguageSelectUi {
         ..Default::default()
       },
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -803,7 +809,7 @@ impl LanguageSelectUi {
         ..Default::default()
       },
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -815,7 +821,7 @@ impl LanguageSelectUi {
     );
     if let Some(rect) = self.flip_forward_rect(layout, pos) {
       let fwd = self.get_text("language.flip.forward");
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -831,7 +837,7 @@ impl LanguageSelectUi {
     }
     if let Some(rect) = self.flip_backward_rect(layout, pos) {
       let bwd = self.get_text("language.flip.backward");
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -852,7 +858,7 @@ impl LanguageSelectUi {
       self.get_text(self.confirm_hint_key()),
       self.get_text(self.back_hint_key()),
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -960,7 +966,7 @@ mod tests {
     let hit_area = HitAreaService::new();
     let i18n = I18nService::new();
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
 
     // Narrow viewport forces 1 item per page (2 pages); flip to page 2.

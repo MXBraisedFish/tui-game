@@ -398,7 +398,7 @@ pub(super) fn toggle_copy_mode(
     services.popup.enqueue(guide);
     services.popup.suspend_source(CONTINUE_POPUP_SOURCE);
     services.input.clear();
-    services.canvas.request_render();
+    services.layers.request_render();
   }
 }
 
@@ -410,7 +410,7 @@ pub(super) fn finish_copy_mode(
   let _ = world.state.remove_overlay_kind(OverlayKind::CopyMode);
   ui.finish();
   services.popup.clear_source(COPY_MODE_GUIDE_SOURCE);
-  services.canvas.request_render();
+  services.layers.request_render();
   // Keys observed while copy mode owns input must not leak into restored game action bindings.
   services.input.clear();
   let _ = services.input.take_raw_key_events();

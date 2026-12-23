@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -278,7 +278,7 @@ impl SettingsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -298,15 +298,17 @@ impl SettingsUi {
     let params = self.build_key_params();
     let viewport = layout.developer_viewport_rect();
     let title = i18n.get_runtime_text("settings", "settings.title");
-    let title_w = layout.get_text_width(&format!("f%<b>{}<b>", title), None);
+    let title_w =
+      crate::host_engine::services::measure_text_width(&format!("f%<b>{}<b>", title), None);
     let title_x =
       viewport
         .x
         .saturating_add(layout.resolve_x(LayoutService::ALIGN_CENTER, title_w, 0));
     let title_y = viewport.y.saturating_add(1);
     let menu_items = self.menu_items(i18n);
-    let menu_item_widths: [u16; SETTINGS_MENU_LEN] =
-      std::array::from_fn(|i| layout.get_text_width(&menu_items[i], None));
+    let menu_item_widths: [u16; SETTINGS_MENU_LEN] = std::array::from_fn(|i| {
+      crate::host_engine::services::measure_text_width(&menu_items[i], None)
+    });
     let menu_item_xs: [u16; SETTINGS_MENU_LEN] = std::array::from_fn(|i| {
       viewport.x.saturating_add(layout.resolve_x(
         LayoutService::ALIGN_CENTER,
@@ -322,7 +324,8 @@ impl SettingsUi {
       i18n.get_runtime_text("settings", "settings.action.confirm"),
       i18n.get_runtime_text("settings", "settings.action.back"),
     );
-    let action_hint_w = layout.get_text_width(&action_hint, Some(&params));
+    let action_hint_w =
+      crate::host_engine::services::measure_text_width(&action_hint, Some(&params));
     let action_hint_x =
       viewport
         .x
@@ -385,13 +388,13 @@ impl SettingsUi {
   fn draw_content(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     positions: &SettingsLayout,
     i18n: &I18nService,
   ) {
     let title = i18n.get_runtime_text("settings", "settings.title");
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -404,7 +407,7 @@ impl SettingsUi {
     );
     let menu_items = self.menu_items(i18n);
     for (i, item) in menu_items.iter().enumerate() {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -423,7 +426,7 @@ impl SettingsUi {
       i18n.get_runtime_text("settings", "settings.action.confirm"),
       i18n.get_runtime_text("settings", "settings.action.back"),
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {

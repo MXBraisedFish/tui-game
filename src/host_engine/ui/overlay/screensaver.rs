@@ -1,7 +1,7 @@
 //! Screensaver overlay state, owned interactions, and clipped terminal presentation.
 
 use crate::host_engine::services::{
-  CanvasService, DrawTextParams, I18nService, LayerId, LayoutService, PackageListEntry,
+  DrawTextParams, I18nService, LayerId, LayerService, LayoutService, PackageListEntry,
   RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -44,14 +44,14 @@ impl ScreensaverOverlayUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     _i18n: &I18nService,
   ) {
     let size = layout.physical_size();
-    let width = layout.get_text_width(&self.name, Some(&self.params));
-    render.draw_formatted_text(
+    let width = crate::host_engine::services::measure_text_width(&self.name, Some(&self.params));
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {

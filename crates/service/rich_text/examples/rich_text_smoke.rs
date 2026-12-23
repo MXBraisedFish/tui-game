@@ -4,7 +4,7 @@ use tg_service_rich_text::{RichTextService, TextMode};
 
 fn main() {
   let service = RichTextService::new();
-  let rich = service.parse_mode("plain <b>bold</b>", None, TextMode::Rich);
+  let rich = service.parse_mode("plain <b>bold</b>", TextMode::Rich, None);
   let bold = rich
     .segments
     .iter()

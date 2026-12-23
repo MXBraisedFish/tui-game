@@ -287,13 +287,13 @@ pub(super) fn string_lib(lua: &Lua, state: SharedApiState) -> mlua::Result<Table
             .clone_from(&context.key_default_actions);
         }
       }
-      let mode = if strip_header && text.starts_with("f%") {
+      let mode = if text.starts_with(r"\f") || (strip_header && text.starts_with("f%")) {
         tg_service_rich_text::TextMode::Auto
       } else {
         tg_service_rich_text::TextMode::Rich
       };
       let output = tg_service_rich_text::RichTextService::new()
-        .parse_mode(&text, Some(&params), mode)
+        .parse_mode(&text, mode, Some(&params))
         .segments
         .into_iter()
         .map(|segment| segment.text)

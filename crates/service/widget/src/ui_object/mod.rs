@@ -22,9 +22,18 @@ use surfaces::slice::SliceObjects;
 use surfaces::surface::{SurfaceId, SurfaceLayerBindings};
 use surfaces::table::TableObjects;
 use tg_core_input::InputActionEvent;
-use tg_service_canvas::{LayerBand, LayerGroupId};
+use tg_service_layer::{LayerBand, LayerGroupId, LayerId, LayerService};
 
 static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Pointer-routing metadata associated with one visual layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerPointerMeta {
+  /// The stable surface rank used for pointer occlusion.
+  pub hit_rank: usize,
+  /// Whether pointer events may pass through the layer.
+  pub event_passthrough: bool,
+}
 
 /// Shared UI object state, surface ordering, and interaction events owned by one view or session.
 ///
@@ -47,6 +56,7 @@ pub struct UiObjectPool {
   pub(crate) band_priority: u16,
   pub(crate) primary_layer_opaque: bool,
   pub(crate) layer_bindings: RefCell<SurfaceLayerBindings>,
+  layer_pointer_meta: RefCell<HashMap<LayerId, LayerPointerMeta>>,
   render_order: u64,
   next_pointer_scope: u64,
   next_embedded_slice: u64,
@@ -161,6 +171,7 @@ impl UiObjectPool {
       band_priority: 0,
       primary_layer_opaque: true,
       layer_bindings: RefCell::new(SurfaceLayerBindings::default()),
+      layer_pointer_meta: RefCell::new(HashMap::new()),
       render_order: 0,
       next_pointer_scope: 0,
       next_embedded_slice: 0,
@@ -212,6 +223,78 @@ impl UiObjectPool {
   /// Return the within-band compositing priority assigned to this pool.
   pub fn band_priority(&self) -> u16 {
     self.band_priority
+  }
+
+  /// Store pointer-routing metadata for a visual layer.
+  pub fn set_layer_pointer_meta(&self, layer: LayerId, hit_rank: usize, event_passthrough: bool) {
+    self.layer_pointer_meta.borrow_mut().insert(
+      layer,
+      LayerPointerMeta {
+        hit_rank,
+        event_passthrough,
+      },
+    );
+  }
+
+  /// Return pointer-routing metadata for a visual layer.
+  pub fn layer_pointer_meta(&self, layer: LayerId) -> Option<LayerPointerMeta> {
+    self.layer_pointer_meta.borrow().get(&layer).copied()
+  }
+
+  /// Resolve a layer-local rectangle into clipped physical coordinates and pointer rank.
+  pub fn layer_hit_rect(
+    &self,
+    layers: &LayerService,
+    layer: LayerId,
+    local_rect: tg_service_layout::Rect,
+  ) -> Option<(tg_service_layout::Rect, (i32, i32), usize)> {
+    self.layer_hit_rect_at(
+      layers,
+      layer,
+      (i32::from(local_rect.x), i32::from(local_rect.y)),
+      tg_service_layout::Size {
+        width: local_rect.width,
+        height: local_rect.height,
+      },
+    )
+  }
+
+  /// Resolve a signed layer-local rectangle into clipped physical coordinates and pointer rank.
+  pub fn layer_hit_rect_at(
+    &self,
+    layers: &LayerService,
+    layer: LayerId,
+    position: (i32, i32),
+    size: tg_service_layout::Size,
+  ) -> Option<(tg_service_layout::Rect, (i32, i32), usize)> {
+    let geometry = layers.layer_geometry(layer)?;
+    let px = i64::from(geometry.content_origin.0) + i64::from(position.0);
+    let py = i64::from(geometry.content_origin.1) + i64::from(position.1);
+    let right = px + i64::from(size.width);
+    let bottom = py + i64::from(size.height);
+    let clip_left = i64::from(geometry.physical_clip.x);
+    let clip_top = i64::from(geometry.physical_clip.y);
+    let clip_right = clip_left + i64::from(geometry.physical_clip.width);
+    let clip_bottom = clip_top + i64::from(geometry.physical_clip.height);
+    let x1 = px.max(clip_left);
+    let y1 = py.max(clip_top);
+    let x2 = right.min(clip_right);
+    let y2 = bottom.min(clip_bottom);
+    if x2 <= x1 || y2 <= y1 {
+      return None;
+    }
+    Some((
+      tg_service_layout::Rect {
+        x: x1 as u16,
+        y: y1 as u16,
+        width: (x2 - x1) as u16,
+        height: (y2 - y1) as u16,
+      },
+      geometry.content_origin,
+      self
+        .layer_pointer_meta(layer)
+        .map_or(0, |meta| meta.hit_rank),
+    ))
   }
 
   /// Return this pool's ordered surfaces from bottom to top.

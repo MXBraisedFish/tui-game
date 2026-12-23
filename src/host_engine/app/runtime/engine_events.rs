@@ -74,7 +74,7 @@ pub(super) fn drain_engine_events(
       EngineEvent::Export(event) => export_events.push(event),
       EngineEvent::Image(event) => {
         if services.package_previews.handle_image_event(&event) {
-          services.canvas.request_render();
+          services.layers.request_render();
         }
       }
       EngineEvent::File(_) | EngineEvent::Time(_) => {}

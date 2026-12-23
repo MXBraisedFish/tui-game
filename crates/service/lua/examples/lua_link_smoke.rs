@@ -10,7 +10,7 @@ use std::{
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
-use tg_service_canvas::CanvasService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{
   LuaDrawCommand, LuaEventBroker, LuaEventData, LuaEventRoute, LuaHostCommand, LuaService,
@@ -133,7 +133,7 @@ pub(crate) fn main() {
     width: 12,
     height: 6,
   });
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   for phase in 0..2 {
     session
       .with_objects_mut(|objects| objects.begin_frame())

@@ -6,7 +6,7 @@
 
 use crate::host_engine::app::EngineServices;
 use crate::host_engine::services::{
-  CanvasService, HitAreaService, I18nService, LayoutService, LogService, PackagePreviewCache,
+  HitAreaService, I18nService, LayerService, LayoutService, LogService, PackagePreviewCache,
   PackageService, PopupService, ProgressBarService, RenderService, RichTextService,
   ScrollBoxService, StorageService, TableService, TextInputService, TimeService,
 };
@@ -19,7 +19,7 @@ use crate::host_engine::services::{
 #[allow(dead_code)]
 pub(super) struct SessionRenderContext<'a> {
   pub render: &'a mut RenderService,
-  pub canvas: &'a mut CanvasService,
+  pub layers: &'a mut LayerService,
   pub layout: &'a LayoutService,
   pub i18n: &'a I18nService,
   pub rich_text: &'a RichTextService,
@@ -44,7 +44,7 @@ impl EngineServices {
     let capabilities = self.terminal.capabilities();
     SessionRenderContext {
       render: &mut self.render,
-      canvas: &mut self.canvas,
+      layers: &mut self.layers,
       layout: &self.layout,
       i18n: &self.i18n,
       rich_text: &self.rich_text,

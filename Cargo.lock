@@ -2199,6 +2199,10 @@ name = "tg-core-atomic-fs"
 version = "2.0.0"
 
 [[package]]
+name = "tg-core-cache"
+version = "2.0.0"
+
+[[package]]
 name = "tg-core-date"
 version = "2.0.0"
 dependencies = [
@@ -2277,13 +2281,9 @@ dependencies = [
 name = "tg-service-canvas"
 version = "2.0.0"
 dependencies = [
- "crossterm",
  "tg-core-geometry",
  "tg-core-style",
  "tg-core-unicode",
- "tg-service-layout",
- "tg-service-rich-text",
- "tg-service-text-layout",
 ]
 
 [[package]]
@@ -2299,6 +2299,7 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tg-core-cache",
  "tg-core-style",
  "tree-sitter",
  "tree-sitter-bash",
@@ -2310,6 +2311,17 @@ dependencies = [
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
+]
+
+[[package]]
+name = "tg-service-compositor"
+version = "2.0.0"
+dependencies = [
+ "tg-core-geometry",
+ "tg-core-style",
+ "tg-core-unicode",
+ "tg-service-canvas",
+ "tg-service-layer",
 ]
 
 [[package]]
@@ -2395,13 +2407,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-service-layer"
+version = "2.0.0"
+dependencies = [
+ "tg-core-geometry",
+ "tg-core-style",
+ "tg-core-unicode",
+ "tg-service-canvas",
+ "tg-service-layout",
+]
+
+[[package]]
 name = "tg-service-layout"
 version = "2.0.0"
 dependencies = [
  "crossterm",
  "tg-core-geometry",
- "tg-service-rich-text",
- "tg-service-text-layout",
 ]
 
 [[package]]
@@ -2440,15 +2461,16 @@ dependencies = [
  "tg-service-canvas",
  "tg-service-clipboard",
  "tg-service-code-highlight",
+ "tg-service-compositor",
  "tg-service-file",
  "tg-service-image",
  "tg-service-input",
  "tg-service-input-method",
+ "tg-service-layer",
  "tg-service-layout",
  "tg-service-log",
  "tg-service-package",
  "tg-service-render",
- "tg-service-render-pipeline",
  "tg-service-rich-text",
  "tg-service-text-layout",
  "tg-service-time",
@@ -2486,34 +2508,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-service-presenter"
+version = "2.0.0"
+dependencies = [
+ "crossterm",
+ "once_cell",
+ "palette",
+ "tg-core-style",
+ "tg-service-terminal",
+]
+
+[[package]]
 name = "tg-service-render"
 version = "2.0.0"
 dependencies = [
  "tg-core-style",
  "tg-core-unicode",
  "tg-service-canvas",
+ "tg-service-layer",
  "tg-service-text-layout",
-]
-
-[[package]]
-name = "tg-service-render-pipeline"
-version = "2.0.0"
-dependencies = [
- "crossterm",
- "once_cell",
- "palette",
- "tg-core-geometry",
- "tg-core-style",
- "tg-core-unicode",
- "tg-service-canvas",
- "tg-service-layout",
- "tg-service-terminal",
 ]
 
 [[package]]
 name = "tg-service-rich-text"
 version = "2.0.0"
 dependencies = [
+ "tg-core-cache",
  "tg-core-input",
  "tg-core-style",
 ]
@@ -2543,6 +2563,7 @@ dependencies = [
 name = "tg-service-text-layout"
 version = "2.0.0"
 dependencies = [
+ "tg-core-cache",
  "tg-core-unicode",
  "tg-service-rich-text",
  "unicode-linebreak",
@@ -2563,6 +2584,7 @@ dependencies = [
  "dunce",
  "open",
  "pulldown-cmark",
+ "tg-core-cache",
  "tg-core-input",
  "tg-core-random",
  "tg-core-sandbox-path",
@@ -2572,9 +2594,10 @@ dependencies = [
  "tg-service-canvas",
  "tg-service-clipboard",
  "tg-service-code-highlight",
+ "tg-service-compositor",
+ "tg-service-layer",
  "tg-service-layout",
  "tg-service-render",
- "tg-service-render-pipeline",
  "tg-service-text-layout",
  "tg-service-time",
  "unicode-segmentation",
@@ -2826,6 +2849,7 @@ dependencies = [
  "tg-service-async",
  "tg-service-canvas",
  "tg-service-clipboard",
+ "tg-service-compositor",
  "tg-service-copy-mode",
  "tg-service-export",
  "tg-service-file",
@@ -2833,13 +2857,14 @@ dependencies = [
  "tg-service-image",
  "tg-service-input",
  "tg-service-input-method",
+ "tg-service-layer",
  "tg-service-layout",
  "tg-service-log",
  "tg-service-lua",
  "tg-service-package",
  "tg-service-popup",
+ "tg-service-presenter",
  "tg-service-render",
- "tg-service-render-pipeline",
  "tg-service-rich-text",
  "tg-service-storage",
  "tg-service-terminal",

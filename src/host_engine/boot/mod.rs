@@ -239,21 +239,21 @@ fn present_progress(
       && (width != services.layout.physical_width() || height != services.layout.physical_height())
     {
       services.layout.resize_physical(width, height);
-      services.canvas.resize_physical(width, height);
+      services.layers.resize_physical(width, height);
       services.presenter.request_render();
     }
-    services.canvas.begin_frame(&services.layout);
+    services.layers.begin_frame(&services.layout);
     services
-      .canvas
+      .layers
       .clear_group_layers(LayerGroupId::DEFAULT_SESSION);
     services
-      .canvas
+      .layers
       .clear_group_layers(LayerGroupId::HOST_CHROME);
-    services.canvas.clear_group_layers(LayerGroupId::OVERLAY);
+    services.layers.clear_group_layers(LayerGroupId::OVERLAY);
     services
-      .canvas
+      .layers
       .clear_group_layers(LayerGroupId::SYSTEM_POPUP);
-    let layer = services.canvas.ensure_primary_layer(
+    let layer = services.layers.ensure_primary_layer(
       LayerGroupId::OVERLAY,
       LayerBand::Overlay,
       50,
@@ -262,16 +262,16 @@ fn present_progress(
     );
     BootLoadingUi::render(
       &mut services.render,
-      &mut services.canvas,
+      &mut services.layers,
       layer,
       &services.layout,
       &services.i18n,
       progress,
     );
-    let force_redraw = services.canvas.take_render_requested();
-    let dirty_rows = services.compositor.dirty_rows(&services.canvas);
-    let composed = services.compositor.compose(&services.canvas);
-    services.canvas.clear_dirty_tracking();
+    let force_redraw = services.layers.take_render_requested();
+    let dirty_rows = services.compositor.dirty_rows(&services.layers);
+    let composed = services.compositor.compose(&services.layers);
+    services.layers.clear_dirty_tracking();
     services.presenter.present_with_dirty_rows(
       &composed,
       &dirty_rows,

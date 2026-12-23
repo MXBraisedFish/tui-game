@@ -1,7 +1,7 @@
 //! Game warning overlay state, owned interactions, and clipped terminal presentation.
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, I18nService, KeyState, LayerId, LayoutService,
+  ActionMapEntry, DrawTextParams, I18nService, KeyState, LayerId, LayerService, LayoutService,
   RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor,
   TextColor, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
@@ -60,7 +60,7 @@ impl GameWarningUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -120,7 +120,7 @@ impl GameWarningUi {
 #[allow(clippy::too_many_arguments)]
 fn draw_centered(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
   layout: &LayoutService,
   text: &str,
@@ -128,8 +128,8 @@ fn draw_centered(
   fg: Option<TextColor>,
   params: Option<RichTextParams>,
 ) {
-  let width = layout.get_text_width(text, params.as_ref());
-  render.draw_formatted_text(
+  let width = crate::host_engine::services::measure_text_width(text, params.as_ref());
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {

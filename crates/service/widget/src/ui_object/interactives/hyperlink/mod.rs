@@ -13,7 +13,7 @@ use crate::TextInputService;
 use crate::UiObjectPool;
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_core_style::TextStyle;
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::Rect;
 use tg_service_render::RenderService;
 use tg_service_text_layout::{self as text_layout, DrawTextParams, TextWrapMode};
@@ -120,7 +120,7 @@ impl HyperlinkService {
     layer: LayerId,
     x: u16,
     y: u16,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> bool {
     self.render_at(pool, id, layer, (i32::from(x), i32::from(y)), canvas)
   }
@@ -140,7 +140,7 @@ impl HyperlinkService {
     id: HyperlinkId,
     layer: LayerId,
     position: (i32, i32),
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> bool {
     let Some((text, style, hover_style)) = pool.hyperlinks.links.get(&id).map(|state| {
       (
@@ -156,7 +156,7 @@ impl HyperlinkService {
       width: text_width(&params),
       height: 1,
     };
-    let resolved = canvas.layer_hit_rect_at(layer, position, size);
+    let resolved = pool.layer_hit_rect_at(canvas, layer, position, size);
     self.render_resolved(pool, id, resolved);
     if self.is_hovered(pool, id)
       && let Some(style) = hover_style
@@ -353,7 +353,7 @@ mod tests {
     let mut pool = UiObjectPool::new();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(80, 24);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     let primary = pool.prepare_canvas(&mut canvas, &layout);
     let id = service
@@ -406,7 +406,7 @@ mod tests {
     let mut pool = UiObjectPool::new();
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(80, 24);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     let primary = pool.prepare_canvas(&mut canvas, &layout);
     let id = service

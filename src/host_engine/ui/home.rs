@@ -33,8 +33,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
-  ActionMapEntry, AnimationService, CanvasService, DisplayLogoMode, DrawTextParams, HOST_VERSION,
-  HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService, KeyState, LayerId, LayoutService,
+  ActionMapEntry, AnimationService, DisplayLogoMode, DrawTextParams, HOST_VERSION, HitAreaEvent,
+  HitAreaId, HitAreaOptions, HitAreaService, KeyState, LayerId, LayerService, LayoutService,
   MouseButton, RandomService, Rect, RenderService, RichTextParams, RichTextSegment,
   RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle,
   UiEvent, UiObjectPool, UiObjectPoolOwner,
@@ -382,7 +382,7 @@ impl HomeUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -485,7 +485,7 @@ impl HomeUi {
     let viewport = layout.developer_viewport_rect();
 
     let logo = self.logo.template_text(LOGO_LINES);
-    let logo_size = layout.get_text_size(&logo, None);
+    let logo_size = crate::host_engine::services::measure_text_size(&logo, None);
 
     let menu_items = self.menu_items(i18n);
     let continue_row = continue_row(
@@ -494,8 +494,9 @@ impl HomeUi {
       viewport.width as usize,
       self.selected_index == 1,
     );
-    let mut menu_item_widths: [u16; HOME_MENU_LEN] =
-      std::array::from_fn(|i| layout.get_text_width(&menu_items[i], None));
+    let mut menu_item_widths: [u16; HOME_MENU_LEN] = std::array::from_fn(|i| {
+      crate::host_engine::services::measure_text_width(&menu_items[i], None)
+    });
 
     if self.continue_game_name.is_some() {
       menu_item_widths[1] = continue_row
@@ -512,7 +513,7 @@ impl HomeUi {
     });
     let menu_height = HOME_MENU_LEN as u16;
 
-    let version_width = layout.get_text_width(
+    let version_width = crate::host_engine::services::measure_text_width(
       &format!("f%<fg:rgb(85,87,83)>v{}</fg>", HOST_VERSION).to_string(),
       None,
     );
@@ -522,7 +523,8 @@ impl HomeUi {
       i18n.get_runtime_text("home", "home.action.select"),
       i18n.get_runtime_text("home", "home.action.confirm"),
     );
-    let action_hint_w = layout.get_text_width(&action_hint, Some(&params));
+    let action_hint_w =
+      crate::host_engine::services::measure_text_width(&action_hint, Some(&params));
     let total_height = logo_size
       .height
       .saturating_add(2)
@@ -580,13 +582,13 @@ impl HomeUi {
   fn draw_content(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     positions: &HomeLayout,
     i18n: &I18nService,
   ) {
     let logo = self.logo.render_text(|| style_logo(LOGO_LINES));
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -610,17 +612,21 @@ impl HomeUi {
           y: positions.menu_y.saturating_add(1),
           ..Default::default()
         };
-        render.draw_rich_text_segments_at(
+        let lines = crate::host_engine::services::text_layout::layout_rich_text_segments(
+          &positions.continue_row,
+          &params,
+        );
+        render.draw_layout_lines(
           canvas,
           layer,
           i32::from(params.x),
           i32::from(params.y),
-          &positions.continue_row,
-          &params,
+          params.line_align,
+          &lines,
         );
         continue;
       }
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -632,7 +638,7 @@ impl HomeUi {
       );
     }
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -649,7 +655,7 @@ impl HomeUi {
       i18n.get_runtime_text("home", "home.action.select"),
       i18n.get_runtime_text("home", "home.action.confirm"),
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {

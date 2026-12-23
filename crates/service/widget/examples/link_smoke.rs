@@ -12,8 +12,8 @@ use std::{
 };
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_core_style::{TerminalColor, TextColor, TextStyle};
-use tg_service_canvas::CanvasService;
 use tg_service_clipboard::ClipboardService;
+use tg_service_layer::LayerService;
 use tg_service_layout::LayoutService;
 use tg_service_widget::{
   HyperlinkEvent, HyperlinkOptions, HyperlinkService, TextInputService, UiEvent, UiObjectPool,
@@ -111,7 +111,7 @@ pub(crate) fn run(open_root: Option<PathBuf>) {
   let id = service.create(&mut pool, options.clone()).unwrap();
   let mut layout = LayoutService::new();
   layout.resize_physical(20, 4);
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let primary = pool.prepare_canvas(&mut canvas, &layout);
   assert!(service.render_at(&mut pool, id, primary, (-1, 0), &mut canvas));
   assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "b");

@@ -1633,7 +1633,7 @@ fn lua_text_modes_share_the_expected_measurement_semantics() {
           debug.assert(auto == 4, { message = "auto mode must consume the f% prefix" })
           local escaped = [[\f%<b>A</b>]]
           debug.assert(measurement.get_text_width(escaped, { parse_mode = string.PLAIN_TEXT }) == 11)
-          debug.assert(measurement.get_text_width(escaped, { parse_mode = string.RICH_TEXT }) == 3)
+          debug.assert(measurement.get_text_width(escaped, { parse_mode = string.RICH_TEXT }) == 4)
           debug.assert(measurement.get_text_width(escaped, { parse_mode = string.AUTO }) == 10)
           debug.assert(measurement.get_text_width([[f%\f%]]) == 3)
         end

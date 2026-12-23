@@ -599,7 +599,7 @@ pub(super) fn apply_lua_host_commands(
         if let (Some(runtime), Some(host)) = (world.state.runtime_mut(), return_host) {
           runtime.set_main_host(MainHostState::Host(host));
         }
-        services.canvas.request_render();
+        services.layers.request_render();
         services.presenter.request_render();
       }
       LuaHostCommand::SaveGame if kind == LuaSessionKind::Game => {
@@ -843,7 +843,7 @@ pub(super) fn handle_lua_fault(
       let _ = world.state.remove_overlay_kind(OverlayKind::Screensaver);
     }
   }
-  services.canvas.request_render();
+  services.layers.request_render();
   services.presenter.request_render();
 }
 
@@ -902,7 +902,7 @@ pub(super) fn return_from_game_warning(
   }
   synchronize_lua_event_sessions(services, world, lua_events);
   services.input.clear();
-  services.canvas.request_render();
+  services.layers.request_render();
   services.presenter.request_render();
 }
 

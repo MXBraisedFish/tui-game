@@ -5,9 +5,10 @@ use crate::{
   SliceOptions, SliceRect, SliceService, SurfaceId, UiObjectPool,
 };
 use tg_core_style::{ComposedCell, ComposedFrame, TerminalColor, TextColor, TextStyle};
-use tg_service_canvas::CanvasService;
+use tg_service_compositor::FrameCompositor;
+use tg_service_layer::LayerService;
 use tg_service_layout::LayoutService;
-use tg_service_render_pipeline::FrameCompositor;
+use tg_service_render::RenderService;
 
 fn text(frame: &ComposedFrame, x: u16, y: u16) -> &str {
   match frame.get(x, y).unwrap() {
@@ -67,7 +68,7 @@ fn empty_slice_blocks_every_interactive_kind_unless_passthrough_is_enabled() {
       )
       .unwrap();
     let code = tg_service_code_highlight::CodeHighlightService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
     layout.resize_physical(8, 4);
     for passthrough in [false, true] {
@@ -193,7 +194,7 @@ fn scroll_wheel_respects_empty_slices_passthrough_and_upper_controls() {
     .unwrap();
   let area = HitAreaService::new();
   let control = area.create(&mut pool, HitAreaOptions::default());
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut layout = LayoutService::new();
   layout.resize_physical(10, 6);
   let event = MouseEvent {
@@ -257,7 +258,7 @@ fn owning_slice_rank_precedes_control_draw_order_and_clips_hits() {
   let top = area.create(&mut pool, HitAreaOptions::default());
   let later = area.create(&mut pool, HitAreaOptions::default());
   let mut input = TextInputService::new();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut layout = LayoutService::new();
   layout.resize_physical(10, 5);
   for reverse in [false, true] {
@@ -339,20 +340,27 @@ fn viewport_slices_and_host_compose_in_order() {
       },
     )
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   let primary = pool.prepare_canvas(&mut canvas, &layout);
   let transparent_layer = pool.slice_layer(transparent).unwrap();
   let host_layer = canvas.ensure_primary_layer(
-    tg_service_canvas::LayerGroupId::HOST_CHROME,
-    tg_service_canvas::LayerBand::HostChrome,
+    tg_service_layer::LayerGroupId::HOST_CHROME,
+    tg_service_layer::LayerBand::HostChrome,
     0,
     false,
     None,
   );
-  canvas.draw_styled_text(primary, 2, 1, "B", TextStyle::default());
-  canvas.draw_styled_text(transparent_layer, 1, 0, "T", TextStyle::default());
-  canvas.draw_styled_text(host_layer, 5, 2, "H", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, primary, 2, 1, "B", TextStyle::default());
+  RenderService::new().draw_styled_text(
+    &mut canvas,
+    transparent_layer,
+    1,
+    0,
+    "T",
+    TextStyle::default(),
+  );
+  RenderService::new().draw_styled_text(&mut canvas, host_layer, 5, 2, "H", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
   assert_eq!(text(&frame, 4, 2), " ");
@@ -379,14 +387,14 @@ fn later_slice_wins_and_wide_grapheme_is_not_split() {
   };
   let a = service.create(&mut pool, options.clone()).unwrap();
   let b = service.create(&mut pool, options).unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let a_layer = pool.slice_layer(a).unwrap();
   let b_layer = pool.slice_layer(b).unwrap();
-  canvas.draw_styled_text(a_layer, 0, 0, "A", TextStyle::default());
-  canvas.draw_styled_text(b_layer, 0, 0, "B", TextStyle::default());
-  canvas.draw_styled_text(b_layer, 0, 0, "我", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, a_layer, 0, 0, "A", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, b_layer, 0, 0, "B", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, b_layer, 0, 0, "我", TextStyle::default());
   let frame = FrameCompositor::new().compose(&canvas);
   assert_eq!(text(&frame, 0, 0), "B");
 }
@@ -406,12 +414,13 @@ fn transparent_slice_explicit_space_inherits_lower_background() {
       },
     )
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   let primary = pool.prepare_canvas(&mut canvas, &layout);
   let slice_layer = pool.slice_layer(slice).unwrap();
   let background = TextColor::Terminal(TerminalColor::Blue);
-  canvas.draw_styled_text(
+  RenderService::new().draw_styled_text(
+    &mut canvas,
     primary,
     0,
     0,
@@ -421,7 +430,8 @@ fn transparent_slice_explicit_space_inherits_lower_background() {
       ..Default::default()
     },
   );
-  canvas.draw_styled_text(
+  RenderService::new().draw_styled_text(
+    &mut canvas,
     slice_layer,
     0,
     0,
@@ -461,11 +471,12 @@ fn slice_background_fills_blank_cells_and_is_overridden_by_cell_style() {
       },
     )
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let slice_layer = pool.slice_layer(slice).unwrap();
-  canvas.draw_styled_text(
+  RenderService::new().draw_styled_text(
+    &mut canvas,
     slice_layer,
     1,
     0,
@@ -500,18 +511,32 @@ fn slice_state_changes_apply_on_next_prepare() {
   let slices = SliceService::new();
   let mut pool = UiObjectPool::new();
   let slice = slices.create(&mut pool, SliceOptions::default()).unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let slice_layer = pool.slice_layer(slice).unwrap();
   slices.set_visible(&mut pool, slice, false);
-  assert!(canvas.draw_styled_text(slice_layer, 0, 0, "A", TextStyle::default()));
+  assert!(RenderService::new().draw_styled_text(
+    &mut canvas,
+    slice_layer,
+    0,
+    0,
+    "A",
+    TextStyle::default()
+  ));
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), "A");
 
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let slice_layer = pool.slice_layer(slice).unwrap();
-  assert!(!canvas.draw_styled_text(slice_layer, 0, 0, "B", TextStyle::default()));
+  assert!(!RenderService::new().draw_styled_text(
+    &mut canvas,
+    slice_layer,
+    0,
+    0,
+    "B",
+    TextStyle::default()
+  ));
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), " ");
 }
 
@@ -538,13 +563,13 @@ fn scroll_box_clips_content_by_scroll_y_and_draws_scrollbar() {
     )
     .unwrap();
   service.scroll_to(&mut pool, id, 0, 1, &layout);
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let sb_layer = pool.scroll_box_layer(id).unwrap();
-  canvas.draw_styled_text(sb_layer, 0, 0, "row0", TextStyle::default());
-  canvas.draw_styled_text(sb_layer, 0, 1, "row1", TextStyle::default());
-  canvas.draw_styled_text(sb_layer, 0, 2, "row2", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, sb_layer, 0, 0, "row0", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, sb_layer, 0, 1, "row1", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, sb_layer, 0, 2, "row2", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
 
@@ -581,11 +606,11 @@ fn scrollbars_share_the_uncovered_viewport_without_hiding_overflow() {
       },
     )
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let sb_layer = pool.scroll_box_layer(id).unwrap();
-  canvas.draw_styled_text(sb_layer, 0, 0, "ABCD", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, sb_layer, 0, 0, "ABCD", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
 
@@ -622,11 +647,11 @@ fn scroll_box_preserves_wide_character_continuations() {
       },
     )
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let sb_layer = pool.scroll_box_layer(id).unwrap();
-  canvas.draw_styled_text(sb_layer, 0, 0, "中文", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, sb_layer, 0, 0, "中文", TextStyle::default());
 
   let frame = FrameCompositor::new().compose(&canvas);
   assert_eq!(text(&frame, 0, 0), "中");
@@ -666,13 +691,13 @@ fn scroll_box_and_slice_share_surface_order() {
     )
     .unwrap();
   scroll.move_below(&mut pool, box_id, SurfaceId::Slice(slice));
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.prepare_canvas(&mut canvas, &layout);
   let slice_layer = pool.slice_layer(slice).unwrap();
   let sb_layer = pool.scroll_box_layer(box_id).unwrap();
-  canvas.draw_styled_text(slice_layer, 0, 0, "S", TextStyle::default());
-  canvas.draw_styled_text(sb_layer, 0, 0, "B", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, slice_layer, 0, 0, "S", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, sb_layer, 0, 0, "B", TextStyle::default());
 
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), "S");
 
@@ -681,8 +706,8 @@ fn scroll_box_and_slice_share_surface_order() {
   pool.prepare_canvas(&mut canvas, &layout);
   let slice_layer = pool.slice_layer(slice).unwrap();
   let sb_layer = pool.scroll_box_layer(box_id).unwrap();
-  canvas.draw_styled_text(slice_layer, 0, 0, "S", TextStyle::default());
-  canvas.draw_styled_text(sb_layer, 0, 0, "B", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, slice_layer, 0, 0, "S", TextStyle::default());
+  RenderService::new().draw_styled_text(&mut canvas, sb_layer, 0, 0, "B", TextStyle::default());
 
   assert_eq!(text(&FrameCompositor::new().compose(&canvas), 0, 0), "B");
 }

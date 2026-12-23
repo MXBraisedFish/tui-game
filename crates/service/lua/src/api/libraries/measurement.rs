@@ -321,8 +321,7 @@ pub(super) fn parse_draw_text_direct(
     })?;
   }
 
-  let parses_rich_text =
-    tg_service_rich_text::RichTextService::resolve_plain_text(&text, text_mode).is_none();
+  let parses_rich_text = rich_text_is_active(&text, text_mode);
   if parses_rich_text {
     let needs_user_keys = text.contains("{key:");
     let needs_default_keys = text.contains("{key_default:");
@@ -413,6 +412,14 @@ pub(super) fn positional_table(
   Ok(table)
 }
 
+fn rich_text_is_active(text: &str, mode: tg_service_rich_text::TextMode) -> bool {
+  match mode {
+    tg_service_rich_text::TextMode::Plain => false,
+    tg_service_rich_text::TextMode::Rich => true,
+    tg_service_rich_text::TextMode::Auto => text.starts_with("f%"),
+  }
+}
+
 #[allow(dead_code)]
 fn measurement_text_parameters(lua: &Lua, method: &str, values: MultiValue) -> mlua::Result<Table> {
   positional_table(
@@ -495,8 +502,7 @@ pub(super) fn parse_draw_text_params(
     value @ Value::Table(_) => rich_text_params(value, method)?,
     value => return Err(args::invalid(method, "rich_params", "table", &value)),
   };
-  let parses_rich_text =
-    tg_service_rich_text::RichTextService::resolve_plain_text(&text, text_mode).is_none();
+  let parses_rich_text = rich_text_is_active(&text, text_mode);
   let needs_user_keys = parses_rich_text && text.contains("{key:");
   let needs_default_keys = parses_rich_text && text.contains("{key_default:");
   if needs_user_keys || needs_default_keys {

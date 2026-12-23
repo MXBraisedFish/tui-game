@@ -21,15 +21,15 @@
 //! }
 //! ```
 
-use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use tg_core_cache::{CacheConfig, CacheOwnerId, CacheStats, RuntimeCache};
 use tg_core_unicode::grapheme_columns;
+pub use tg_service_rich_text::TextMode;
 use tg_service_rich_text::{
-  RichTextParams, RichTextSegment, RichTextService, TextColor, TextMode, TextStyle,
+  RichTextParams, RichTextSegment, RichTextService, TextColor, TextStyle,
 };
 
 /// Horizontal alignment within the longest resolved line of a text block.
@@ -192,24 +192,6 @@ impl DrawTextParams {
       dim: self.dim,
     }
   }
-
-  /// Return literal text directly when no rich-text parsing is required.
-  pub fn direct_plain_text(&self) -> Option<&str> {
-    RichTextService::resolve_plain_text(&self.text, self.text_mode)
-  }
-
-  /// Create draw parameters that explicitly enable host text formatting.
-  pub fn host_formatted(&self) -> Cow<'_, Self> {
-    let resolved_mode =
-      RichTextService::resolve_host_mode(&self.text, self.text_mode, self.params.is_some());
-    if resolved_mode == self.text_mode {
-      return Cow::Borrowed(self);
-    }
-
-    let mut formatted = self.clone();
-    formatted.text_mode = resolved_mode;
-    Cow::Owned(formatted)
-  }
 }
 
 /// One grapheme, its terminal width, and its resolved text style.
@@ -296,86 +278,201 @@ enum TextToken {
 }
 
 struct CachedLayout {
-  params: DrawTextParams,
-  segments: Option<Vec<RichTextSegment>>,
   lines: Vec<LayoutLine>,
   size: (u16, u16),
 }
 
-// Hashes select a bucket only. Compare the complete key, including parameter maps and styles.
-const BUCKETS: usize = 128;
-const BUCKET_LIMIT: usize = 8;
+#[derive(Clone)]
+struct LayoutCacheKey {
+  owner: CacheOwnerId,
+  params: Arc<DrawTextParams>,
+  segments: Option<Arc<[RichTextSegment]>>,
+}
+
+struct LayoutKeyRef<'a> {
+  owner: CacheOwnerId,
+  params: &'a DrawTextParams,
+  segments: Option<&'a [RichTextSegment]>,
+}
+
+trait LayoutKeyView {
+  fn owner(&self) -> CacheOwnerId;
+  fn params(&self) -> &DrawTextParams;
+  fn segments(&self) -> Option<&[RichTextSegment]>;
+}
+
+impl LayoutKeyView for LayoutCacheKey {
+  fn owner(&self) -> CacheOwnerId {
+    self.owner
+  }
+
+  fn params(&self) -> &DrawTextParams {
+    &self.params
+  }
+
+  fn segments(&self) -> Option<&[RichTextSegment]> {
+    self.segments.as_deref()
+  }
+}
+
+impl LayoutKeyView for LayoutKeyRef<'_> {
+  fn owner(&self) -> CacheOwnerId {
+    self.owner
+  }
+
+  fn params(&self) -> &DrawTextParams {
+    self.params
+  }
+
+  fn segments(&self) -> Option<&[RichTextSegment]> {
+    self.segments
+  }
+}
+
+impl PartialEq for dyn LayoutKeyView + '_ {
+  fn eq(&self, other: &Self) -> bool {
+    self.owner() == other.owner()
+      && self.params() == other.params()
+      && match (self.segments(), other.segments()) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+          left.len() == right.len()
+            && left
+              .iter()
+              .zip(right)
+              .all(|(a, b)| a.text == b.text && a.style == b.style)
+        }
+        _ => false,
+      }
+  }
+}
+
+impl Eq for dyn LayoutKeyView + '_ {}
+
+impl Hash for dyn LayoutKeyView + '_ {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    self.owner().hash(state);
+    self.params().text.hash(state);
+    self.params().max_width.hash(state);
+    if let Some(segments) = self.segments() {
+      segments.len().hash(state);
+      for segment in segments {
+        segment.text.hash(state);
+      }
+    }
+  }
+}
+
+impl PartialEq for LayoutCacheKey {
+  fn eq(&self, other: &Self) -> bool {
+    <dyn LayoutKeyView>::eq(self, other)
+  }
+}
+
+impl Eq for LayoutCacheKey {}
+
+impl Hash for LayoutCacheKey {
+  fn hash<H: Hasher>(&self, state: &mut H) {
+    <dyn LayoutKeyView>::hash(self, state);
+  }
+}
+
+impl<'a> std::borrow::Borrow<dyn LayoutKeyView + 'a> for LayoutCacheKey {
+  fn borrow(&self) -> &(dyn LayoutKeyView + 'a) {
+    self
+  }
+}
+
 thread_local! {
-  static LAYOUTS: RefCell<[VecDeque<CachedLayout>; BUCKETS]> =
-    RefCell::new(std::array::from_fn(|_| VecDeque::new()));
+  static LAYOUTS: RefCell<RuntimeCache<LayoutCacheKey, Arc<CachedLayout>>> =
+    RefCell::new(RuntimeCache::new(CacheConfig {
+      max_entries: 1024,
+      max_bytes: 32 * 1024 * 1024,
+      protected_ratio_percent: 75,
+    }));
 }
 
 fn resolved_layout<T>(
+  owner: CacheOwnerId,
   params: &DrawTextParams,
   segments: Option<&[RichTextSegment]>,
   read: impl FnOnce(&[LayoutLine], (u16, u16)) -> T,
 ) -> T {
-  let mut hash = DefaultHasher::new();
-  params.text.hash(&mut hash);
-  params.max_width.hash(&mut hash);
-  let mut bytes = params.text.len();
-  if let Some(parts) = segments {
-    for part in parts {
-      part.text.hash(&mut hash);
-      bytes += part.text.len();
-    }
+  let key = LayoutKeyRef {
+    owner,
+    params,
+    segments,
+  };
+  let bytes = params.text.len().saturating_add(
+    segments
+      .unwrap_or_default()
+      .iter()
+      .fold(0usize, |total, part| total.saturating_add(part.text.len())),
+  );
+  let cacheable = bytes <= 4096 && segments.is_none_or(|parts| parts.len() <= 512);
+  let key_view: &dyn LayoutKeyView = &key;
+
+  if cacheable && let Some(hit) = LAYOUTS.with_borrow_mut(|cache| cache.get(key_view).cloned()) {
+    return read(&hit.lines, hit.size);
   }
-  let index = hash.finish() as usize % BUCKETS;
-  LAYOUTS.with_borrow_mut(|cache| {
-    let bucket = &mut cache[index];
-    let cacheable = bytes <= 4096 && segments.is_none_or(|parts| parts.len() <= 512);
-    if cacheable
-      && let Some(hit) = bucket.iter().rev().find(|entry| {
-        entry.params == *params
-          && match (entry.segments.as_deref(), segments) {
-            (None, None) => true,
-            (Some(a), Some(b)) => {
-              a.len() == b.len()
-                && a
-                  .iter()
-                  .zip(b)
-                  .all(|(a, b)| a.text == b.text && a.style == b.style)
-            }
-            _ => false,
-          }
-      })
-    {
-      return read(&hit.lines, hit.size);
-    }
-    let style = params.text_style();
-    let tokens = match segments {
-      Some(parts) => build_segment_tokens(parts, &style),
-      None => build_text_tokens(params, &style),
+
+  let style = params.text_style();
+  let tokens = match segments {
+    Some(parts) => build_segment_tokens(parts, &style),
+    None => build_text_tokens(params, &style),
+  };
+  let lines = layout_tokens(tokens, params, &style);
+  let size = measure_lines(&lines);
+  let result = read(&lines, size);
+
+  if cacheable
+    && lines.len() <= 512
+    && lines.iter().map(|line| line.items.len()).sum::<usize>() <= 4096
+  {
+    let key = LayoutCacheKey {
+      owner,
+      params: Arc::new(params.clone()),
+      segments: segments.map(|parts| Arc::<[RichTextSegment]>::from(parts.to_vec())),
     };
-    let lines = layout_tokens(tokens, params, &style);
-    let size = measure_lines(&lines);
-    let result = read(&lines, size);
-    if cacheable
-      && lines.len() <= 512
-      && lines.iter().map(|line| line.items.len()).sum::<usize>() <= 4096
-    {
-      if bucket.len() == BUCKET_LIMIT {
-        bucket.pop_front();
-      }
-      bucket.push_back(CachedLayout {
-        params: params.clone(),
-        segments: segments.map(<[_]>::to_vec),
-        lines,
-        size,
-      });
-    }
-    result
+    let weight = estimate_layout_bytes(&key, &lines);
+    LAYOUTS.with_borrow_mut(|cache| {
+      cache.insert_owned(owner, key, Arc::new(CachedLayout { lines, size }), weight);
+    });
+  }
+  result
+}
+
+fn estimate_layout_bytes(key: &LayoutCacheKey, lines: &[LayoutLine]) -> usize {
+  let input_bytes = key.params.text.len().saturating_add(
+    key
+      .segments
+      .as_deref()
+      .unwrap_or_default()
+      .iter()
+      .fold(0usize, |total, part| total.saturating_add(part.text.len())),
+  );
+  lines.iter().fold(input_bytes, |total, line| {
+    let line_bytes =
+      line
+        .items
+        .iter()
+        .fold(std::mem::size_of::<LayoutLine>(), |line_total, item| {
+          line_total
+            .saturating_add(std::mem::size_of::<StyledGrapheme>())
+            .saturating_add(item.text.len())
+        });
+    total.saturating_add(line_bytes)
   })
 }
 
 /// Lay out text into styled terminal lines using the requested wrapping and clipping.
 pub fn layout_text_lines(params: &DrawTextParams) -> Vec<LayoutLine> {
-  resolved_layout(params, None, |lines, _| lines.to_vec())
+  layout_text_lines_owned(0, params)
+}
+
+/// Lay out text and associate its reusable cache entry with `owner`.
+pub fn layout_text_lines_owned(owner: CacheOwnerId, params: &DrawTextParams) -> Vec<LayoutLine> {
+  resolved_layout(owner, params, None, |lines, _| lines.to_vec())
 }
 
 /// Lay out styled segments while preserving grapheme widths and formatting boundaries.
@@ -383,7 +480,16 @@ pub fn layout_rich_text_segments(
   segments: &[RichTextSegment],
   params: &DrawTextParams,
 ) -> Vec<LayoutLine> {
-  resolved_layout(params, Some(segments), |lines, _| lines.to_vec())
+  layout_rich_text_segments_owned(0, segments, params)
+}
+
+/// Lay out styled segments and associate their reusable cache entry with `owner`.
+pub fn layout_rich_text_segments_owned(
+  owner: CacheOwnerId,
+  segments: &[RichTextSegment],
+  params: &DrawTextParams,
+) -> Vec<LayoutLine> {
+  resolved_layout(owner, params, Some(segments), |lines, _| lines.to_vec())
 }
 
 /// Measure the terminal-cell footprint of text after draw-parameter resolution.
@@ -391,7 +497,12 @@ pub fn layout_rich_text_segments(
 /// The width is the longest visible resolved line, which also sets the horizontal alignment
 /// bounds. A width limit controls wrapping and clipping without padding the text block.
 pub fn measure_draw_text(params: &DrawTextParams) -> (u16, u16) {
-  resolved_layout(params, None, |_, size| size)
+  measure_draw_text_owned(0, params)
+}
+
+/// Measure text and associate its reusable cache entry with `owner`.
+pub fn measure_draw_text_owned(owner: CacheOwnerId, params: &DrawTextParams) -> (u16, u16) {
+  resolved_layout(owner, params, None, |_, size| size)
 }
 
 /// Measure the terminal-cell footprint of styled text segments.
@@ -399,7 +510,26 @@ pub fn measure_rich_text_segments(
   segments: &[RichTextSegment],
   params: &DrawTextParams,
 ) -> (u16, u16) {
-  resolved_layout(params, Some(segments), |_, size| size)
+  measure_rich_text_segments_owned(0, segments, params)
+}
+
+/// Measure styled segments and associate their reusable cache entry with `owner`.
+pub fn measure_rich_text_segments_owned(
+  owner: CacheOwnerId,
+  segments: &[RichTextSegment],
+  params: &DrawTextParams,
+) -> (u16, u16) {
+  resolved_layout(owner, params, Some(segments), |_, size| size)
+}
+
+/// Remove all cached layouts associated with `owner` and return the number removed.
+pub fn evict_cache_owner(owner: CacheOwnerId) -> usize {
+  LAYOUTS.with_borrow_mut(|cache| cache.evict_owner(owner))
+}
+
+/// Return lookup counters and resident memory estimates for the layout cache.
+pub fn cache_stats() -> CacheStats {
+  LAYOUTS.with_borrow(|cache| cache.stats())
 }
 
 /// Measure text lines previously resolved by the layout service.
@@ -422,13 +552,8 @@ pub fn measure_lines(lines: &[LayoutLine]) -> (u16, u16) {
 /// Parse styled graphemes into wrapping tokens while retaining hard line breaks and display
 /// widths.
 fn build_text_tokens(params: &DrawTextParams, style: &TextStyle) -> Vec<TextToken> {
-  if let Some(plain) = params.direct_plain_text() {
-    let mut tokens = Vec::new();
-    append_tokens(&mut tokens, plain, *style, 0);
-    return tokens;
-  }
   let rich_text =
-    RichTextService::new().parse_mode(&params.text, params.params.as_ref(), params.text_mode);
+    RichTextService::new().parse_mode(&params.text, params.text_mode, params.params.as_ref());
   build_segment_tokens(&rich_text.segments, style)
 }
 
@@ -1045,7 +1170,52 @@ mod tests {
   }
 
   #[test]
-  fn host_formatted_resolves_unprefixed_key_parameters() {
+  fn text_modes_keep_layout_and_measurement_semantics_consistent() {
+    let mut rich_params = RichTextParams::default();
+    rich_params.values.insert("name".into(), "Ada".into());
+    let base = DrawTextParams {
+      text: "f%<b>{value:name}</b>".into(),
+      params: Some(rich_params),
+      ..Default::default()
+    };
+
+    let visible = |mode| {
+      let params = DrawTextParams {
+        text_mode: mode,
+        ..base.clone()
+      };
+      let lines = layout_text_lines(&params);
+      let text = lines
+        .iter()
+        .flat_map(|line| line.items.iter().map(|item| item.text.as_str()))
+        .collect::<String>();
+      assert_eq!(measure_draw_text(&params).1 as usize, lines.len());
+      text
+    };
+
+    assert_eq!(visible(TextMode::Auto), "Ada");
+    assert_eq!(visible(TextMode::Plain), "f%<b>{value:name}</b>");
+    assert_eq!(visible(TextMode::Rich), "f%Ada");
+  }
+
+  #[test]
+  fn owned_layout_cache_reports_hits_and_evicts_owner() {
+    let owner = 0x5445_5854;
+    let params = DrawTextParams::new(0, 0, "owner-scoped layout");
+    let before = cache_stats();
+
+    let first = layout_text_lines_owned(owner, &params);
+    let second = layout_text_lines_owned(owner, &params);
+
+    assert_eq!(first, second);
+    let after = cache_stats();
+    assert!(after.hits > before.hits);
+    assert!(evict_cache_owner(owner) >= 1);
+    assert_eq!(cache_stats().entries, after.entries.saturating_sub(1));
+  }
+
+  #[test]
+  fn explicit_rich_mode_resolves_unprefixed_key_parameters() {
     let mut rich_params = RichTextParams::default();
     rich_params
       .key_actions
@@ -1056,8 +1226,13 @@ mod tests {
       ..Default::default()
     };
 
-    let formatted = params.host_formatted();
-    let visible = layout_text_lines(formatted.as_ref())
+    assert_eq!(
+      measure_draw_text(&params),
+      (line_width(&params.text) as u16, 1)
+    );
+    let mut formatted = params;
+    formatted.text_mode = TextMode::Rich;
+    let visible = layout_text_lines(&formatted)
       .into_iter()
       .flat_map(|line| line.items.into_iter().map(|item| item.text))
       .collect::<String>();

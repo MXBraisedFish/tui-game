@@ -11,7 +11,7 @@ pub use self::types::{
 use crate::UiObjectPool;
 use tg_core_style::TextStyle;
 use tg_core_unicode::char_width;
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::Rect;
 use tg_service_render::RenderService;
 
@@ -101,7 +101,7 @@ impl ProgressBarService {
     layer: LayerId,
     position: (i32, i32),
     width: u16,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> bool {
     let Some(geom) = canvas.layer_geometry(layer) else {
       return false;
@@ -229,7 +229,7 @@ impl ProgressBarService {
     id: ProgressBarId,
     layer: LayerId,
     rect: Rect,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> bool {
     let Some(segments) = self.segments(pool, id, rect) else {
       return false;
@@ -287,7 +287,7 @@ impl ProgressBarService {
 }
 
 fn draw_segment_runs(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
   base_x: i32,
   y: i32,
@@ -352,7 +352,7 @@ fn cells_for(width: u16, value: f32) -> u16 {
 mod tests {
   use super::*;
   use tg_core_style::{TextColor, TextStyle};
-  use tg_service_canvas::CanvasService;
+  use tg_service_layer::LayerService;
 
   fn service_pool_id() -> (ProgressBarService, UiObjectPool, ProgressBarId) {
     let service = ProgressBarService::new();
@@ -528,7 +528,7 @@ mod tests {
     service.set_progress(&mut pool, id, 0.4, 0.7);
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(20, 4);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let primary = pool.prepare_canvas(&mut canvas, &layout);
 
     assert!(service.render(

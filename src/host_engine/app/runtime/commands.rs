@@ -346,7 +346,7 @@ pub(super) fn start_game(
       ),
     ));
   }
-  services.canvas.request_render();
+  services.layers.request_render();
   services.presenter.request_render();
   true
 }
@@ -355,7 +355,7 @@ pub(super) fn start_game(
 fn show_game_start_fault(services: &mut EngineServices, world: &mut RuntimeWorld) {
   world.state.push_game_warning_overlay();
   services.input.clear();
-  services.canvas.request_render();
+  services.layers.request_render();
   services.presenter.request_render();
 }
 

@@ -69,7 +69,7 @@ pub(super) fn effect(lua: &Lua, state: SharedApiState) -> mlua::Result<Table> {
             .completed_frame_layers
             .get(&target)
             .copied()
-            .map(tg_service_canvas::CellSurface)
+            .map(|layer| tg_service_canvas::CellSurface(layer.0))
         });
         (borrowed.completed_frame.clone(), surface)
       };

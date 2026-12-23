@@ -9,7 +9,7 @@ use std::{
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
-use tg_service_canvas::CanvasService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{
   LuaEventBroker, LuaEventData, LuaEventRoute, LuaService, LuaSession, LuaSessionKind,
@@ -25,7 +25,7 @@ impl Drop for Deployment {
 }
 struct Harness {
   session: LuaSession,
-  canvas: CanvasService,
+  canvas: LayerService,
   layout: LayoutService,
   _deployment: Deployment,
 }
@@ -67,7 +67,7 @@ impl Harness {
     });
     Self {
       session,
-      canvas: CanvasService::new(),
+      canvas: LayerService::new(),
       layout,
       _deployment: deployment,
     }
@@ -115,7 +115,7 @@ impl Harness {
       .unwrap()
   }
   fn cell(&self, x: u16, y: u16) -> String {
-    match tg_service_render_pipeline::FrameCompositor::new()
+    match tg_service_compositor::FrameCompositor::new()
       .compose(&self.canvas)
       .get(x, y)
       .unwrap()

@@ -1,7 +1,7 @@
 //! Toolbar custom page state, user commands, and terminal-cell presentation.
 
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, I18nService, LayerId, LayoutService,
+  ActionMapEntry, BorderStyle, DrawTextParams, I18nService, LayerId, LayerService, LayoutService,
   Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextColor,
   TextInputEvent, TextInputId, TextInputMode, TextInputOptions, TextInputRenderParams,
   TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner,
@@ -101,7 +101,7 @@ impl ToolbarCustomUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -142,10 +142,9 @@ impl ToolbarCustomUi {
         break;
       }
       let text = format!("f%{line}");
-      let width = layout
-        .get_text_width(&text, Some(&tip_params))
+      let width = crate::host_engine::services::measure_text_width(&text, Some(&tip_params))
         .min(viewport.width);
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -218,9 +217,10 @@ impl ToolbarCustomUi {
       "f%<fg:rgb(85,87,83)>{}</fg>",
       i18n.get_runtime_text(NS, "toolbar_custom.action.confirm")
     );
-    let hint_width = layout.get_text_width(&hint, None).min(viewport.width);
+    let hint_width =
+      crate::host_engine::services::measure_text_width(&hint, None).min(viewport.width);
     if viewport.width > 0 && viewport.height > 0 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -295,7 +295,7 @@ mod tests {
     );
 
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
     let i18n = I18nService::new();
     for (w, h) in [(80u16, 24u16), (30, 10), (12, 6), (2, 2)] {

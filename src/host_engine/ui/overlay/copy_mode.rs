@@ -1,8 +1,8 @@
 //! Text selection and clipboard commands on a frozen terminal frame.
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasCell, CanvasService, ComposedCell, ComposedFrame, CopyModeService,
-  CopyRect, DrawTextParams, I18nService, InputActionEvent, InputService, KeyState, LayerId,
+  ActionMapEntry, CanvasCell, ComposedCell, ComposedFrame, CopyModeService, CopyRect,
+  DrawTextParams, I18nService, InputActionEvent, InputService, KeyState, LayerId, LayerService,
   LayoutService, MouseButton, MouseEventKind, RenderService, RichTextParams, SystemEvent,
   TerminalColor, TextColor,
 };
@@ -176,7 +176,7 @@ impl CopyModeUi {
   pub fn render(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -246,7 +246,7 @@ impl CopyModeUi {
     let labels = menu_labels(i18n);
     let width = labels
       .iter()
-      .map(|label| layout.get_text_width(label, Some(&params)))
+      .map(|label| crate::host_engine::services::measure_text_width(label, Some(&params)))
       .max()
       .unwrap_or(1)
       .saturating_add(2);
@@ -273,7 +273,7 @@ impl CopyModeUi {
   #[allow(clippy::too_many_arguments)]
   fn draw_frame(
     &self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     frame: &ComposedFrame,
     origin: (u16, u16),
@@ -305,7 +305,7 @@ impl CopyModeUi {
   fn draw_menu(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     menu: MenuState,
@@ -323,7 +323,7 @@ impl CopyModeUi {
     );
     let params = RichTextParams::from_action_map(&Self::action_map(), "copy_mode.");
     for (index, label) in menu_labels(i18n).into_iter().enumerate() {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {

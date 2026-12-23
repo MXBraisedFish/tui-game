@@ -5,14 +5,14 @@ use std::{cmp::Ordering, time::Duration};
 use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DisplaySourceMode, DrawTextParams, HitAreaEvent,
-  HitAreaId, HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayoutService,
+  ActionMapEntry, BorderStyle, DisplaySourceMode, DrawTextParams, HitAreaEvent, HitAreaId,
+  HitAreaOptions, HitAreaService, I18nService, KeyState, LayerId, LayerService, LayoutService,
   LogService, MouseButton, Overflow, PackageId, PackageListEntry, PackageService, PackageSource,
   Rect, RenderService, RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner,
   ScrollBoxId, ScrollBoxOptions, ScrollBoxService, ScrollbarLayout, ScrollbarPolicy,
   ScrollbarVisibility, StorageService, TerminalColor, TextColor, TextInputEvent, TextInputId,
-  TextInputMode, TextInputOptions, TextInputRenderParams, TextInputService, UiEvent, UiObjectPool,
-  UiObjectPoolOwner,
+  TextInputMode, TextInputOptions, TextInputRenderParams, TextInputService, TextMode, UiEvent,
+  UiObjectPool, UiObjectPoolOwner,
 };
 
 const ACTIVE_BORDER: TextColor = TextColor::Rgb {
@@ -443,7 +443,7 @@ impl ScreensaverListUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -579,7 +579,17 @@ impl ScreensaverListUi {
       .filter(|entry| {
         query.is_empty()
           || RichTextService::new()
-            .visible_text(&entry.screensaver_name, Some(&Self::package_params(entry)))
+            .visible_text(
+              &entry.screensaver_name,
+              if entry.screensaver_name.starts_with("f%")
+                || entry.screensaver_name.starts_with(r"\f")
+              {
+                TextMode::Auto
+              } else {
+                TextMode::Rich
+              },
+              Some(&Self::package_params(entry)),
+            )
             .to_lowercase()
             .contains(&query)
       })
@@ -631,7 +641,15 @@ impl ScreensaverListUi {
   }
 
   fn visible_name(entry: &PackageListEntry) -> String {
-    RichTextService::new().visible_text(&entry.screensaver_name, Some(&Self::package_params(entry)))
+    RichTextService::new().visible_text(
+      &entry.screensaver_name,
+      if entry.screensaver_name.starts_with("f%") || entry.screensaver_name.starts_with(r"\f") {
+        TextMode::Auto
+      } else {
+        TextMode::Rich
+      },
+      Some(&Self::package_params(entry)),
+    )
   }
 
   fn package_params(entry: &PackageListEntry) -> RichTextParams {
@@ -764,7 +782,7 @@ impl ScreensaverListUi {
     let hint_lines = self.hint_lines(i18n, text_input, viewport.width);
     let hint_h = hint_lines.len().max(1) as u16;
     let title = i18n.get_runtime_text("screensaver_list", "screensaver_list.title");
-    let title_w = layout.get_text_width(&title, None);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None);
     let title_y = viewport.y;
     let content_y = viewport.y.saturating_add(1);
     let content_h = viewport.height.saturating_sub(1 + hint_h);
@@ -888,12 +906,12 @@ impl ScreensaverListUi {
   fn draw_frame(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     pos: &ScreensaverListLayout,
   ) {
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -958,7 +976,7 @@ impl ScreensaverListUi {
     } else {
       "bright_white"
     };
-    render.draw_formatted_text(canvas, layer, &DrawTextParams {
+    render.draw_text(canvas, layer, &DrawTextParams {
       x: pos.left.x,
       y: pos.left_sort_y,
       text: format!("f%<fg:{line_color}>├[</fg><fg:bright_yellow>{}</fg><fg:{line_color}>]</fg><fg:bright_green>{}</fg><fg:{line_color}>{}┤</fg>", order, sort, "─".repeat(line_w as usize)),
@@ -970,12 +988,12 @@ impl ScreensaverListUi {
   fn draw_panel_title(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     rect: Rect,
     title: String,
   ) {
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -991,7 +1009,7 @@ impl ScreensaverListUi {
   fn draw_search(
     &mut self,
     text_input: &TextInputService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     pos: &ScreensaverListLayout,
@@ -1020,7 +1038,7 @@ impl ScreensaverListUi {
   fn draw_lists(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -1092,7 +1110,7 @@ impl ScreensaverListUi {
   fn draw_entry(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     scroll_layer: LayerId,
     entry: &PackageListEntry,
     y: usize,
@@ -1188,14 +1206,14 @@ impl ScreensaverListUi {
   fn draw_empty(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
-    layout: &LayoutService,
+    _layout: &LayoutService,
     rect: Rect,
     text: String,
   ) {
-    let width = layout.get_text_width(&text, None).min(rect.width);
-    render.draw_formatted_text(
+    let width = crate::host_engine::services::measure_text_width(&text, None).min(rect.width);
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -1212,7 +1230,7 @@ impl ScreensaverListUi {
   fn draw_hints(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     _i18n: &I18nService,
@@ -1221,10 +1239,18 @@ impl ScreensaverListUi {
   ) {
     let params = RichTextParams::from_action_map(&Self::action_map(), "screensaver_list.");
     for (index, line) in pos.hint_lines.iter().enumerate() {
-      let visible = RichTextService::new().visible_text(line, Some(&params));
+      let visible = RichTextService::new().visible_text(
+        line,
+        if line.starts_with("f%") || line.starts_with(r"\f") {
+          TextMode::Auto
+        } else {
+          TextMode::Rich
+        },
+        Some(&params),
+      );
       let width = UnicodeWidthStr::width(visible.as_str()) as u16;
       let viewport = layout.developer_viewport_rect();
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -1285,7 +1311,19 @@ impl ScreensaverListUi {
     let mut line_width = 0usize;
     for key in keys {
       let item = i18n.get_runtime_text("screensaver_list", key);
-      let item_width = UnicodeWidthStr::width(rich.visible_text(&item, Some(&params)).as_str());
+      let item_width = UnicodeWidthStr::width(
+        rich
+          .visible_text(
+            &item,
+            if item.starts_with("f%") || item.starts_with(r"\f") {
+              TextMode::Auto
+            } else {
+              TextMode::Rich
+            },
+            Some(&params),
+          )
+          .as_str(),
+      );
       let gap = usize::from(!lines.last().is_some_and(String::is_empty)) * 2;
       if line_width > 0 && line_width + gap + item_width > width as usize {
         lines.push(String::new());
@@ -1305,7 +1343,7 @@ impl ScreensaverListUi {
     &mut self,
     hit_area: &HitAreaService,
     scroll_box: &ScrollBoxService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     pos: &ScreensaverListLayout,
   ) {

@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, num::NonZeroU16, ops::Range, time::Duration};
 
 use tg_core_style::TextStyle;
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::Size;
 use tg_service_render::RenderService;
 use tg_service_text_layout::{DrawTextParams, LayoutLine, TextWrapMode, layout_text_lines};
@@ -307,7 +307,7 @@ impl TableGrid {
   /// * `elapsed` - Time since the table's scroll animation began.
   pub fn draw(
     &self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     position: (i32, i32),
     elapsed: Duration,

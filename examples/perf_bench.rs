@@ -20,12 +20,11 @@ use std::{
   time::{Duration, Instant},
 };
 use tg_service_async::{AsyncRuntime, TaskStatusEvent};
-use tg_service_canvas::{
-  CanvasCell, CanvasService, CellEffectRegion, CellSurface, LayerBand, LayerGroupId, LayerId,
-  LayerSpec,
-};
+use tg_service_canvas::{CanvasCell, CellEffectRegion, CellSurface};
+use tg_service_compositor::{ComposedCell, ComposedFrame, FrameCompositor};
 use tg_service_file::FileEvent;
 use tg_service_input::{MouseEvent, MouseEventKind};
+use tg_service_layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_log::LogService;
 use tg_service_lua::{
@@ -33,8 +32,8 @@ use tg_service_lua::{
   LuaService, LuaSession, LuaSessionKind, LuaSessionSpec, LuaSessionToken, LuaTaskOperation,
 };
 use tg_service_package::PackageService;
+use tg_service_presenter::FramePresenter;
 use tg_service_render::RenderService;
-use tg_service_render_pipeline::{ComposedCell, ComposedFrame, FrameCompositor, FramePresenter};
 use tg_service_rich_text::{TextColor, TextStyle};
 use tg_service_text_layout::{DrawTextParams, TextWrapMode, layout_text_lines, measure_draw_text};
 use tg_service_widget::{
@@ -182,8 +181,8 @@ impl Digest {
     self.styled(cell.text.as_str(), cell.style);
   }
 
-  fn layer(&mut self, canvas: &CanvasService, id: LayerId) {
-    let buffer = &canvas.layer(id).unwrap().buffer;
+  fn layer(&mut self, layers: &LayerService, id: LayerId) {
+    let buffer = &layers.layer(id).unwrap().buffer;
     assert!(buffer.any_written_row());
     self.push(buffer.width() as u64);
     self.push(buffer.height() as u64);
@@ -266,11 +265,11 @@ fn text_layout(n: usize) -> Value {
 
 const GROUP: LayerGroupId = LayerGroupId::DEFAULT_SESSION;
 
-fn layer(canvas: &mut CanvasService, order: i32, rect: Rect) -> LayerId {
+fn layer(layers: &mut LayerService, order: i32, rect: Rect) -> LayerId {
   let mut spec = LayerSpec::new(GROUP, LayerBand::Session, rect);
   spec.layer_order = order;
   spec.opaque = order == 0;
-  canvas.create_layer(spec)
+  layers.create_layer(spec)
 }
 
 fn style(i: u8) -> TextStyle {
@@ -294,25 +293,26 @@ fn style(i: u8) -> TextStyle {
   }
 }
 
-fn scene(count: u8) -> (CanvasService, LayerId) {
-  let mut canvas = CanvasService::new();
-  canvas.begin_frame(&geometry(160, 50));
+fn scene(count: u8) -> (LayerService, LayerId) {
+  let mut layers = LayerService::new();
+  let mut render = RenderService::new();
+  layers.begin_frame(&geometry(160, 50));
   let rect = Rect {
     x: 0,
     y: 0,
     width: 160,
     height: 50,
   };
-  let base = layer(&mut canvas, 0, rect);
-  canvas.fill_ascii_rect(base, (0, 0), (160, 50), '.', style(0));
+  let base = layer(&mut layers, 0, rect);
+  render.draw_filled_rect_styled(&mut layers, base, 0, 0, 160, 50, '.', style(0));
   for i in 1..count {
-    let id = layer(&mut canvas, i32::from(i), rect);
+    let id = layer(&mut layers, i32::from(i), rect);
     for y in 0..50 {
       let x = (y * 7 + i32::from(i) * 31) % 140;
-      canvas.draw_styled_text(id, x, y, "RGB ▸ 画布 ABC 中文", style(i));
+      render.draw_styled_text(&mut layers, id, x, y, "RGB ▸ 画布 ABC 中文", style(i));
     }
   }
-  (canvas, base)
+  (layers, base)
 }
 
 struct Counter(usize);
@@ -328,7 +328,8 @@ impl Write for Counter {
 }
 
 fn render_present(n: usize, rows: u16) -> Value {
-  let (mut canvas, base) = scene(4);
+  let (mut layers, base) = scene(4);
+  let mut render = RenderService::new();
   let compositor = FrameCompositor::new();
   let mut presenter = FramePresenter::new();
   let mut hash = Digest::new();
@@ -336,17 +337,20 @@ fn render_present(n: usize, rows: u16) -> Value {
   let mut present = Vec::with_capacity(n);
   let mut bytes = Vec::with_capacity(n);
   let mut result = series(n, |i| {
-    canvas.clear_dirty_tracking();
+    layers.clear_dirty_tracking();
     let ch = if i.is_multiple_of(2) { 'A' } else { 'B' };
-    canvas.fill_ascii_rect(
+    render.draw_filled_rect_styled(
+      &mut layers,
       base,
-      (0, if rows == 3 { 21 } else { 0 }),
-      (160, rows),
+      0,
+      if rows == 3 { 21 } else { 0 },
+      160,
+      rows,
       ch,
       style(0),
     );
     let (a, (frame, dirty)) =
-      measure(|| (compositor.compose(&canvas), compositor.dirty_rows(&canvas)));
+      measure(|| (compositor.compose(&layers), compositor.dirty_rows(&layers)));
     assert_eq!(dirty[0].count_ones(), u32::from(rows));
     let mut counter = Counter(0);
     let (b, ()) = measure(|| {
@@ -377,7 +381,8 @@ fn render_present(n: usize, rows: u16) -> Value {
 }
 
 fn popup(n: usize) -> Value {
-  let (mut canvas, _) = scene(5);
+  let (mut layers, _) = scene(5);
+  let mut render = RenderService::new();
   let mut popup_spec = LayerSpec::new(
     LayerGroupId::SYSTEM_POPUP,
     LayerBand::SystemPopup,
@@ -389,15 +394,15 @@ fn popup(n: usize) -> Value {
     },
   );
   popup_spec.layer_order = 5;
-  let id = canvas.create_layer(popup_spec);
+  let id = layers.create_layer(popup_spec);
   let compositor = FrameCompositor::new();
   let mut capture = Digest::new();
   let mut output = Digest::new();
   let mut result = series(n, |i| {
-    canvas.fill_ascii_rect(id, (0, 0), (70, 16), ' ', style(0));
-    canvas.draw_styled_text(id, 4, 3, "弹窗 • Confirm", style(2));
+    render.draw_filled_rect_styled(&mut layers, id, 0, 0, 70, 16, ' ', style(0));
+    render.draw_styled_text(&mut layers, id, 4, 3, "弹窗 • Confirm", style(2));
     let (sample, (frame, background, _dirty_rows)) =
-      measure(|| compositor.compose_with_popup_capture(&canvas, true));
+      measure(|| compositor.compose_with_popup_capture(&layers, true));
     if i == n - 1 {
       capture = Digest::new();
       output = Digest::new();
@@ -414,9 +419,10 @@ fn popup(n: usize) -> Value {
 }
 
 fn wide(n: usize) -> Value {
-  let (mut canvas, base) = scene(1);
+  let (mut layers, base) = scene(1);
+  let mut render = RenderService::new();
   let id = layer(
-    &mut canvas,
+    &mut layers,
     1,
     Rect {
       x: 0,
@@ -427,14 +433,14 @@ fn wide(n: usize) -> Value {
   );
   let text = "界🙂ABCD".repeat(20);
   for y in 0..50 {
-    canvas.draw_styled_text(base, 0, y, &text, style(0));
-    canvas.draw_styled_text(id, -1, y, "中日", style(1));
-    canvas.draw_styled_text(id, 157, y, "🙂界", style(2));
+    render.draw_styled_text(&mut layers, base, 0, y, &text, style(0));
+    render.draw_styled_text(&mut layers, id, -1, y, "中日", style(1));
+    render.draw_styled_text(&mut layers, id, 157, y, "🙂界", style(2));
   }
   let compositor = FrameCompositor::new();
   let mut hash = Digest::new();
   let mut result = series(n, |i| {
-    let (s, frame) = measure(|| compositor.compose(&canvas));
+    let (s, frame) = measure(|| compositor.compose(&layers));
     if i == n - 1 {
       hash = Digest::new();
       hash.frame(&frame);
@@ -450,18 +456,18 @@ fn wide(n: usize) -> Value {
 fn widget_frames(
   n: usize,
   size: Size,
-  mut draw: impl FnMut(&mut CanvasService, LayerId) -> Sample,
+  mut draw: impl FnMut(&mut LayerService, LayerId) -> Sample,
 ) -> Value {
-  let mut canvas = CanvasService::new();
-  canvas.begin_frame(&geometry(size.width, size.height));
+  let mut layers = LayerService::new();
+  layers.begin_frame(&geometry(size.width, size.height));
   let rect = Rect {
     x: 0,
     y: 0,
     width: size.width,
     height: size.height,
   };
-  let id = layer(&mut canvas, 0, rect);
-  let mut spec = canvas.layer(id).unwrap().spec.clone();
+  let id = layer(&mut layers, 0, rect);
+  let mut spec = layers.layer(id).unwrap().spec.clone();
   let mut phase = |scroll: bool| {
     let mut hash = Digest::new();
     let mut result = series(n, |i| {
@@ -469,9 +475,9 @@ fn widget_frames(
         hash = Digest::new();
       }
       spec.source_y = if scroll { (1 + i % 400) as u16 } else { 0 };
-      canvas.upsert_layer(id, spec.clone());
-      let sample = draw(&mut canvas, id);
-      hash.layer(&canvas, id);
+      layers.upsert_layer(id, spec.clone());
+      let sample = draw(&mut layers, id);
+      hash.layer(&layers, id);
       sample
     });
     result["checksum"] = hash.hex();
@@ -517,11 +523,11 @@ fn markdown(n: usize) -> Value {
       width: 80,
       height: 30,
     },
-    |canvas, layer| {
+    |layers, layer| {
       pool.begin_render();
       measure(|| {
         let layout = service.layout(&options, 80, false, &code);
-        assert!(service.render_layout(&mut pool, id, layer, &layout, canvas));
+        assert!(service.render_layout(&mut pool, id, layer, &layout, layers));
       })
       .0
     },
@@ -565,11 +571,11 @@ fn table(n: usize) -> Value {
       width: 120,
       height: 40,
     },
-    |canvas, layer| {
-      let y = canvas.layer(layer).unwrap().spec.source_y;
+    |layers, layer| {
+      let y = layers.layer(layer).unwrap().spec.source_y;
       pool.begin_render();
       let (draw, ()) = measure(|| {
-        grid.draw(canvas, layer, (0, 0), Duration::ZERO);
+        grid.draw(layers, layer, (0, 0), Duration::ZERO);
         for &id in &ids {
           assert!(hits.render(
             &mut pool,
@@ -581,7 +587,7 @@ fn table(n: usize) -> Value {
               width: 100,
               height: 32
             },
-            canvas
+            layers
           ));
         }
       });
@@ -589,7 +595,7 @@ fn table(n: usize) -> Value {
         hits.route_mouse_event(
           &mut pool,
           &mut input,
-          canvas,
+          layers,
           MouseEvent {
             x: 50,
             y: 16,
@@ -647,14 +653,14 @@ fn script(source: &str) -> (Deployment, LuaSession) {
   (deployment, session)
 }
 
-fn prepare(session: &mut LuaSession, canvas: &mut CanvasService, layout: &LayoutService) {
+fn prepare(session: &mut LuaSession, layers: &mut LayerService, layout: &LayoutService) {
   session.with_objects_mut(|pool| pool.begin_frame()).unwrap();
   session.render().unwrap();
-  canvas.begin_frame(layout);
+  layers.begin_frame(layout);
   session
     .with_objects_mut(|pool| {
       pool.ui_mut().begin_render();
-      pool.ui().prepare_canvas(canvas, layout);
+      pool.ui().prepare_canvas(layers, layout);
     })
     .unwrap();
 }
@@ -711,13 +717,13 @@ fn shader(n: usize, extent: u16, nested: bool) -> Value {
     .replace("EXTENT", &extent.to_string());
   let (_deployment, mut session) = script(&source);
   let layout = geometry(128, 128);
-  let mut canvas = CanvasService::new();
+  let mut layers = LayerService::new();
   let mut render = RenderService::new();
-  let mut layers = Vec::new();
+  let mut layer_ids = Vec::new();
   let mut queries = Vec::with_capacity(n + WARMUP);
   let mut result = series(n, |_| {
-    prepare(&mut session, &mut canvas, &layout);
-    layers = session
+    prepare(&mut session, &mut layers, &layout);
+    layer_ids = session
       .with_objects(|pool| {
         let ui = pool.ui();
         SliceService::new()
@@ -729,21 +735,21 @@ fn shader(n: usize, extent: u16, nested: bool) -> Value {
       .unwrap();
     if nested {
       // Lua slice.draw places top-level slices only. Bind the two earlier replay targets
-      // under the shader target with the public canvas API before the timed replay.
-      assert_eq!(layers.len(), 3);
-      let parent = layers[0];
-      let order = canvas.layer(parent).unwrap().spec.layer_order;
-      for (index, &child) in layers[1..].iter().enumerate() {
-        let mut spec = canvas.layer(child).unwrap().spec.clone();
+      // under the shader target with the public layer API before the timed replay.
+      assert_eq!(layer_ids.len(), 3);
+      let parent = layer_ids[0];
+      let order = layers.layer(parent).unwrap().spec.layer_order;
+      for (index, &child) in layer_ids[1..].iter().enumerate() {
+        let mut spec = layers.layer(child).unwrap().spec.clone();
         spec.parent = Some(parent);
         spec.layer_order = order + index as i32 + 1;
-        canvas.upsert_layer(child, spec);
+        layers.upsert_layer(child, spec);
       }
-      assert_eq!(canvas.layer_descendants(parent), layers[1..]);
+      assert_eq!(layers.descendant_layers(parent), layer_ids[1..]);
     }
     let sample = measure(|| {
       session
-        .replay_draw_commands(&mut render, &mut canvas)
+        .replay_draw_commands(&mut render, &mut layers)
         .unwrap()
     })
     .0;
@@ -754,7 +760,7 @@ fn shader(n: usize, extent: u16, nested: bool) -> Value {
   });
   let compositor = FrameCompositor::new();
   let mut hash = Digest::new();
-  let frame = compositor.compose(&canvas);
+  let frame = compositor.compose(&layers);
   hash.frame(&frame);
   if nested {
     assert!(matches!(frame.get(48,48),Some(ComposedCell::Text(c)) if c.text == "B"));
@@ -762,16 +768,16 @@ fn shader(n: usize, extent: u16, nested: bool) -> Value {
   }
   result["checksum"] = hash.hex();
   result["replay_median_us"] = result["median_us"].clone();
-  let composed = compositor.compose_group(&canvas, GROUP);
-  let snapshot = canvas.snapshot_cells(GROUP, &composed);
+  let composed = compositor.compose_group(&layers, GROUP);
+  let snapshot = layers.snapshot_cells(GROUP, &composed);
   let mut sources = Vec::new();
   let mut buffers = Vec::new();
-  for (index, id) in layers.into_iter().enumerate() {
+  for (index, id) in layer_ids.into_iter().enumerate() {
     let mut buffer = Digest::new();
-    buffer.layer(&canvas, id);
+    buffer.layer(&layers, id);
     buffers.push(buffer.hex());
     let cells = snapshot.cells(
-      Some(CellSurface(id)),
+      Some(CellSurface(id.0)),
       CellEffectRegion {
         x: 0,
         y: 0,
@@ -824,7 +830,7 @@ fn lua_frames(n: usize, mut session: LuaSession, official: bool) -> Value {
   } else {
     geometry(128, 128)
   };
-  let mut canvas = CanvasService::new();
+  let mut layers = LayerService::new();
   let mut render = RenderService::new();
   let mut result = series(n, |_| {
     measure(|| {
@@ -832,14 +838,14 @@ fn lua_frames(n: usize, mut session: LuaSession, official: bool) -> Value {
         session.update().unwrap();
         session.update_frame(STEP, 0.0).unwrap();
       }
-      prepare(&mut session, &mut canvas, &layout);
+      prepare(&mut session, &mut layers, &layout);
       session
-        .replay_draw_commands(&mut render, &mut canvas)
+        .replay_draw_commands(&mut render, &mut layers)
         .unwrap();
     })
     .0
   });
-  let frame = FrameCompositor::new().compose(&canvas);
+  let frame = FrameCompositor::new().compose(&layers);
   if !official {
     for y in [0, 64, 126] {
       assert!(matches!(frame.get(0,y),Some(ComposedCell::Text(c)) if c.text == "A"));

@@ -45,7 +45,7 @@ impl LuaObjectPool {
     id: u64,
     target: crate::LuaDrawTarget,
     position: (i32, i32),
-    canvas: &mut tg_service_canvas::CanvasService,
+    canvas: &mut tg_service_layer::LayerService,
   ) {
     if !self.links.contains_key(&id) {
       return;

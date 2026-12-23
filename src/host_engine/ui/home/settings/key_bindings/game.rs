@@ -8,13 +8,13 @@ use std::{
 use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId,
-  HitAreaOptions, HitAreaService, I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind,
-  KeyState, LayerId, LayoutService, MouseButton, Overflow, PackageInfo, Rect, RenderService,
+  ActionMapEntry, BorderStyle, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
+  HitAreaService, I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind, KeyState,
+  LayerId, LayerService, LayoutService, MouseButton, Overflow, PackageInfo, Rect, RenderService,
   RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxId,
   ScrollBoxOptions, ScrollBoxService, ScrollbarLayout, ScrollbarPolicy, ScrollbarVisibility,
   TerminalColor, TextColor, TextInputEvent, TextInputId, TextInputMode, TextInputOptions,
-  TextInputRenderParams, TextInputService, UiEvent, UiObjectPool, UiObjectPoolOwner,
+  TextInputRenderParams, TextInputService, TextMode, UiEvent, UiObjectPool, UiObjectPoolOwner,
   format_key_display, key_token,
 };
 
@@ -809,7 +809,7 @@ impl GameKeyBindingsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -920,7 +920,15 @@ impl GameKeyBindingsUi {
       .filter(|game| {
         query.is_empty()
           || RichTextService::new()
-            .visible_text(&game.title, Some(&self.game_params(&game.id)))
+            .visible_text(
+              &game.title,
+              if game.title.starts_with("f%") || game.title.starts_with(r"\f") {
+                TextMode::Auto
+              } else {
+                TextMode::Rich
+              },
+              Some(&self.game_params(&game.id)),
+            )
             .to_lowercase()
             .contains(&query)
       })
@@ -1007,13 +1015,29 @@ impl GameKeyBindingsUi {
   }
 
   fn visible_game_title(&self, game: &GameBindingEntry) -> String {
-    RichTextService::new().visible_text(&game.title, Some(&self.game_params(&game.id)))
+    RichTextService::new().visible_text(
+      &game.title,
+      if game.title.starts_with("f%") || game.title.starts_with(r"\f") {
+        TextMode::Auto
+      } else {
+        TextMode::Rich
+      },
+      Some(&self.game_params(&game.id)),
+    )
   }
 
   fn visible_description(&self, game: &GameBindingEntry, row: &GameBindingRow) -> String {
     format!(
       "{} [P:{}]",
-      RichTextService::new().visible_text(&row.description, Some(&self.game_params(&game.id))),
+      RichTextService::new().visible_text(
+        &row.description,
+        if row.description.starts_with("f%") || row.description.starts_with(r"\f") {
+          TextMode::Auto
+        } else {
+          TextMode::Rich
+        },
+        Some(&self.game_params(&game.id)),
+      ),
       row.priority
     )
   }
@@ -1316,7 +1340,7 @@ impl GameKeyBindingsUi {
   fn draw_frames(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -1388,12 +1412,12 @@ impl GameKeyBindingsUi {
   fn draw_panel_title(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     rect: Rect,
     title: String,
   ) {
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -1410,7 +1434,7 @@ impl GameKeyBindingsUi {
   fn draw_sort_line(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     rect: Rect,
@@ -1441,7 +1465,7 @@ impl GameKeyBindingsUi {
     } else {
       "bright_white"
     };
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -1460,7 +1484,7 @@ impl GameKeyBindingsUi {
   fn draw_key_headers(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -1492,7 +1516,7 @@ impl GameKeyBindingsUi {
 
   fn draw_search(
     &mut self,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     i18n: &I18nService,
     text_input: &TextInputService,
@@ -1524,7 +1548,7 @@ impl GameKeyBindingsUi {
   fn draw_games(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -1601,7 +1625,7 @@ impl GameKeyBindingsUi {
   fn draw_key_rows(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -1798,7 +1822,7 @@ impl GameKeyBindingsUi {
   fn draw_hints(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     pos: &GameKeyBindingsLayout,
@@ -1806,9 +1830,17 @@ impl GameKeyBindingsUi {
     let viewport = layout.developer_viewport_rect();
     let params = RichTextParams::from_action_map(&Self::action_map(), "key_bindings_game.");
     for (index, line) in pos.hint_lines.iter().enumerate() {
-      let visible = RichTextService::new().visible_text(line, Some(&params));
+      let visible = RichTextService::new().visible_text(
+        line,
+        if line.starts_with("f%") || line.starts_with(r"\f") {
+          TextMode::Auto
+        } else {
+          TextMode::Rich
+        },
+        Some(&params),
+      );
       let width = UnicodeWidthStr::width(visible.as_str()) as u16;
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -1829,7 +1861,7 @@ impl GameKeyBindingsUi {
   fn draw_color_doc(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -1850,7 +1882,7 @@ impl GameKeyBindingsUi {
       .collect::<Vec<_>>();
     let content_w = texts
       .iter()
-      .map(|text| layout.get_text_width(text, Some(&params)))
+      .map(|text| crate::host_engine::services::measure_text_width(text, Some(&params)))
       .max()
       .unwrap_or_default();
     let page = Rect {
@@ -1946,7 +1978,7 @@ impl GameKeyBindingsUi {
     &mut self,
     hit_area: &HitAreaService,
     scroll_box: &ScrollBoxService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     pos: &GameKeyBindingsLayout,
   ) {
@@ -2051,7 +2083,7 @@ impl GameKeyBindingsUi {
   fn render_sort_hit_areas(
     &mut self,
     hit_area: &HitAreaService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     pos: &GameKeyBindingsLayout,
   ) {
@@ -2235,7 +2267,19 @@ fn wrap_hint_items(
   let mut lines = vec![String::new()];
   let mut width = 0usize;
   for item in items {
-    let item_width = UnicodeWidthStr::width(rich.visible_text(&item, Some(params)).as_str());
+    let item_width = UnicodeWidthStr::width(
+      rich
+        .visible_text(
+          &item,
+          if item.starts_with("f%") || item.starts_with(r"\f") {
+            TextMode::Auto
+          } else {
+            TextMode::Rich
+          },
+          Some(params),
+        )
+        .as_str(),
+    );
     let gap = usize::from(width > 0) * 2;
     if width > 0 && width.saturating_add(gap).saturating_add(item_width) > limit {
       lines.push(String::new());
@@ -2253,14 +2297,14 @@ fn wrap_hint_items(
 
 fn draw_empty(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
-  layout: &LayoutService,
+  _layout: &LayoutService,
   rect: Rect,
   text: &str,
 ) {
-  let width = layout.get_text_width(text, None).min(rect.width);
-  render.draw_formatted_text(
+  let width = crate::host_engine::services::measure_text_width(text, None).min(rect.width);
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -2277,7 +2321,7 @@ fn draw_empty(
 #[allow(clippy::too_many_arguments)]
 fn draw_scroll_left(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   scroll_layer: LayerId,
   column: (u16, u16),
   y: u16,
@@ -2306,8 +2350,8 @@ fn draw_scroll_left(
 #[allow(clippy::too_many_arguments)]
 fn draw_scroll_centered(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
-  layout: &LayoutService,
+  canvas: &mut LayerService,
+  _layout: &LayoutService,
   scroll_layer: LayerId,
   column: (u16, u16),
   y: u16,
@@ -2317,7 +2361,7 @@ fn draw_scroll_centered(
 ) {
   let inner_x = column.0.saturating_add(1);
   let inner_w = column.1.saturating_sub(2);
-  let text_w = layout.get_text_width(text, None).min(inner_w);
+  let text_w = crate::host_engine::services::measure_text_width(text, None).min(inner_w);
   render.draw_text(
     canvas,
     scroll_layer,
@@ -2337,9 +2381,9 @@ fn draw_scroll_centered(
 #[allow(clippy::too_many_arguments)]
 fn draw_centered(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
-  layout: &LayoutService,
+  _layout: &LayoutService,
   x: u16,
   width: u16,
   y: u16,
@@ -2349,8 +2393,8 @@ fn draw_centered(
   params: Option<&RichTextParams>,
   bold: bool,
 ) {
-  let text_width = layout.get_text_width(text, params).min(width);
-  render.draw_formatted_text(
+  let text_width = crate::host_engine::services::measure_text_width(text, params).min(width);
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -2582,7 +2626,7 @@ mod tests {
     let i18n = I18nService::new();
     ui.prepare_surfaces(&layout, &i18n, &text_input, &scroll_box);
 
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     ui.objects.begin_render();
     ui.objects.prepare_canvas(&mut canvas, &layout);
     let layer = canvas.ensure_primary_layer(
@@ -2592,10 +2636,6 @@ mod tests {
       false,
       None,
     );
-    if let Some(slice) = canvas.layer_mut(layer) {
-      slice.spec.hit_rank = usize::MAX;
-      slice.spec.event_passthrough = true;
-    }
     ui.render(
       &mut RenderService::new(),
       &mut canvas,

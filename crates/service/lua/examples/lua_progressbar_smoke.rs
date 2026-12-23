@@ -9,7 +9,7 @@ use std::{
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
-use tg_service_canvas::CanvasService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{LuaEventData, LuaService, LuaSession, LuaSessionKind, LuaSessionSpec};
 use tg_service_render::RenderService;
@@ -22,7 +22,7 @@ impl Drop for Deployment {
 }
 struct Harness {
   session: LuaSession,
-  canvas: CanvasService,
+  canvas: LayerService,
   layout: LayoutService,
   _deployment: Deployment,
 }
@@ -65,7 +65,7 @@ impl Harness {
     });
     Self {
       session,
-      canvas: CanvasService::new(),
+      canvas: LayerService::new(),
       layout,
       _deployment: deployment,
     }
@@ -115,7 +115,7 @@ impl Harness {
   fn cell(&self, x: u16, y: u16) -> String {
     let primary = self
       .canvas
-      .primary_layer(tg_service_canvas::LayerGroupId::DEFAULT_SESSION)
+      .primary_layer(tg_service_layer::LayerGroupId::DEFAULT_SESSION)
       .unwrap();
     self
       .canvas
@@ -191,10 +191,10 @@ pub(crate) fn main() {
   );
   let primary = harness
     .canvas
-    .primary_layer(tg_service_canvas::LayerGroupId::DEFAULT_SESSION);
+    .primary_layer(tg_service_layer::LayerGroupId::DEFAULT_SESSION);
   let slice_text = harness
     .canvas
-    .ordered_group_layers(tg_service_canvas::LayerGroupId::DEFAULT_SESSION)
+    .ordered_group_layers(tg_service_layer::LayerGroupId::DEFAULT_SESSION)
     .into_iter()
     .find(|layer| layer.spec.visible && Some(layer.id) != primary)
     .map(|layer| layer.buffer.row_text(0))

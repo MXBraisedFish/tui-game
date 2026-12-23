@@ -37,7 +37,7 @@ use std::rc::Rc;
 /// * `log` - The log service instance used by this owner.
 /// * `i18n` - The i18n service instance used by this owner.
 /// * `rich_text` - The rich text service instance used by this owner.
-/// * `canvas` - The canvas service instance used by this owner.
+/// * `layers` - The layer service instance used by this owner.
 /// * `layout` - The layout service instance used by this owner.
 /// * `compositor` - The compositor.
 /// * `presenter` - The presenter.
@@ -98,8 +98,8 @@ pub struct EngineServices {
   pub i18n: I18nService,
   /// The rich text service instance used by this owner.
   pub rich_text: RichTextService,
-  /// The canvas service instance used by this owner.
-  pub canvas: CanvasService,
+  /// The layer service instance used by this owner.
+  pub layers: LayerService,
   /// The layout service instance used by this owner.
   pub layout: LayoutService,
   /// The compositor.
@@ -174,7 +174,7 @@ impl EngineServices {
       log,
       i18n: I18nService::new(),
       rich_text: RichTextService::new(),
-      canvas: CanvasService::new(),
+      layers: LayerService::new(),
       layout: LayoutService::new(),
       compositor: FrameCompositor::new(),
       presenter: FramePresenter::new(),

@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use crate::host_engine::services::{CanvasService, LayerId, Rect};
 use crate::host_engine::services::{
   DrawTextParams, I18nService, LayoutService, ProgressBarFillOrigin, ProgressBarId,
   ProgressBarOptions, ProgressBarSegmentStyle, ProgressBarService, RenderService,
   RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextStyle, TimeService,
   TimerId, UiObjectPool, UiObjectPoolOwner,
 };
+use crate::host_engine::services::{LayerId, LayerService, Rect};
 
 /// The state and owned widgets of the export loading view.
 pub struct ExportLoadingUi {
@@ -77,7 +77,7 @@ impl ExportLoadingUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -100,8 +100,8 @@ impl ExportLoadingUi {
     );
 
     let start_y = size.height.saturating_sub(3) / 2;
-    let tip_width = layout.get_text_width(&tip, None);
-    render.draw_formatted_text(
+    let tip_width = crate::host_engine::services::measure_text_width(&tip, None);
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {

@@ -314,7 +314,7 @@ fn lua_mouse_coordinates_are_clipped_and_mapped_to_the_base_viewport() {
     width: 20,
     height: 10,
   });
-  let mut canvas = tg_service_canvas::CanvasService::new();
+  let mut canvas = tg_service_layer::LayerService::new();
   canvas.begin_frame(&layout);
   let mut objects = tg_service_lua::LuaObjectPool::new();
   objects.ui().prepare_canvas(&mut canvas, &layout);

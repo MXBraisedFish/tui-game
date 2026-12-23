@@ -1,13 +1,16 @@
-//! Unified drawing primitives targeting [`tg_service_canvas::LayerId`].
+//! Stateless drawing primitives over layer and canvas buffers.
 
-use tg_core_style::{RichTextSegment, TextColor, TextStyle};
-use tg_core_unicode::char_width;
-use tg_service_canvas::{CanvasService, LayerId};
-use tg_service_text_layout::{DrawTextParams, LayoutLine, TextAlign};
+use tg_core_style::{CanvasCell, TextColor, TextStyle};
+use tg_core_unicode::{char_width, grapheme_columns};
+use tg_service_canvas::CanvasBuffer;
+use tg_service_layer::{LayerId, LayerService};
+use tg_service_text_layout::{
+  self as text_layout, DrawTextParams, LayoutLine, TextAlign, TextMode,
+};
 
 use super::BorderStyle;
 
-/// Stateless drawing primitive entry point operating on any unified [`LayerId`].
+/// Stateless drawing primitive entry point for retained layers and standalone buffers.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RenderService;
 
@@ -20,147 +23,74 @@ impl RenderService {
   /// Draw text into `layer` at the coordinates carried by `params`.
   pub fn draw_text(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     params: &DrawTextParams,
   ) -> bool {
-    canvas.draw_text(layer, params)
+    self.draw_text_at(
+      layers,
+      layer,
+      i32::from(params.x),
+      i32::from(params.y),
+      params,
+    )
   }
 
-  /// Draw text into `layer` at explicit signed layer-logical coordinates `(x, y)`.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - The signed horizontal coordinate in layer-local cells.
-  /// * `y` - The signed vertical coordinate in layer-local cells.
-  /// * `params` - The text layout and styling parameters.
+  /// Draw text into `layer` at signed layer-local coordinates.
   pub fn draw_text_at(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     x: i32,
     y: i32,
     params: &DrawTextParams,
   ) -> bool {
-    canvas.draw_text_at(layer, x, y, params)
+    let Some((buffer, bx, by)) = layers.layer_write_target(layer, x, y) else {
+      return false;
+    };
+    draw_text_params_to(buffer, bx, by, params);
+    true
   }
 
-  /// Draw host-formatted text into `layer`, promoting parameterized `Auto` text to rich text.
-  pub fn draw_formatted_text(
-    &mut self,
-    canvas: &mut CanvasService,
-    layer: LayerId,
-    params: &DrawTextParams,
-  ) -> bool {
-    let formatted = params.host_formatted();
-    canvas.draw_text(layer, formatted.as_ref())
-  }
-
-  /// Draw host-formatted text into `layer` at explicit signed layer-logical coordinates.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - The signed horizontal coordinate in layer-local cells.
-  /// * `y` - The signed vertical coordinate in layer-local cells.
-  /// * `params` - The text layout and styling parameters.
-  pub fn draw_formatted_text_at(
-    &mut self,
-    canvas: &mut CanvasService,
-    layer: LayerId,
-    x: i32,
-    y: i32,
-    params: &DrawTextParams,
-  ) -> bool {
-    let formatted = params.host_formatted();
-    canvas.draw_text_at(layer, x, y, formatted.as_ref())
-  }
-
-  /// Draw a single-line pre-styled text run into `layer` without re-parsing rich-text markup.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - The signed horizontal coordinate in layer-local cells.
-  /// * `y` - The signed vertical coordinate in layer-local cells.
-  /// * `text` - The literal text run.
-  /// * `style` - The cell style applied to every character in the run.
+  /// Draw a single-line pre-styled literal into `layer`.
   pub fn draw_styled_text(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     x: i32,
     y: i32,
     text: &str,
     style: TextStyle,
   ) -> bool {
-    canvas.draw_styled_text(layer, x, y, text, style)
+    let Some((buffer, bx, by)) = layers.layer_write_target(layer, x, y) else {
+      return false;
+    };
+    styled_text_to(buffer, bx, by, text, style);
+    true
   }
 
-  /// Draw pre-parsed rich-text segments into `layer` at explicit signed layer-logical coordinates.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - The signed horizontal coordinate in layer-local cells.
-  /// * `y` - The signed vertical coordinate in layer-local cells.
-  /// * `segments` - The styled text segments to lay out and draw.
-  /// * `params` - The layout, alignment, and clipping parameters.
-  pub fn draw_rich_text_segments_at(
-    &mut self,
-    canvas: &mut CanvasService,
-    layer: LayerId,
-    x: i32,
-    y: i32,
-    segments: &[RichTextSegment],
-    params: &DrawTextParams,
-  ) -> bool {
-    canvas.draw_rich_text_segments_at(layer, x, y, segments, params)
-  }
-
-  /// Draw pre-laid-out [`LayoutLine`] slices into `layer` at signed layer-logical coordinates.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - The signed horizontal coordinate in layer-local cells.
-  /// * `y` - The signed vertical coordinate in layer-local cells.
-  /// * `align` - Horizontal alignment applied across the lines.
-  /// * `lines` - The pre-measured styled lines to draw.
+  /// Draw pre-laid-out styled lines into `layer`.
   pub fn draw_layout_lines(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     x: i32,
     y: i32,
     align: TextAlign,
     lines: &[LayoutLine],
   ) -> bool {
-    canvas.draw_layout_lines(layer, x, y, align, lines)
+    let Some((buffer, bx, by)) = layers.layer_write_target(layer, x, y) else {
+      return false;
+    };
+    draw_layout_lines_to(buffer, bx, by, align, lines);
+    true
   }
 
-  /// Draw a filled rectangle into `layer` using a full [`TextStyle`] and single-cell fill char.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - The signed horizontal origin.
-  /// * `y` - The signed vertical origin.
-  /// * `width` - Rectangle width in terminal columns.
-  /// * `height` - Rectangle height in terminal rows.
-  /// * `fill_char` - Single-cell fill character (invalid-width characters fall back to `' '`).
-  /// * `style` - Cell style applied to every filled cell.
+  /// Fill a rectangle in `layer` with one styled cell character.
   #[allow(clippy::too_many_arguments)]
   pub fn draw_filled_rect_styled(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     x: impl Into<i32>,
     y: impl Into<i32>,
@@ -169,44 +99,18 @@ impl RenderService {
     fill_char: char,
     style: TextStyle,
   ) -> bool {
-    if width == 0 || height == 0 {
-      return canvas.layer(layer).is_some_and(|l| l.spec.visible);
-    }
-    let ch = if char_width(fill_char) == 1 {
-      fill_char
-    } else {
-      ' '
+    let Some((buffer, bx, by)) = layers.layer_write_target(layer, x.into(), y.into()) else {
+      return false;
     };
-    let x = x.into();
-    let y = y.into();
-    if ch == ' ' || ch.is_ascii_graphic() {
-      return canvas.fill_ascii_rect(layer, (x, y), (width, height), ch, style);
-    }
-    let row_text: String = std::iter::repeat_n(ch, usize::from(width)).collect();
-    let mut ok = true;
-    for row in 0..height {
-      ok &= canvas.draw_styled_text(layer, x, y.saturating_add(i32::from(row)), &row_text, style);
-    }
-    ok
+    draw_filled_rect_buffer(buffer, bx, by, width, height, fill_char, style);
+    true
   }
 
-  /// Draw a filled rectangle into `layer` at signed layer-logical coordinates.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - The signed horizontal origin.
-  /// * `y` - The signed vertical origin.
-  /// * `width` - Rectangle width in terminal columns.
-  /// * `height` - Rectangle height in terminal rows.
-  /// * `fill_char` - Optional single-cell fill character (defaults to space).
-  /// * `fill_fg` - Optional foreground color.
-  /// * `fill_bg` - Optional background color.
+  /// Fill a rectangle in `layer`, using optional foreground and background colors.
   #[allow(clippy::too_many_arguments)]
   pub fn draw_filled_rect(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     x: impl Into<i32>,
     y: impl Into<i32>,
@@ -217,11 +121,12 @@ impl RenderService {
     fill_bg: Option<TextColor>,
   ) -> bool {
     let ch = fill_char
+      .as_deref()
       .and_then(|value| value.chars().next())
-      .filter(|&c| char_width(c) == 1)
+      .filter(|&value| char_width(value) == 1)
       .unwrap_or(' ');
     self.draw_filled_rect_styled(
-      canvas,
+      layers,
       layer,
       x,
       y,
@@ -236,25 +141,11 @@ impl RenderService {
     )
   }
 
-  /// Draw a rectangular border (and optional interior background fill) into `layer`.
-  ///
-  /// # Arguments
-  ///
-  /// * `canvas` - The layer canvas service.
-  /// * `layer` - The target layer slice.
-  /// * `x` - Signed horizontal origin.
-  /// * `y` - Signed vertical origin.
-  /// * `width` - Total border width in terminal columns (must be at least 2).
-  /// * `height` - Total border height in terminal rows (must be at least 2).
-  /// * `border_style` - Preset or custom border glyph definition.
-  /// * `border_fg` - Optional border foreground color.
-  /// * `border_bg` - Optional border background color.
-  /// * `fill_bg` - Optional interior fill background color.
-  /// * `border_attrs` - Optional extra border text attributes.
+  /// Draw a rectangular border in `layer`.
   #[allow(clippy::too_many_arguments)]
   pub fn draw_border_rect(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     x: impl Into<i32>,
     y: impl Into<i32>,
@@ -266,124 +157,613 @@ impl RenderService {
     fill_bg: Option<TextColor>,
     border_attrs: Option<TextStyle>,
   ) -> bool {
-    if !canvas.layer(layer).is_some_and(|l| l.spec.visible) {
+    let Some((buffer, bx, by)) = layers.layer_write_target(layer, x.into(), y.into()) else {
       return false;
-    }
-    let Some(custom) = border_style.to_custom() else {
-      return true;
     };
-    if width < 2 || height < 2 {
-      return true;
-    }
-
-    let x = x.into();
-    let y = y.into();
-    let mid_w = width.saturating_sub(2);
-    let mid_h = height.saturating_sub(2);
-    let fg_ref = border_fg.as_ref();
-    let bg_ref = border_bg.as_ref();
-    let attrs_ref = border_attrs.as_ref();
-
-    let lt_s = custom.left_top.resolve(fg_ref, bg_ref, attrs_ref);
-    let t_s = custom.top.resolve(fg_ref, bg_ref, attrs_ref);
-    let rt_s = custom.right_top.resolve(fg_ref, bg_ref, attrs_ref);
-    let r_s = custom.right.resolve(fg_ref, bg_ref, attrs_ref);
-    let rb_s = custom.right_bottom.resolve(fg_ref, bg_ref, attrs_ref);
-    let b_s = custom.bottom.resolve(fg_ref, bg_ref, attrs_ref);
-    let lb_s = custom.left_bottom.resolve(fg_ref, bg_ref, attrs_ref);
-    let l_s = custom.left.resolve(fg_ref, bg_ref, attrs_ref);
-
-    let lt_ch = custom.left_top.char.unwrap_or(' ');
-    let t_ch = custom.top.char.unwrap_or(' ');
-    let rt_ch = custom.right_top.char.unwrap_or(' ');
-    let r_ch = custom.right.char.unwrap_or(' ');
-    let rb_ch = custom.right_bottom.char.unwrap_or(' ');
-    let b_ch = custom.bottom.char.unwrap_or(' ');
-    let lb_ch = custom.left_bottom.char.unwrap_or(' ');
-    let l_ch = custom.left.char.unwrap_or(' ');
-
-    draw_char(canvas, layer, x, y, lt_ch, lt_s);
-    if mid_w > 0 {
-      let top_span: String = std::iter::repeat_n(t_ch, usize::from(mid_w)).collect();
-      canvas.draw_styled_text(layer, x.saturating_add(1), y, &top_span, t_s);
-    }
-    draw_char(
-      canvas,
-      layer,
-      x.saturating_add(i32::from(width - 1)),
-      y,
-      rt_ch,
-      rt_s,
-    );
-
-    if let Some(bg) = fill_bg
-      && mid_w > 0
-      && mid_h > 0
-    {
-      canvas.fill_ascii_rect(
-        layer,
-        (x.saturating_add(1), y.saturating_add(1)),
-        (mid_w, mid_h),
-        ' ',
-        TextStyle {
-          background: Some(bg),
-          ..Default::default()
-        },
-      );
-    }
-    for row in 1..=mid_h {
-      let cy = y.saturating_add(i32::from(row));
-      draw_char(canvas, layer, x, cy, l_ch, l_s);
-      draw_char(
-        canvas,
-        layer,
-        x.saturating_add(i32::from(width - 1)),
-        cy,
-        r_ch,
-        r_s,
-      );
-    }
-
-    let bot_y = y.saturating_add(i32::from(height - 1));
-    draw_char(canvas, layer, x, bot_y, lb_ch, lb_s);
-    if mid_w > 0 {
-      let bot_span: String = std::iter::repeat_n(b_ch, usize::from(mid_w)).collect();
-      canvas.draw_styled_text(layer, x.saturating_add(1), bot_y, &bot_span, b_s);
-    }
-    draw_char(
-      canvas,
-      layer,
-      x.saturating_add(i32::from(width - 1)),
-      bot_y,
-      rb_ch,
-      rb_s,
+    draw_border_rect_buffer(
+      buffer,
+      bx,
+      by,
+      width,
+      height,
+      border_style,
+      border_fg,
+      border_bg,
+      fill_bg,
+      border_attrs,
     );
     true
   }
 
-  /// Erase a rectangular region inside `layer`.
+  /// Erase a rectangle in `layer`.
   pub fn erase_rect(
     &mut self,
-    canvas: &mut CanvasService,
+    layers: &mut LayerService,
     layer: LayerId,
     x: i32,
     y: i32,
     width: u16,
     height: u16,
   ) -> bool {
-    canvas.erase_rect(layer, x, y, width, height)
+    let Some((buffer, bx, by)) = layers.layer_write_target(layer, x, y) else {
+      return false;
+    };
+    erase_rect_to_buffer(buffer, bx, by, width, height);
+    true
+  }
+
+  /// Draw text into a standalone canvas buffer at the coordinates carried by `params`.
+  pub fn draw_text_to_buffer(
+    &mut self,
+    buffer: &mut CanvasBuffer,
+    params: &DrawTextParams,
+  ) -> bool {
+    draw_text_params_to(buffer, i32::from(params.x), i32::from(params.y), params);
+    true
+  }
+
+  /// Draw a pre-styled literal into a standalone canvas buffer.
+  pub fn draw_styled_text_to_buffer(
+    &mut self,
+    buffer: &mut CanvasBuffer,
+    x: i32,
+    y: i32,
+    text: &str,
+    style: TextStyle,
+  ) -> bool {
+    styled_text_to(buffer, x, y, text, style);
+    true
+  }
+
+  /// Draw pre-laid-out lines into a standalone canvas buffer.
+  pub fn draw_layout_lines_to_buffer(
+    &mut self,
+    buffer: &mut CanvasBuffer,
+    x: i32,
+    y: i32,
+    align: TextAlign,
+    lines: &[LayoutLine],
+  ) -> bool {
+    draw_layout_lines_to(buffer, x, y, align, lines);
+    true
+  }
+
+  /// Fill a standalone canvas buffer with one styled cell character.
+  #[allow(clippy::too_many_arguments)]
+  pub fn draw_filled_rect_to_buffer(
+    &mut self,
+    buffer: &mut CanvasBuffer,
+    x: i32,
+    y: i32,
+    width: u16,
+    height: u16,
+    fill_char: char,
+    style: TextStyle,
+  ) -> bool {
+    draw_filled_rect_buffer(buffer, x, y, width, height, fill_char, style);
+    true
+  }
+
+  /// Draw a border into a standalone canvas buffer.
+  #[allow(clippy::too_many_arguments)]
+  pub fn draw_border_rect_to_buffer(
+    &mut self,
+    buffer: &mut CanvasBuffer,
+    x: i32,
+    y: i32,
+    width: u16,
+    height: u16,
+    border_style: &BorderStyle,
+    border_fg: Option<TextColor>,
+    border_bg: Option<TextColor>,
+    fill_bg: Option<TextColor>,
+    border_attrs: Option<TextStyle>,
+  ) -> bool {
+    draw_border_rect_buffer(
+      buffer,
+      x,
+      y,
+      width,
+      height,
+      border_style,
+      border_fg,
+      border_bg,
+      fill_bg,
+      border_attrs,
+    );
+    true
+  }
+
+  /// Erase a rectangle in a standalone canvas buffer.
+  pub fn erase_rect_to_buffer(
+    &mut self,
+    buffer: &mut CanvasBuffer,
+    x: i32,
+    y: i32,
+    width: u16,
+    height: u16,
+  ) -> bool {
+    erase_rect_to_buffer(buffer, x, y, width, height);
+    true
   }
 }
 
-fn draw_char(
-  canvas: &mut CanvasService,
-  layer: LayerId,
+fn draw_text_params_to(buffer: &mut CanvasBuffer, x: i32, y: i32, params: &DrawTextParams) {
+  if params.params.is_none()
+    && matches!(
+      params.text_mode,
+      TextMode::Plain
+        | TextMode::Auto if params.text_mode == TextMode::Plain
+          || (!params.text.starts_with("f%") && !params.text.starts_with(r"\f"))
+    )
+    && params.max_width.is_none()
+    && params.max_height.is_none()
+    && params.line_align == TextAlign::Left
+    && !params.text.contains('\r')
+  {
+    let style = params.text_style();
+    if params.text.contains('\n') && params.wrap_mode != tg_service_text_layout::TextWrapMode::None
+    {
+      for (index, line) in params.text.split('\n').enumerate() {
+        let row = y.saturating_add(i32::try_from(index).unwrap_or(i32::MAX));
+        if row >= i32::from(buffer.height()) {
+          break;
+        }
+        styled_text_to(buffer, x, row, line, style);
+      }
+    } else if !params.text.contains('\n') {
+      styled_text_to(buffer, x, y, &params.text, style);
+    } else {
+      let lines = text_layout::layout_text_lines(params);
+      draw_layout_lines_to(buffer, x, y, params.line_align, &lines);
+    }
+    return;
+  }
+  let lines = text_layout::layout_text_lines(params);
+  draw_layout_lines_to(buffer, x, y, params.line_align, &lines);
+}
+
+fn styled_text_to(buffer: &mut CanvasBuffer, x: i32, y: i32, text: &str, style: TextStyle) {
+  let Ok(row) = u16::try_from(y) else {
+    return;
+  };
+  if row >= buffer.height() || text.is_empty() || x >= i32::from(buffer.width()) {
+    return;
+  }
+  if text.is_ascii() && text.bytes().all(|byte| byte >= 0x20 && byte != 0x7f) {
+    let bytes = text.as_bytes();
+    let skip = if x < 0 { x.unsigned_abs() as usize } else { 0 };
+    if skip < bytes.len() {
+      buffer.write_ascii_span(x.max(0) as u16, row, &bytes[skip..], style);
+    }
+    return;
+  }
+  write_grapheme_run(
+    buffer,
+    x,
+    row,
+    grapheme_columns(text).map(|(grapheme, width)| (grapheme, width, style)),
+  );
+}
+
+fn write_grapheme_run<'a>(
+  buffer: &mut CanvasBuffer,
+  mut cursor_x: i32,
+  row: u16,
+  items: impl Iterator<Item = (&'a str, usize, TextStyle)>,
+) {
+  let buffer_width = i32::from(buffer.width());
+  for (text, width, style) in items {
+    if cursor_x >= buffer_width {
+      break;
+    }
+    if width == 0 {
+      if let Ok(column) = u16::try_from(cursor_x)
+        && column < buffer.width()
+      {
+        let style = resolve_background(style, buffer, column, row);
+        buffer.set(column, row, CanvasCell::styled(text, style));
+      }
+      continue;
+    }
+    let columns = i32::try_from(width).unwrap_or(i32::MAX);
+    let next = cursor_x.saturating_add(columns);
+    if next <= 0 || cursor_x < 0 {
+      cursor_x = next;
+      continue;
+    }
+    if next > buffer_width {
+      break;
+    }
+    let column = cursor_x as u16;
+    let style = resolve_background(style, buffer, column, row);
+    buffer.set(column, row, CanvasCell::styled(text, style));
+    for offset in 1..width {
+      buffer.set(
+        column.saturating_add(offset as u16),
+        row,
+        CanvasCell::continuation(),
+      );
+    }
+    cursor_x = next;
+  }
+}
+
+fn draw_layout_lines_to(
+  buffer: &mut CanvasBuffer,
   x: i32,
   y: i32,
-  ch: char,
+  align: TextAlign,
+  lines: &[LayoutLine],
+) {
+  let block_width =
+    i32::try_from(lines.iter().map(|line| line.width).max().unwrap_or(0)).unwrap_or(i32::MAX);
+  for (index, line) in lines.iter().enumerate() {
+    let row = y.saturating_add(i32::try_from(index).unwrap_or(i32::MAX));
+    let Ok(row) = u16::try_from(row) else {
+      continue;
+    };
+    if row >= buffer.height() {
+      break;
+    }
+    let line_width = i32::try_from(line.width).unwrap_or(i32::MAX);
+    let offset = match align {
+      TextAlign::Left => 0,
+      TextAlign::Center => block_width.saturating_sub(line_width) / 2,
+      TextAlign::Right => block_width.saturating_sub(line_width),
+    };
+    write_grapheme_run(
+      buffer,
+      x.saturating_add(offset),
+      row,
+      line
+        .items
+        .iter()
+        .map(|item| (item.text.as_str(), item.width, item.style)),
+    );
+  }
+}
+
+fn draw_filled_rect_buffer(
+  buffer: &mut CanvasBuffer,
+  x: i32,
+  y: i32,
+  width: u16,
+  height: u16,
+  fill_char: char,
   style: TextStyle,
 ) {
-  let mut buf = [0u8; 4];
-  let glyph = ch.encode_utf8(&mut buf);
-  canvas.draw_styled_text(layer, x, y, glyph, style);
+  if width == 0 || height == 0 {
+    return;
+  }
+  let character = if char_width(fill_char) == 1 {
+    fill_char
+  } else {
+    ' '
+  };
+  if character.is_ascii() {
+    let left = x.max(0).min(i32::from(buffer.width())) as u16;
+    let top = y.max(0).min(i32::from(buffer.height())) as u16;
+    let right = x
+      .saturating_add(i32::from(width))
+      .max(0)
+      .min(i32::from(buffer.width())) as u16;
+    let bottom = y
+      .saturating_add(i32::from(height))
+      .max(0)
+      .min(i32::from(buffer.height())) as u16;
+    let mut encoded = [0; 4];
+    let glyph = character.encode_utf8(&mut encoded);
+    if let Some(byte) = glyph.as_bytes().first().copied() {
+      let mut chunk = [0; 256];
+      chunk.fill(byte);
+      for row in top..bottom {
+        let mut remaining = usize::from(right.saturating_sub(left));
+        let mut column = left;
+        while remaining > 0 {
+          let count = remaining.min(chunk.len());
+          buffer.write_ascii_span(column, row, &chunk[..count], style);
+          column += count as u16;
+          remaining -= count;
+        }
+      }
+    }
+    return;
+  }
+  let row_text: String = std::iter::repeat_n(character, usize::from(width)).collect();
+  for row in 0..height {
+    styled_text_to(
+      buffer,
+      x,
+      y.saturating_add(i32::from(row)),
+      &row_text,
+      style,
+    );
+  }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_border_rect_buffer(
+  buffer: &mut CanvasBuffer,
+  x: i32,
+  y: i32,
+  width: u16,
+  height: u16,
+  border_style: &BorderStyle,
+  border_fg: Option<TextColor>,
+  border_bg: Option<TextColor>,
+  fill_bg: Option<TextColor>,
+  border_attrs: Option<TextStyle>,
+) {
+  let Some(custom) = border_style.to_custom() else {
+    return;
+  };
+  if width < 2 || height < 2 {
+    return;
+  }
+  let fg = border_fg.as_ref();
+  let bg = border_bg.as_ref();
+  let attrs = border_attrs.as_ref();
+  let positions = [
+    (&custom.left_top, x, y),
+    (&custom.right_top, x.saturating_add(i32::from(width - 1)), y),
+    (
+      &custom.left_bottom,
+      x,
+      y.saturating_add(i32::from(height - 1)),
+    ),
+    (
+      &custom.right_bottom,
+      x.saturating_add(i32::from(width - 1)),
+      y.saturating_add(i32::from(height - 1)),
+    ),
+  ];
+  for (character, px, py) in positions {
+    draw_char_to_buffer(
+      buffer,
+      px,
+      py,
+      character.char.unwrap_or(' '),
+      character.resolve(fg, bg, attrs),
+    );
+  }
+  let mid_width = width.saturating_sub(2);
+  let mid_height = height.saturating_sub(2);
+  if mid_width > 0 {
+    let top: String =
+      std::iter::repeat_n(custom.top.char.unwrap_or(' '), usize::from(mid_width)).collect();
+    let bottom: String =
+      std::iter::repeat_n(custom.bottom.char.unwrap_or(' '), usize::from(mid_width)).collect();
+    styled_text_to(buffer, x + 1, y, &top, custom.top.resolve(fg, bg, attrs));
+    styled_text_to(
+      buffer,
+      x + 1,
+      y + i32::from(height - 1),
+      &bottom,
+      custom.bottom.resolve(fg, bg, attrs),
+    );
+  }
+  if let Some(background) = fill_bg
+    && mid_width > 0
+    && mid_height > 0
+  {
+    draw_filled_rect_buffer(
+      buffer,
+      x + 1,
+      y + 1,
+      mid_width,
+      mid_height,
+      ' ',
+      TextStyle {
+        background: Some(background),
+        ..Default::default()
+      },
+    );
+  }
+  for row in 1..=mid_height {
+    let py = y + i32::from(row);
+    draw_char_to_buffer(
+      buffer,
+      x,
+      py,
+      custom.left.char.unwrap_or(' '),
+      custom.left.resolve(fg, bg, attrs),
+    );
+    draw_char_to_buffer(
+      buffer,
+      x + i32::from(width - 1),
+      py,
+      custom.right.char.unwrap_or(' '),
+      custom.right.resolve(fg, bg, attrs),
+    );
+  }
+}
+
+fn draw_char_to_buffer(
+  buffer: &mut CanvasBuffer,
+  x: i32,
+  y: i32,
+  character: char,
+  style: TextStyle,
+) {
+  let mut encoded = [0; 4];
+  styled_text_to(buffer, x, y, character.encode_utf8(&mut encoded), style);
+}
+
+fn erase_rect_to_buffer(buffer: &mut CanvasBuffer, x: i32, y: i32, width: u16, height: u16) {
+  let left = x.max(0).min(i32::from(buffer.width()));
+  let top = y.max(0).min(i32::from(buffer.height()));
+  let right = x
+    .saturating_add(i32::from(width))
+    .max(0)
+    .min(i32::from(buffer.width()));
+  let bottom = y
+    .saturating_add(i32::from(height))
+    .max(0)
+    .min(i32::from(buffer.height()));
+  for row in top..bottom {
+    for column in left..right {
+      buffer.erase(column as u16, row as u16);
+    }
+  }
+}
+
+fn resolve_background(mut style: TextStyle, buffer: &CanvasBuffer, x: u16, y: u16) -> TextStyle {
+  if matches!(style.background, Some(TextColor::Transparent))
+    && buffer.is_written(x, y)
+    && let Some(existing) = buffer.get(x, y)
+  {
+    style.background = existing.style.background;
+  }
+  style
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use tg_core_style::TerminalColor;
+  use tg_service_layer::{LayerBand, LayerGroupId};
+
+  fn layers() -> (LayerService, LayerId) {
+    let mut layers = LayerService::new();
+    layers.resize_physical(12, 6);
+    let layer = layers.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    (layers, layer)
+  }
+
+  #[test]
+  fn text_modes_wide_graphemes_and_transparent_backgrounds_are_preserved() {
+    let (mut layers, layer) = layers();
+    let mut auto = DrawTextParams::new(0, 0, "f%<bold>A");
+    let mut render = RenderService::new();
+    assert!(render.draw_text(&mut layers, layer, &auto));
+    assert_eq!(layers.layer_cell(layer, 0, 0).unwrap().text, "A");
+    assert!(layers.layer_cell(layer, 0, 0).unwrap().style.bold);
+
+    auto.y = 1;
+    auto.text_mode = TextMode::Plain;
+    assert!(render.draw_text(&mut layers, layer, &auto));
+    assert_eq!(layers.layer_cell(layer, 0, 1).unwrap().text, "f");
+    assert_eq!(layers.layer_cell(layer, 1, 1).unwrap().text, "%");
+    assert_eq!(layers.layer_cell(layer, 2, 1).unwrap().text, "<");
+
+    let mut rich = DrawTextParams::new(0, 2, "<bold>R");
+    rich.text_mode = TextMode::Rich;
+    assert!(render.draw_text(&mut layers, layer, &rich));
+    assert_eq!(layers.layer_cell(layer, 0, 2).unwrap().text, "R");
+    assert!(layers.layer_cell(layer, 0, 2).unwrap().style.bold);
+
+    assert!(render.draw_styled_text(&mut layers, layer, 5, 3, "界Z", TextStyle::default()));
+    assert_eq!(layers.layer_cell(layer, 5, 3).unwrap().text, "界");
+    assert!(layers.layer_cell(layer, 6, 3).unwrap().is_continuation());
+    assert_eq!(layers.layer_cell(layer, 7, 3).unwrap().text, "Z");
+
+    let background = TextColor::Terminal(TerminalColor::Blue);
+    assert!(layers.set_cell(
+      layer,
+      9,
+      3,
+      CanvasCell::styled(
+        "x",
+        TextStyle {
+          background: Some(background),
+          ..Default::default()
+        },
+      ),
+    ));
+    assert!(render.draw_styled_text(
+      &mut layers,
+      layer,
+      9,
+      3,
+      "y",
+      TextStyle {
+        background: Some(TextColor::Transparent),
+        ..Default::default()
+      },
+    ));
+    assert_eq!(
+      layers.layer_cell(layer, 9, 3).unwrap().style.background,
+      Some(background)
+    );
+
+    let mut clipped = LayerService::new();
+    clipped.resize_physical(12, 6);
+    let clipped_layer = clipped.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    assert!(render.draw_styled_text(
+      &mut clipped,
+      clipped_layer,
+      -1,
+      4,
+      "界Z",
+      TextStyle::default()
+    ));
+    assert_eq!(clipped.layer_cell(clipped_layer, 0, 4).unwrap().text, " ");
+    assert_eq!(clipped.layer_cell(clipped_layer, 1, 4).unwrap().text, "Z");
+  }
+
+  #[test]
+  fn shapes_and_standalone_buffer_methods_cover_the_same_primitives() {
+    let mut render = RenderService::new();
+    let mut buffer = CanvasBuffer::new(10, 5);
+    assert!(
+      render.draw_filled_rect_to_buffer(&mut buffer, 0, 0, 10, 5, '#', TextStyle::default(),)
+    );
+    assert!(render.draw_border_rect_to_buffer(
+      &mut buffer,
+      1,
+      1,
+      5,
+      3,
+      &BorderStyle::Line,
+      None,
+      None,
+      None,
+      None,
+    ));
+    assert!(render.erase_rect_to_buffer(&mut buffer, 2, 2, 1, 1));
+    assert_eq!(buffer.get(1, 1).unwrap().text, "┌");
+    assert_eq!(buffer.get(2, 2).unwrap().text, " ");
+    assert_eq!(buffer.get(8, 4).unwrap().text, "#");
+
+    let mut params = DrawTextParams::new(0, 0, "T");
+    params.text_mode = TextMode::Plain;
+    assert!(render.draw_text_to_buffer(&mut buffer, &params));
+    assert!(render.draw_styled_text_to_buffer(&mut buffer, 1, 0, "S", TextStyle::default()));
+    let lines = text_layout::layout_text_lines(&DrawTextParams::new(2, 0, "L"));
+    assert!(render.draw_layout_lines_to_buffer(&mut buffer, 2, 0, TextAlign::Left, &lines));
+    assert_eq!(buffer.get(0, 0).unwrap().text, "T");
+    assert_eq!(buffer.get(1, 0).unwrap().text, "S");
+    assert_eq!(buffer.get(2, 0).unwrap().text, "L");
+  }
+
+  #[test]
+  fn invisible_layers_reject_rendering() {
+    let mut layers = LayerService::new();
+    layers.resize_physical(12, 6);
+    let layer = layers.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    let mut render = RenderService::new();
+    assert!(render.draw_styled_text(&mut layers, layer, 2, 1, "A", TextStyle::default()));
+    assert_eq!(layers.layer_cell(layer, 2, 1).unwrap().text, "A");
+    layers.set_layer_visible(layer, false);
+    assert!(!render.draw_styled_text(&mut layers, layer, 2, 1, "B", TextStyle::default()));
+  }
 }

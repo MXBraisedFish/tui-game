@@ -6,9 +6,10 @@ __pycache__/
 ffmpeg.exe
 
 # Local planning and agent instructions
-/AGENTS.md
 /plan/*.md
-!/plan/git_task_guide.md
+!/plan/CAPABILITY_CATALOG.md
+!/plan/GIT_TASK_GUIDE.md
+!/plan/PROTOCOL.md
 CLAUDE.md
 .claude/
 .agents/

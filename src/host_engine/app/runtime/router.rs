@@ -311,7 +311,7 @@ fn route_window_size_overlay_events(
         services.hit_area.route_mouse_event(
           window_size_ui.objects_mut(),
           &mut services.text_input,
-          &services.canvas,
+          &services.layers,
           mouse,
         );
       }
@@ -352,7 +352,7 @@ fn route_clear_warning_overlay_events(
         services.hit_area.route_mouse_event(
           clear_warning_ui.objects_mut(),
           &mut services.text_input,
-          &services.canvas,
+          &services.layers,
           mouse,
         );
       }
@@ -393,7 +393,7 @@ fn route_cover_continue_overlay_events(
         services.hit_area.route_mouse_event(
           cover_continue_ui.objects_mut(),
           &mut services.text_input,
-          &services.canvas,
+          &services.layers,
           mouse,
         );
       }
@@ -424,14 +424,14 @@ fn route_component_mouse(
   };
   if services
     .scroll_box
-    .route_mouse_event(pool, &services.canvas, &services.layout, event)
+    .route_mouse_event(pool, &services.layers, &services.layout, event)
   {
-    services.canvas.request_render();
+    services.layers.request_render();
     return true;
   }
   services
     .hit_area
-    .route_mouse_event(pool, &mut services.text_input, &services.canvas, event)
+    .route_mouse_event(pool, &mut services.text_input, &services.layers, event)
 }
 
 fn route_mouse_and_events(
@@ -730,7 +730,7 @@ pub(super) fn route_export_settings_overlay_events(
         services.hit_area.route_mouse_event(
           export_settings_ui.objects_mut(),
           &mut services.text_input,
-          &services.canvas,
+          &services.layers,
           mouse,
         );
       }
@@ -789,7 +789,7 @@ pub(super) fn route_export_settings_text_input_events(
         services.hit_area.route_mouse_event(
           export_settings_ui.objects_mut(),
           &mut services.text_input,
-          &services.canvas,
+          &services.layers,
           mouse,
         );
       }

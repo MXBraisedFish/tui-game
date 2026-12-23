@@ -8,7 +8,7 @@ use std::{
   path::PathBuf,
   time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tg_service_canvas::CanvasService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Size};
 use tg_service_lua::{
   LuaApiConfig, LuaEventData, LuaRuntimeEvent, LuaService, LuaSession, LuaSessionKind,
@@ -153,7 +153,7 @@ fn main() {
   assert_eq!(saver.effective_fps_limit(), Some(10));
   let mut layout = LayoutService::new();
   layout.resize_physical(12, 6);
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut render = RenderService::new();
   let start = Instant::now();
   for second in 0..=1 {

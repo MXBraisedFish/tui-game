@@ -5,11 +5,11 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind, KeyState,
-  LayerId, LayoutService, MouseButton, Rect, RenderService, RichTextParams, RichTextService,
-  RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, UiEvent, UiObjectPool,
-  UiObjectPoolOwner, format_key_display, key_token,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind, KeyState, LayerId,
+  LayerService, LayoutService, MouseButton, Rect, RenderService, RichTextParams, RichTextService,
+  RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextMode, UiEvent,
+  UiObjectPool, UiObjectPoolOwner, format_key_display, key_token,
 };
 
 const ROW_COUNT: usize = 7;
@@ -445,7 +445,7 @@ impl GlobalKeyBindingsUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -496,11 +496,11 @@ impl GlobalKeyBindingsUi {
     }
   }
 
-  fn table_width(&self, layout: &LayoutService, viewport_width: u16) -> u16 {
+  fn table_width(&self, _layout: &LayoutService, viewport_width: u16) -> u16 {
     let action_content = self
       .rows
       .iter()
-      .map(|row| layout.get_text_width(&row.description, None))
+      .map(|row| crate::host_engine::services::measure_text_width(&row.description, None))
       .max()
       .unwrap_or_default()
       .saturating_add(6);
@@ -509,7 +509,10 @@ impl GlobalKeyBindingsUi {
       .iter()
       .flat_map(|row| row.keys.iter())
       .map(|pattern| {
-        layout.get_text_width(&format_key_display(std::slice::from_ref(pattern)), None)
+        crate::host_engine::services::measure_text_width(
+          &format_key_display(std::slice::from_ref(pattern)),
+          None,
+        )
       })
       .max()
       .unwrap_or_default()
@@ -527,7 +530,7 @@ impl GlobalKeyBindingsUi {
   fn draw_table(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -548,7 +551,7 @@ impl GlobalKeyBindingsUi {
       None,
     );
     if table.width > 1 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -723,7 +726,7 @@ impl GlobalKeyBindingsUi {
   fn draw_hint(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     viewport: Rect,
@@ -733,8 +736,8 @@ impl GlobalKeyBindingsUi {
     let params = RichTextParams::from_action_map(&Self::action_map(), "key_bindings_global.");
     for (index, line) in lines.iter().enumerate() {
       let text = format!("f%<fg:rgb(85,87,83)>{line}</fg>");
-      let width = layout.get_text_width(&text, Some(&params));
-      render.draw_formatted_text(
+      let width = crate::host_engine::services::measure_text_width(&text, Some(&params));
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -786,7 +789,7 @@ impl GlobalKeyBindingsUi {
   fn draw_color_doc(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -807,7 +810,7 @@ impl GlobalKeyBindingsUi {
       .collect::<Vec<_>>();
     let content_width = texts
       .iter()
-      .map(|text| layout.get_text_width(text, Some(&params)))
+      .map(|text| crate::host_engine::services::measure_text_width(text, Some(&params)))
       .max()
       .unwrap_or_default();
     let width = content_width.saturating_add(8).min(table.width);
@@ -922,7 +925,19 @@ fn wrap_hint_items(
   let mut lines = vec![String::new()];
   let mut width = 0usize;
   for item in items {
-    let item_width = UnicodeWidthStr::width(rich.visible_text(&item, Some(params)).as_str());
+    let item_width = UnicodeWidthStr::width(
+      rich
+        .visible_text(
+          &item,
+          if item.starts_with("f%") || item.starts_with(r"\f") {
+            TextMode::Auto
+          } else {
+            TextMode::Rich
+          },
+          Some(params),
+        )
+        .as_str(),
+    );
     let gap = usize::from(width > 0) * 2;
     if width > 0 && width.saturating_add(gap).saturating_add(item_width) > limit {
       lines.push(String::new());
@@ -949,7 +964,7 @@ fn action(name: &str, key: &str, description: &str) -> ActionMapEntry {
 
 fn draw_left(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
   column: (u16, u16),
   y: u16,
@@ -957,7 +972,7 @@ fn draw_left(
   _layout: &LayoutService,
 ) {
   let width = column.1.saturating_sub(6);
-  render.draw_formatted_text(
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -975,9 +990,9 @@ fn draw_left(
 #[allow(clippy::too_many_arguments)]
 fn draw_centered(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
-  layout: &LayoutService,
+  _layout: &LayoutService,
   x: u16,
   width: u16,
   y: u16,
@@ -987,8 +1002,8 @@ fn draw_centered(
   params: Option<&RichTextParams>,
   bold: bool,
 ) {
-  let text_width = layout.get_text_width(text, params).min(width);
-  render.draw_formatted_text(
+  let text_width = crate::host_engine::services::measure_text_width(text, params).min(width);
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -1179,7 +1194,9 @@ mod tests {
     let available_text_width = key_column_width.saturating_sub(6);
     let display = format_key_display(&[pattern]);
 
-    assert!(available_text_width >= layout.get_text_width(&display, None));
+    assert!(
+      available_text_width >= crate::host_engine::services::measure_text_width(&display, None)
+    );
   }
 
   #[test]
@@ -1297,7 +1314,7 @@ mod tests {
 
     // Narrow render & color doc render do not panic; focus_lost cancels stale click.
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
     let i18n = I18nService::new();
     for (w, h) in [(80u16, 24u16), (24, 14), (10, 10), (4, 6)] {

@@ -2,8 +2,8 @@
 
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, TextAlign, TextMode, UiEvent,
   UiObjectPool, UiObjectPoolOwner,
 };
@@ -104,7 +104,7 @@ impl CoverContinueUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -112,9 +112,10 @@ impl CoverContinueUi {
   ) {
     let size = layout.physical_size();
     let title = i18n.get_runtime_text(NS, "cover_continue.title");
-    let title_width = layout.get_text_width(&title, None).min(size.width);
+    let title_width =
+      crate::host_engine::services::measure_text_width(&title, None).min(size.width);
     if size.width > 0 && size.height > 1 {
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -139,9 +140,9 @@ impl CoverContinueUi {
     };
     let max_width = size.width.saturating_sub(margin).max(1);
     let tip = i18n.get_runtime_text(NS, "cover_continue.tip");
-    let tip_size = layout.get_draw_text_size(&DrawTextParams {
+    let tip_size = crate::host_engine::services::measure_draw_text_size(&DrawTextParams {
       text: tip.clone(),
-      text_mode: TextMode::Rich,
+      text_mode: TextMode::Auto,
       params: Some(params.clone()),
       wrap_mode: TextWrapMode::Auto,
       max_width: Some(max_width),
@@ -157,8 +158,14 @@ impl CoverContinueUi {
     );
     let block_width = tip_size
       .width
-      .max(layout.get_text_width(&start, Some(&params)))
-      .max(layout.get_text_width(&back, Some(&params)))
+      .max(crate::host_engine::services::measure_text_width(
+        &start,
+        Some(&params),
+      ))
+      .max(crate::host_engine::services::measure_text_width(
+        &back,
+        Some(&params),
+      ))
       .min(max_width)
       .max(1);
     let block_height = tip_size.height.max(1).saturating_add(3);
@@ -168,14 +175,14 @@ impl CoverContinueUi {
       .max(min_y)
       .min(size.height.saturating_sub(1));
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
         x,
         y,
         text: tip,
-        text_mode: TextMode::Rich,
+        text_mode: TextMode::Auto,
         params: Some(params.clone()),
         line_align: TextAlign::Center,
         wrap_mode: TextWrapMode::Auto,
@@ -185,15 +192,13 @@ impl CoverContinueUi {
     );
     let start_y = y.saturating_add(tip_size.height.max(1)).saturating_add(1);
     let back_y = start_y.saturating_add(1);
-    let start_width = layout
-      .get_text_width(&start, Some(&params))
+    let start_width = crate::host_engine::services::measure_text_width(&start, Some(&params))
       .min(size.width.max(1));
-    let back_width = layout
-      .get_text_width(&back, Some(&params))
-      .min(size.width.max(1));
+    let back_width =
+      crate::host_engine::services::measure_text_width(&back, Some(&params)).min(size.width.max(1));
     let start_x = size.width.saturating_sub(start_width) / 2;
     let back_x = size.width.saturating_sub(back_width) / 2;
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -206,7 +211,7 @@ impl CoverContinueUi {
         ..Default::default()
       },
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -244,7 +249,7 @@ impl CoverContinueUi {
   fn register_area(
     &mut self,
     hit_area: &HitAreaService,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     layer: LayerId,
     id: HitAreaId,
     x: u16,
@@ -347,7 +352,7 @@ mod tests {
     );
 
     let mut render = RenderService::new();
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     let mut layout = LayoutService::new();
     let i18n = I18nService::new();
     for (w, h) in [(80u16, 24u16), (36, 12), (16, 8), (6, 4)] {

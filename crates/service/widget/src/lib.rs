@@ -58,4 +58,4 @@ pub use ui_object::surfaces::table::{
   TableColumn, TableDrawParams, TableGrid, TableGridOptions, TableId, TableOptions, TableOverflow,
   TableRow, TableService, TableStyle,
 };
-pub use ui_object::{PointerScopeId, UiEvent, UiObjectPool, UiObjectPoolOwner};
+pub use ui_object::{LayerPointerMeta, PointerScopeId, UiEvent, UiObjectPool, UiObjectPoolOwner};

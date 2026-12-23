@@ -10,7 +10,7 @@ use super::pointer::PointerHit;
 use crate::TextInputService;
 use crate::UiObjectPool;
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::Rect;
 
 /// The public entry point for hit area operations.
@@ -87,9 +87,9 @@ impl HitAreaService {
     layer: LayerId,
     position: (i32, i32),
     size: tg_service_layout::Size,
-    canvas: &CanvasService,
+    canvas: &LayerService,
   ) -> bool {
-    let resolved = canvas.layer_hit_rect_at(layer, position, size);
+    let resolved = pool.layer_hit_rect_at(canvas, layer, position, size);
     self.render_resolved(pool, id, resolved)
   }
 
@@ -143,9 +143,9 @@ impl HitAreaService {
     id: HitAreaId,
     layer: LayerId,
     rect: Rect,
-    canvas: &CanvasService,
+    canvas: &LayerService,
   ) -> bool {
-    self.render_resolved(pool, id, canvas.layer_hit_rect(layer, rect))
+    self.render_resolved(pool, id, pool.layer_hit_rect(canvas, layer, rect))
   }
 
   fn render_resolved(
@@ -175,7 +175,7 @@ impl HitAreaService {
     &self,
     pool: &mut UiObjectPool,
     text_input: &mut TextInputService,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     event: MouseEvent,
   ) -> bool {
     self.route_pointer(pool, text_input, canvas, event, false)
@@ -185,7 +185,7 @@ impl HitAreaService {
     &self,
     pool: &mut UiObjectPool,
     text_input: &mut TextInputService,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     event: MouseEvent,
   ) -> bool {
     self.route_pointer(pool, text_input, canvas, event, true)
@@ -195,7 +195,7 @@ impl HitAreaService {
     &self,
     pool: &mut UiObjectPool,
     text_input: &mut TextInputService,
-    canvas: &CanvasService,
+    canvas: &LayerService,
     event: MouseEvent,
     raw_transitions: bool,
   ) -> bool {
@@ -425,7 +425,7 @@ mod tests {
     SliceLength, SliceOptions, SliceRect, SliceService, TextInputEvent, TextInputMode,
     TextInputOptions, TextInputRenderParams, UiEvent,
   };
-  use tg_service_canvas::CanvasService;
+  use tg_service_layer::LayerService;
   use tg_service_layout::LayoutService;
 
   fn mouse(kind: MouseEventKind, button: Option<MouseButton>, x: u16, y: u16) -> MouseEvent {
@@ -451,10 +451,10 @@ mod tests {
     }
   }
 
-  fn test_canvas(pool: &UiObjectPool) -> (CanvasService, LayerId) {
+  fn test_canvas(pool: &UiObjectPool) -> (LayerService, LayerId) {
     let mut layout = LayoutService::new();
     layout.resize_physical(80, 24);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     let primary = pool.prepare_canvas(&mut canvas, &layout);
     (canvas, primary)
@@ -666,7 +666,7 @@ mod tests {
       .unwrap();
     let slice_area = service.create(&mut pool, HitAreaOptions::default());
     let base_area = service.create(&mut pool, HitAreaOptions::default());
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     let primary = pool.prepare_canvas(&mut canvas, &layout);
     let slice_layer = pool.slice_layer(slice).unwrap();
@@ -725,7 +725,7 @@ mod tests {
       .unwrap();
     assert!(slices.draw(&mut pool, slice, -4, 1));
     let area = service.create(&mut pool, HitAreaOptions::default());
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.prepare_canvas(&mut canvas, &layout);
     let slice_layer = pool.slice_layer(slice).unwrap();

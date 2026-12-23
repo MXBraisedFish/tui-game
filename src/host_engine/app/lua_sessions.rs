@@ -6,7 +6,7 @@ use crate::host_engine::core::{
   FrameScheduler, HostFault, HostFaultDomain, PackageId, catch_host_fault,
 };
 use crate::host_engine::services::{
-  AnimationClock, AnimationService, CanvasService, GameService, GameStartOptions, LogSessionId,
+  AnimationClock, AnimationService, GameService, GameStartOptions, LayerService, LogSessionId,
   LuaObjectPool, RenderService, ScreensaverService, Size, TimeService,
 };
 use tg_service_lua::{
@@ -361,7 +361,7 @@ impl LuaSessionManager {
     &mut self,
     kind: LuaSessionKind,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
   ) -> Result<(), LuaSessionError> {
     let Some(entry) = self.session_mut(kind) else {
       return Ok(());

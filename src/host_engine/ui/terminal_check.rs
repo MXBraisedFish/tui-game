@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use crate::host_engine::services::{
-  ActionMapEntry, BorderStyle, CanvasService, DrawTextParams, I18nService, KeyState, LayerId,
+  ActionMapEntry, BorderStyle, DrawTextParams, I18nService, KeyState, LayerId, LayerService,
   LayoutService, LogService, MouseButton, MouseEvent, MouseEventKind, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, StorageService, TextColor, TextStyle,
   UiEvent, UiObjectPool, UiObjectPoolOwner,
@@ -232,7 +232,7 @@ impl TerminalCheckUi {
   pub fn render(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -285,7 +285,7 @@ impl TerminalCheckUi {
 
     let title_x = centered_x(layout, &title);
 
-    let hint_w = layout.get_text_width(&hint, Some(&key_params));
+    let hint_w = crate::host_engine::services::measure_text_width(&hint, Some(&key_params));
     let hint_x = centered_base_x(layout, hint_w);
 
     let option_names: [&str; UNICODE_OPTIONS] = [&yes_text, &no_text];
@@ -310,7 +310,7 @@ impl TerminalCheckUi {
 
     let option_widths: Vec<u16> = option_texts
       .iter()
-      .map(|t| layout.get_text_width(t, None))
+      .map(|t| crate::host_engine::services::measure_text_width(t, None))
       .collect();
     let option_rects: Vec<Rect> = (0..UNICODE_OPTIONS)
       .map(|i| Rect {
@@ -338,7 +338,7 @@ impl TerminalCheckUi {
   fn render_unicode_step(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -356,7 +356,7 @@ impl TerminalCheckUi {
       i18n.get_runtime_text("terminal", "terminal.action.confirm"),
       i18n.get_runtime_text("terminal", "terminal.action.exit"),
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -366,7 +366,7 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -376,7 +376,7 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -401,7 +401,7 @@ impl TerminalCheckUi {
       } else {
         option_text.clone()
       };
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -412,7 +412,7 @@ impl TerminalCheckUi {
         },
       );
     }
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -450,7 +450,7 @@ impl TerminalCheckUi {
     let hint_y = viewport.y.saturating_add(term_h.saturating_sub(1));
 
     let title_x = centered_x(layout, &title);
-    let hint_w = layout.get_text_width(&hint, Some(&key_params));
+    let hint_w = crate::host_engine::services::measure_text_width(&hint, Some(&key_params));
     let hint_x = centered_base_x(layout, hint_w);
     let option_names: [&str; COLOR_OPTIONS] = [&yes_text, &no256_text, &no_other_text];
     let option_texts: Vec<String> = (0..COLOR_OPTIONS)
@@ -479,7 +479,7 @@ impl TerminalCheckUi {
 
     let option_widths: Vec<u16> = option_texts
       .iter()
-      .map(|t| layout.get_text_width(t, None))
+      .map(|t| crate::host_engine::services::measure_text_width(t, None))
       .collect();
     let option_rects: Vec<Rect> = (0..COLOR_OPTIONS)
       .map(|i| Rect {
@@ -507,7 +507,7 @@ impl TerminalCheckUi {
   fn render_color_step(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -526,7 +526,7 @@ impl TerminalCheckUi {
       i18n.get_runtime_text("terminal", "terminal.action.confirm"),
       i18n.get_runtime_text("terminal", "terminal.action.exit"),
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -536,7 +536,7 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -588,7 +588,7 @@ impl TerminalCheckUi {
       } else {
         option_text.clone()
       };
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &DrawTextParams {
@@ -599,7 +599,7 @@ impl TerminalCheckUi {
         },
       );
     }
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -615,7 +615,7 @@ impl TerminalCheckUi {
   fn compute_placeholder_positions(&self, layout: &LayoutService) -> TerminalCheckLayout {
     let viewport = layout.developer_viewport_rect();
     let title = "---";
-    let title_w = layout.get_text_width(title, None);
+    let title_w = crate::host_engine::services::measure_text_width(title, None);
     let title_x = centered_base_x(layout, title_w);
     let title_y = viewport.y.saturating_add(1);
 
@@ -638,16 +638,16 @@ impl TerminalCheckUi {
   fn render_placeholder(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout_svc: &LayoutService,
   ) {
     let positions = self.compute_placeholder_positions(layout_svc);
     let title = format!("{} ({}/{})", self._step_title(), self.step + 1, 3);
-    let title_w = layout_svc.get_text_width(&title, None);
+    let title_w = crate::host_engine::services::measure_text_width(&title, None);
     let title_x = centered_base_x(layout_svc, title_w);
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -658,7 +658,7 @@ impl TerminalCheckUi {
       },
     );
 
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -693,9 +693,9 @@ impl TerminalCheckUi {
     let hint_y = viewport.y.saturating_add(term_h.saturating_sub(1));
 
     let title_x = centered_x(layout, &title);
-    let hint_w = layout.get_text_width(&hint, Some(&key_params));
+    let hint_w = crate::host_engine::services::measure_text_width(&hint, Some(&key_params));
     let hint_x = centered_base_x(layout, hint_w);
-    let tip_w = layout.get_text_width(&tip, None);
+    let tip_w = crate::host_engine::services::measure_text_width(&tip, None);
     let box_w = tip_w + MOUSE_BOX_PADDING * 2 + 2;
     let box_x = centered_base_x(layout, box_w);
     let available = hint_y.saturating_sub(title_y).saturating_sub(5);
@@ -717,7 +717,7 @@ impl TerminalCheckUi {
     };
     let no_x = centered_x(layout, &no_display);
     let no_y = box_y + MOUSE_BOX_HEIGHT + 1;
-    let no_w = layout.get_text_width(&no_display, None);
+    let no_w = crate::host_engine::services::measure_text_width(&no_display, None);
 
     let option_rects = vec![
       Rect {
@@ -751,7 +751,7 @@ impl TerminalCheckUi {
   fn render_mouse_step(
     &self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -767,7 +767,7 @@ impl TerminalCheckUi {
       i18n.get_runtime_text("terminal", "terminal.action.confirm"),
       i18n.get_runtime_text("terminal", "terminal.action.exit"),
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -803,7 +803,7 @@ impl TerminalCheckUi {
       None,
       None,
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -824,7 +824,7 @@ impl TerminalCheckUi {
     } else {
       format!("f%<fg:white>{}</fg>", no_display)
     };
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -834,7 +834,7 @@ impl TerminalCheckUi {
         ..Default::default()
       },
     );
-    render.draw_formatted_text(
+    render.draw_text(
       canvas,
       layer,
       &DrawTextParams {
@@ -947,7 +947,7 @@ impl TerminalCheckUi {
 }
 
 fn centered_x(layout: &LayoutService, text: &str) -> u16 {
-  let w = layout.get_text_width(text, None);
+  let w = crate::host_engine::services::measure_text_width(text, None);
   centered_base_x(layout, w)
 }
 

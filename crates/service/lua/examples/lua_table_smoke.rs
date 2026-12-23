@@ -9,11 +9,11 @@ use std::{
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use tg_service_canvas::CanvasService;
+use tg_service_compositor::FrameCompositor;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{LuaService, LuaSessionKind, LuaSessionSpec};
 use tg_service_render::RenderService;
-use tg_service_render_pipeline::FrameCompositor;
 
 struct Deployment(PathBuf);
 
@@ -133,7 +133,7 @@ pub(crate) fn main() {
       save_best_enabled: false,
     })
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut renderer = RenderService::new();
   let compositor = FrameCompositor::new();
   let mut render = |session: &mut tg_service_lua::LuaSession| {

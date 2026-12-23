@@ -5,13 +5,13 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tg_core_style::{ComposedCell, TextColor};
-use tg_service_canvas::CanvasService;
+use tg_service_compositor::FrameCompositor;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{
   LuaApiConfig, LuaPolicy, LuaService, LuaSession, LuaSessionKind, LuaSessionSpec,
 };
 use tg_service_render::RenderService;
-use tg_service_render_pipeline::FrameCompositor;
 
 struct TempDir(PathBuf);
 
@@ -76,7 +76,7 @@ fn render_once(session: &mut LuaSession, width: u16, height: u16) -> tg_core_sty
     width,
     height,
   });
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut render = RenderService::new();
   session.render().expect("Render succeeds");
   canvas.begin_frame(&layout);

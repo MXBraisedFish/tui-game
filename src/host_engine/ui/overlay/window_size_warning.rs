@@ -1,8 +1,8 @@
 //! Window size warning overlay state, owned interactions, and clipped terminal presentation.
 
 use crate::host_engine::services::{
-  ActionMapEntry, CanvasService, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, KeyState, LayerId, LayoutService, MouseButton, Rect, RenderService,
+  ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
+  I18nService, KeyState, LayerId, LayerService, LayoutService, MouseButton, Rect, RenderService,
   RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent, UiObjectPool,
   UiObjectPoolOwner,
 };
@@ -72,7 +72,7 @@ impl WindowSizeWarningUi {
   pub fn render(
     &mut self,
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -228,7 +228,7 @@ pub fn compute_positions(
   let current_y = content_start_y + 2;
   let key_params = build_key_params();
   let hint = i18n.get_runtime_text("window_size", hint_key);
-  let hint_w = layout.get_text_width(&hint, Some(&key_params));
+  let hint_w = crate::host_engine::services::measure_text_width(&hint, Some(&key_params));
   let hint_x = layout.resolve_host_x(LayoutService::ALIGN_CENTER, hint_w, 0);
 
   WindowSizeWarningLayout {
@@ -248,7 +248,7 @@ pub fn compute_positions(
 #[allow(clippy::too_many_arguments)]
 fn draw_content(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
   layout: &LayoutService,
   i18n: &I18nService,
@@ -285,7 +285,7 @@ fn draw_content(
 
   let required_line = format!("{}{}×{}", required_prefix, required_width, required_height);
   let current_line = format!("{}{}×{}", current_prefix, current_width, current_height);
-  render.draw_formatted_text(
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -295,7 +295,7 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_formatted_text(
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -305,7 +305,7 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_formatted_text(
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -315,7 +315,7 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_formatted_text(
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -325,7 +325,7 @@ fn draw_content(
       ..Default::default()
     },
   );
-  render.draw_formatted_text(
+  render.draw_text(
     canvas,
     layer,
     &DrawTextParams {
@@ -343,6 +343,6 @@ fn build_key_params() -> RichTextParams {
 }
 
 fn centered_x(layout: &LayoutService, text: &str) -> u16 {
-  let w = layout.get_text_width(text, None);
+  let w = crate::host_engine::services::measure_text_width(text, None);
   layout.resolve_host_x(LayoutService::ALIGN_CENTER, w, 0)
 }

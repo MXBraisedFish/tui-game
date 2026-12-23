@@ -9,17 +9,19 @@ use tg_core_random as random;
 use tg_core_version as version;
 pub(crate) use tg_service_animation as animation;
 use tg_service_canvas as canvas;
+use tg_service_compositor as compositor;
 pub(crate) use tg_service_export as export;
 use tg_service_file as file;
 use tg_service_i18n as i18n;
 use tg_service_image as image;
 use tg_service_input as input;
+use tg_service_layer as layer;
 use tg_service_layout as layout;
 use tg_service_log as log;
 use tg_service_lua as lua;
 use tg_service_package as package;
+use tg_service_presenter as presenter;
 use tg_service_render as render;
-use tg_service_render_pipeline as render_pipeline;
 use tg_service_storage as storage;
 pub use tg_service_text_layout as text_layout;
 use tg_service_time as time;
@@ -31,7 +33,8 @@ pub use animation::{
   AnimationRepeatMode, AnimationRepeatOptions, AnimationService, AnimationSource, AnimationTarget,
   AnimationValue, TweenDefinition,
 };
-pub use canvas::{CanvasCell, CanvasService, LayerBand, LayerGroupId, LayerId, LayerSpec};
+pub use canvas::CanvasCell;
+pub use compositor::{ComposedCell, ComposedFrame, FrameCompositor};
 pub use export::{ExportAsyncEvent, ExportService, ExportTask};
 pub use file::FileEvent;
 pub use i18n::{I18nService, LanguageRegistryEntry};
@@ -41,6 +44,7 @@ pub use input::{
   InputService, Key, KeyEvent, KeyEventKind, KeyState, MouseButton, MouseEvent, MouseEventKind,
   SystemEvent, TerminalKeyCode, format_key_display, key_token, translate_action_map,
 };
+pub use layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
 pub use layout::{LayoutService, Rect, Size};
 pub use log::{
   HostLogMessage, LogLevel, LogPrintOptions, LogService, LogSessionId, LogSessionKind, LogSource,
@@ -55,9 +59,9 @@ pub use package::{
   PackageAsset, PackageAsyncEvent, PackageEvent, PackageId, PackageInfo, PackageListEntry,
   PackageService, PackageSource,
 };
+pub use presenter::FramePresenter;
 pub use random::{RandomGeneratorId, RandomSeed, RandomService};
 pub use render::{BorderStyle, RenderService};
-pub use render_pipeline::{ComposedCell, ComposedFrame, FrameCompositor, FramePresenter};
 pub use storage::{
   ActionKeyMap, BestGameSave, DisplayFpsLimit, DisplayLogoMode, DisplayOrderMode,
   DisplaySettingsProfile, DisplaySourceMode, GamePackageState, GameSaveCapabilities,
@@ -75,8 +79,35 @@ pub use tg_service_rich_text::{
 };
 pub use tg_service_terminal::TerminalService;
 pub use tg_service_text_layout::{DrawTextParams, TextAlign};
+
+/// Measure localized or formatted text using the same layout rules as rendering.
+pub fn measure_text_size(text: &str, params: Option<&RichTextParams>) -> Size {
+  let mut draw = DrawTextParams::new(0, 0, text);
+  draw.params = params.cloned();
+  let (width, height) = text_layout::measure_draw_text(&draw);
+  Size { width, height }
+}
+
+/// Return the rendered width of localized or formatted text.
+pub fn measure_text_width(text: &str, params: Option<&RichTextParams>) -> u16 {
+  measure_text_size(text, params).width
+}
+
+/// Measure text after applying draw parameters.
+pub fn measure_draw_text_size(params: &DrawTextParams) -> Size {
+  let (width, height) = text_layout::measure_draw_text(params);
+  Size { width, height }
+}
+
+/// Return the rendered width after applying draw parameters.
+pub fn measure_draw_text_width(params: &DrawTextParams) -> u16 {
+  measure_draw_text_size(params).width
+}
+
 pub use time::{TimeAsyncEvent, TimeService, TimerId};
 pub use version::HOST_VERSION;
+#[allow(unused_imports)]
+pub use widget::LayerPointerMeta;
 pub use widget::{
   HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService, Overflow, ProgressBarFillOrigin,
   ProgressBarId, ProgressBarOptions, ProgressBarSegmentStyle, ProgressBarService,

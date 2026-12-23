@@ -8,7 +8,7 @@ use super::{ScrollbarAxis, ScrollbarVisibility};
 use crate::{PointerScopeId, ScrollbarStyle, UiObjectPool};
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind};
 use tg_core_style::{TextColor, TextStyle};
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::{Rect, Size};
 use tg_service_render::RenderService;
 
@@ -277,13 +277,16 @@ impl ScrollBoxWidget {
   pub fn begin_draw(
     &mut self,
     pool: &mut UiObjectPool,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     parent: LayerId,
     position: (i32, i32),
   ) -> Option<ScrollBoxContentView> {
     let geom = canvas.layer_geometry(parent)?;
-    let (parent_clip, parent_origin, rank) =
-      (geom.physical_clip, geom.content_origin, geom.hit_rank);
+    let parent_clip = geom.physical_clip;
+    let parent_origin = geom.content_origin;
+    let rank = pool
+      .layer_pointer_meta(parent)
+      .map_or(0, |meta| meta.hit_rank);
     let origin = (
       i64::from(parent_origin.0) + i64::from(position.0),
       i64::from(parent_origin.1) + i64::from(position.1),
@@ -662,7 +665,7 @@ mod tests {
     });
     let mut layout = tg_service_layout::LayoutService::new();
     layout.resize_physical(12, 10);
-    let mut canvas = CanvasService::new();
+    let mut canvas = LayerService::new();
     canvas.begin_frame(&layout);
     pool.begin_render();
     let primary = pool.prepare_canvas(&mut canvas, &layout);

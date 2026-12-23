@@ -21,15 +21,10 @@
 //! }
 //! ```
 
-use std::{
-  cell::RefCell,
-  collections::{HashSet, VecDeque},
-  hash::{DefaultHasher, Hash, Hasher},
-  path::Path,
-  sync::OnceLock,
-};
+use std::{cell::RefCell, collections::HashSet, path::Path, sync::OnceLock};
 
 use serde::Deserialize;
+use tg_core_cache::{CacheConfig, CacheOwnerId, CacheStats, RuntimeCache};
 use tg_core_style::{RichTextSegment, TextColor, TextStyle};
 use tree_sitter::{Node, Parser, Tree};
 
@@ -161,56 +156,86 @@ pub struct CodeHighlightTheme {
 /// The public entry point for code highlight operations.
 pub struct CodeHighlightService;
 
-struct Highlight {
-  hash: u64,
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct HighlightKey {
+  owner: CacheOwnerId,
   language: CodeLanguage,
   source: String,
+}
+
+struct Highlight {
   tokens: Vec<CodeHighlightToken>,
   styled: Option<(CodeHighlightTheme, Vec<RichTextSegment>)>,
 }
 
-#[derive(Default)]
 struct Highlighter {
   parser: Parser,
   language: Option<CodeLanguage>,
-  entries: VecDeque<Highlight>,
+  entries: RuntimeCache<HighlightKey, RefCell<Highlight>>,
+}
+
+impl Default for Highlighter {
+  fn default() -> Self {
+    Self {
+      parser: Parser::new(),
+      language: None,
+      entries: RuntimeCache::new(CacheConfig {
+        max_entries: 128,
+        max_bytes: 64 * 1024 * 1024,
+        protected_ratio_percent: 75,
+      }),
+    }
+  }
 }
 
 thread_local! {
   static HIGHLIGHTER: RefCell<Highlighter> = RefCell::new(Highlighter::default());
 }
 
-fn cached<T>(source: &str, language: CodeLanguage, read: impl FnOnce(&mut Highlight) -> T) -> T {
-  let mut hash = DefaultHasher::new();
-  source.hash(&mut hash);
-  let hash = hash.finish();
+fn cached<T>(
+  owner: CacheOwnerId,
+  source: &str,
+  language: CodeLanguage,
+  read: impl FnOnce(&mut Highlight) -> T,
+) -> T {
   HIGHLIGHTER.with_borrow_mut(|state| {
-    if let Some(entry) = state
-      .entries
-      .iter_mut()
-      .rev()
-      .find(|e| e.hash == hash && e.language == language && e.source == source)
-    {
-      return read(entry);
+    let key = HighlightKey {
+      owner,
+      language,
+      source: source.to_owned(),
+    };
+    if let Some(entry) = state.entries.get(&key) {
+      return read(&mut entry.borrow_mut());
     }
     let tokens = state.parse(source, language).unwrap_or_default();
-    let mut entry = Highlight {
-      hash,
-      language,
-      source: String::new(),
+    let mut entry = RefCell::new(Highlight {
       tokens,
       styled: None,
-    };
-    let result = read(&mut entry);
-    if source.len() <= 32768 && entry.tokens.len() <= 4096 {
-      if state.entries.len() == 128 {
-        state.entries.pop_front();
-      }
-      entry.source = source.to_owned();
-      state.entries.push_back(entry);
+    });
+    let result = read(entry.get_mut());
+    if source.len() <= 32768 && entry.get_mut().tokens.len() <= 4096 {
+      let weight = estimate_highlight_bytes(source, entry.get_mut());
+      state.entries.insert_owned(owner, key, entry, weight);
     }
     result
   })
+}
+
+fn estimate_highlight_bytes(source: &str, entry: &Highlight) -> usize {
+  let token_bytes = entry
+    .tokens
+    .len()
+    .saturating_mul(std::mem::size_of::<CodeHighlightToken>());
+  let styled_bytes = entry.styled.as_ref().map_or(0, |(_, segments)| {
+    segments.iter().fold(
+      std::mem::size_of::<CodeHighlightTheme>(),
+      |total, segment| total.saturating_add(segment.text.len()),
+    )
+  });
+  source
+    .len()
+    .saturating_add(token_bytes)
+    .saturating_add(styled_bytes)
 }
 
 impl Highlighter {
@@ -279,7 +304,17 @@ impl CodeHighlightService {
 
   /// Return syntax categories and byte spans for source text in the selected language.
   pub fn highlight(&self, source: &str, language: CodeLanguage) -> Vec<CodeHighlightToken> {
-    cached(source, language, |entry| entry.tokens.clone())
+    self.highlight_owned(0, source, language)
+  }
+
+  /// Return syntax categories and byte spans, associating the cache entry with `owner`.
+  pub fn highlight_owned(
+    &self,
+    owner: CacheOwnerId,
+    source: &str,
+    language: CodeLanguage,
+  ) -> Vec<CodeHighlightToken> {
+    cached(owner, source, language, |entry| entry.tokens.clone())
   }
 
   /// Convert source text into styled segments without inserting text-format tags.
@@ -295,7 +330,18 @@ impl CodeHighlightService {
     language: CodeLanguage,
     theme: &CodeHighlightTheme,
   ) -> Vec<RichTextSegment> {
-    cached(source, language, |entry| {
+    self.highlight_segments_owned(0, source, language, theme)
+  }
+
+  /// Convert source text into styled segments and associate the cache entry with `owner`.
+  pub fn highlight_segments_owned(
+    &self,
+    owner: CacheOwnerId,
+    source: &str,
+    language: CodeLanguage,
+    theme: &CodeHighlightTheme,
+  ) -> Vec<RichTextSegment> {
+    cached(owner, source, language, |entry| {
       if let Some((key, segments)) = &entry.styled
         && key == theme
       {
@@ -307,6 +353,16 @@ impl CodeHighlightService {
       }
       segments
     })
+  }
+
+  /// Remove all cached highlights associated with `owner` and return the number removed.
+  pub fn evict_cache_owner(&self, owner: CacheOwnerId) -> usize {
+    HIGHLIGHTER.with_borrow_mut(|state| state.entries.evict_owner(owner))
+  }
+
+  /// Return cache lookup counters and resident capacity estimates.
+  pub fn cache_stats(&self) -> CacheStats {
+    HIGHLIGHTER.with_borrow(|state| state.entries.stats())
   }
 }
 
@@ -722,6 +778,24 @@ mod tests {
     }
   }
   use super::*;
+
+  #[test]
+  fn owner_cache_reuses_highlights_and_evicts_owned_entries() {
+    let service = CodeHighlightService::new();
+    let source = "fn owner_test() {}";
+    let owner = 8127;
+    let expected = service.highlight(source, CodeLanguage::Rust);
+    assert_eq!(
+      service.highlight_owned(owner, source, CodeLanguage::Rust),
+      expected
+    );
+    assert_eq!(
+      service.highlight_owned(owner, source, CodeLanguage::Rust),
+      expected
+    );
+    assert!(service.cache_stats().hits > 0);
+    assert!(service.evict_cache_owner(owner) > 0);
+  }
 
   #[test]
   fn detects_supported_languages_from_path() {

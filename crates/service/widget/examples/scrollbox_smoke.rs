@@ -4,8 +4,10 @@
 //! No terminal or external devices are required; pointer events are injected.
 
 use tg_core_input::{MouseEvent, MouseEventKind, ScrollDirection};
-use tg_service_canvas::CanvasService;
+use tg_service_compositor::FrameCompositor;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
+use tg_service_render::RenderService;
 use tg_service_widget::{ScrollBoxWidget, ScrollBoxWidgetOptions, UiObjectPool};
 
 pub(crate) fn main() {
@@ -73,7 +75,7 @@ pub(crate) fn main() {
     width: 12,
     height: 6,
   });
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   canvas.begin_frame(&layout);
   pool.begin_render();
   let primary = pool.prepare_canvas(&mut canvas, &layout);
@@ -90,15 +92,17 @@ pub(crate) fn main() {
     }
   );
   let child = canvas
-    .create_embedded_layer(primary, view.clip, view.origin, view.rank, None, false)
+    .create_embedded_layer(primary, view.clip, view.origin, None, false)
     .unwrap();
-  assert!(canvas.draw_text_at(
+  pool.set_layer_pointer_meta(child, view.rank, false);
+  assert!(RenderService::new().draw_text_at(
+    &mut canvas,
     child,
     1,
     0,
     &tg_service_text_layout::DrawTextParams::new(0, 0, "OK")
   ));
-  canvas.flatten_layer_into(child, primary);
+  FrameCompositor::new().flatten_layer_into(&mut canvas, child, primary);
   canvas.set_layer_visible(child, false);
   pool.end_pointer_scope();
   assert_eq!(canvas.layer_cell(primary, 0, 0).unwrap().text, "O");

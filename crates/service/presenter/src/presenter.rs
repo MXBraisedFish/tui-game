@@ -10,8 +10,7 @@ use crossterm::{
 use once_cell::sync::Lazy;
 use palette::{IntoColor, Lab, Srgb, color_difference::Ciede2000};
 
-use super::{ComposedCell, ComposedFrame};
-use tg_core_style::{TerminalColor, TextColor, TextStyle};
+use tg_core_style::{ComposedCell, ComposedFrame, TerminalColor, TextColor, TextStyle};
 use tg_service_terminal::TerminalService;
 
 /// The frame presenter representation used by this module.
@@ -623,7 +622,6 @@ fn queue_style(stdout: &mut impl Write, style: &TextStyle, truecolor: bool) -> i
 mod tests {
   use super::*;
   use tg_core_style::CanvasCell;
-  use tg_service_canvas::CanvasService;
 
   #[derive(Default)]
   struct TrackingWriter {
@@ -952,20 +950,12 @@ mod tests {
 
   #[test]
   fn compositor_clear_changes_text_to_a_printed_blank_cell() {
-    use tg_service_canvas::{LayerBand, LayerGroupId};
-
-    let mut canvas = CanvasService::new();
-    canvas.resize_physical(1, 1);
-    let layer = canvas.ensure_primary_layer(
-      LayerGroupId::DEFAULT_SESSION,
-      LayerBand::Session,
+    let mut first = ComposedFrame::new(1, 1);
+    first.set(
       0,
-      true,
-      None,
+      0,
+      ComposedCell::Text(CanvasCell::styled("A", TextStyle::default())),
     );
-    canvas.draw_styled_text(layer, 0, 0, "A", TextStyle::default());
-    let compositor = crate::FrameCompositor::new();
-    let first = compositor.compose(&canvas);
     assert!(matches!(
       first.get(0, 0),
       Some(ComposedCell::Text(cell)) if cell.text == "A"
@@ -983,8 +973,12 @@ mod tests {
       )
       .unwrap();
 
-    canvas.clear_layer(layer);
-    let cleared = compositor.compose(&canvas);
+    let mut cleared = ComposedFrame::new(1, 1);
+    cleared.set(
+      0,
+      0,
+      ComposedCell::Text(CanvasCell::styled(" ", TextStyle::default())),
+    );
     assert!(matches!(
       cleared.get(0, 0),
       Some(ComposedCell::Text(cell)) if cell.text == " "
@@ -1086,125 +1080,124 @@ mod tests {
 
   #[test]
   fn dirty_rows_presentation_matches_full_diff_across_partial_overlay_wide_and_resize() {
-    use tg_core_geometry::Rect;
-    use tg_service_canvas::{LayerBand, LayerGroupId, LayerSpec};
+    fn frame_with_rows(rows: &[&str], width: u16) -> ComposedFrame {
+      let mut frame = ComposedFrame::new(width, rows.len() as u16);
+      for y in 0..frame.height() {
+        for x in 0..width {
+          frame.set(
+            x,
+            y,
+            ComposedCell::Text(CanvasCell::styled(" ", TextStyle::default())),
+          );
+        }
+      }
+      for (y, row) in rows.iter().enumerate() {
+        let mut x = 0u16;
+        for character in row.chars() {
+          if x >= width {
+            break;
+          }
+          if character == '界' && x + 1 < width {
+            frame.set(
+              x,
+              y as u16,
+              ComposedCell::Text(CanvasCell::styled("界", TextStyle::default())),
+            );
+            frame.set(
+              x + 1,
+              y as u16,
+              ComposedCell::Text(CanvasCell::continuation()),
+            );
+            x += 2;
+          } else {
+            frame.set(
+              x,
+              y as u16,
+              ComposedCell::Text(CanvasCell::styled(
+                character.to_string(),
+                TextStyle::default(),
+              )),
+            );
+            x += 1;
+          }
+        }
+      }
+      frame
+    }
 
-    let compositor = crate::FrameCompositor::new();
-    let mut canvas = CanvasService::new();
-    canvas.resize_physical(8, 4);
-    let base = canvas.ensure_primary_layer(
-      LayerGroupId::DEFAULT_SESSION,
-      LayerBand::Session,
-      0,
-      true,
-      None,
-    );
-    canvas.draw_styled_text(base, 0, 0, "ROW0", TextStyle::default());
-    canvas.draw_styled_text(base, 0, 1, "界X", TextStyle::default());
-    canvas.draw_styled_text(base, 0, 2, "ROW2", TextStyle::default());
-    canvas.draw_styled_text(base, 0, 3, "ROW3", TextStyle::default());
-
+    let initial = frame_with_rows(&["ROW0", "界X", "ROW2", "ROW3"], 8);
+    let narrow = frame_with_rows(&["ROW0", "AB", "ROW2", "ROW3"], 8);
+    let overlay = frame_with_rows(&["ROW0", "AB", "OVER", "ROW3"], 8);
+    let resized = frame_with_rows(&["ROW0", "AB", "ROW2", "ROW3"], 10);
     let mut full_presenter = FramePresenter::new();
     let mut dirty_presenter = FramePresenter::new();
 
-    let assert_equivalent = |canvas: &mut CanvasService,
+    let assert_equivalent = |frame: &ComposedFrame,
+                             mask: &[u64],
                              full: &mut FramePresenter,
                              dirty: &mut FramePresenter,
                              force_redraw: bool| {
-      let frame = compositor.compose(canvas);
-      let mask = compositor.dirty_rows(canvas);
-      canvas.clear_dirty_tracking();
       let mut full_out = TrackingWriter::default();
       let mut dirty_out = TrackingWriter::default();
       full
-        .present_to_writer(&frame, &mut full_out, force_redraw, None, true, None)
+        .present_to_writer(frame, &mut full_out, force_redraw, None, true, None)
         .unwrap();
       dirty
-        .present_to_writer(
-          &frame,
-          &mut dirty_out,
-          force_redraw,
-          None,
-          true,
-          Some(&mask),
-        )
+        .present_to_writer(frame, &mut dirty_out, force_redraw, None, true, Some(mask))
         .unwrap();
       assert_eq!(dirty_out.bytes, full_out.bytes);
     };
 
-    // Initial full frame.
     assert_equivalent(
-      &mut canvas,
+      &initial,
+      &[u64::MAX],
       &mut full_presenter,
       &mut dirty_presenter,
       false,
     );
-
-    // Static frame (zero dirty rows).
     assert_equivalent(
-      &mut canvas,
+      &initial,
+      &[0],
       &mut full_presenter,
       &mut dirty_presenter,
       false,
     );
-
-    // Partial single-row edit including wide-char narrowing on row 1.
-    canvas.draw_styled_text(base, 0, 1, "AB", TextStyle::default());
     assert_equivalent(
-      &mut canvas,
+      &narrow,
+      &[1 << 1],
       &mut full_presenter,
       &mut dirty_presenter,
       false,
     );
-
-    // Overlay added on row 2, then removed (uncovering underlying row).
-    let overlay = canvas.create_layer(LayerSpec::new(
-      LayerGroupId::OVERLAY,
-      LayerBand::Overlay,
-      Rect {
-        x: 0,
-        y: 2,
-        width: 8,
-        height: 1,
-      },
-    ));
-    canvas.draw_styled_text(overlay, 0, 0, "OVER", TextStyle::default());
     assert_equivalent(
-      &mut canvas,
+      &overlay,
+      &[1 << 2],
       &mut full_presenter,
       &mut dirty_presenter,
       false,
     );
-
-    assert!(canvas.remove_layer(overlay));
     assert_equivalent(
-      &mut canvas,
+      &narrow,
+      &[1 << 2],
       &mut full_presenter,
       &mut dirty_presenter,
       false,
     );
+    assert_equivalent(
+      &narrow,
+      &[0],
+      &mut full_presenter,
+      &mut dirty_presenter,
+      true,
+    );
 
-    // Explicit force redraw with empty dirty mask still redraws everything.
-    assert_equivalent(&mut canvas, &mut full_presenter, &mut dirty_presenter, true);
-
-    // Resize forces full redraw even if caller passes an empty mask.
-    canvas.resize_physical(10, 4);
-    let resized_frame = compositor.compose(&canvas);
-    let empty_mask = vec![0u64; 1];
     let mut full_out = TrackingWriter::default();
     let mut dirty_out = TrackingWriter::default();
     full_presenter
-      .present_to_writer(&resized_frame, &mut full_out, false, None, true, None)
+      .present_to_writer(&resized, &mut full_out, false, None, true, None)
       .unwrap();
     dirty_presenter
-      .present_to_writer(
-        &resized_frame,
-        &mut dirty_out,
-        false,
-        None,
-        true,
-        Some(&empty_mask),
-      )
+      .present_to_writer(&resized, &mut dirty_out, false, None, true, Some(&[0]))
       .unwrap();
     assert_eq!(dirty_out.bytes, full_out.bytes);
   }

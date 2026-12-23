@@ -1,7 +1,7 @@
 //! Boot loading page state, user commands, and terminal-cell presentation.
 
 use crate::host_engine::services::{
-  CanvasService, DrawTextParams, I18nService, LayerId, LayoutService, RenderService, TextColor,
+  DrawTextParams, I18nService, LayerId, LayerService, LayoutService, RenderService, TextColor,
   TextMode,
 };
 
@@ -164,7 +164,7 @@ impl BootLoadingUi {
   /// * `progress` - The progress.
   pub fn render(
     render: &mut RenderService,
-    canvas: &mut CanvasService,
+    canvas: &mut LayerService,
     layer: LayerId,
     layout: &LayoutService,
     i18n: &I18nService,
@@ -214,7 +214,7 @@ impl BootLoadingUi {
       let x = layout.resolve_host_x(LayoutService::ALIGN_CENTER, bar_width, 0);
       let y = list_y.saturating_add(list_height).saturating_add(2);
       let filled = ((bar_width as f32) * progress.total_progress()).round() as u16;
-      render.draw_formatted_text(
+      render.draw_text(
         canvas,
         layer,
         &plain_text(
@@ -226,7 +226,7 @@ impl BootLoadingUi {
         ),
       );
       if filled > 0 {
-        render.draw_formatted_text(
+        render.draw_text(
           canvas,
           layer,
           &plain_text(
@@ -258,7 +258,7 @@ fn localized(i18n: &I18nService, key: &str, english: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 fn draw_centered(
   render: &mut RenderService,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   layer: LayerId,
   layout: &LayoutService,
   y: u16,
@@ -266,9 +266,9 @@ fn draw_centered(
   color: TextColor,
   bold: bool,
 ) {
-  let width = layout.get_text_width(&text, None);
+  let width = crate::host_engine::services::measure_text_width(&text, None);
   let x = layout.resolve_host_x(LayoutService::ALIGN_CENTER, width, 0);
-  render.draw_formatted_text(canvas, layer, &plain_text(x, y, text, color, bold));
+  render.draw_text(canvas, layer, &plain_text(x, y, text, color, bold));
 }
 
 fn plain_text(

@@ -4,21 +4,21 @@ use super::types::TextAlign;
 use super::*;
 use crate::{HitAreaService, UiEvent, UiObjectPool};
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, TerminalKeyCode, TerminalKeyEvent};
-use tg_service_canvas::{CanvasService, LayerId};
 use tg_service_clipboard::ClipboardService;
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_layout::{LayoutService, Rect};
 
 fn setup() -> (
   UiObjectPool,
   TextInputService,
-  CanvasService,
+  LayerService,
   LayoutService,
   LayerId,
 ) {
   let mut layout = LayoutService::new();
   layout.resize_physical(20, 10);
   let pool = UiObjectPool::new();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let primary = pool.prepare_canvas(&mut canvas, &layout);
   (pool, TextInputService::new(), canvas, layout, primary)
 }

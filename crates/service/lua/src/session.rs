@@ -815,7 +815,7 @@ impl LuaSession {
   pub fn replay_draw_commands(
     &mut self,
     render: &mut tg_service_render::RenderService,
-    canvas: &mut tg_service_canvas::CanvasService,
+    canvas: &mut tg_service_layer::LayerService,
   ) -> Result<(), LuaSessionError> {
     if self.state != LuaSessionState::Running {
       return Err(self.error(
@@ -826,14 +826,13 @@ impl LuaSession {
     }
     let group = self
       .with_objects(|objects| objects.ui.layer_group())
-      .unwrap_or(tg_service_canvas::LayerGroupId::DEFAULT_SESSION);
+      .unwrap_or(tg_service_layer::LayerGroupId::DEFAULT_SESSION);
     let commands = self.take_draw_commands();
     let has_effects = commands
       .iter()
       .any(|command| matches!(command, LuaDrawCommand::Effect(_)));
     if !has_effects {
-      let primary_only = canvas.is_primary_only(group);
-      if !primary_only {
+      if !canvas.is_primary_only(group) {
         canvas.begin_cell_source_tracking(group);
       }
       let result = self
@@ -845,16 +844,7 @@ impl LuaSession {
         })
         .map_err(|error| self.error(LuaErrorStage::Callback, Some("Effect"), error));
       if result.is_ok() {
-        if primary_only && canvas.is_primary_only(group) {
-          let layers = self
-            .with_objects(|pool| pool.snapshot_target_layers())
-            .unwrap_or_default();
-          let mut state = self.api_state.borrow_mut();
-          state.completed_frame = canvas.snapshot_primary_only(group).map(Rc::new);
-          state.completed_frame_layers = layers;
-        } else {
-          self.record_completed_frame(canvas, group);
-        }
+        self.record_completed_frame(canvas, group);
       }
       return result;
     }
@@ -900,14 +890,13 @@ impl LuaSession {
                   .as_ref()
                   .and_then(|pool| pool.resolve_target_layer(request.target));
                 if let Some(layer) = target_layer {
-                  if canvas.layer_descendants(layer).is_empty() {
+                  if canvas.descendant_layers(layer).is_empty() {
                     if let Some((buffer, offset)) = canvas.cell_effect_buffer(layer) {
                       let changes = api::process_effect_buffer(lua, &request, buffer, offset)?;
                       canvas.project_cell_changes(&changes, false);
                     }
-                  } else if let Some(mut subtree) =
-                    tg_service_render_pipeline::FrameCompositor::new()
-                      .compose_layer_subtree(canvas, layer)
+                  } else if let Some(mut subtree) = tg_service_compositor::FrameCompositor::new()
+                    .compose_layer_subtree(canvas, layer)
                   {
                     let offset = canvas.layer_source_origin(layer).unwrap_or((0, 0));
                     let changes = api::process_effect_buffer(lua, &request, &mut subtree, offset)?;
@@ -939,7 +928,7 @@ impl LuaSession {
         }
         if !canvas_effects.is_empty() {
           let mut buffer =
-            tg_service_render_pipeline::FrameCompositor::new().compose_group(canvas, group);
+            tg_service_compositor::FrameCompositor::new().compose_group(canvas, group);
           for effect in canvas_effects {
             match effect {
               PendingCanvasEffect::Lua(request) => {
@@ -989,13 +978,13 @@ impl LuaSession {
 
   fn record_completed_frame(
     &self,
-    canvas: &mut tg_service_canvas::CanvasService,
-    group: tg_service_canvas::LayerGroupId,
+    canvas: &mut tg_service_layer::LayerService,
+    group: tg_service_layer::LayerGroupId,
   ) {
     let buffer = canvas
       .take_group_composed_override(group)
       .unwrap_or_else(|| {
-        tg_service_render_pipeline::FrameCompositor::new().compose_group(canvas, group)
+        tg_service_compositor::FrameCompositor::new().compose_group(canvas, group)
       });
     let snapshot = canvas.snapshot_cells(group, &buffer);
     let layers = self

@@ -8,7 +8,7 @@ use super::layout::VisualLayout;
 use super::state::{HitSnapshot, TextInputState};
 use super::types::{TextAlign, TextInputCursorShape, TextInputRenderParams, VerticalAlign};
 use tg_core_style::TextStyle;
-use tg_service_canvas::{CanvasService, LayerId};
+use tg_service_layer::{LayerId, LayerService};
 use tg_service_render::RenderService;
 
 #[derive(Clone, Copy)]
@@ -42,7 +42,7 @@ pub(super) fn render_single_line(
   active: bool,
   cursor_visible: bool,
   params: &TextInputRenderParams,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   surface: LayerOrigin,
   order: u64,
 ) -> Option<(u16, u16)> {
@@ -172,7 +172,7 @@ pub(super) fn render_multi_line(
   active: bool,
   cursor_visible: bool,
   params: &TextInputRenderParams,
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   surface: LayerOrigin,
   order: u64,
 ) -> Option<(u16, u16)> {
@@ -305,7 +305,7 @@ fn cursor_marker(params: &TextInputRenderParams) -> Option<&str> {
 /// * `surface` - The destination drawing surface and its clipping bounds.
 /// * `params` - The formatting or rendering parameters.
 pub(super) fn fill_input_background(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   surface: LayerOrigin,
   params: &TextInputRenderParams,
 ) {
@@ -354,7 +354,7 @@ fn reversed_text_style(params: &TextInputRenderParams) -> TextStyle {
 }
 
 fn draw_prefix(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   surface: LayerOrigin,
   x: u16,
   y: u16,
@@ -379,7 +379,7 @@ fn draw_prefix(
 }
 
 fn draw_placeholder(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   surface: LayerOrigin,
   y: u16,
   params: &TextInputRenderParams,
@@ -402,7 +402,7 @@ fn draw_placeholder(
 }
 
 fn draw_styled(
-  canvas: &mut CanvasService,
+  canvas: &mut LayerService,
   surface: LayerOrigin,
   x: u16,
   y: u16,

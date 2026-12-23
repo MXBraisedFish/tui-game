@@ -10,8 +10,8 @@ use std::{
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tg_core_input::{MouseButton, MouseEvent, MouseEventKind, TerminalKeyCode, TerminalKeyEvent};
-use tg_service_canvas::CanvasService;
 use tg_service_clipboard::ClipboardService;
+use tg_service_layer::LayerService;
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_lua::{
   LuaDrawCommand, LuaEventBroker, LuaEventData, LuaEventRoute, LuaService, LuaSessionKind,
@@ -145,7 +145,7 @@ pub(crate) fn main() {
   session
     .with_objects_mut(|objects| objects.take_widget_events())
     .unwrap();
-  let mut canvas = CanvasService::new();
+  let mut canvas = LayerService::new();
   let mut layout = LayoutService::new();
   layout.resize_physical(12, 8);
   layout.set_developer_viewport(Rect {

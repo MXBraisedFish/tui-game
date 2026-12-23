@@ -1,33 +1,24 @@
-//! Cell ownership and immutable completed-frame views of source layers.
+//! Cell ownership and immutable completed-frame views.
 
 use std::collections::HashMap;
 
-use crate::{CellEffectCell, CellEffectRegion, LayerId, buffer::CanvasBuffer};
+use crate::{CellEffectCell, CellEffectRegion, buffer::CanvasBuffer};
 
-/// The original drawable layer slice owning a rendered cell.
-///
-/// # Fields
-///
-/// * `0` - The owning layer slice identity.
+/// The numeric identity of the layer owning a rendered cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CellSurface(
-  /// The owning layer slice identity.
-  pub LayerId,
+  /// The owning layer identity.
+  pub u64,
 );
 
-/// A rendered cell's current coordinates within its owning layer slice.
-///
-/// # Fields
-///
-/// * `surface` - The layer slice owning the character.
-/// * `x`, `y` - The character's current logical layer coordinates.
+/// The original owning surface and logical coordinates of a rendered cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellSource {
-  /// The original owning layer slice.
+  /// The original owning surface.
   pub surface: CellSurface,
-  /// The logical column within the owning layer slice.
+  /// The logical column in the owning surface.
   pub x: i32,
-  /// The logical row within the owning layer slice.
+  /// The logical row in the owning surface.
   pub y: i32,
 }
 
@@ -37,27 +28,31 @@ pub(crate) struct BufferCellSources {
   pub owned: Option<OwnedCellBuffer>,
 }
 
+/// A retained independent copy of one source surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OwnedCellBuffer {
+pub struct OwnedCellBuffer {
+  /// The source surface identity.
   pub surface: CellSurface,
+  /// The logical offset represented by the buffer origin.
   pub offset: (i32, i32),
+  /// The independent source buffer.
   pub buffer: Box<CanvasBuffer>,
 }
 
-/// A completed session frame with independent, occlusion-preserving source-layer views.
+/// Alias used by callers that want to name a source surface buffer explicitly.
+pub type CellSurfaceBuffer = OwnedCellBuffer;
+
+/// An immutable completed frame with optional independent source-layer views.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellFrameSnapshot {
-  pub(crate) canvas: CanvasBuffer,
-  pub(crate) primary_only: Option<CellSurface>,
-  pub(crate) surfaces: HashMap<CellSurface, OwnedCellBuffer>,
+  /// The final composed canvas.
+  pub canvas: CanvasBuffer,
+  /// Independent source surfaces keyed by their identity.
+  pub surfaces: HashMap<CellSurface, OwnedCellBuffer>,
 }
 
 impl CellFrameSnapshot {
-  /// Select final cells in row order, using `None` for the composed session canvas.
-  ///
-  /// Pass `Some(CellSurface(layer_id))` to inspect one source layer's independent contribution
-  /// underneath covering layers. Clip selection to the source layer's rendered bounds; returned
-  /// positions remain logical layer coordinates. Undrawn layers return an empty collection.
+  /// Select final cells or one source surface in row order.
   pub fn cells(
     &self,
     surface: Option<CellSurface>,
@@ -65,8 +60,7 @@ impl CellFrameSnapshot {
   ) -> Vec<CellEffectCell> {
     let (buffer, offset) = match surface {
       None => (&self.canvas, (0, 0)),
-      Some(requested) if self.primary_only == Some(requested) => (&self.canvas, (0, 0)),
-      Some(requested) => match self.surfaces.get(&requested) {
+      Some(surface) => match self.surfaces.get(&surface) {
         Some(owned) => (&*owned.buffer, owned.offset),
         None => return Vec::new(),
       },
