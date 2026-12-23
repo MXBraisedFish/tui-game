@@ -299,27 +299,29 @@ pub(super) fn host_wait_duration(
   active_script: bool,
   now: Instant,
 ) -> Duration {
-  // The input and async queues have separate producers. Bound polling latency without
-  // sleeping through a presentation deadline or spinning while on a capped display.
-  const POLL_INTERVAL: Duration = Duration::from_millis(4);
+  // An uncapped idle UI still needs a cadence for animation and auto-repeat.
+  // Capped presentation and script updates each provide their own deadline.
   let presentation = match schedule.deadline(limit) {
     Some(deadline) => deadline.saturating_duration_since(now),
-    None if limit.is_none() && !active_script => POLL_INTERVAL,
+    None if limit.is_none() && !active_script => Duration::from_millis(4),
     None => Duration::ZERO,
   };
-  let update = next_update.map_or(POLL_INTERVAL, |time| time.saturating_duration_since(now));
-  presentation.min(update).min(POLL_INTERVAL)
+  next_update.map_or(presentation, |time| {
+    presentation.min(time.saturating_duration_since(now))
+  })
 }
 
 pub(super) fn wait_for_host_work(
+  runtime: &crate::host_engine::app::AsyncRuntime,
   schedule: &FrameScheduler,
   limit: Option<u16>,
   next_update: Option<Instant>,
   active_script: bool,
 ) {
-  let wait = host_wait_duration(schedule, limit, next_update, active_script, Instant::now());
+  let now = Instant::now();
+  let wait = host_wait_duration(schedule, limit, next_update, active_script, now);
   if !wait.is_zero() {
-    std::thread::sleep(wait);
+    runtime.wait_until(now + wait);
   } else if active_script && limit.is_none() {
     std::thread::yield_now();
   }

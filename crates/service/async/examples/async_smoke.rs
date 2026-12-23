@@ -2,9 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Sender;
 use tg_service_async::{
-  AsyncJob, AsyncRuntime, TaskCancellation, TaskId, TaskState, TaskStatusEvent,
+  AsyncJob, AsyncRuntime, TaskCancellation, TaskEmitter, TaskId, TaskState, TaskStatusEvent,
 };
 
 #[derive(Debug, PartialEq)]
@@ -25,10 +24,10 @@ impl AsyncJob<Event> for Answer {
   fn run(
     self: Box<Self>,
     _id: TaskId,
-    events: &Sender<Event>,
+    events: &TaskEmitter<Event>,
     _cancellation: &TaskCancellation,
   ) -> Result<(), String> {
-    let _ = events.send(Event::Answer(42));
+    events.emit(Event::Answer(42));
     Ok(())
   }
 }
@@ -39,8 +38,8 @@ fn main() {
   let deadline = Instant::now() + Duration::from_secs(5);
   let mut events = Vec::new();
   while events.len() < 2 && Instant::now() < deadline {
+    runtime.wait_until(deadline);
     events.extend(runtime.poll_events());
-    std::thread::sleep(Duration::from_millis(5));
   }
   assert_eq!(
     events,

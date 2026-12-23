@@ -8,13 +8,12 @@ use std::{
 };
 
 use chardetng::{Iso2022JpDetection, Utf8Detection};
-use crossbeam_channel::Sender;
 use encoding_rs::Encoding;
 use tg_core_atomic_fs::{atomic_write_checked, temporary_path};
 use tg_core_sandbox_path::{
   SafeRelativePath, SandboxPathError, SandboxPathKind, resolve_sandbox_path,
 };
-use tg_service_async::{AsyncJob, TaskCancellation, TaskId};
+use tg_service_async::{AsyncJob, TaskCancellation, TaskEmitter, TaskId};
 
 /// Classify a failed file or language resource operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,7 +310,7 @@ impl<E: From<FileEvent> + Send + 'static> AsyncJob<E> for AssetJob {
   fn run(
     self: Box<Self>,
     id: TaskId,
-    events: &Sender<E>,
+    events: &TaskEmitter<E>,
     cancel: &TaskCancellation,
   ) -> Result<(), String> {
     let check = match &self.task {
@@ -364,7 +363,7 @@ impl<E: From<FileEvent> + Send + 'static> AsyncJob<E> for FileTask {
   fn run(
     self: Box<Self>,
     id: TaskId,
-    events: &Sender<E>,
+    events: &TaskEmitter<E>,
     _cancellation: &TaskCancellation,
   ) -> Result<(), String> {
     run_cancellable(id, *self, events, Some(_cancellation))
@@ -392,7 +391,7 @@ impl<E: From<FileEvent> + Send + 'static> AsyncJob<E> for FileTask {
 fn run_file_task<E: From<FileEvent>>(
   id: TaskId,
   task: FileTask,
-  tx: &Sender<E>,
+  tx: &TaskEmitter<E>,
 ) -> Result<(), String> {
   run_cancellable(id, task, tx, None)
 }
@@ -408,7 +407,7 @@ fn write_checked(path: &Path, bytes: &[u8], cancel: Option<&TaskCancellation>) -
 fn run_cancellable<E: From<FileEvent>>(
   task_id: TaskId,
   task: FileTask,
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
   cancel: Option<&TaskCancellation>,
 ) -> Result<(), String> {
   if cancel.is_some_and(TaskCancellation::is_cancelled) {
@@ -417,7 +416,7 @@ fn run_cancellable<E: From<FileEvent>>(
   match task {
     FileTask::ReadText { path } => match fs::read_to_string(&path) {
       Ok(text) => {
-        let _ = event_tx.send(
+        event_tx.emit(
           FileEvent::ReadTextFinished {
             task_id,
             path,
@@ -431,14 +430,14 @@ fn run_cancellable<E: From<FileEvent>>(
     },
     FileTask::WriteText { path, text } => match write_checked(&path, text.as_bytes(), cancel) {
       Ok(()) => {
-        let _ = event_tx.send(FileEvent::WriteTextFinished { task_id, path }.into());
+        event_tx.emit(FileEvent::WriteTextFinished { task_id, path }.into());
         Ok(())
       }
       Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
     FileTask::ReadBytes { path } => match fs::read(&path) {
       Ok(bytes) => {
-        let _ = event_tx.send(
+        event_tx.emit(
           FileEvent::ReadBytesFinished {
             task_id,
             path,
@@ -452,14 +451,14 @@ fn run_cancellable<E: From<FileEvent>>(
     },
     FileTask::WriteBytes { path, bytes } => match write_checked(&path, &bytes, cancel) {
       Ok(()) => {
-        let _ = event_tx.send(FileEvent::WriteBytesFinished { task_id, path }.into());
+        event_tx.emit(FileEvent::WriteBytesFinished { task_id, path }.into());
         Ok(())
       }
       Err(error) => Err(send_file_error(event_tx, task_id, path, error.into())),
     },
     FileTask::LuaReadText { path, encoding } => match read_lua_text(&path, &encoding) {
       Ok(text) => {
-        let _ = event_tx.send(
+        event_tx.emit(
           FileEvent::LuaReadTextFinished {
             task_id,
             path,
@@ -473,7 +472,7 @@ fn run_cancellable<E: From<FileEvent>>(
     },
     FileTask::LuaReadBytes { path } => match read_lua_bytes(&path) {
       Ok(bytes) => {
-        let _ = event_tx.send(
+        event_tx.emit(
           FileEvent::ReadBytesFinished {
             task_id,
             path,
@@ -492,7 +491,7 @@ fn run_cancellable<E: From<FileEvent>>(
       end_of_line,
     } => match write_lua_text(&path, &text, &encoding, &end_of_line, cancel) {
       Ok(()) => {
-        let _ = event_tx.send(FileEvent::LuaWriteTextFinished { task_id, path }.into());
+        event_tx.emit(FileEvent::LuaWriteTextFinished { task_id, path }.into());
         Ok(())
       }
       Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
@@ -508,7 +507,7 @@ fn run_cancellable<E: From<FileEvent>>(
       };
       match result {
         Ok(()) => {
-          let _ = event_tx.send(FileEvent::WriteBytesFinished { task_id, path }.into());
+          event_tx.emit(FileEvent::WriteBytesFinished { task_id, path }.into());
           Ok(())
         }
         Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
@@ -520,7 +519,7 @@ fn run_cancellable<E: From<FileEvent>>(
       file_type,
     } => match list_checked(&path, recursive, file_type.as_deref(), cancel) {
       Ok(entries) => {
-        let _ = event_tx.send(
+        event_tx.emit(
           FileEvent::LuaListDirFinished {
             task_id,
             path,
@@ -547,7 +546,7 @@ fn run_cancellable<E: From<FileEvent>>(
       Ok(path)
     }) {
       Ok(path) => {
-        let _ = event_tx.send(FileEvent::LuaCreateDirFinished { task_id, path }.into());
+        event_tx.emit(FileEvent::LuaCreateDirFinished { task_id, path }.into());
         Ok(())
       }
       Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
@@ -561,7 +560,7 @@ fn run_cancellable<E: From<FileEvent>>(
       .and_then(|path| remove_lua_path(&path, recursive).map(|_| path))
     {
       Ok(path) => {
-        let _ = event_tx.send(FileEvent::LuaRemoveFinished { task_id, path }.into());
+        event_tx.emit(FileEvent::LuaRemoveFinished { task_id, path }.into());
         Ok(())
       }
       Err(error) => Err(send_file_error(event_tx, task_id, path, error)),
@@ -572,7 +571,7 @@ fn run_cancellable<E: From<FileEvent>>(
       callback_language_code,
     } => match load_lua_i18n(&assets_root, &language_code, &callback_language_code) {
       Ok(namespaces) => {
-        let _ = event_tx.send(
+        event_tx.emit(
           FileEvent::LuaI18nFinished {
             task_id,
             language_code,
@@ -1276,12 +1275,12 @@ fn collect_lua_files(
 }
 
 fn send_file_error<E: From<FileEvent>>(
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
   task_id: TaskId,
   path: PathBuf,
   failure: FileFailure,
 ) -> String {
-  let _ = event_tx.send(
+  event_tx.emit(
     FileEvent::Failed {
       task_id,
       path,
@@ -1296,7 +1295,27 @@ fn send_file_error<E: From<FileEvent>>(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crossbeam_channel::unbounded;
+  use tg_service_async::{AsyncRuntime, TaskStatusEvent};
+
+  struct TestEvent(FileEvent);
+
+  impl From<FileEvent> for TestEvent {
+    fn from(event: FileEvent) -> Self {
+      Self(event)
+    }
+  }
+
+  impl From<TaskStatusEvent> for TestEvent {
+    fn from(event: TaskStatusEvent) -> Self {
+      panic!("unexpected status in inline job: {event:?}")
+    }
+  }
+
+  fn file_event(runtime: &AsyncRuntime<TestEvent>) -> FileEvent {
+    let mut events = runtime.poll_events();
+    assert_eq!(events.len(), 1);
+    events.pop().unwrap().0
+  }
   use std::sync::atomic::{AtomicU64, Ordering};
 
   static FILE_TEST_ID: AtomicU64 = AtomicU64::new(1);
@@ -1324,7 +1343,8 @@ mod tests {
     let root = file_test_directory();
     let invalid = root.join("invalid.txt");
     fs::write(&invalid, b"a\0b").unwrap();
-    let (sender, receiver) = unbounded::<FileEvent>();
+    let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+    let sender = runtime.task_emitter();
     for (task, expected) in [
       (
         FileTask::LuaReadBytes {
@@ -1363,9 +1383,7 @@ mod tests {
       ),
     ] {
       assert!(run_file_task(TaskId(1), task, &sender).is_err());
-      assert!(
-        matches!(receiver.try_recv().unwrap(), FileEvent::Failed { code, .. } if code == expected)
-      );
+      assert!(matches!(file_event(&runtime), FileEvent::Failed { code, .. } if code == expected));
     }
     fs::remove_dir_all(root).unwrap();
   }
@@ -1499,7 +1517,8 @@ mod tests {
     fs::write(&input, &bytes).unwrap();
     fs::write(&oversized_input, vec![0u8; LUA_FILE_LIMIT + 1]).unwrap();
     fs::write(&protected_output, b"keep").unwrap();
-    let (event_tx, event_rx) = unbounded();
+    let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+    let event_tx = runtime.task_emitter();
 
     run_file_task(
       TaskId(1),
@@ -1510,7 +1529,7 @@ mod tests {
     )
     .unwrap();
     assert!(matches!(
-      event_rx.recv().unwrap(),
+      file_event(&runtime),
       FileEvent::ReadBytesFinished {
         task_id: TaskId(1),
         path,
@@ -1529,7 +1548,7 @@ mod tests {
     .unwrap();
     assert_eq!(fs::read(&output).unwrap(), bytes);
     assert!(matches!(
-      event_rx.recv().unwrap(),
+      file_event(&runtime),
       FileEvent::WriteBytesFinished {
         task_id: TaskId(2),
         path,
@@ -1547,7 +1566,7 @@ mod tests {
       .is_err()
     );
     assert!(matches!(
-      event_rx.recv().unwrap(),
+      file_event(&runtime),
       FileEvent::Failed {
         task_id: TaskId(3),
         path,
@@ -1569,7 +1588,7 @@ mod tests {
     );
     assert_eq!(fs::read(&protected_output).unwrap(), b"keep");
     assert!(matches!(
-      event_rx.recv().unwrap(),
+      file_event(&runtime),
       FileEvent::Failed {
         task_id: TaskId(4),
         path,
@@ -1646,7 +1665,8 @@ mod tests {
   fn lua_directory_creation_and_removal_are_revalidated_and_reported() {
     let directory = file_test_directory().canonicalize().unwrap();
     let created = directory.join("created/nested/leaf");
-    let (event_tx, event_rx) = unbounded();
+    let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+    let event_tx = runtime.task_emitter();
 
     run_file_task(
       TaskId(1),
@@ -1663,7 +1683,7 @@ mod tests {
     assert!(directory.join("created/nested").is_dir());
     create_lua_directory_tree(&directory, &created).unwrap();
     assert!(matches!(
-      event_rx.recv().unwrap(),
+      file_event(&runtime),
       FileEvent::LuaCreateDirFinished { task_id: TaskId(1), path }
         if path == created
     ));
@@ -1684,7 +1704,7 @@ mod tests {
     );
     assert!(created.is_dir());
     assert!(matches!(
-      event_rx.recv().unwrap(),
+      file_event(&runtime),
       FileEvent::Failed { task_id: TaskId(2), path, code: FileErrorCode::Conflict, error }
         if path == created && !error.is_empty()
     ));
@@ -1702,7 +1722,7 @@ mod tests {
     .unwrap();
     assert!(!created.exists());
     assert!(matches!(
-      event_rx.recv().unwrap(),
+      file_event(&runtime),
       FileEvent::LuaRemoveFinished { task_id: TaskId(3), path }
         if path == created
     ));

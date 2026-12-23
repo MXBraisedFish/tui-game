@@ -4,11 +4,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crossbeam_channel::Sender;
-
 use tg_core_atomic_fs::atomic_replace_with;
 use tg_core_version::{HOST_API_VERSION, HOST_VERSION, PACKAGE_MANIFEST_VERSION};
-use tg_service_async::TaskId;
+use tg_service_async::{TaskEmitter, TaskId};
 use tg_service_log::LogService;
 use tg_service_storage::StorageService;
 
@@ -548,13 +546,13 @@ impl ExportService {
   }
 }
 
-/// Execute an archive task and publish its progress and completion through the event sink.
+/// Execute an archive task and publish its progress and completion through the task emitter.
 ///
 /// # Arguments
 ///
 /// * `task_id` - The identifier of the asynchronous task.
 /// * `task` - The task.
-/// * `event_tx` - The event tx.
+/// * `event_tx` - The ordered event producer.
 /// * `cancellation` - The cancellation token for the operation.
 ///
 /// # Errors
@@ -564,13 +562,13 @@ impl ExportService {
 pub(crate) fn run_export_task<E: From<ExportAsyncEvent>>(
   task_id: TaskId,
   task: ExportTask,
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
   cancellation: &tg_service_async::TaskCancellation,
 ) -> Result<(), String> {
   match run_export_task_inner(task_id, task, event_tx, cancellation) {
     Ok(()) => Ok(()),
     Err(error) => {
-      let _ = event_tx.send(E::from(ExportAsyncEvent::Failed {
+      event_tx.emit(E::from(ExportAsyncEvent::Failed {
         task_id,
         error: error.clone(),
       }));
@@ -582,7 +580,7 @@ pub(crate) fn run_export_task<E: From<ExportAsyncEvent>>(
 fn run_export_task_inner<E: From<ExportAsyncEvent>>(
   task_id: TaskId,
   task: ExportTask,
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
   cancellation: &tg_service_async::TaskCancellation,
 ) -> Result<(), String> {
   let src_dir = task.scope.dir_path_from_root(&task.root_dir);
@@ -601,7 +599,7 @@ fn run_export_task_inner<E: From<ExportAsyncEvent>>(
   .map_err(|error| error.to_string())?;
   let total = entries.len();
 
-  let _ = event_tx.send(E::from(ExportAsyncEvent::Started { task_id, total }));
+  event_tx.emit(E::from(ExportAsyncEvent::Started { task_id, total }));
 
   let service = ExportService::new();
   let out_path = publish(
@@ -615,7 +613,7 @@ fn run_export_task_inner<E: From<ExportAsyncEvent>>(
         &entries,
         || cancellation.is_cancelled(),
         |packed| {
-          let _ = event_tx.try_send(E::from(ExportAsyncEvent::Progress {
+          event_tx.try_emit_progress(E::from(ExportAsyncEvent::Progress {
             task_id,
             packed,
             total,
@@ -627,7 +625,7 @@ fn run_export_task_inner<E: From<ExportAsyncEvent>>(
   )
   .map_err(|error| error.to_string())?;
 
-  let _ = event_tx.send(E::from(ExportAsyncEvent::Finished {
+  event_tx.emit(E::from(ExportAsyncEvent::Finished {
     task_id,
     path: out_path,
   }));
@@ -649,7 +647,7 @@ impl<E: From<ExportAsyncEvent> + Send + 'static> tg_service_async::AsyncJob<E> f
   fn run(
     self: Box<Self>,
     id: tg_service_async::TaskId,
-    events: &crossbeam_channel::Sender<E>,
+    events: &TaskEmitter<E>,
     cancellation: &tg_service_async::TaskCancellation,
   ) -> Result<(), String> {
     run_export_task(id, *self, events, cancellation)

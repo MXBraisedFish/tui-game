@@ -568,6 +568,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
           .unwrap_or_else(|error| panic!("cached frame presentation failed: {error}"));
       });
       wait_for_host_work(
+        &services.async_runtime,
         &scheduler,
         limit,
         next_update,
@@ -653,6 +654,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       }
     }
     wait_for_host_work(
+      &services.async_runtime,
       &scheduler,
       presentation_limit(services, world),
       next_update,
@@ -739,21 +741,11 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
     }
     let until_exit = deadline - now;
     let remaining = (until_exit.as_secs() + u64::from(until_exit.subsec_nanos() > 0)) as u8;
-    scheduler.begin(now, Some(30));
-
     services.input.begin_frame();
-    for event in services.async_runtime.poll_events() {
-      match event {
-        EngineEvent::InputKey(key) => services.input.queue_key_event(key, &mut services.log),
-        EngineEvent::System(
-          event @ (SystemEvent::TerminalKey(_) | SystemEvent::Resize(_) | SystemEvent::Focus(_)),
-        ) => {
-          services.input.queue_system_event(event, &mut services.log);
-        }
-        EngineEvent::System(_) | EngineEvent::CommittedText(_) => {}
-        completion => services.engine_events.push(completion),
-      }
-    }
+    services.log_input_errors();
+    services
+      .engine_events
+      .extend(services.async_runtime.poll_events());
     services.input.poll();
     services.input.poll_resize_events(|width, height| {
       services.layout.resize_physical(width, height);
@@ -774,6 +766,13 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
     if escape || exit_now {
       break;
     }
+    if let Some(next_frame) = scheduler.deadline(Some(30))
+      && now < next_frame
+    {
+      services.async_runtime.wait_until(next_frame.min(deadline));
+      continue;
+    }
+    scheduler.begin(now, Some(30));
 
     services.layers.begin_frame(&services.layout);
     services
@@ -817,11 +816,7 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
       panic!("exception page presentation failed: {error}");
     }
     if let Some(next_frame) = scheduler.deadline(Some(30)) {
-      std::thread::sleep(
-        next_frame
-          .min(deadline)
-          .saturating_duration_since(Instant::now()),
-      );
+      services.async_runtime.wait_until(next_frame.min(deadline));
     }
   }
 

@@ -1,7 +1,6 @@
 use std::io;
 
 use super::*;
-use crossbeam_channel::unbounded;
 use tg_service_async::{AsyncRuntime, TaskStatusEvent};
 
 #[derive(Debug)]
@@ -2313,7 +2312,8 @@ fn package_watcher_tracks_all_config_files_across_file_mutations() {
   let mut watched_dirs = HashSet::from([physical_root.clone(), physical_package_dir.clone()]);
   let mut pending = HashSet::new();
   let watched_files = HashMap::new();
-  let (event_tx, _event_rx) = unbounded::<PackageAsyncEvent>();
+  let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
+  let event_tx = runtime.task_emitter();
   let mutations = [
     EventKind::Create(CreateKind::File),
     EventKind::Modify(ModifyKind::Data(DataChange::Content)),
@@ -2322,7 +2322,7 @@ fn package_watcher_tracks_all_config_files_across_file_mutations() {
   for name in config_files {
     for kind in mutations {
       let event = Event::new(kind).add_path(physical_package_dir.join(name));
-      queue_package_watch_event::<PackageAsyncEvent>(
+      queue_package_watch_event::<TestEvent>(
         &mut watcher,
         &mut watched_dirs,
         std::slice::from_ref(&physical_root),

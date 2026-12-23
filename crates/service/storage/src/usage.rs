@@ -1,15 +1,11 @@
 //! Aggregate deployment storage usage in a cancellable background job.
 use crate::{StorageService, layout};
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::TryRecvError;
 use std::{
   fs,
   path::{Path, PathBuf},
-  sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-  },
 };
-use tg_service_async::{AsyncJob, AsyncRuntime, TaskCancellation, TaskId, TaskStatusEvent};
+use tg_service_async::{AsyncRuntime, Rejection, TaskHandle, TaskStatusEvent};
 
 /// Ordered paths for the deployment total and its overlapping subtotals.
 pub const USAGE_PATHS: [&str; 6] = [
@@ -24,63 +20,42 @@ type Sizes = [Option<u64>; USAGE_PATHS.len()];
 
 /// Page-owned subscription. Dropping it cancels pending traversal.
 pub struct StorageScan {
-  receiver: Receiver<Sizes>,
-  cancelled: Arc<AtomicBool>,
+  task: Result<TaskHandle<Sizes>, Rejection>,
 }
-impl Drop for StorageScan {
-  fn drop(&mut self) {
-    self.cancelled.store(true, Ordering::Release);
-  }
-}
+
 impl StorageScan {
-  /// Poll once without blocking. Unknown or incomplete totals have no size.
+  /// Return the reason scheduling failed, if any.
+  pub fn rejection(&self) -> Option<Rejection> {
+    self.task.as_ref().err().copied()
+  }
+
+  /// Poll once without blocking. Rejected or interrupted scans yield unknown totals.
   pub fn poll(&self) -> Option<Sizes> {
-    match self.receiver.try_recv() {
+    let Ok(handle) = &self.task else {
+      return Some([None; USAGE_PATHS.len()]);
+    };
+    match handle.poll() {
       Ok(sizes) => Some(sizes),
-      Err(crossbeam_channel::TryRecvError::Empty) => None,
-      Err(_) => Some([None; USAGE_PATHS.len()]),
+      Err(TryRecvError::Empty) => None,
+      Err(TryRecvError::Disconnected) => Some([None; USAGE_PATHS.len()]),
     }
   }
 }
-struct UsageJob {
-  root: PathBuf,
-  result: Sender<Sizes>,
-  cancelled: Arc<AtomicBool>,
-}
+
 impl StorageService {
-  /// Schedule one scan on the shared worker pool.
+  /// Schedule one scan on the shared worker pool and retain any admission rejection.
   pub fn scan_usage<E: From<TaskStatusEvent> + Send + 'static>(
     &self,
     runtime: &AsyncRuntime<E>,
   ) -> StorageScan {
-    let (result, receiver) = crossbeam_channel::bounded(1);
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let _ = runtime.try_submit(UsageJob {
-      root: self.root_dir().into(),
-      result,
-      cancelled: cancelled.clone(),
+    let root = self.root_dir().to_owned();
+    let task = runtime.submit_handle(move |token| {
+      scan(&root, || token.is_cancelled()).map_or([None; USAGE_PATHS.len()], |(sizes, _)| sizes)
     });
-    StorageScan {
-      receiver,
-      cancelled,
-    }
+    StorageScan { task }
   }
 }
-impl<E> AsyncJob<E> for UsageJob {
-  fn run(
-    self: Box<Self>,
-    _: TaskId,
-    _: &Sender<E>,
-    token: &TaskCancellation,
-  ) -> Result<(), String> {
-    if let Some((sizes, _)) = scan(&self.root, || {
-      token.is_cancelled() || self.cancelled.load(Ordering::Acquire)
-    }) {
-      let _ = self.result.send(sizes);
-    }
-    Ok(())
-  }
-}
+
 pub(super) fn scan(root: &Path, mut cancelled: impl FnMut() -> bool) -> Option<(Sizes, usize)> {
   let paths = USAGE_PATHS.map(|p| root.join(p));
   let mut sizes = [Some(0u64); USAGE_PATHS.len()];
@@ -153,6 +128,17 @@ fn mark_unknown(path: &Path, paths: &[PathBuf; USAGE_PATHS.len()], sizes: &mut S
 mod tests {
   use super::*;
   use std::time::Instant;
+
+  #[test]
+  fn rejected_scan_retains_the_reason_and_returns_unknown_sizes() {
+    let runtime = AsyncRuntime::<TaskStatusEvent>::with_worker_count(1);
+    runtime.stop_admission();
+    let storage = StorageService::from_root_for_test(std::env::temp_dir());
+    let scan = storage.scan_usage(&runtime);
+    assert_eq!(scan.rejection(), Some(Rejection::Closed));
+    assert_eq!(scan.poll(), Some([None; USAGE_PATHS.len()]));
+  }
+
   #[test]
   fn single_walk_totals_and_cancellation() {
     let root = std::env::temp_dir().join(format!(

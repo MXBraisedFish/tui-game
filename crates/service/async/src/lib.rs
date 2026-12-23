@@ -5,9 +5,8 @@
 //! ```rust
 //! use std::time::{Duration, Instant};
 //!
-//! use crossbeam_channel::Sender;
 //! use tg_service_async::{
-//!   AsyncJob, AsyncRuntime, TaskCancellation, TaskId, TaskState, TaskStatusEvent,
+//!   AsyncJob, AsyncRuntime, TaskCancellation, TaskEmitter, TaskId, TaskState, TaskStatusEvent,
 //! };
 //!
 //! #[derive(Debug, PartialEq)]
@@ -28,10 +27,10 @@
 //!   fn run(
 //!     self: Box<Self>,
 //!     _id: TaskId,
-//!     events: &Sender<Event>,
+//!     events: &TaskEmitter<Event>,
 //!     _cancellation: &TaskCancellation,
 //!   ) -> Result<(), String> {
-//!     let _ = events.send(Event::Answer(42));
+//!     events.emit(Event::Answer(42));
 //!     Ok(())
 //!   }
 //! }
@@ -42,8 +41,8 @@
 //!   let deadline = Instant::now() + Duration::from_secs(5);
 //!   let mut events = Vec::new();
 //!   while events.len() < 2 && Instant::now() < deadline {
+//!     runtime.wait_until(deadline);
 //!     events.extend(runtime.poll_events());
-//!     std::thread::sleep(Duration::from_millis(5));
 //!   }
 //!   assert_eq!(
 //!     events,
@@ -58,22 +57,38 @@
 //! ```
 
 use std::{
-  collections::{HashMap, HashSet},
+  collections::{HashMap, VecDeque},
   path::PathBuf,
   sync::{
-    Arc, Mutex,
+    Arc, Condvar, Mutex,
     atomic::{AtomicBool, AtomicU64, Ordering},
   },
-  thread::{self, JoinHandle},
+  time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, bounded};
 
-mod event_sink;
+mod managed_thread;
+mod task_handle;
+mod wakeup;
 mod write_barrier;
 
-pub use event_sink::EventSink;
+use managed_thread::{JoinableThread, ManagedThread};
+pub use managed_thread::{ManagedThreadPolicy, StopSignal};
+pub use task_handle::TaskHandle;
+pub use wakeup::{TaskEmitter, WakeChannel, WakeHandle};
+
 pub use write_barrier::{WriteBarrier, WriteBarrierSnapshot};
+
+/// A scheduling class for shared worker capacity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TaskLane {
+  /// I/O and general background work.
+  #[default]
+  Io,
+  /// CPU-intensive work limited to four simultaneous jobs.
+  Compute,
+}
 
 /// The identity of task within its owning pool or session.
 ///
@@ -98,35 +113,25 @@ pub struct ManagedThreadId(
 );
 
 /// A clonable cancellation signal checked by background work.
-#[derive(Clone)]
-pub struct TaskCancellation {
-  task_id: TaskId,
-  cancelled: Arc<Mutex<HashSet<TaskId>>>,
-}
+#[derive(Clone, Default)]
+pub struct TaskCancellation(Arc<AtomicBool>);
 
 impl TaskCancellation {
-  /// Create a task cancellation initialized from `task_id`.
+  /// Create an independent cancellation token for a test job.
   #[cfg(any(test, feature = "test-support"))]
-  pub fn new(task_id: TaskId) -> Self {
-    Self {
-      task_id,
-      cancelled: Arc::new(Mutex::new(HashSet::new())),
-    }
+  pub fn new(_task_id: TaskId) -> Self {
+    Self::default()
   }
 
   /// Report whether cancellation has been requested for this operation.
   pub fn is_cancelled(&self) -> bool {
-    is_cancelled(&self.cancelled, self.task_id)
+    self.0.load(Ordering::Acquire)
   }
 
-  /// Cancel the task cancellation state addressed by this operation.
+  /// Request cancellation for this token and all of its clones.
   #[cfg(any(test, feature = "test-support"))]
   pub fn cancel(&self) {
-    self
-      .cancelled
-      .lock()
-      .unwrap_or_else(|poison| poison.into_inner())
-      .insert(self.task_id);
+    self.0.store(true, Ordering::Release);
   }
 }
 
@@ -178,20 +183,19 @@ pub trait AsyncJob<E>: Send + 'static {
   fn retained_bytes(&self) -> usize {
     std::mem::size_of_val(self)
   }
-  /// Identify work requiring a decoder slot.
-  fn is_image_decode(&self) -> bool {
-    false
+  /// Select the scheduling lane for this job.
+  fn lane(&self) -> TaskLane {
+    TaskLane::Io
   }
   /// Defer a timer without occupying a worker.
   fn delay(&self) -> Option<Duration> {
     None
   }
 
-  /// Execute this job with its task identity, cancellation signal, and completion sender.
+  /// Execute this job with its task identity, cancellation signal, and event emitter.
   ///
   /// # Arguments
   ///
-  /// * `self` - The self.
   /// * `id` - The identifier of the owned object.
   /// * `events` - The events in delivery order.
   /// * `cancellation` - The cancellation token for the operation.
@@ -203,7 +207,7 @@ pub trait AsyncJob<E>: Send + 'static {
   fn run(
     self: Box<Self>,
     id: TaskId,
-    events: &Sender<E>,
+    events: &TaskEmitter<E>,
     cancellation: &TaskCancellation,
   ) -> Result<(), String>;
 
@@ -214,7 +218,7 @@ pub trait AsyncJob<E>: Send + 'static {
   }
 
   /// Report service-specific cancellation for a queued job that never began execution.
-  fn cancelled_before_start(&self, _id: TaskId, _events: &Sender<E>) {}
+  fn cancelled_before_start(&self, _id: TaskId, _events: &TaskEmitter<E>) {}
 
   /// Report whether this job emits its own service-specific cancellation event.
   fn reports_own_cancellation(&self) -> bool {
@@ -222,9 +226,7 @@ pub trait AsyncJob<E>: Send + 'static {
   }
 }
 
-use std::collections::VecDeque;
-use std::sync::Condvar;
-use std::time::{Duration, Instant};
+const COMPUTE_LIMIT: usize = 4;
 
 /// Shared limits for live jobs and their retained payloads.
 pub const DEFAULT_WORKERS: usize = 8;
@@ -314,25 +316,24 @@ struct Entry<E> {
   ready: Option<Instant>,
   started: Option<Instant>,
   job: Option<Box<dyn AsyncJob<E>>>,
-  image: bool,
+  lane: TaskLane,
+  cancellation: TaskCancellation,
   target: Option<PathBuf>,
 }
 struct Queue<E> {
   closed: bool,
   active: VecDeque<Entry<E>>,
   recent: VecDeque<TaskInfo>,
-  // Reserve one fallback slot per admitted job if the consumer stops draining.
-  undelivered: VecDeque<E>,
 }
 struct Pool<E> {
   queue: Mutex<Queue<E>>,
   wake: Condvar,
+  monitor: Condvar,
   next: AtomicU64,
   capacity: usize,
   budget: Duration,
-  events: Sender<E>,
   barrier: WriteBarrier,
-  cancelled: Arc<Mutex<HashSet<TaskId>>>,
+  emitter: TaskEmitter<E>,
 }
 impl<E> Pool<E> {
   fn lock(&self) -> std::sync::MutexGuard<'_, Queue<E>> {
@@ -356,67 +357,94 @@ impl<E> Pool<E> {
       started_at: entry.started,
       finished_at: Some(Instant::now()),
     });
-    if !q.undelivered.is_empty() {
-      q.undelivered.push_back(event);
-    } else if let Err(crossbeam_channel::TrySendError::Full(event)) = self.events.try_send(event) {
-      q.undelivered.push_back(event);
+    self.emitter.emit(event);
+    self.wake.notify_one();
+    if q.closed {
+      self.monitor.notify_one();
     }
-    clear_cancelled(&self.cancelled, id);
-    self.wake.notify_all();
   }
-}
-struct ManagedThread {
-  stop: Arc<AtomicBool>,
-  handle: Option<JoinHandle<()>>,
+
+  fn cancel(&self, id: TaskId) {
+    let q = self.lock();
+    if let Some(entry) = q.active.iter().find(|entry| entry.id == id) {
+      entry.cancellation.0.store(true, Ordering::Release);
+      if !entry.acquired {
+        self.monitor.notify_one();
+      }
+    }
+  }
 }
 /// Bounded worker pool with a dedicated deadline monitor.
 pub struct AsyncRuntime<E> {
   pool: Arc<Pool<E>>,
   event_rx: Receiver<E>,
-  workers: Vec<JoinHandle<()>>,
+  wake_handle: WakeHandle,
+  wake_rx: Receiver<()>,
+  workers: Vec<JoinableThread>,
+  shutdown_started: bool,
   managed_threads: HashMap<ManagedThreadId, ManagedThread>,
   next_thread_id: u64,
 }
 impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
   /// Start the default eight workers.
+  ///
+  /// # Panics
+  /// Panic if the OS cannot create a worker or monitor thread.
   pub fn new() -> Self {
     Self::with_worker_count(DEFAULT_WORKERS)
   }
   /// Start a pool with at least one worker.
+  ///
+  /// # Panics
+  /// Panic if the OS cannot create a worker or monitor thread.
   pub fn with_worker_count(count: usize) -> Self {
     Self::with_budget(count, WAIT_BUDGET)
   }
   /// Override the waiting budget for controlled tests.
+  ///
+  /// # Panics
+  /// Panic if the thread count exceeds addressable capacity or the OS cannot create a thread.
   pub fn with_budget(count: usize, budget: Duration) -> Self {
     let count = count.max(1);
-    let (events, event_rx) = crossbeam_channel::bounded(2048);
+    let (events, event_rx) = bounded(2048);
+    let (notify, wake_rx) = bounded(1);
+    let wake_handle = WakeHandle(Some(notify));
+    let emitter = TaskEmitter::new(events, wake_handle.clone());
     let pool = Arc::new(Pool {
       queue: Mutex::new(Queue {
         closed: false,
         active: VecDeque::new(),
         recent: VecDeque::new(),
-        undelivered: VecDeque::new(),
       }),
       wake: Condvar::new(),
+      monitor: Condvar::new(),
       next: AtomicU64::new(1),
       capacity: count + WAITING_LIMIT,
       budget,
-      events,
       barrier: WriteBarrier::new(),
-      cancelled: Default::default(),
+      emitter,
     });
     let mut runtime = Self {
       pool,
       event_rx,
+      wake_handle,
+      wake_rx,
       workers: vec![],
+      shutdown_started: false,
       managed_threads: HashMap::new(),
       next_thread_id: 1,
     };
     for i in 0..=count {
       let pool = runtime.pool.clone();
-      runtime
-        .workers
-        .push(thread::spawn(move || worker_loop(pool, i == count)));
+      let monitor = i == count;
+      let name = if monitor {
+        "tg-async-monitor".to_owned()
+      } else {
+        format!("tg-async-worker-{i}")
+      };
+      runtime.workers.push(JoinableThread::spawn(name, move || {
+        worker_loop(pool, monitor)
+      }));
     }
     runtime
   }
@@ -429,7 +457,7 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
       if q.closed {
         return Err(Rejection::Closed);
       }
-      if q.active.len() + q.undelivered.len() >= pool.capacity {
+      if q.active.len() + pool.emitter.overflow().len() >= pool.capacity {
         return Err(Rejection::Full);
       }
       if bytes > BYTE_LIMIT - q.active.iter().map(|e| e.bytes).sum::<usize>() {
@@ -447,10 +475,11 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
         ready: None,
         started: None,
         job: None,
-        image: false,
+        lane: TaskLane::Io,
+        cancellation: TaskCancellation::default(),
         target: None,
       });
-      pool.wake.notify_all();
+      pool.monitor.notify_one();
       let weak = weak.clone();
       Ok(Reservation(Arc::new(Lease {
         id,
@@ -460,10 +489,6 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
             let mut q = pool.lock();
             q.active
               .retain(|e| e.id != id || e.job.is_some() || e.acquired);
-            if !q.active.iter().any(|e| e.id == id) {
-              clear_cancelled(&pool.cancelled, id);
-            }
-            pool.wake.notify_all();
           }
         }),
       })))
@@ -479,11 +504,11 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
     self.submit_reserved(lease, job);
     Ok(id)
   }
-  /// Submit a host job, reporting rejection to legacy event consumers.
+  /// Submit a host job, reporting rejection as an ordered failure event.
   pub fn submit(&self, job: impl AsyncJob<E>) -> TaskId {
     self.try_submit(job).unwrap_or_else(|reason| {
       let id = TaskId(self.pool.next.fetch_add(1, Ordering::Relaxed));
-      let _ = self.pool.events.try_send(
+      self.pool.emitter.emit(
         TaskStatusEvent::Failed {
           id,
           error: format!("admission failed: {reason:?}"),
@@ -497,7 +522,7 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
   pub fn submit_reserved(&self, lease: Reservation, job: impl AsyncJob<E>) {
     let id = lease.id();
     let target = job.write_target(id);
-    let image = job.is_image_decode();
+    let lane = job.lane();
     let delay = job.delay();
     let mut q = self.pool.lock();
     if lease.0.pool != Arc::as_ptr(&self.pool) as usize {
@@ -531,10 +556,10 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
     }
     e.operation = Some(std::any::type_name_of_val(&job));
     e.target = target.map(|t| t.0);
-    e.image = image;
+    e.lane = lane;
     e.ready = delay.and_then(|d| Instant::now().checked_add(d));
     e.job = Some(Box::new(job));
-    self.pool.wake.notify_all();
+    self.pool.wake.notify_one();
   }
   /// Return the write tracker.
   pub fn write_barrier(&self) -> WriteBarrier {
@@ -568,16 +593,7 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
   }
   /// Signal a live task without retaining stale cancellation records.
   pub fn cancel_task(&self, id: TaskId) {
-    let q = self.pool.lock();
-    if q.active.iter().any(|e| e.id == id) {
-      self
-        .pool
-        .cancelled
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id);
-      self.pool.wake.notify_all();
-    }
+    self.pool.cancel(id);
   }
   /// Request cancellation for each supplied asynchronous task identifier.
   pub fn cancel_tasks(&self, ids: impl IntoIterator<Item = TaskId>) {
@@ -585,80 +601,55 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
       self.cancel_task(id);
     }
   }
-
-  /// Drain the completion events currently available from background workers.
-  pub fn poll_events(&self) -> Vec<E> {
-    let mut q = self.pool.lock();
-    let mut events = q.undelivered.drain(..).collect::<Vec<_>>();
-    events.extend(self.event_rx.try_iter());
-    events
-  }
-
-  /// Return a sender connected to the executor's completion-event queue.
-  pub fn event_sender(&self) -> Sender<E> {
-    self.pool.events.clone()
-  }
-
-  /// Start a listener thread whose stop signal and join handle are owned by the executor.
-  pub fn spawn_managed_listener<F>(&mut self, joinable: bool, start: F) -> ManagedThreadId
-  where
-    F: FnOnce(Sender<E>, Arc<AtomicBool>) -> JoinHandle<()> + Send + 'static,
-  {
-    let id = ManagedThreadId(self.next_thread_id);
-    self.next_thread_id += 1;
-
-    let stop = Arc::new(AtomicBool::new(false));
-    let handle = start(self.pool.events.clone(), stop.clone());
-    let handle = joinable.then_some(handle);
-
-    self
-      .managed_threads
-      .insert(id, ManagedThread { stop, handle });
-
-    id
-  }
 }
 
 impl<E> AsyncRuntime<E> {
-  /// Signal and join every managed listener thread.
-  pub fn stop_all_managed_threads(&mut self) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    for thread in self.managed_threads.values() {
-      thread.stop.store(true, Ordering::Release);
-    }
-    let mut ok = true;
-    let mut unfinished = Vec::new();
-    for (id, mut listener) in self.managed_threads.drain() {
-      if let Some(handle) = listener.handle.take() {
-        while !handle.is_finished() && Instant::now() < deadline {
-          thread::sleep(Duration::from_millis(2))
-        }
-        if handle.is_finished() {
-          ok &= handle.join().is_ok();
-        } else {
-          ok = false;
-          listener.handle = Some(handle);
-          unfinished.push((id, listener));
-        }
-      }
-    }
-    self.managed_threads.extend(unfinished);
-    ok
+  /// Drain the main channel followed by its later overflow under one delivery lock.
+  pub fn poll_events(&self) -> Vec<E> {
+    let mut overflow = self.pool.emitter.overflow();
+    let mut events = Vec::with_capacity(self.event_rx.len() + overflow.len());
+    events.extend(self.event_rx.try_iter());
+    events.extend(overflow.drain(..));
+    events
   }
+
+  /// Return an ordered event producer for a service running outside the pool.
+  pub fn task_emitter(&self) -> TaskEmitter<E> {
+    self.pool.emitter.clone()
+  }
+
+  /// Return the shared notification handle for this runtime's host thread.
+  pub fn wake_handle(&self) -> WakeHandle {
+    self.wake_handle.clone()
+  }
+
+  /// Wait for queued events, a pending wake or the supplied monotonic deadline.
+  pub fn wait_until(&self, deadline: Instant) {
+    self.wait_timeout(deadline.saturating_duration_since(Instant::now()));
+  }
+
+  /// Wait at most the specified time for a notification or an available event.
+  pub fn wait_timeout(&self, timeout: Duration) {
+    if self.event_rx.is_empty() && self.pool.emitter.overflow().is_empty() {
+      let _ = self.wake_rx.recv_timeout(timeout);
+    } else {
+      let _ = self.wake_rx.try_recv();
+    }
+  }
+
   /// Stop accepting requests and ask workers to cancel non-write tasks.
   pub fn stop_admission(&self) {
     let mut q = self.pool.lock();
+    if q.closed {
+      return;
+    }
     q.closed = true;
-    let mut cancelled = self
-      .pool
-      .cancelled
-      .lock()
-      .unwrap_or_else(|e| e.into_inner());
     for e in &q.active {
       if e.target.is_none() {
-        cancelled.insert(e.id);
+        e.cancellation.0.store(true, Ordering::Release);
       }
     }
+    self.pool.monitor.notify_one();
     self.pool.wake.notify_all();
   }
   /// Stop threads with one bounded join deadline.
@@ -668,16 +659,17 @@ impl<E> AsyncRuntime<E> {
 
   /// Stop workers without extending the host shutdown deadline.
   pub fn shutdown_until(&mut self, end: Instant) -> bool {
+    self.shutdown_started = true;
     self.stop_admission();
-    let mut ok = self.stop_all_managed_threads();
-    while let Some(handle) = self.workers.pop() {
-      while !handle.is_finished() && Instant::now() < end {
-        if self.event_rx.is_full() {
-          for _ in self.event_rx.try_iter().take(256) {}
+    let mut ok = self.stop_all_managed_threads_until(end);
+    for worker in std::mem::take(&mut self.workers) {
+      match worker.join_until(end) {
+        Ok(joined) => ok &= joined,
+        Err(worker) => {
+          self.workers.push(worker);
+          ok = false;
         }
-        thread::sleep(Duration::from_millis(2));
       }
-      ok &= handle.is_finished() && handle.join().is_ok();
     }
     ok
   }
@@ -690,20 +682,23 @@ impl<E: From<TaskStatusEvent> + Send + 'static> Default for AsyncRuntime<E> {
 
 impl<E> Drop for AsyncRuntime<E> {
   fn drop(&mut self) {
-    self.shutdown();
+    if !self.shutdown_started {
+      self.shutdown();
+    }
   }
 }
 
 fn worker_loop<E: From<TaskStatusEvent> + Send + 'static>(pool: Arc<Pool<E>>, monitor: bool) {
+  let wake = if monitor { &pool.monitor } else { &pool.wake };
   loop {
-    let (id, job, mut state) = {
+    let (id, job, cancellation, mut state) = {
       let mut q = pool.lock();
       loop {
         let now = Instant::now();
-        let images = q
+        let running_compute = q
           .active
           .iter()
-          .filter(|e| e.started.is_some() && e.image)
+          .filter(|e| e.started.is_some() && e.lane == TaskLane::Compute)
           .count();
         let mut next = None;
         let mut until = None::<Instant>;
@@ -711,7 +706,7 @@ fn worker_loop<E: From<TaskStatusEvent> + Send + 'static>(pool: Arc<Pool<E>>, mo
           if e.acquired {
             continue;
           }
-          if (q.closed && e.target.is_none()) || is_cancelled(&pool.cancelled, e.id) {
+          if (q.closed && e.target.is_none()) || e.cancellation.is_cancelled() {
             next = Some((index, TaskState::Cancelled));
             break;
           }
@@ -719,14 +714,20 @@ fn worker_loop<E: From<TaskStatusEvent> + Send + 'static>(pool: Arc<Pool<E>>, mo
             next = Some((index, TaskState::Expired));
             break;
           }
-          let due = e.ready.unwrap_or(e.deadline);
-          if due > now {
+          let due = if monitor {
+            e.ready.is_none().then_some(e.deadline)
+          } else {
+            e.ready
+          };
+          if let Some(due) = due
+            && due > now
+          {
             until = Some(until.map_or(due, |d| d.min(due)));
           }
           if monitor
             || e.job.is_none()
             || e.ready.is_some_and(|at| at > now)
-            || e.image && images >= 4
+            || e.lane == TaskLane::Compute && running_compute >= COMPUTE_LIMIT
           {
             continue;
           }
@@ -743,33 +744,38 @@ fn worker_loop<E: From<TaskStatusEvent> + Send + 'static>(pool: Arc<Pool<E>>, mo
           break;
         }
         if let Some((i, state)) = next {
+          // Hand off the timer wait when the worker tracking it takes other work.
+          if !monitor
+            && q
+              .active
+              .iter()
+              .enumerate()
+              .any(|(j, entry)| j != i && !entry.acquired && entry.ready.is_some())
+          {
+            pool.wake.notify_one();
+          }
           let e = &mut q.active[i];
           e.acquired = true;
           e.started = (state == TaskState::Running).then_some(now);
-          break (e.id, e.job.take(), state);
+          break (e.id, e.job.take(), e.cancellation.clone(), state);
         }
         if q.closed && (!monitor || q.active.iter().all(|e| e.acquired)) {
           return;
         }
         q = if let Some(t) = until {
-          pool
-            .wake
+          wake
             .wait_timeout(q, t.saturating_duration_since(Instant::now()))
             .unwrap_or_else(|e| e.into_inner())
             .0
         } else {
-          pool.wake.wait(q).unwrap_or_else(|e| e.into_inner())
+          wake.wait(q).unwrap_or_else(|e| e.into_inner())
         };
       }
-    };
-    let cancellation = TaskCancellation {
-      task_id: id,
-      cancelled: pool.cancelled.clone(),
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       let Some(job) = job else { return Ok(()) };
       if state == TaskState::Cancelled {
-        job.cancelled_before_start(id, &pool.events);
+        job.cancelled_before_start(id, &pool.emitter);
         return Ok(());
       }
       if state == TaskState::Expired {
@@ -777,7 +783,7 @@ fn worker_loop<E: From<TaskStatusEvent> + Send + 'static>(pool: Arc<Pool<E>>, mo
       }
       pool.barrier.start(id);
       let own = job.reports_own_cancellation();
-      let result = job.run(id, &pool.events, &cancellation);
+      let result = job.run(id, &pool.emitter, &cancellation);
       if cancellation.is_cancelled() && (!own || result.is_err()) {
         state = TaskState::Cancelled;
       }
@@ -808,30 +814,21 @@ fn worker_loop<E: From<TaskStatusEvent> + Send + 'static>(pool: Arc<Pool<E>>, mo
     pool.complete(id, state, event.into());
   }
 }
-fn is_cancelled(cancelled_tasks: &Arc<Mutex<HashSet<TaskId>>>, id: TaskId) -> bool {
-  cancelled_tasks
-    .lock()
-    .unwrap_or_else(|poison| poison.into_inner())
-    .contains(&id)
-}
 
-fn clear_cancelled(cancelled_tasks: &Arc<Mutex<HashSet<TaskId>>>, id: TaskId) {
-  cancelled_tasks
-    .lock()
-    .unwrap_or_else(|poison| poison.into_inner())
-    .remove(&id);
-}
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod scheduling {
   use super::*;
-  use crossbeam_channel::bounded;
+  use crossbeam_channel::Sender;
+  use std::thread;
   struct Block(Sender<()>, Receiver<()>);
   impl AsyncJob<TaskStatusEvent> for Block {
     fn run(
       self: Box<Self>,
       _: TaskId,
-      _: &Sender<TaskStatusEvent>,
+      _: &TaskEmitter<TaskStatusEvent>,
       _: &TaskCancellation,
     ) -> Result<(), String> {
       self.0.send(()).unwrap();
@@ -847,7 +844,7 @@ mod scheduling {
     fn run(
       self: Box<Self>,
       _: TaskId,
-      _: &Sender<TaskStatusEvent>,
+      _: &TaskEmitter<TaskStatusEvent>,
       _: &TaskCancellation,
     ) -> Result<(), String> {
       assert!(!self.0, "injected panic");
@@ -907,11 +904,8 @@ mod scheduling {
   #[test]
   fn full_event_buffer_does_not_block_waiting_deadlines() {
     let runtime = AsyncRuntime::<TaskStatusEvent>::with_budget(1, Duration::from_millis(100));
-    let sender = runtime.event_sender();
-    while sender
-      .try_send(TaskStatusEvent::Finished { id: TaskId(0) })
-      .is_ok()
-    {}
+    let sender = runtime.task_emitter();
+    while sender.try_emit_progress(TaskStatusEvent::Finished { id: TaskId(0) }) {}
     let (ready, started) = bounded(1);
     let (release, stop) = bounded(1);
     runtime.try_submit(Block(ready, stop)).unwrap();
@@ -974,6 +968,7 @@ mod scheduling {
   fn lease_rollback_panic_and_bounded_history() {
     let runtime = AsyncRuntime::with_worker_count(1);
     let lease = runtime.admission().reserve(BYTE_LIMIT).unwrap();
+    let token = Arc::downgrade(&runtime.pool.lock().active[0].cancellation.0);
     assert_eq!(
       runtime.admission().reserve(1).unwrap_err(),
       Rejection::Bytes
@@ -1000,7 +995,7 @@ mod scheduling {
     }
     assert!(runtime.pool.lock().active.is_empty());
     assert_eq!(runtime.pool.lock().recent.len(), 128);
-    assert!(runtime.pool.cancelled.lock().unwrap().is_empty());
+    assert!(token.upgrade().is_none());
     assert!(!runtime.write_barrier().has_pending_writes());
   }
 }

@@ -72,7 +72,7 @@
 | 有界运行时缓存/SLRU/会话回收 | `tg-core-cache` | `RuntimeCache`、条数与字节上限、受保护热区、owner 批量回收 |
 | 版本常量/API 需求表达式 | `tg-core-version` | 版本常量与 `ApiVersion::matches` |
 | 安全相对路径/根目录约束 | `tg-core-sandbox-path` | `SafeRelativePath`、`resolve_sandbox_path` |
-| 后台线程池/取消/写屏障 | `tg-service-async` | `AsyncRuntime` 与 `WriteBarrier` |
+| 后台线程池/跨源唤醒/取消/写屏障 | `tg-service-async` | `AsyncRuntime`、`WakeHandle`、`WakeChannel`、`TaskHandle` 与 `WriteBarrier` |
 | 系统剪贴板 | `tg-service-clipboard` | `ClipboardService`，不可用降级 |
 | 键盘/鼠标/焦点监听 | `tg-service-input` | `InputService` 与监听线程 |
 | 系统输入法/IME 限制恢复 | `tg-service-input-method` | `InputMethodService`、`ImPolicy` |
@@ -263,9 +263,9 @@
 - **路径**：crates/service/async
 - **内部依赖**：无
 - **独立冒烟**：async_smoke
-- **定位**：后台任务工作池、准入/取消/超时、完成事件、受管监听线程与关机写屏障。
-- **核心公开能力**：`AsyncRuntime`、`AsyncJob`、`TaskId`、`ManagedThreadId`、`TaskCancellation`、`TaskState`、`TaskStatusEvent`、`Rejection`、`Admission`、`Reservation`、`TaskInfo`、`WriteBarrier`、`WriteBarrierSnapshot`、`EventSink`。
-- **明确不负责**：异步 I/O 引擎、任务持久化、跨进程通信、调度公平性保证。
+- **定位**：按通用负载隔离的后台工作池、跨源主循环唤醒、独立实时唤醒通道、有序事件发射、一次性结果句柄、具名受管线程与关机写屏障。
+- **核心公开能力**：`AsyncRuntime`、`AsyncJob`、`TaskLane`、`TaskId`、`ManagedThreadId`、`ManagedThreadPolicy`、`StopSignal`、`TaskCancellation`、`TaskEmitter`、`TaskHandle`、`WakeHandle`、`WakeChannel`、`TaskState`、`TaskStatusEvent`、`Rejection`、`Admission`、`Reservation`、`TaskInfo`、`WriteBarrier`、`WriteBarrierSnapshot`。
+- **明确不负责**：异步 I/O 引擎、上层业务语义、任务持久化、跨进程通信、调度公平性保证。
 
 ### `tg-service-clipboard`
 - **类型**：service
@@ -281,8 +281,8 @@
 - **路径**：crates/service/input
 - **内部依赖**：`tg-core-input`、`tg-core-log`、`tg-service-async`、`tg-service-log`
 - **独立冒烟**：input_smoke
-- **定位**：管理键盘/鼠标/焦点/系统事件、动作映射与终端监听线程。
-- **核心公开能力**：`InputService`、`InputNotification`、`CommittedTextEvent`、`InputListenerError`、动作映射与输入事件查询接口。
+- **定位**：管理键盘/鼠标/焦点/系统事件、独立实时唤醒队列、动作映射与终端监听线程。
+- **核心公开能力**：`InputService`、`with_wake_handle`、`drain_listener_errors`、`InputNotification`、`CommittedTextEvent`、`InputListenerError`、动作映射与输入事件查询接口。
 - **明确不负责**：宿主 UI 路由、焦点绘制、文本输入控件编辑语义。
 
 ### `tg-service-input-method`

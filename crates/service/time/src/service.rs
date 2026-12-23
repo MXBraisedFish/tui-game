@@ -8,8 +8,9 @@ use super::objects::{
   TimeObjects, Timer, TimerEvent, TimerId, TimerMode, TimerOptions, TimerState,
 };
 
-use crossbeam_channel::Sender;
-use tg_service_async::{AsyncJob, AsyncRuntime, TaskCancellation, TaskId, TaskStatusEvent};
+use tg_service_async::{
+  AsyncJob, AsyncRuntime, TaskCancellation, TaskEmitter, TaskId, TaskStatusEvent,
+};
 
 /// The inputs of an asynchronous sleep operation.
 ///
@@ -44,10 +45,10 @@ impl<E: From<TimeAsyncEvent> + Send + 'static> AsyncJob<E> for SleepTask {
   fn run(
     self: Box<Self>,
     id: TaskId,
-    events: &Sender<E>,
+    events: &TaskEmitter<E>,
     _cancellation: &TaskCancellation,
   ) -> Result<(), String> {
-    let _ = events.send(
+    events.emit(
       TimeAsyncEvent::SleepFinished {
         task_id: id,
         callback: self.callback,

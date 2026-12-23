@@ -2,13 +2,12 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::host_engine::app::{BootOutput, EngineEvent, EngineServices, RuntimeWorld};
 use crate::host_engine::core::{HostFault, HostFaultDomain, catch_host_fault, with_fault_domain};
 use crate::host_engine::services::{
-  HOST_VERSION, HostLogMessage, LayerBand, LayerGroupId, LogSource, PackageEvent,
+  HOST_VERSION, HostLogMessage, Key, LayerBand, LayerGroupId, LogSource, PackageEvent,
 };
 use crate::host_engine::ui::{BootLoadingUi, BootProgress, BootStage};
 
@@ -168,7 +167,14 @@ fn prepare_supervised(
   log_stage_complete(services, BootStage::Runtime);
   present_progress(services, BootProgress::ready())?;
   log_stage_complete(services, BootStage::Ready);
-  thread::sleep(Duration::from_millis(80));
+  let ready_until = Instant::now() + Duration::from_millis(80);
+  while Instant::now() < ready_until {
+    services.async_runtime.wait_until(ready_until);
+    services.log_input_errors();
+    services
+      .engine_events
+      .extend(services.async_runtime.poll_events());
+  }
   Ok(())
 }
 
@@ -176,9 +182,9 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
   let mut scanned = 0usize;
   let mut total = 0usize;
   let mut finished = false;
-  let deadline = std::time::Instant::now() + Duration::from_secs(30);
+  let deadline = Instant::now() + Duration::from_secs(30);
   while !finished {
-    if std::time::Instant::now() >= deadline {
+    if Instant::now() >= deadline {
       return Err(HostFault::error(
         HostFaultDomain::Boot,
         services
@@ -186,12 +192,14 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
           .get_runtime_text("boot_loading", "boot_loading.scan_timeout"),
       ));
     }
-    present_progress(services, BootProgress::package(scanned, total))?;
+    services.log_input_errors();
+    services.input.begin_frame();
+    services.input.poll();
+    if services.input.was_pressed(Key::Fn(4)) {
+      return Ok(false);
+    }
     for event in services.async_runtime.poll_events() {
       match event {
-        EngineEvent::InputKey(key) if key.key == crate::host_engine::services::Key::Fn(4) => {
-          return Ok(false);
-        }
         EngineEvent::Package(event) => {
           let Some(event) = services
             .package
@@ -223,7 +231,8 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
       }
     }
     if !finished {
-      thread::sleep(Duration::from_millis(16));
+      present_progress(services, BootProgress::package(scanned, total))?;
+      services.async_runtime.wait_until(deadline);
     }
   }
   present_progress(services, BootProgress::package(total, total))?;

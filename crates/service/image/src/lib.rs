@@ -96,12 +96,13 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use blake3::Hasher;
-use crossbeam_channel::Sender;
 use image::{GenericImageView, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use tg_core_atomic_fs::atomic_write;
 use tg_core_version::IMAGE_CACHE_FORMAT_VERSION;
-use tg_service_async::{AsyncJob, AsyncRuntime, TaskCancellation, TaskId, TaskStatusEvent};
+use tg_service_async::{
+  AsyncJob, AsyncRuntime, TaskCancellation, TaskEmitter, TaskId, TaskLane, TaskStatusEvent,
+};
 
 /// Configuration values controlling image convert behavior.
 ///
@@ -278,13 +279,13 @@ pub enum ImageEvent {
 }
 
 impl<E: From<ImageEvent> + Send + 'static> AsyncJob<E> for ImageTask {
-  fn is_image_decode(&self) -> bool {
-    true
+  fn lane(&self) -> TaskLane {
+    TaskLane::Compute
   }
   fn run(
     self: Box<Self>,
     task_id: TaskId,
-    events: &Sender<E>,
+    events: &TaskEmitter<E>,
     cancellation: &TaskCancellation,
   ) -> Result<(), String> {
     match *self {
@@ -293,7 +294,7 @@ impl<E: From<ImageEvent> + Send + 'static> AsyncJob<E> for ImageTask {
         let mut service = ImageService::new(cache_dir);
         match service.convert_cancellable(params, Some(cancellation)) {
           Ok(Some(output)) if !cancellation.is_cancelled() => {
-            let _ = events.send(ImageEvent::ConvertFinished { task_id, output }.into());
+            events.emit(ImageEvent::ConvertFinished { task_id, output }.into());
             Ok(())
           }
           Ok(Some(_)) | Ok(None) => Ok(()),
@@ -301,7 +302,7 @@ impl<E: From<ImageEvent> + Send + 'static> AsyncJob<E> for ImageTask {
             if cancellation.is_cancelled() {
               return Ok(());
             }
-            let _ = events.send(
+            events.emit(
               ImageEvent::Failed {
                 task_id,
                 code: error.code,
@@ -1529,7 +1530,7 @@ mod tests {
     let fixture = TestImage::new();
     let cancellation = TaskCancellation::new(TaskId(42));
     cancellation.cancel();
-    let (sender, receiver) = crossbeam_channel::unbounded::<ImageEvent>();
+    let runtime = AsyncRuntime::<TestEvent>::with_worker_count(1);
     let task = Box::new(ImageTask::Convert {
       params: ImageConvertParams {
         image_path: fixture.path.to_string_lossy().into_owned(),
@@ -1539,9 +1540,9 @@ mod tests {
     });
 
     task
-      .run(TaskId(42), &sender, &cancellation)
+      .run(TaskId(42), &runtime.task_emitter(), &cancellation)
       .expect("cancelled conversions finish without reporting a failure");
-    assert!(receiver.try_recv().is_err());
+    assert!(runtime.poll_events().is_empty());
   }
 
   #[test]

@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use super::async_runtime::EngineEvent;
-use crate::host_engine::services::{ExportAsyncEvent, MouseEventKind, SystemEvent, TaskId};
+use crate::host_engine::services::{ExportAsyncEvent, TaskId};
 
 fn progress_task(event: &EngineEvent) -> Option<TaskId> {
   match event {
@@ -27,20 +27,12 @@ impl EngineEventQueue {
 
   /// Append an owned completion event to the delivery queue.
   pub fn push(&mut self, event: EngineEvent) {
-    if let EngineEvent::System(SystemEvent::Mouse(mouse)) = &event
-      && mouse.kind == MouseEventKind::Move
-      && matches!(self.events.back(),Some(EngineEvent::System(SystemEvent::Mouse(previous))) if previous.kind==MouseEventKind::Move)
-    {
-      self.events.pop_back();
-    }
     self.events.push_back(event);
   }
 
   /// Append completion events in the order supplied by the iterator.
   pub fn extend(&mut self, events: impl IntoIterator<Item = EngineEvent>) {
-    for event in events {
-      self.push(event);
-    }
+    self.events.extend(events);
   }
 
   /// Return the current drain.

@@ -31,23 +31,22 @@ fn exception_page_accepts_terminal_escape_and_times_out_without_input() {
   ));
   std::fs::create_dir(&root).unwrap();
   let mut services = EngineServices::for_test(root.clone());
-  let sender = services.async_runtime.event_sender();
-  sender
-    .send(EngineEvent::Task(
+  services
+    .async_runtime
+    .task_emitter()
+    .emit(EngineEvent::Task(
       tg_service_async::TaskStatusEvent::Finished {
         id: tg_service_async::TaskId(7),
       },
-    ))
-    .unwrap();
-  sender
-    .send(EngineEvent::System(SystemEvent::TerminalKey(
-      TerminalKeyEvent {
-        code: TerminalKeyCode::Esc,
-        ctrl: false,
-        shift: false,
-      },
-    )))
-    .unwrap();
+    ));
+  services.input.queue_system_event(
+    SystemEvent::TerminalKey(TerminalKeyEvent {
+      code: TerminalKeyCode::Esc,
+      ctrl: false,
+      shift: false,
+    }),
+    &mut services.log,
+  );
 
   let mut world = RuntimeWorld::new();
   let start = Instant::now();

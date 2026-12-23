@@ -58,7 +58,6 @@ pub fn close(
   cleanup.run(HostFaultDomain::Shutdown, || {
     services.async_runtime.stop_admission()
   });
-  cleanup.require(|| services.async_runtime.stop_all_managed_threads());
 
   if let Some(barrier) = &write_barrier {
     cleanup.require(|| {
@@ -79,9 +78,7 @@ pub fn close(
     });
   }
   cleanup.require(|| {
-    let stopped = services
-      .async_runtime
-      .shutdown_until(deadline.min(Instant::now() + Duration::from_secs(2)));
+    let stopped = services.async_runtime.shutdown_until(deadline);
     if !stopped {
       let _ = writeln!(
         io::stderr(),

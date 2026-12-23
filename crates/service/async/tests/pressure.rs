@@ -1,13 +1,14 @@
-//! Exercise admission and decoder isolation with actual retained buffers and controlled workers.
+//! Exercise admission and compute isolation with actual retained buffers and controlled workers.
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::time::{Duration, Instant};
 use tg_service_async::{
-  AsyncJob, AsyncRuntime, BYTE_LIMIT, Rejection, TaskCancellation, TaskId, TaskStatusEvent,
+  AsyncJob, AsyncRuntime, BYTE_LIMIT, Rejection, TaskCancellation, TaskEmitter, TaskId, TaskLane,
+  TaskStatusEvent,
 };
 
 struct Payload {
   bytes: Vec<u8>,
-  decoder: bool,
+  lane: TaskLane,
   started: Sender<TaskId>,
   gate: Receiver<()>,
 }
@@ -16,13 +17,13 @@ impl AsyncJob<TaskStatusEvent> for Payload {
   fn retained_bytes(&self) -> usize {
     self.bytes.len()
   }
-  fn is_image_decode(&self) -> bool {
-    self.decoder
+  fn lane(&self) -> TaskLane {
+    self.lane
   }
   fn run(
     self: Box<Self>,
     id: TaskId,
-    _: &Sender<TaskStatusEvent>,
+    _: &TaskEmitter<TaskStatusEvent>,
     _: &TaskCancellation,
   ) -> Result<(), String> {
     self.started.send(id).unwrap();
@@ -33,12 +34,12 @@ impl AsyncJob<TaskStatusEvent> for Payload {
 }
 
 #[test]
-fn decoder_slots_do_not_block_file_work_and_byte_capacity_is_reusable() {
+fn compute_slots_do_not_block_io_and_byte_capacity_is_reusable() {
   let runtime = AsyncRuntime::<TaskStatusEvent>::new();
   let (started, events) = bounded(64);
   let (release, gate) = bounded(64);
-  let job = |decoder, bytes| Payload {
-    decoder,
+  let job = |lane, bytes| Payload {
+    lane,
     bytes: vec![1; bytes],
     started: started.clone(),
     gate: gate.clone(),
@@ -46,17 +47,20 @@ fn decoder_slots_do_not_block_file_work_and_byte_capacity_is_reusable() {
   let mib = 1024 * 1024;
   let mut ids = Vec::new();
   for _ in 0..8 {
-    ids.push(runtime.try_submit(job(true, 1024)).unwrap());
+    ids.push(runtime.try_submit(job(TaskLane::Compute, 1024)).unwrap());
   }
   for _ in 0..31 {
-    ids.push(runtime.try_submit(job(false, mib)).unwrap());
+    ids.push(runtime.try_submit(job(TaskLane::Io, mib)).unwrap());
   }
   let running: Vec<_> = (0..8)
     .map(|_| events.recv_timeout(Duration::from_secs(2)).unwrap())
     .collect();
   assert_eq!(running.iter().filter(|id| ids[..8].contains(id)).count(), 4);
-  assert_eq!(runtime.try_submit(job(false, mib)), Err(Rejection::Bytes));
-  let last = runtime.try_submit(job(false, mib - 8192)).unwrap();
+  assert_eq!(
+    runtime.try_submit(job(TaskLane::Io, mib)),
+    Err(Rejection::Bytes)
+  );
+  let last = runtime.try_submit(job(TaskLane::Io, mib - 8192)).unwrap();
   ids.push(last);
   assert_eq!(
     runtime.admission().reserve(1).unwrap_err(),
@@ -93,7 +97,7 @@ fn zero_wait_budget_always_expires_before_immediate_worker_start() {
       runtime
         .try_submit(Payload {
           bytes: vec![],
-          decoder: false,
+          lane: TaskLane::Io,
           started: started.clone(),
           gate: gate.clone(),
         })

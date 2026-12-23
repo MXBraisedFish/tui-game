@@ -39,10 +39,12 @@ pub use export::{ExportAsyncEvent, ExportService, ExportTask};
 pub use file::FileEvent;
 pub use i18n::{I18nService, LanguageRegistryEntry};
 pub use image::{ImageConvertParams, ImageEvent, ImageService};
+#[cfg(test)]
+pub use input::KeyEvent;
 pub use input::{
-  ActionMapEntry, CommittedTextEvent, InputActionEvent, InputListenerError, InputNotification,
-  InputService, Key, KeyEvent, KeyEventKind, KeyState, MouseButton, MouseEvent, MouseEventKind,
-  SystemEvent, TerminalKeyCode, format_key_display, key_token, translate_action_map,
+  ActionMapEntry, InputActionEvent, InputNotification, InputService, Key, KeyEventKind, KeyState,
+  MouseButton, MouseEvent, MouseEventKind, SystemEvent, TerminalKeyCode, format_key_display,
+  key_token, translate_action_map,
 };
 pub use layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
 pub use layout::{LayoutService, Rect, Size};

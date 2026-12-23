@@ -6,7 +6,6 @@ use std::sync::{
   Arc, Mutex,
   atomic::{AtomicBool, Ordering},
 };
-use std::thread;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
@@ -19,7 +18,7 @@ use crossterm::event::{
 use rdev::{Event, EventType, Key as RdevKey, listen};
 
 use tg_core_log::LogSource;
-use tg_service_async::AsyncRuntime;
+use tg_service_async::{AsyncRuntime, ManagedThreadPolicy, WakeChannel, WakeHandle};
 use tg_service_log::LogService;
 
 use tg_core_input::{
@@ -77,6 +76,7 @@ struct ActiveAction {
   registration: usize,
 }
 
+#[derive(Debug)]
 enum QueuedInput {
   Key(KeyEvent),
   Focus(FocusEvent),
@@ -85,17 +85,94 @@ enum QueuedInput {
   TerminalActivity,
 }
 
+// Listener clones share only the transport. All state transitions remain on the host.
+#[derive(Clone)]
+struct InputQueues {
+  input: WakeChannel<QueuedInput>,
+  system: WakeChannel<SystemEvent>,
+  errors: WakeChannel<InputListenerError>,
+  critical_input: Arc<Mutex<VecDeque<QueuedInput>>>,
+  critical_system: Arc<Mutex<VecDeque<SystemEvent>>>,
+  wake: WakeHandle,
+}
+
+impl InputQueues {
+  fn bind(&mut self, wake: WakeHandle) {
+    self.input.set_wake_handle(wake.clone());
+    self.system.set_wake_handle(wake.clone());
+    self.errors.set_wake_handle(wake.clone());
+    self.wake = wake;
+  }
+
+  fn push_input(&self, event: QueuedInput) -> bool {
+    match self.input.try_send(event) {
+      Ok(()) => true,
+      Err(
+        event @ (QueuedInput::Focus(_)
+        | QueuedInput::Key(KeyEvent {
+          kind: KeyEventKind::Release,
+          ..
+        })),
+      ) => {
+        self
+          .critical_input
+          .lock()
+          .unwrap_or_else(|e| e.into_inner())
+          .push_back(event);
+        self.wake.wake();
+        true
+      }
+      Err(_) => false,
+    }
+  }
+
+  fn push_system(&self, event: SystemEvent) -> bool {
+    match event {
+      SystemEvent::Focus(focus) => {
+        self.push_input(QueuedInput::Focus(focus));
+      }
+      SystemEvent::TerminalKey(key) => {
+        self.push_input(QueuedInput::TerminalKey(key));
+      }
+      SystemEvent::Mouse(mouse)
+        if matches!(mouse.kind, MouseEventKind::Press | MouseEventKind::Scroll) =>
+      {
+        self.push_input(QueuedInput::TerminalActivity);
+      }
+      _ => {}
+    }
+    match self.system.try_send(event) {
+      Ok(()) => true,
+      Err(
+        event @ (SystemEvent::Focus(_)
+        | SystemEvent::Mouse(MouseEvent {
+          kind: MouseEventKind::Release,
+          ..
+        })),
+      ) => {
+        self
+          .critical_system
+          .lock()
+          .unwrap_or_else(|e| e.into_inner())
+          .push_back(event);
+        self.wake.wake();
+        true
+      }
+      Err(_) => false,
+    }
+  }
+
+  fn report(&self, message: String) {
+    let _ = self.errors.try_send(InputListenerError(message));
+  }
+}
+
 /// The public entry point for input operations.
 pub struct InputService {
-  sender: Sender<QueuedInput>,
-  receiver: Receiver<QueuedInput>,
+  queues: InputQueues,
   action_sender: Sender<InputActionEvent>,
   action_receiver: Receiver<InputActionEvent>,
-  system_sender: Sender<SystemEvent>,
-  system_receiver: Receiver<SystemEvent>,
-  critical_input: Mutex<VecDeque<QueuedInput>>,
   critical_actions: Mutex<VecDeque<InputActionEvent>>,
-  critical_system: Mutex<VecDeque<SystemEvent>>,
   pending_system_events: VecDeque<SystemEvent>,
   observed_system_events: VecDeque<SystemEvent>,
   key_listener_started: Arc<AtomicBool>,
@@ -128,20 +205,24 @@ pub struct InputService {
 impl InputService {
   /// Create an input service with its initial state.
   pub fn new() -> Self {
-    let (sender, receiver) = bounded(8192);
-    let (action_sender, action_receiver) = bounded(8192);
-    let (system_sender, system_receiver) = bounded(8192);
+    Self::with_wake_handle(WakeHandle::default())
+  }
 
+  /// Create input queues that wake the host even for directly injected events.
+  pub fn with_wake_handle(wake: WakeHandle) -> Self {
+    let (action_sender, action_receiver) = bounded(8192);
     Self {
-      sender,
-      receiver,
+      queues: InputQueues {
+        input: WakeChannel::bounded(8192, wake.clone()),
+        system: WakeChannel::bounded(8192, wake.clone()),
+        errors: WakeChannel::bounded(64, wake.clone()),
+        critical_input: Arc::default(),
+        critical_system: Arc::default(),
+        wake,
+      },
       action_sender,
       action_receiver,
-      system_sender,
-      system_receiver,
-      critical_input: Mutex::new(VecDeque::new()),
       critical_actions: Mutex::new(VecDeque::new()),
-      critical_system: Mutex::new(VecDeque::new()),
       pending_system_events: VecDeque::new(),
       observed_system_events: VecDeque::new(),
       key_listener_started: Arc::new(AtomicBool::new(false)),
@@ -172,40 +253,33 @@ impl InputService {
     }
   }
 
-  /// Start the global keyboard listener once and send observed key changes to the input queue.
-  pub fn start_key_listener<E>(&self, async_runtime: &mut AsyncRuntime<E>)
-  where
-    E: From<KeyEvent>
-      + From<InputListenerError>
-      + From<tg_service_async::TaskStatusEvent>
-      + Send
-      + 'static,
-  {
+  /// Start the global keyboard listener once and deliver directly to the input queue.
+  /// The native hook is detached because the backend cannot interrupt a blocking listen call.
+  pub fn start_key_listener<E>(&mut self, async_runtime: &mut AsyncRuntime<E>) {
     if self.key_listener_started.swap(true, Ordering::SeqCst) {
       return;
     }
-
+    self.queues.bind(async_runtime.wake_handle());
+    let queues = self.queues.clone();
     let active = self.key_listener_started.clone();
-    async_runtime.spawn_managed_listener(false, move |sender, stop| {
-      thread::spawn(move || {
-        let sender_for_callback = sender.clone();
+    async_runtime.spawn_managed_thread(
+      "tg-input-key",
+      ManagedThreadPolicy::Detached,
+      move |stop, _| {
+        let callback_queues = queues.clone();
         let callback = move |event: Event| {
-          if !stop.load(Ordering::Acquire)
+          if !stop.is_stopped()
             && let Some(key_event) = key_event_from_rdev(event)
-            && sender_for_callback.send(E::from(key_event)).is_err()
           {
-            // Stop the listener when the application no longer receives keyboard events.
+            callback_queues.push_input(QueuedInput::Key(key_event));
           }
         };
         if let Err(error) = listen(callback) {
           active.store(false, Ordering::Release);
-          let _ = sender.send(E::from(InputListenerError(format!(
-            "Global key listener failed to start: {err:?}",
-            err = error
-          ))));
+          queues.report(format!("Global key listener failed to start: {error:?}"));
         }
-      })
-    });
+      },
+    );
   }
 
   /// Restrict fallback terminal shortcut repeats to navigation keys for host pages.
@@ -218,170 +292,116 @@ impl InputService {
   }
 
   /// Start the terminal listener for key, mouse, resize, and focus events.
-  pub fn start_system_listener<E>(&self, async_runtime: &mut AsyncRuntime<E>)
-  where
-    E: From<KeyEvent>
-      + From<SystemEvent>
-      + From<CommittedTextEvent>
-      + From<InputListenerError>
-      + From<tg_service_async::TaskStatusEvent>
-      + Send
-      + 'static,
-  {
+  pub fn start_system_listener<E>(&mut self, async_runtime: &mut AsyncRuntime<E>) {
     if self.system_listener_started.swap(true, Ordering::SeqCst) {
       return;
     }
-
+    self.queues.bind(async_runtime.wake_handle());
+    let queues = self.queues.clone();
     let global = self.key_listener_started.clone();
     let restrict_repeats = self.restrict_terminal_shortcut_repeats.clone();
-    async_runtime.spawn_managed_listener(true, move |sender, stop| {
-      thread::spawn(move || {
+    async_runtime.spawn_managed_thread(
+      "tg-input-system",
+      ManagedThreadPolicy::Joinable,
+      move |stop, _| {
         let poll_interval = Duration::from_millis(50);
-        while !stop.load(Ordering::SeqCst) {
-          let has_event = match ct_event::poll(poll_interval) {
-            Ok(has) => has,
+        while !stop.is_stopped() {
+          match ct_event::poll(poll_interval) {
+            Ok(false) => continue,
+            Ok(true) if stop.is_stopped() => break,
+            Ok(true) => {}
             Err(error) => {
-              let _ = sender.send(E::from(InputListenerError(format!(
-                "Event poll error: {err}",
-                err = error
-              ))));
-              false
+              queues.report(format!("Event poll error: {error}"));
+              if stop.wait_timeout(poll_interval) {
+                break;
+              }
+              continue;
             }
+          }
+          let Ok(event) = ct_event::read() else {
+            continue;
           };
-          if has_event {
-            if let Ok(ct_event) = ct_event::read() {
-              match ct_event {
-                CtEvent::Key(key_event) => {
-                  if (key_event.kind == CtKeyEventKind::Press
-                    || key_event.kind == CtKeyEventKind::Repeat
-                      && (!restrict_repeats.load(Ordering::Acquire)
-                        || matches!(
-                          key_event.code,
-                          CtKeyCode::Up | CtKeyCode::Down | CtKeyCode::Left | CtKeyCode::Right
-                        )))
-                    && (!global.load(Ordering::Acquire) || key_event.code == CtKeyCode::F(4))
-                  {
-                    let key = match key_event.code {
-                      CtKeyCode::F(4) => Some(Key::Fn(4)),
-                      CtKeyCode::Enter => Some(Key::Enter),
-                      CtKeyCode::Esc => Some(Key::Esc),
-                      CtKeyCode::Up => Some(Key::Up),
-                      CtKeyCode::Down => Some(Key::Down),
-                      CtKeyCode::Left => Some(Key::Left),
-                      CtKeyCode::Right => Some(Key::Right),
-                      _ => None,
-                    };
-                    if let Some(key) = key {
-                      for kind in [KeyEventKind::Press, KeyEventKind::Release] {
-                        let _ = sender.send(E::from(KeyEvent { key, kind }));
-                      }
-                    }
-                  }
-                  if let Some(event) = committed_text_from_crossterm(key_event)
-                    && sender.send(E::from(event)).is_err()
-                  {
-                    break;
-                  }
-                  if let Some(event) = terminal_key_event_from_crossterm(key_event)
-                    && sender.send(E::from(event)).is_err()
-                  {
-                    break;
-                  }
-                }
-                CtEvent::Paste(text) => {
-                  if !text.is_empty() && sender.send(E::from(CommittedTextEvent { text })).is_err()
-                  {
-                    break;
-                  }
-                }
-                other_event => {
-                  if let Some(sys_event) = system_event_from_crossterm(other_event)
-                    && sender.send(E::from(sys_event)).is_err()
-                  {
-                    break;
+          match event {
+            CtEvent::Key(key_event) => {
+              if (key_event.kind == CtKeyEventKind::Press
+                || key_event.kind == CtKeyEventKind::Repeat
+                  && (!restrict_repeats.load(Ordering::Acquire)
+                    || matches!(
+                      key_event.code,
+                      CtKeyCode::Up | CtKeyCode::Down | CtKeyCode::Left | CtKeyCode::Right
+                    )))
+                && (!global.load(Ordering::Acquire) || key_event.code == CtKeyCode::F(4))
+              {
+                let key = match key_event.code {
+                  CtKeyCode::F(4) => Some(Key::Fn(4)),
+                  CtKeyCode::Enter => Some(Key::Enter),
+                  CtKeyCode::Esc => Some(Key::Esc),
+                  CtKeyCode::Up => Some(Key::Up),
+                  CtKeyCode::Down => Some(Key::Down),
+                  CtKeyCode::Left => Some(Key::Left),
+                  CtKeyCode::Right => Some(Key::Right),
+                  _ => None,
+                };
+                if let Some(key) = key {
+                  for kind in [KeyEventKind::Press, KeyEventKind::Release] {
+                    queues.push_input(QueuedInput::Key(KeyEvent { key, kind }));
                   }
                 }
               }
-            } else {
-              // An event may disappear between poll and read; retain the listener after a failed
-              // read.
+              if let Some(event) = committed_text_from_crossterm(key_event) {
+                queues.push_input(QueuedInput::Text(event));
+              }
+              if let Some(event) = terminal_key_event_from_crossterm(key_event) {
+                queues.push_system(event);
+              }
+            }
+            CtEvent::Paste(text) => {
+              if !text.is_empty() {
+                queues.push_input(QueuedInput::Text(CommittedTextEvent { text }));
+              }
+            }
+            other_event => {
+              if let Some(event) = system_event_from_crossterm(other_event) {
+                queues.push_system(event);
+              }
             }
           }
         }
-      })
-    });
+      },
+    );
+  }
+
+  /// Drain listener diagnostics without consuming keyboard or terminal input.
+  pub fn drain_listener_errors(&self) -> Vec<InputListenerError> {
+    self.queues.errors.try_iter().collect()
   }
 
   /// Queue a global key transition for application during input polling.
   pub fn queue_key_event(&self, event: KeyEvent, log: &mut LogService) {
-    let critical = event.kind == KeyEventKind::Release;
-    self.enqueue_input(QueuedInput::Key(event), critical, log, "queue_key_event");
+    if !self.queues.push_input(QueuedInput::Key(event)) {
+      log.warn_operation_failed(
+        LogSource::Input,
+        "queue_key_event",
+        "input_channel",
+        "channel unavailable or full",
+      );
+    }
   }
 
   /// Queue committed text in the same ordered journal as keys and focus boundaries.
   pub fn queue_committed_text(&self, event: CommittedTextEvent) {
-    let _ = self.sender.try_send(QueuedInput::Text(event));
+    self.queues.push_input(QueuedInput::Text(event));
   }
 
   /// Queue a terminal event while retaining its UI-consumption order.
   pub fn queue_system_event(&self, event: SystemEvent, log: &mut LogService) {
-    if let SystemEvent::Focus(focus) = event {
-      self.enqueue_input(QueuedInput::Focus(focus), true, log, "queue_focus_event");
-    }
-    if let SystemEvent::TerminalKey(key) = event {
-      let _ = self.sender.try_send(QueuedInput::TerminalKey(key));
-    }
-    if let SystemEvent::Mouse(mouse) = event
-      && matches!(mouse.kind, MouseEventKind::Press | MouseEventKind::Scroll)
-    {
-      let _ = self.sender.try_send(QueuedInput::TerminalActivity);
-    }
-    let critical = matches!(
-      event,
-      SystemEvent::Focus(_)
-        | SystemEvent::Mouse(MouseEvent {
-          kind: MouseEventKind::Release,
-          ..
-        })
-    );
-    match self.system_sender.try_send(event) {
-      Ok(()) => {}
-      Err(TrySendError::Full(event)) if critical => {
-        self
-          .critical_system
-          .lock()
-          .unwrap_or_else(|error| error.into_inner())
-          .push_back(event);
-      }
-      Err(_) => log.warn_operation_failed(
+    if !self.queues.push_system(event) {
+      log.warn_operation_failed(
         LogSource::Input,
         "queue_system_event",
         "input_channel",
         "channel unavailable or full",
-      ),
-    }
-  }
-
-  fn enqueue_input(
-    &self,
-    event: QueuedInput,
-    critical: bool,
-    log: &mut LogService,
-    operation: &str,
-  ) {
-    match self.sender.try_send(event) {
-      Ok(()) => {}
-      Err(TrySendError::Full(event)) if critical => self
-        .critical_input
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .push_back(event),
-      Err(_) => log.warn_operation_failed(
-        LogSource::Input,
-        operation,
-        "input_channel",
-        "channel unavailable or full",
-      ),
+      );
     }
   }
 
@@ -410,7 +430,7 @@ impl InputService {
   /// Drain unobserved system events without consuming the UI's delivery queue.
   pub fn drain_system_event_observations(&mut self, limit: usize) -> Vec<SystemEvent> {
     while self.pending_system_events.len() < limit {
-      let Ok(event) = self.system_receiver.try_recv() else {
+      let Some(event) = self.queues.system.try_recv() else {
         break;
       };
       self.pending_system_events.push_back(event);
@@ -482,11 +502,12 @@ impl InputService {
     if let Some(event) = self.pending_system_events.pop_front() {
       return Some(event);
     }
-    if let Ok(event) = self.system_receiver.try_recv() {
+    if let Some(event) = self.queues.system.try_recv() {
       self.observed_system_events.push_back(event);
       return Some(event);
     }
     self
+      .queues
       .critical_system
       .lock()
       .unwrap_or_else(|error| error.into_inner())
@@ -540,11 +561,12 @@ impl InputService {
 
   /// Drain queued global keyboard transitions into the current frame key state.
   pub fn poll(&mut self) {
-    while let Ok(event) = self.receiver.try_recv() {
+    while let Some(event) = self.queues.input.try_recv() {
       self.apply_queued_input(event);
     }
     loop {
       let event = self
+        .queues
         .critical_input
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -1420,6 +1442,63 @@ mod tests {
   }
 
   #[test]
+  fn listener_queues_wake_the_host_independently_of_background_delivery() {
+    use tg_service_async::{TaskId, TaskStatusEvent};
+    let runtime = AsyncRuntime::<TaskStatusEvent>::with_worker_count(1);
+    let mut input = InputService::with_wake_handle(runtime.wake_handle());
+    let queues = input.queues.clone();
+    queues.report("listener failure".to_owned());
+    let started = std::time::Instant::now();
+    runtime.wait_timeout(Duration::from_secs(3));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(runtime.poll_events().is_empty());
+    assert_eq!(
+      input.drain_listener_errors(),
+      [InputListenerError("listener failure".to_owned())]
+    );
+    assert!(input.drain_listener_errors().is_empty());
+
+    let background = runtime.task_emitter();
+    for id in 0..2048 {
+      background.emit(TaskStatusEvent::Finished { id: TaskId(id) });
+    }
+    for kind in [KeyEventKind::Press, KeyEventKind::Release] {
+      assert!(queues.push_input(QueuedInput::Key(KeyEvent { key: Key::A, kind })));
+    }
+    input.poll();
+    assert!(input.was_pressed(Key::A));
+    assert!(input.was_released(Key::A));
+    assert_eq!(runtime.poll_events().len(), 2048);
+  }
+
+  #[test]
+  fn full_listener_queues_preserve_focus_and_pointer_release() {
+    let mut input = InputService::new();
+    let queues = input.queues.clone();
+    for _ in 0..8192 {
+      assert!(queues.push_input(QueuedInput::TerminalActivity));
+      assert!(queues.push_system(SystemEvent::Resize(ResizeEvent {
+        width: 80,
+        height: 25
+      })));
+    }
+    let release = SystemEvent::Mouse(MouseEvent {
+      kind: MouseEventKind::Release,
+      button: Some(MouseButton::Left),
+      x: 1,
+      y: 1,
+      scroll: None,
+    });
+    let focus = SystemEvent::Focus(FocusEvent { gained: false });
+    assert!(queues.push_system(release));
+    assert!(queues.push_system(focus));
+    input.poll();
+    assert!(!input.is_focused());
+    input.poll_resize_events(|_, _| {});
+    assert_eq!(input.drain_system_events(), [release, focus]);
+  }
+
+  #[test]
   fn bounded_input_queue_preserves_release_after_normal_events_are_full() {
     let mut input = InputService::new();
     let mut log = LogService::new();
@@ -1587,8 +1666,9 @@ mod tests {
     assert!(!input.enable_raw_key_capture());
 
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::A,
         kind: KeyEventKind::Press,
       }))
@@ -1613,8 +1693,9 @@ mod tests {
     input.enable_raw_key_capture();
     for key in [Key::LeftCtrl, Key::RightCtrl] {
       input
-        .sender
-        .send(QueuedInput::Key(KeyEvent {
+        .queues
+        .input
+        .try_send(QueuedInput::Key(KeyEvent {
           key,
           kind: KeyEventKind::Press,
         }))
@@ -1636,8 +1717,9 @@ mod tests {
     let mut input = InputService::new();
     input.enable_raw_key_capture();
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::Left,
         kind: KeyEventKind::Press,
       }))
@@ -1649,8 +1731,9 @@ mod tests {
 
     input.enable_raw_key_capture();
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::Left,
         kind: KeyEventKind::Release,
       }))
@@ -1659,8 +1742,9 @@ mod tests {
     assert_eq!(input.take_raw_key_events()[0].kind, KeyEventKind::Release);
 
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::B,
         kind: KeyEventKind::Press,
       }))
@@ -2046,8 +2130,9 @@ mod tests {
     input.load_key_bindings(bindings);
 
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::LeftCtrl,
         kind: KeyEventKind::Press,
       }))
@@ -2064,8 +2149,9 @@ mod tests {
 
     input.begin_frame();
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::RightCtrl,
         kind: KeyEventKind::Press,
       }))
@@ -2089,8 +2175,9 @@ mod tests {
 
     input.begin_frame();
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::LeftCtrl,
         kind: KeyEventKind::Release,
       }))
@@ -2134,8 +2221,9 @@ mod tests {
   fn left_and_right_modifier_combinations_route_to_distinct_actions() {
     fn send(input: &mut InputService, key: Key, kind: KeyEventKind) {
       input
-        .sender
-        .send(QueuedInput::Key(KeyEvent { key, kind }))
+        .queues
+        .input
+        .try_send(QueuedInput::Key(KeyEvent { key, kind }))
         .unwrap();
       input.poll();
     }
@@ -2198,8 +2286,9 @@ mod tests {
     assert!(input.enable_raw_key_capture());
 
     input
-      .sender
-      .send(QueuedInput::Key(KeyEvent {
+      .queues
+      .input
+      .try_send(QueuedInput::Key(KeyEvent {
         key: Key::A,
         kind: KeyEventKind::Press,
       }))
@@ -2376,15 +2465,16 @@ mod tests {
       ctrl: false,
       shift: false,
     });
-    input.system_sender.send(a).unwrap();
+    input.queues.system.try_send(a).unwrap();
     input
-      .system_sender
-      .send(SystemEvent::Resize(ResizeEvent {
+      .queues
+      .system
+      .try_send(SystemEvent::Resize(ResizeEvent {
         width: 100,
         height: 30,
       }))
       .unwrap();
-    input.system_sender.send(b).unwrap();
+    input.queues.system.try_send(b).unwrap();
 
     let mut resize = None;
     input.poll_resize_events(|width, height| resize = Some((width, height)));
@@ -2428,8 +2518,9 @@ mod tests {
     let mut input = InputService::new();
     for _ in 0..130 {
       input
-        .system_sender
-        .send(SystemEvent::TerminalKey(TerminalKeyEvent {
+        .queues
+        .system
+        .try_send(SystemEvent::TerminalKey(TerminalKeyEvent {
           code: TerminalKeyCode::Char('a'),
           ctrl: false,
           shift: false,
@@ -2450,8 +2541,8 @@ mod tests {
       ctrl: false,
       shift: false,
     });
-    input.system_sender.send(focus).unwrap();
-    input.system_sender.send(key).unwrap();
+    input.queues.system.try_send(focus).unwrap();
+    input.queues.system.try_send(key).unwrap();
 
     assert_eq!(input.drain_system_event_observations(128), vec![focus, key]);
     assert!(input.drain_system_event_observations(128).is_empty());
@@ -2479,8 +2570,8 @@ mod tests {
       x: 20,
       y: 10,
     });
-    input.system_sender.send(move_evt).unwrap();
-    input.system_sender.send(scroll_evt).unwrap();
+    input.queues.system.try_send(move_evt).unwrap();
+    input.queues.system.try_send(scroll_evt).unwrap();
 
     let system_events = input.drain_system_events();
     assert_eq!(system_events, vec![move_evt, scroll_evt]);
@@ -2500,8 +2591,9 @@ mod tests {
 
     input.focused = false;
     input
-      .system_sender
-      .send(SystemEvent::Mouse(MouseEvent {
+      .queues
+      .system
+      .try_send(SystemEvent::Mouse(MouseEvent {
         kind: MouseEventKind::Move,
         button: None,
         scroll: None,
@@ -2514,8 +2606,9 @@ mod tests {
 
     input.focused = true;
     input
-      .system_sender
-      .send(SystemEvent::Mouse(MouseEvent {
+      .queues
+      .system
+      .try_send(SystemEvent::Mouse(MouseEvent {
         kind: MouseEventKind::Move,
         button: None,
         scroll: None,
@@ -2532,8 +2625,9 @@ mod tests {
     let mut input = InputService::new();
     input.enable_raw_mouse_capture();
     input
-      .system_sender
-      .send(SystemEvent::Mouse(MouseEvent {
+      .queues
+      .system
+      .try_send(SystemEvent::Mouse(MouseEvent {
         kind: MouseEventKind::Move,
         button: None,
         scroll: None,

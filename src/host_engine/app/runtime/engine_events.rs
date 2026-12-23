@@ -33,7 +33,20 @@ pub(super) fn drain_engine_events(
   let mut package_events = Vec::new();
   let mut export_events = Vec::new();
 
-  for event in services.engine_events.drain() {
+  let diagnostics = services
+    .input
+    .drain_listener_errors()
+    .into_iter()
+    .map(|error| EngineEvent::Log {
+      source: LogSource::Input,
+      message: error.0,
+    });
+  for event in services
+    .engine_events
+    .drain()
+    .into_iter()
+    .chain(diagnostics)
+  {
     let routed = event
       .lua_routable()
       .map(|routable| lua_events.route_service_event(frame, routable));
@@ -52,9 +65,6 @@ pub(super) fn drain_engine_events(
       }
     }
     match event {
-      EngineEvent::CommittedText(event) => services.input.queue_committed_text(event),
-      EngineEvent::InputKey(event) => services.input.queue_key_event(event, &mut services.log),
-      EngineEvent::System(event) => services.input.queue_system_event(event, &mut services.log),
       EngineEvent::Package(event) => {
         let Some(event) = services
           .package

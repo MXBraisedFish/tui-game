@@ -1,19 +1,13 @@
 //! Application completion-event aggregation and conversion into service-owned Lua routing inputs.
 
 use crate::host_engine::services::{
-  CommittedTextEvent, ExportAsyncEvent, FileEvent, ImageEvent, InputListenerError, KeyEvent,
-  LogSource, LuaRoutableEvent, PackageAsyncEvent, SystemEvent, TimeAsyncEvent,
+  ExportAsyncEvent, FileEvent, ImageEvent, LogSource, LuaRoutableEvent, PackageAsyncEvent,
+  TimeAsyncEvent,
 };
 
-/// A engine event payload queued for its owning consumer.
+/// A background service event awaiting host dispatch.
 #[derive(Clone, Debug)]
 pub enum EngineEvent {
-  /// A input key notification delivered to the owning consumer.
-  InputKey(KeyEvent),
-  /// Text submitted through the terminal input stream.
-  CommittedText(CommittedTextEvent),
-  /// A system notification delivered to the owning consumer.
-  System(SystemEvent),
   /// A package notification delivered to the owning consumer.
   Package(PackageAsyncEvent),
   /// A export notification delivered to the owning consumer.
@@ -46,21 +40,6 @@ impl From<TaskStatusEvent> for EngineEvent {
   }
 }
 
-impl From<KeyEvent> for EngineEvent {
-  fn from(event: KeyEvent) -> Self {
-    Self::InputKey(event)
-  }
-}
-
-impl From<InputListenerError> for EngineEvent {
-  fn from(error: InputListenerError) -> Self {
-    Self::Log {
-      source: LogSource::Input,
-      message: error.0,
-    }
-  }
-}
-
 impl EngineEvent {
   /// Return the current Lua routable.
   pub fn lua_routable(&self) -> Option<LuaRoutableEvent<'_>> {
@@ -86,12 +65,10 @@ macro_rules! engine_event_from {
 }
 
 engine_event_from! {
-  CommittedTextEvent => CommittedText,
   ExportAsyncEvent => Export,
   FileEvent => File,
   ImageEvent => Image,
   PackageAsyncEvent => Package,
-  SystemEvent => System,
   TimeAsyncEvent => Time,
 }
 
@@ -100,7 +77,6 @@ mod tests {
   use super::*;
   use crate::host_engine::services::{FileTask, SleepTask};
   use std::path::PathBuf;
-  use std::thread;
   use std::time::Duration;
 
   #[test]
@@ -138,7 +114,7 @@ mod tests {
         found = true;
         break;
       }
-      thread::sleep(Duration::from_millis(2));
+      runtime.wait_timeout(Duration::from_millis(2));
     }
 
     assert!(found);
@@ -161,7 +137,7 @@ mod tests {
         found = true;
         break;
       }
-      thread::sleep(Duration::from_millis(2));
+      runtime.wait_timeout(Duration::from_millis(2));
     }
 
     assert!(found);

@@ -133,6 +133,15 @@ impl EngineServices {
     Self::assemble(storage, log).expect("test deployment root must accept the package log path")
   }
 
+  /// Record input listener failures without routing them through the task queue.
+  pub(crate) fn log_input_errors(&mut self) {
+    for error in self.input.drain_listener_errors() {
+      self
+        .log
+        .warn_operation_failed(LogSource::Input, "input_listener", "input_channel", error.0);
+    }
+  }
+
   fn assemble(storage: StorageService, mut log: LogService) -> io::Result<Self> {
     log
       .set_output_path(storage.tui_log_path())
@@ -144,6 +153,7 @@ impl EngineServices {
       })?;
     let image_cache_dir = storage.path("data/cache/images");
     let async_runtime = AsyncRuntime::new();
+    let input = InputService::with_wake_handle(async_runtime.wake_handle());
 
     Ok(Self {
       async_runtime,
@@ -163,7 +173,7 @@ impl EngineServices {
       text_input: TextInputService::new(),
       package: PackageService::new(),
       popup: PopupService::new(),
-      input: InputService::new(),
+      input,
       input_method: Rc::new(RefCell::new(InputMethodService::new())),
       image: ImageService::new(Some(image_cache_dir)),
       package_previews: PackagePreviewCache::new(),

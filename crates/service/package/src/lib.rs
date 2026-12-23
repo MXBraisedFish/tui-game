@@ -18,11 +18,9 @@ use std::sync::{
   Arc,
   atomic::{AtomicBool, Ordering},
 };
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use tg_service_async::AsyncRuntime;
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, de::DeserializeOwned};
 
@@ -31,7 +29,9 @@ pub use tg_core_package_id::{PackageId, PackageSource, PackageType};
 use tg_core_input::canonical_key_token;
 use tg_core_log::{HostLogMessage, LogSource};
 use tg_core_version::{HOST_API_RELEASE, PACKAGE_MANIFEST_VERSION};
-use tg_service_async::{ManagedThreadId, TaskId};
+use tg_service_async::{
+  AsyncRuntime, ManagedThreadId, ManagedThreadPolicy, StopSignal, TaskEmitter, TaskId,
+};
 use tg_service_log::LogService;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -913,9 +913,12 @@ impl PackageService {
     };
 
     let (watcher_tx, watcher_rx) = bounded(64);
-    let id = async_runtime.spawn_managed_listener(true, move |event_tx, stop| {
-      run_package_watcher(request, watcher_rx, event_tx, stop)
-    });
+    let event_tx = async_runtime.task_emitter();
+    let id = async_runtime.spawn_managed_thread(
+      "tg-package-watcher",
+      ManagedThreadPolicy::Joinable,
+      move |stop, _| run_package_watcher(request, watcher_rx, event_tx, stop),
+    );
     self.watcher_thread = Some(id);
     self.watcher_tx = Some(watcher_tx.clone());
     let _ = watcher_tx.send(PackageWatcherCommand::SetFiles(snapshot_watched_files(
@@ -1309,7 +1312,7 @@ fn find_package(
 ///
 /// * `task_id` - The identifier of the asynchronous task.
 /// * `task` - The task.
-/// * `event_tx` - The event tx.
+/// * `event_tx` - The ordered event producer.
 ///
 /// # Errors
 ///
@@ -1318,7 +1321,7 @@ fn find_package(
 pub(crate) fn run_package_task<E: From<PackageAsyncEvent>>(
   task_id: TaskId,
   task: PackageTask,
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
 ) -> Result<(), String> {
   match task {
     PackageTask::Scan(request) => {
@@ -1339,7 +1342,7 @@ pub(crate) fn run_package_task<E: From<PackageAsyncEvent>>(
         send_scan_event(event_tx, request.sequence, event);
       }
       let finished = scan_finished_event(&report);
-      let _ = event_tx.send(E::from(PackageAsyncEvent::SnapshotReady {
+      event_tx.emit(E::from(PackageAsyncEvent::SnapshotReady {
         sequence: request.sequence,
         snapshot: report.snapshot,
         finished,
@@ -1351,16 +1354,16 @@ pub(crate) fn run_package_task<E: From<PackageAsyncEvent>>(
   }
 }
 
-fn send_package_event<E: From<PackageAsyncEvent>>(event_tx: &Sender<E>, event: PackageEvent) {
-  let _ = event_tx.send(E::from(PackageAsyncEvent::Event(event)));
+fn send_package_event<E: From<PackageAsyncEvent>>(event_tx: &TaskEmitter<E>, event: PackageEvent) {
+  event_tx.emit(E::from(PackageAsyncEvent::Event(event)));
 }
 
 fn send_scan_event<E: From<PackageAsyncEvent>>(
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
   sequence: u64,
   event: PackageEvent,
 ) {
-  let _ = event_tx.send(E::from(PackageAsyncEvent::ScanEvent { sequence, event }));
+  event_tx.emit(E::from(PackageAsyncEvent::ScanEvent { sequence, event }));
 }
 
 fn scan_finished_event(report: &ScanReport) -> PackageEvent {
@@ -1503,7 +1506,7 @@ fn sync_package_watch_dirs<'a, E: From<PackageAsyncEvent>>(
   watched_dirs: &mut HashSet<PathBuf>,
   roots: &[PathBuf],
   files: impl Iterator<Item = &'a PathBuf>,
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
 ) {
   let mut next_dirs = roots.iter().cloned().collect::<HashSet<_>>();
   next_dirs.extend(roots.iter().flat_map(first_level_package_dirs));
@@ -1555,7 +1558,7 @@ fn watch_package_dir<E: From<PackageAsyncEvent>>(
   watcher: &mut RecommendedWatcher,
   watched_dirs: &mut HashSet<PathBuf>,
   dir: &Path,
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
 ) {
   let dir = dir.to_path_buf();
   if !watched_dirs.insert(dir.clone()) {
@@ -1584,7 +1587,7 @@ fn queue_package_watch_event<E: From<PackageAsyncEvent>>(
   roots: &[PathBuf],
   watched_files: &HashMap<PathBuf, PathBuf>,
   event: Event,
-  event_tx: &Sender<E>,
+  event_tx: &TaskEmitter<E>,
   pending: &mut HashSet<PathBuf>,
 ) {
   if !matches!(
@@ -2389,7 +2392,7 @@ impl<E: From<PackageAsyncEvent> + Send + 'static> tg_service_async::AsyncJob<E> 
   fn run(
     self: Box<Self>,
     id: tg_service_async::TaskId,
-    events: &crossbeam_channel::Sender<E>,
+    events: &TaskEmitter<E>,
     cancellation: &tg_service_async::TaskCancellation,
   ) -> Result<(), String> {
     let _ = cancellation;
