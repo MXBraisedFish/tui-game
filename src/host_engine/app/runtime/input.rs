@@ -306,7 +306,7 @@ pub(super) fn route_frame_input(
     let screensaver_was_active = world.lua_sessions.is_active(LuaSessionKind::Screensaver);
     let game_was_active = world.lua_sessions.is_active(LuaSessionKind::Game);
     load_window_size_action_map(services);
-    services.input.dispatch_action_events(&mut services.log);
+    services.input.dispatch_action_events();
     route_input_events(services, world, sessions);
     if screensaver_was_active
       && world
@@ -327,7 +327,7 @@ pub(super) fn route_frame_input(
     }
   } else if world.state.current_overlay_kind() == Some(OverlayKind::GameWarning) {
     load_game_warning_action_map(services);
-    services.input.dispatch_action_events(&mut services.log);
+    services.input.dispatch_action_events();
     while let Some(event) = services.input.next_action_event() {
       if sessions
         .game_warning
@@ -342,25 +342,23 @@ pub(super) fn route_frame_input(
     services.input.clear();
     let _ = services.input.drain_system_events();
   } else if world.state.current_overlay_kind() == Some(OverlayKind::ClearWarning) {
-    services.input.dispatch_action_events(&mut services.log);
+    services.input.dispatch_action_events();
     route_input_events(services, world, sessions);
   } else if world.state.current_overlay_kind() == Some(OverlayKind::CoverContinue) {
     load_cover_continue_action_map(services);
-    services.input.dispatch_action_events(&mut services.log);
+    services.input.dispatch_action_events();
     route_input_events(services, world, sessions);
   } else if world.state.current_overlay_kind() == Some(OverlayKind::ExportSettings) {
     if services.text_input.is_active() {
       // Suspend action dispatch while editing so Enter does not interrupt IME composition.
-      services
-        .input
-        .dispatch_system_action_events(&mut services.log);
+      services.input.dispatch_system_action_events();
       while let Some(event) = services.input.next_action_event() {
         let _ = handle_host_key_action(event.action.as_str(), event.state, world);
       }
       route_export_settings_text_input_events(services, world, sessions);
     } else {
       load_export_settings_action_map(services);
-      services.input.dispatch_action_events(&mut services.log);
+      services.input.dispatch_action_events();
       route_export_settings_overlay_events(services, world, sessions);
     }
   } else if world.state.current_overlay_kind() == Some(OverlayKind::CopyMode) {
@@ -422,9 +420,7 @@ pub(super) fn route_frame_input(
       }
     }
   } else if world.state.current_overlay_kind() == Some(OverlayKind::Screensaver) {
-    services
-      .input
-      .dispatch_system_action_events(&mut services.log);
+    services.input.dispatch_system_action_events();
     while let Some(event) = services.input.next_action_event() {
       let _ = handle_host_key_action(event.action.as_str(), event.state, world);
     }
@@ -434,9 +430,7 @@ pub(super) fn route_frame_input(
     world.state.current_overlay_kind(),
     Some(OverlayKind::LanguageLoading | OverlayKind::ExportLoading)
   ) {
-    services
-      .input
-      .dispatch_system_action_events(&mut services.log);
+    services.input.dispatch_system_action_events();
     while let Some(event) = services.input.next_action_event() {
       let _ = handle_host_key_action(event.action.as_str(), event.state, world);
     }
@@ -507,16 +501,14 @@ pub(super) fn route_frame_input(
       }
     }
   } else if services.text_input.is_active() {
-    services
-      .input
-      .dispatch_system_action_events(&mut services.log);
+    services.input.dispatch_system_action_events();
     while let Some(event) = services.input.next_action_event() {
       let _ = handle_host_key_action(event.action.as_str(), event.state, world);
     }
     route_text_input_events(services, world, sessions);
   } else {
     load_current_action_map(services, world);
-    services.input.dispatch_action_events(&mut services.log);
+    services.input.dispatch_action_events();
     route_input_events(services, world, sessions);
   }
 

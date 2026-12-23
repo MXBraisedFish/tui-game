@@ -1,6 +1,6 @@
 # TUI GAME 核与服务能力记忆目录
 
-> 人与 AI 共用的唯一权威能力记忆目录。覆盖当前 41 个底层模块（14 核 + 27 服务），供开发、评审与 AI 代理在新建模块、引入依赖或修改公开能力前先查复用。
+> 人与 AI 共用的唯一权威能力记忆目录。覆盖当前 43 个底层模块（14 核 + 29 服务），供开发、评审与 AI 代理在新建模块、引入依赖或修改公开能力前先查复用。
 >
 > 维护校验：修改本目录或任何 crate 的公开能力/依赖后，必须运行 `python tools/check_capability_catalog.py`，通过 5 项防漂移硬校验。
 
@@ -35,16 +35,16 @@
 
 ## 1. 六大功能域一屏速查总表
 
-| 功能域 | 模块（41 个，互不重复） | 何时先查 |
+| 功能域 | 模块（43 个，互不重复） | 何时先查 |
 | --- | --- | --- |
 | 基础原语（11） | `tg-core-arena`、`tg-core-cache`、`tg-core-date`、`tg-core-geometry`、`tg-core-input`、`tg-core-log`、`tg-core-package-id`、`tg-core-random`、`tg-core-style`、`tg-core-unicode`、`tg-core-version` | 需要纯数据结构、有界运行时缓存、颜色样式、文本宽度、按键令牌、版本匹配、确定性随机等无资源算法时 |
-| 系统与硬件（7） | `tg-core-fault`、`tg-service-async`、`tg-service-clipboard`、`tg-service-input`、`tg-service-input-method`、`tg-service-log`、`tg-service-terminal` | 需要线程池、终端 raw mode、系统输入事件、剪贴板、输入法限制、日志输出或故障记录时 |
+| 系统与硬件（9） | `tg-core-fault`、`tg-service-async`、`tg-service-clipboard`、`tg-service-input`、`tg-service-input-capture`、`tg-service-input-method`、`tg-service-log`、`tg-service-system-open`、`tg-service-terminal` | 需要线程池、终端 raw mode/事件读/尺寸、硬件输入采集与降级、纯逻辑输入状态与动作、剪贴板、输入法限制、系统默认程序打开链接、日志输出或故障记录时 |
 | 文件与数据（7） | `tg-core-atomic-fs`、`tg-core-sandbox-path`、`tg-service-file`、`tg-service-storage`、`tg-service-export`、`tg-service-package`、`tg-service-i18n` | 需要安全路径、原子替换、异步文件操作、存档/档案、导出归档、包扫描或语言资源时 |
 | 视觉与渲染（10） | `tg-service-canvas`、`tg-service-layer`、`tg-service-layout`、`tg-service-render`、`tg-service-compositor`、`tg-service-presenter`、`tg-service-rich-text`、`tg-service-text-layout`、`tg-service-code-highlight`、`tg-service-image` | 需要基础画布网格、图层切片树、视口坐标、文本排版/富文本、绘制原语、帧合成、终端呈现或图片终端化时 |
 | 界面控件（4） | `tg-service-widget`、`tg-service-popup`、`tg-service-animation`、`tg-service-copy-mode` | 需要可交互控件、弹窗队列、关键帧动画或帧选区复制时 |
 | 脚本运行时（2） | `tg-service-lua`、`tg-service-time` | 需要 Lua VM/脚本 API/绘制回放，或计时器/延迟/计划定时器时 |
 
-合计：14 核 + 27 服务 = 41 个模块。
+合计：14 核 + 29 服务 = 43 个模块。
 
 ### 1.1 功能域边界与跨域协作
 
@@ -64,7 +64,7 @@
 | 时间戳/时区/日历换算 | `tg-core-date` | Unix 毫秒与本地/UTC/固定偏移 |
 | panic 捕获/退出码/崩溃日志 | `tg-core-fault` | 故障域、生命周期阶段、崩溃记录 |
 | 矩形/坐标/尺寸 | `tg-core-geometry` | `Rect`/`Size`/`Position` |
-| 键位令牌/动作映射 | `tg-core-input` | 可移植输入事件与动作校验 |
+| 键位令牌/动作映射/后端能力画像 | `tg-core-input` | 可移植输入事件、后端能力画像与动作校验 |
 | 包标识/存储键 | `tg-core-package-id` | 校验后的来源/类型/名称与 serde |
 | 确定性随机/种子序列 | `tg-core-random` | ChaCha8 流、配置序列、快照 |
 | 颜色/样式/单元格/合成帧 | `tg-core-style` | `CellText`、`CanvasCell`、`TextStyle`、`ComposedFrame` |
@@ -73,10 +73,12 @@
 | 版本常量/API 需求表达式 | `tg-core-version` | 版本常量与 `ApiVersion::matches` |
 | 安全相对路径/根目录约束 | `tg-core-sandbox-path` | `SafeRelativePath`、`resolve_sandbox_path` |
 | 后台线程池/跨源唤醒/取消/写屏障 | `tg-service-async` | `AsyncRuntime`、`WakeHandle`、`WakeChannel`、`TaskHandle` 与 `WriteBarrier` |
-| 系统剪贴板 | `tg-service-clipboard` | `ClipboardService`，不可用降级 |
-| 键盘/鼠标/焦点监听 | `tg-service-input` | `InputService` 与监听线程 |
+| 系统剪贴板 | `tg-service-clipboard` | `ClipboardService`，不可用降级与受控重连 |
+| 系统默认程序打开链接/资产 | `tg-service-system-open` | `SystemOpenService`、`is_valid_link_target`、`resolve_link_target`、`open_link_target`、`open_link_async` |
+| 硬件键盘/终端输入采集与三级降级 | `tg-service-input-capture` | `InputCaptureService`、`GlobalHookPolicy`、有序 `WakeChannel` 与代次切换 |
+| 纯逻辑输入状态机/动作映射/录制 | `tg-service-input` | `InputService`（零硬件/线程/日志依赖）、动作与通知查询 |
 | 系统输入法/IME 限制恢复 | `tg-service-input-method` | `InputMethodService`、`ImPolicy` |
-| 终端 raw mode/备用屏/标题 | `tg-service-terminal` | `TerminalService` 与 `Drop` 恢复 |
+| 终端尺寸/raw mode/增强协议/独占事件读 | `tg-service-terminal` | `TerminalService`、`TerminalEventReader`、`KeyboardEnhancementStatus` 与 1:1 恢复 |
 | 日志会话/文件输出 | `tg-service-log` | `LogService`、`LogSessionKind` |
 | 异步文件读写/目录 | `tg-service-file` | `FileService`、`FileTask` |
 | 存档/设置档案/用量扫描 | `tg-service-storage` | `StorageService`、各 Profile |
@@ -100,7 +102,7 @@
 | Lua VM/脚本 API/绘制回放 | `tg-service-lua` | `LuaService`、`LuaSession`、Lua 库与对象池 |
 | 计时器/延迟/循环/计划任务 | `tg-service-time` | `TimeService`、各类 Timer ID |
 
-## 2.1 重复实现避坑速查（41 条）
+## 2.1 重复实现避坑速查（43 条）
 
 - `tg-core-arena`：需要世代句柄/槽位复用查它；不要在服务内重复写世代索引回收表。
 - `tg-core-cache`：需要有界内存缓存/SLRU/按归属回收/命中率统计查它；不要在解析或布局服务各自复制缓存账本与淘汰器。
@@ -116,10 +118,12 @@
 - `tg-core-fault`：需要故障域/panic 监督/退出码/崩溃记录查它；不要在宿主各阶段另装 panic 钩子或自定退出码。
 - `tg-service-async`：需要线程池/准入/取消/写屏障查它；不要在各服务直接起线程或绕过准入关停。
 - `tg-service-clipboard`：需要系统文本剪贴板查它；不要在 Lua/控件直接依赖 arboard。
-- `tg-service-input`：需要系统键盘/鼠标/焦点监听与输入通知查它；不要在宿主或 Lua 重复起监听线程。
+- `tg-service-input`：需要纯逻辑键盘/鼠标/焦点状态机、动作映射与原始录制查它；不要把硬件线程或日志耦合回逻辑服务。
+- `tg-service-input-capture`：需要终端独占读线程、可选全局键盘钩子、三级自动降级与非阻塞输入唤醒队列查它；不要在宿主或逻辑输入服务私起采集线程。
 - `tg-service-input-method`：需要系统输入法与 IME 限制恢复查它；不要在 Lua/宿主直接调 im-switch。
 - `tg-service-log`：需要日志会话/文件输出/格式化查它；不要在业务模块直接写日志文件。
-- `tg-service-terminal`：需要 raw mode/备用屏/标题/终端恢复查它；不要直接调 crossterm 修改终端模式。
+- `tg-service-system-open`：需要链接语法校验、沙箱解析与系统默认应用打开查它；不要在控件或宿主直接依赖 open/windows-sys。
+- `tg-service-terminal`：需要物理终端尺寸、raw mode/备用屏/标题、安全限时键盘增强协议与独占终端事件读取查它；不要在布局/CLI/boot 直接调 crossterm。
 - `tg-core-atomic-fs`：需要原子替换与备份恢复查它；不要手写临时文件加重命名流程。
 - `tg-core-sandbox-path`：需要相对路径校验与安全根解析查它；不要在服务手写 `..` 过滤与根检查。
 - `tg-service-file`：需要受沙箱限制的异步文件操作查它；不要在 UI/Lua 直接读写用户目录。
@@ -144,7 +148,7 @@
 - `tg-service-lua`：需要 Lua VM/脚本 API/事件 broker/对象池/绘制回放查它；不要在宿主重建 Lua API 或脚本对象模型。
 - `tg-service-time`：需要计时器/延迟/循环/计划定时器/睡眠任务查它；不要在组件或宿主另建计时器状态机。
 
-## 3. 模块标准卡片（41/41）
+## 3. 模块标准卡片（43/43）
 
 ## 3.1 基础原语（11）
 
@@ -189,8 +193,8 @@
 - **路径**：crates/core/input
 - **内部依赖**：无
 - **独立冒烟**：core_input_smoke
-- **定位**：可移植键盘/鼠标/焦点/调整尺寸事件、按键令牌与动作映射校验。
-- **核心公开能力**：`Key`、`KeyEvent`、`RawKeyEvent`、`KeyPattern`、`KeyBinding`、`KeyState`、`ActionMapEntry`、`translate_action_map`、`TerminalKeyEvent`、`MouseEvent`、`SystemEvent`、`parse_key_token`、`canonical_key_token`、`format_key_display`、`key_token`。
+- **定位**：可移植键盘/鼠标/焦点/调整尺寸事件、后端能力画像、有序采集事件模型、按键令牌与动作映射校验。
+- **核心公开能力**：`Key`、`KeyEvent`、`RawKeyEvent`、`KeyPattern`、`KeyBinding`、`KeyState`、`ActionMapEntry`、`translate_action_map`、`TerminalKeyEvent`、`MouseEvent`、`SystemEvent`、`InputBackendKind`、`InputCapabilities`、`InputBackendStatus`、`CapturedInputEvent`、`parse_key_token`、`canonical_key_token`、`format_key_display`、`key_token`。
 - **明确不负责**：平台事件采集、键盘状态机、快捷键触发分发、IME。
 
 ### `tg-core-log`
@@ -247,7 +251,7 @@
 - **核心公开能力**：`ApiVersion`、`ApiVersionError`、`HOST_VERSION`、`HOST_API_RELEASE`、`HOST_API_VERSION`、`PACKAGE_MANIFEST_VERSION`、`IMAGE_CACHE_FORMAT_VERSION`、`ApiVersion::matches`、`as_float`。
 - **明确不负责**：包清单解析、语义化依赖求解、Lua 版本、发布流程。
 
-## 3.2 系统与硬件（7）
+## 3.2 系统与硬件（9）
 
 ### `tg-core-fault`
 - **类型**：core
@@ -272,25 +276,34 @@
 - **路径**：crates/service/clipboard
 - **内部依赖**：无
 - **独立冒烟**：clipboard_smoke
-- **定位**：系统文本剪贴板封装与后端不可用降级。
-- **核心公开能力**：`ClipboardService`、`new`、`read_text`、`write_text`、`Debug`。
+- **定位**：系统文本剪贴板封装、错误清理与冷却期受控重连降级。
+- **核心公开能力**：`ClipboardService`、`new`、`is_available`、`last_error`、`read_text`、`write_text`、`Debug`。
 - **明确不负责**：富文本/图片剪贴板、跨进程同步规则、异步调度、权限提升。
 
 ### `tg-service-input`
 - **类型**：service
 - **路径**：crates/service/input
-- **内部依赖**：`tg-core-input`、`tg-core-log`、`tg-service-async`、`tg-service-log`
+- **内部依赖**：`tg-core-input`
 - **独立冒烟**：input_smoke
-- **定位**：管理键盘/鼠标/焦点/系统事件、独立实时唤醒队列、动作映射与终端监听线程。
-- **核心公开能力**：`InputService`、`with_wake_handle`、`drain_listener_errors`、`InputNotification`、`CommittedTextEvent`、`InputListenerError`、动作映射与输入事件查询接口。
-- **明确不负责**：宿主 UI 路由、焦点绘制、文本输入控件编辑语义。
+- **定位**：纯逻辑单线程输入状态机，消费有序采集事件维护键鼠/焦点/跨帧 Held/原始录制、动作与组合键匹配和绑定域屏蔽，零硬件、零线程、零日志依赖。
+- **核心公开能力**：`InputService`、`ingest_events`、`backend_status`、`queue_key_event`、`queue_committed_text`、`queue_system_event`、`poll`、`InputNotification`、`CommittedTextEvent`、`MouseEvent`、`MouseEventKind`、动作映射与输入事件查询分发接口。
+- **明确不负责**：硬件采集线程、全局键盘钩子、平台事件转换、终端读锁、日志记录、宿主 UI 路由。
+
+### `tg-service-input-capture`
+- **类型**：service
+- **路径**：crates/service/input_capture
+- **内部依赖**：`tg-core-input`、`tg-service-async`、`tg-service-terminal`
+- **独立冒烟**：input_capture_smoke
+- **定位**：物理输入采集唯一服务，持有独占终端读线程与可选全局键盘钩子，实施三级自动降级、正向证据切换、代次边界、失焦冻结与非阻塞有序唤醒传输。
+- **核心公开能力**：`InputCaptureService`、`new`、`start`、`start_with_source`、`restrict_terminal_shortcut_repeats`、`backend_status`、`drain_events`、`drain_errors`、`stop`、`defer_terminal_restore`、`GlobalHookPolicy`、`CaptureReport`、`InputCaptureError`、`CapturedInputEvent`。
+- **明确不负责**：动作映射与组合键判定、页面绑定策略、日志输出、宿主 UI 路由。
 
 ### `tg-service-input-method`
 - **类型**：service
 - **路径**：crates/service/input_method
 - **内部依赖**：无
 - **独立冒烟**：input_method_smoke
-- **定位**：按宿主规则通过 `im-switch` 限制/恢复系统输入法与 IME 状态。
+- **定位**：按宿主规则通过 `im-switch` 限制/恢复系统输入法与 IME 状态，支持策略合并与失败冷却退避。
 - **核心公开能力**：`ImPolicy`、`InputMethodService`、`set_policy`、`restrict_input_method`、`release_input_method`、`unlock_input_method`、`update`、`reconcile_now`、`ascii_input_method`、`last_error`。
 - **明确不负责**：键盘事件采集、输入法候选窗 UI、跨用户会话管理、宿主规则决策来源。
 
@@ -303,14 +316,23 @@
 - **核心公开能力**：`LogService`、`LogSessionId`、`LogSessionKind`、`LogLabels`、格式化记录入口与文件输出、错误查询接口。
 - **明确不负责**：翻译资源加载（由 i18n 负责）、日志数据模型定义、异步日志线程。
 
+### `tg-service-system-open`
+- **类型**：service
+- **路径**：crates/service/system_open
+- **内部依赖**：`tg-core-sandbox-path`、`tg-service-async`、`tg-service-clipboard`
+- **独立冒烟**：system_open_smoke
+- **定位**：校验 HTTP/HTTPS 与包资产链接目标、执行沙箱解析，并通过同步或异步 I/O 任务交由系统默认程序打开。
+- **核心公开能力**：`SystemOpenService`、`open_link_async`、`is_valid_link_target`、`resolve_link_target`、`open_link_target`。
+- **明确不负责**：超链接控件绘制与鼠标悬停点击状态机、剪贴板后端实现、宿主 UI 限频与提示弹窗。
+
 ### `tg-service-terminal`
 - **类型**：service
 - **路径**：crates/service/terminal
 - **内部依赖**：无
 - **独立冒烟**：terminal_smoke
-- **定位**：终端能力配置、raw mode/备用屏/鼠标/焦点/粘贴捕获的进入与恢复。
-- **核心公开能力**：`TerminalService`、`TerminalCapabilities`、`enter`、`exit`、`try_exit`、`force_restore`、`writer_mut`、`set_title`、`clear_all_and_home`、`apply_capability_profile`。
-- **明确不负责**：终端事件读取、渲染合成、真实终端能力探测、窗口/标签页管理。
+- **定位**：物理终端唯一权威出入口，负责无备用屏尺寸查询、raw mode/备用屏/捕获开关、安全限时键盘增强协商与 1:1 原子 Push/Pop 恢复、以及独占终端事件读取。
+- **核心公开能力**：`TerminalService`、`TerminalCapabilities`、`KeyboardEnhancementStatus`、`TerminalEventReader`、`TerminalEvent`、`TerminalRawKeyEvent`、`TerminalKeyCode`、`TerminalKeyEventKind`、`TerminalKeyModifiers`、`TerminalMouseEvent`、`query_physical_size`、`take_event_reader`、`keyboard_enhancement_status`、`supports_real_key_release`、`is_kitty_enhancement_active`、`enter`、`exit`、`try_exit`、`force_restore`、`writer_mut`、`set_title`、`clear_all_and_home`、`apply_capability_profile`。
+- **明确不负责**：视口布局、帧合成、全局键盘钩子、输入状态机与动作映射、窗口/标签页管理。
 
 ## 3.3 文件与数据（7）
 
@@ -402,9 +424,9 @@
 - **路径**：crates/service/layout
 - **内部依赖**：`tg-core-geometry`
 - **独立冒烟**：layout_smoke
-- **定位**：物理终端尺寸、默认开发视口与多视口注册、对齐锚点坐标解析。
-- **核心公开能力**：`LayoutService`、`ViewportId`、`Position`、`Rect`、`Size`、视口尺寸/注册/锚点坐标解析接口。
-- **明确不负责**：文本测量与断行算法、富文本解析、绘制缓冲、图层管理、终端输出。
+- **定位**：纯逻辑物理尺寸持有（脱机默认 95×24、支持外部注入）、默认开发视口与多视口注册、对齐锚点坐标解析。
+- **核心公开能力**：`LayoutService`、`new`、`with_physical_size`、`ViewportId`、`Position`、`Rect`、`Size`、视口尺寸/注册/锚点坐标解析接口。
+- **明确不负责**：物理终端查询（由 `tg-service-terminal` 负责）、文本测量与断行算法、富文本解析、绘制缓冲、图层管理、终端输出。
 
 ### `tg-service-render`
 - **类型**：service
@@ -474,11 +496,11 @@
 ### `tg-service-widget`
 - **类型**：service
 - **路径**：crates/service/widget
-- **内部依赖**：`tg-core-cache`、`tg-core-input`、`tg-core-random`、`tg-core-sandbox-path`、`tg-core-style`、`tg-core-unicode`、`tg-service-animation`、`tg-service-canvas`、`tg-service-clipboard`、`tg-service-code-highlight`、`tg-service-layer`、`tg-service-layout`、`tg-service-render`、`tg-service-text-layout`、`tg-service-time`
+- **内部依赖**：`tg-core-cache`、`tg-core-input`、`tg-core-random`、`tg-core-style`、`tg-core-unicode`、`tg-service-animation`、`tg-service-canvas`、`tg-service-clipboard`、`tg-service-code-highlight`、`tg-service-layer`、`tg-service-layout`、`tg-service-render`、`tg-service-text-layout`、`tg-service-time`
 - **独立冒烟**：link_smoke, markdown_smoke, progressbar_smoke, scrollbox_smoke, widget_smoke
 - **定位**：聚合交互控件与表面组件（hitbox、input、link、markdown、scrollbox、slice、progressbar、table）、`UiObjectPool` 状态池与图层指针命中元数据，文档排版缓存复用运行时内存缓存核。
 - **核心公开能力**：`UiObjectPool`、`LayerPointerMeta`、`set_layer_pointer_meta`、`layer_pointer_meta`、`layer_hit_rect`、`layer_hit_rect_at`、`HitAreaService`、`TextInputService`、`HyperlinkService`、`MarkdownService`、`ScrollBoxService`、`ScrollBoxWidget`、`SliceService`、`ProgressBarService`、`TableService`、`TableGrid`。
-- **明确不负责**：宿主画布合成、终端呈现、应用页面导航、全局输入路由。
+- **明确不负责**：系统默认程序打开链接（由 `tg-service-system-open` 负责）、宿主画布合成、终端呈现、应用页面导航、全局输入路由。
 
 ### `tg-service-popup`
 - **类型**：service
@@ -512,7 +534,7 @@
 ### `tg-service-lua`
 - **类型**：service
 - **路径**：crates/service/lua
-- **内部依赖**：`tg-core-date`、`tg-core-input`、`tg-core-package-id`、`tg-core-random`、`tg-core-sandbox-path`、`tg-core-style`、`tg-core-unicode`、`tg-core-version`、`tg-service-animation`、`tg-service-async`、`tg-service-canvas`、`tg-service-clipboard`、`tg-service-code-highlight`、`tg-service-compositor`、`tg-service-file`、`tg-service-image`、`tg-service-input-method`、`tg-service-layer`、`tg-service-layout`、`tg-service-log`、`tg-service-package`、`tg-service-render`、`tg-service-rich-text`、`tg-service-text-layout`、`tg-service-time`、`tg-service-widget`
+- **内部依赖**：`tg-core-date`、`tg-core-input`、`tg-core-package-id`、`tg-core-random`、`tg-core-sandbox-path`、`tg-core-style`、`tg-core-unicode`、`tg-core-version`、`tg-service-animation`、`tg-service-async`、`tg-service-canvas`、`tg-service-clipboard`、`tg-service-code-highlight`、`tg-service-compositor`、`tg-service-file`、`tg-service-image`、`tg-service-input-method`、`tg-service-layer`、`tg-service-layout`、`tg-service-log`、`tg-service-package`、`tg-service-render`、`tg-service-rich-text`、`tg-service-system-open`、`tg-service-text-layout`、`tg-service-time`、`tg-service-widget`
 - **独立冒烟**：lua_smoke, lua_effect_smoke, lua_async_smoke, lua_widget_input_smoke, lua_markdown_smoke, lua_scrollbox_smoke, lua_table_smoke, lua_timer_smoke, lua_input_smoke, lua_link_smoke, lua_hitbox_smoke, lua_progressbar_smoke, lua_clipboard_smoke, lua_date_smoke, lua_frame_smoke, lua_i18n_smoke, lua_ime_smoke, lua_animation_smoke, lua_best_save_smoke, lua_options_smoke, lua_official_tetris_smoke
 - **定位**：Lua VM 会话装配、脚本库 API、事件 broker、对象池、预算/错误隔离与按图层绘制回放。
 - **核心公开能力**：`LuaService`、`LuaSession`、`GameService`、`LuaApiContext`、Lua 库注册（draw/slice/effect/random/widget 等）、`LuaObjectPool`、绘制命令与事件类型、Shader/effect 回放接口。
@@ -532,14 +554,14 @@
 1. 新建模块、开发新功能或引入依赖前，先按第 1、2 节查阅本目录，优先复用已有核与服务；确需新建时必须先完成归属判定（核 vs 服务双标准）。
 2. 新增、删除、迁移或合并任何核/服务，立即同步更新本目录的模块清单、功能域速查表与对应标准卡片；保留互不重复的 6 大功能域覆盖。
 3. 修改任何 crate 的公开能力或内部依赖时，同步更新对应卡片的“定位/核心公开能力/明确不负责/内部依赖/独立冒烟/路径/类型”字段。
-4. 每次变更后运行 `python tools/check_capability_catalog.py`（可加 `--json`），必须得到 `PASS: 41 crates verified (14 core, 27 service), 0 drift.`；未通过不得提交。
+4. 每次变更后运行 `python tools/check_capability_catalog.py`（可加 `--json`），必须得到 `PASS: 43 crates verified (14 core, 29 service), 0 drift.`；未通过不得提交。
 5. 本目录的硬校验覆盖：清单 1:1 对齐、核层零内部依赖、内部依赖无环、目录依赖与实际 `Cargo.toml` 常规内部依赖一致、独立冒烟文件存在。
 6. 模块迁移示例：`tg-service-random` 下沉为 `tg-core-random`（路径 `crates/core/random`，冒烟 `random_smoke`），使用方 `tg-service-lua` 与 `tg-service-widget` 的内部依赖必须写 `tg-core-random`；`tg-service-host-object` 撤并回宿主，不再列入 25 个服务。
 7. 本目录不复制源码实现细节；需要详细边界、风险与整修建议时，查阅 `temp/stage3-audit/reports/` 下的阶段三审计报告与各 crate 自身冒烟/测试。
 
 ### 4.1 校验流程与失败处理
 
-1. 运行 `python tools/check_capability_catalog.py`：脚本读取根 `Cargo.toml` 的 `[workspace].members`，扫描全部 `crates/core/*/Cargo.toml` 与 `crates/service/*/Cargo.toml`，并解析本文件 41 张标准卡片。
+1. 运行 `python tools/check_capability_catalog.py`：脚本读取根 `Cargo.toml` 的 `[workspace].members`，扫描全部 `crates/core/*/Cargo.toml` 与 `crates/service/*/Cargo.toml`，并解析本文件 43 张标准卡片。
 2. 校验顺序：清单 1:1 对齐与类型/路径匹配 → 核层零内部依赖 → 内部依赖无环（Kahn 拓扑排序）→ 卡片内部依赖集合与常规 `Cargo.toml` 内部依赖一致 → 独立冒烟文件存在。
 3. 失败时脚本以非零退出码打印 `FAIL:` 汇总与逐项 drift 明细；按明细修正目录或 Cargo.toml 后重跑，禁止带漂移提交。
 4. 成功时输出 `PASS: <N> crates verified (<C> core, <S> service), 0 drift.`；`--json` 可输出包含 `ok`、`drifts`、`topological_order` 等字段的机器可读结果。
@@ -551,4 +573,4 @@
 - 21 个业务服务（含 `host_object` 撤并建议、`widget` 三原语整修建议）：`temp/stage3-audit/reports/track23_services_audit.md`。
 - Lua 会话/API/对象池/Shader 预算与来源投影：`temp/stage3-audit/reports/track4_lua_hub_audit.md`。
 - 结构基线数据（39 个历史 crate 的依赖、行数与零外部引用候选）：`temp/stage3-audit/ground_truth_crates.json`。
-- 本目录以当前 41 模块结构为准；上述审计报告保留历史基线证据，整修时以本目录 + 校验脚本 + 实际 Cargo.toml 为准。
+- 本目录以当前 43 模块结构为准；上述审计报告保留历史基线证据，整修时以本目录 + 校验脚本 + 实际 Cargo.toml 为准。

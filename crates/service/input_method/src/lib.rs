@@ -82,6 +82,7 @@ pub struct InputMethodService {
   saved_ime_state: Option<bool>,
   active: bool,
   policy: ImPolicy,
+  pending_retry: Option<ImPolicy>,
   reconcile_elapsed: Duration,
   last_error: Option<String>,
 }
@@ -122,14 +123,28 @@ impl InputMethodService {
       saved_ime_state: None,
       active: false,
       policy: ImPolicy::Free,
+      pending_retry: None,
       reconcile_elapsed: Duration::ZERO,
       last_error,
     }
   }
 
-  /// Update the policy used by this input method service.
+  /// Apply a host policy, coalescing repeated requests between [updates](Self::update).
+  ///
+  /// A failed request returns `false` during the 750 ms retry interval. Switching policies
+  /// or explicitly requesting [reconciliation](Self::reconcile_now) bypasses the cooldown.
   pub fn set_policy(&mut self, policy: ImPolicy) -> bool {
-    match policy {
+    if self.pending_retry == Some(policy) {
+      return false;
+    }
+    if self.pending_retry.is_none() && self.policy == policy && self.last_error.is_none() {
+      return true;
+    }
+    self.apply_policy(policy)
+  }
+
+  fn apply_policy(&mut self, policy: ImPolicy) -> bool {
+    let success = match policy {
       ImPolicy::Free => {
         let released = self.release();
         if released {
@@ -141,7 +156,14 @@ impl InputMethodService {
         self.policy = ImPolicy::ForceAscii;
         self.restrict()
       }
-    }
+    };
+    self.record_attempt(policy, success)
+  }
+
+  fn record_attempt(&mut self, policy: ImPolicy, success: bool) -> bool {
+    self.pending_retry = (!success).then_some(policy);
+    self.reconcile_elapsed = Duration::ZERO;
+    success
   }
 
   /// Return the current policy.
@@ -149,27 +171,23 @@ impl InputMethodService {
     self.policy
   }
 
-  /// Acquire an input-method restriction and reconcile the platform input mode.
+  /// Explicitly acquire a restriction, retrying any failed switch immediately.
   pub fn restrict_input_method(&mut self) -> bool {
-    self.policy = ImPolicy::ForceAscii;
-    self.restrict()
+    self.apply_policy(ImPolicy::ForceAscii)
   }
 
-  /// Release an input-method restriction and restore the allowed input mode.
+  /// Restore the saved input mode immediately, including during shutdown or recovery.
   pub fn release_input_method(&mut self) -> bool {
-    let released = self.release();
-    if released {
-      self.policy = ImPolicy::Free;
-    }
-    released
+    self.apply_policy(ImPolicy::Free)
   }
 
   /// Release the restriction, optionally restoring the input mode saved before locking.
   pub fn unlock_input_method(&mut self, restore: bool) -> bool {
     self.policy = ImPolicy::Free;
     if restore {
-      return self.release();
+      return self.release_input_method();
     }
+    self.pending_retry = None;
     self.saved_im = None;
     self.saved_ime_state = None;
     self.active = false;
@@ -183,26 +201,32 @@ impl InputMethodService {
     self.active
   }
 
-  /// Advance input method state using the supplied frame timing.
+  /// Advance the 750 ms reconciliation and retry interval using elapsed frame time.
+  ///
+  /// A delayed frame triggers at most one attempt. A failed release keeps its restore
+  /// direction so periodic reconciliation cannot force ASCII during recovery.
   pub fn update(&mut self, dt: Duration) {
-    if self.policy != ImPolicy::ForceAscii || !self.active {
-      self.reconcile_elapsed = Duration::ZERO;
+    if self.pending_retry.is_none() && (self.policy != ImPolicy::ForceAscii || !self.active) {
       return;
     }
-
-    self.reconcile_elapsed += dt;
+    self.reconcile_elapsed = self.reconcile_elapsed.saturating_add(dt);
     if self.reconcile_elapsed >= RECONCILE_INTERVAL {
-      self.reconcile_elapsed = Duration::ZERO;
       let _ = self.reconcile_now();
     }
   }
 
-  /// Apply the current input-method policy immediately.
+  /// Recheck the requested policy immediately, bypassing any remaining cooldown.
   pub fn reconcile_now(&mut self) -> bool {
-    if !self.active {
-      return true;
+    let policy = self.pending_retry.unwrap_or(self.policy);
+    if policy == ImPolicy::ForceAscii && self.active {
+      let success = self.reconcile_restriction();
+      self.record_attempt(policy, success)
+    } else {
+      self.apply_policy(policy)
     }
+  }
 
+  fn reconcile_restriction(&mut self) -> bool {
     let Some(ascii_im) = self.ascii_im.clone() else {
       self.last_error = Some("ASCII input method is unavailable".to_string());
       return false;
@@ -210,7 +234,13 @@ impl InputMethodService {
 
     let input_method_ok = match self.backend.get_input_method() {
       Ok(current) if current == ascii_im => true,
-      Ok(_) => self.set_ascii_input_method(&ascii_im),
+      Ok(current) => {
+        // A previous release may have restored the layout before IME restoration failed.
+        if self.pending_retry == Some(ImPolicy::Free) && self.saved_im.is_none() {
+          self.saved_im = Some(current);
+        }
+        self.set_ascii_input_method(&ascii_im)
+      }
       Err(err) => {
         self.last_error = Some(format!("failed to get current input method: {err}"));
         false
@@ -238,7 +268,7 @@ impl InputMethodService {
 
   fn restrict(&mut self) -> bool {
     if self.active {
-      return self.last_error.is_none() || self.reconcile_now();
+      return self.last_error.is_none() || self.reconcile_restriction();
     }
 
     let Some(ascii_im) = self.ascii_im.clone() else {
@@ -254,69 +284,49 @@ impl InputMethodService {
       }
     };
 
-    let ime_state = self.backend.get_ime_state().ok().flatten();
+    let ime_state = match self.backend.get_ime_state() {
+      Ok(state) => state,
+      Err(err) => {
+        self.last_error = Some(format!("failed to get IME state: {err}"));
+        return false;
+      }
+    };
 
-    if current != ascii_im && self.saved_im.is_none() {
-      self.saved_im = Some(current);
+    if current != ascii_im && !self.set_ascii_input_method(&ascii_im) {
+      return false;
     }
-    if ime_state != Some(false) && self.saved_ime_state.is_none() {
-      self.saved_ime_state = ime_state;
-    }
-
-    let switched = self.set_ascii_input_method(&ascii_im);
-    if switched {
-      let ime_closed = self.ensure_ime_closed();
-      self.active = true;
-      self.reconcile_elapsed = Duration::ZERO;
-      switched && ime_closed
-    } else {
-      false
-    }
+    self.saved_im = (current != ascii_im).then_some(current);
+    self.saved_ime_state = ime_state.filter(|enabled| *enabled);
+    self.active = true;
+    self.last_error = None;
+    self.ensure_ime_closed()
   }
 
   fn release(&mut self) -> bool {
     if !self.active {
-      return true;
-    }
-
-    let saved = self.saved_im.take();
-    let saved_ime_state = self.saved_ime_state.take();
-
-    if saved.is_none() && saved_ime_state.is_none() {
-      self.active = false;
-      self.reconcile_elapsed = Duration::ZERO;
-      self.last_error = None;
-      return true;
-    };
-
-    if let Some(saved) = saved
-      && let Err(err) = self.backend.set_input_method(&saved)
-    {
-      self.saved_im = Some(saved);
-      self.saved_ime_state = saved_ime_state;
-
-      self.last_error = Some(format!("failed to restore input method: {err}"));
-      return false;
-    }
-
-    if let Some(saved_ime_state) = saved_ime_state {
-      if let Err(err) = self.backend.set_ime_state(saved_ime_state) {
-        self.saved_ime_state = Some(saved_ime_state);
-
-        self.last_error = Some(format!("failed to restore IME state: {err}"));
-        false
-      } else {
-        self.active = false;
-        self.reconcile_elapsed = Duration::ZERO;
+      if self.ascii_im.is_some() {
         self.last_error = None;
-        true
       }
-    } else {
-      self.active = false;
-      self.reconcile_elapsed = Duration::ZERO;
-      self.last_error = None;
-      true
+      return true;
     }
+
+    if let Some(saved) = &self.saved_im {
+      if let Err(err) = self.backend.set_input_method(saved) {
+        self.last_error = Some(format!("failed to restore input method: {err}"));
+        return false;
+      }
+      self.saved_im = None;
+    }
+    if let Some(enabled) = self.saved_ime_state {
+      if let Err(err) = self.backend.set_ime_state(enabled) {
+        self.last_error = Some(format!("failed to restore IME state: {err}"));
+        return false;
+      }
+      self.saved_ime_state = None;
+    }
+    self.active = false;
+    self.last_error = None;
+    true
   }
 
   fn set_ascii_input_method(&mut self, ascii_im: &str) -> bool {
@@ -424,6 +434,7 @@ mod tests {
 
   #[derive(Default)]
   struct FakeState {
+    calls: usize,
     methods: Vec<String>,
     current: String,
     ime_state: Option<bool>,
@@ -451,7 +462,8 @@ mod tests {
     }
 
     fn get_input_method(&mut self) -> Result<String, String> {
-      let state = self.state.lock().unwrap();
+      let mut state = self.state.lock().unwrap();
+      state.calls += 1;
       if let Some(err) = &state.get_error {
         Err(err.clone())
       } else {
@@ -461,6 +473,7 @@ mod tests {
 
     fn set_input_method(&mut self, input_method: &str) -> Result<(), String> {
       let mut state = self.state.lock().unwrap();
+      state.calls += 1;
       if let Some(err) = &state.set_error {
         return Err(err.clone());
       }
@@ -470,7 +483,8 @@ mod tests {
     }
 
     fn get_ime_state(&mut self) -> Result<Option<bool>, String> {
-      let state = self.state.lock().unwrap();
+      let mut state = self.state.lock().unwrap();
+      state.calls += 1;
       if let Some(err) = &state.ime_get_error {
         Err(err.clone())
       } else {
@@ -480,6 +494,7 @@ mod tests {
 
     fn set_ime_state(&mut self, enabled: bool) -> Result<(), String> {
       let mut state = self.state.lock().unwrap();
+      state.calls += 1;
       if let Some(err) = &state.ime_set_error {
         return Err(err.clone());
       }
@@ -687,5 +702,88 @@ mod tests {
     }
 
     assert_eq!(state.lock().unwrap().current, "zh");
+  }
+
+  #[test]
+  fn host_requests_coalesce_and_retry_a_failed_initial_lock_once_per_interval() {
+    let state = Arc::new(Mutex::new(FakeState {
+      current: "zh".into(),
+      get_error: Some("temporarily unavailable".into()),
+      ..Default::default()
+    }));
+    let mut service = service_with_state(state.clone(), Some("ascii".into()));
+    for _ in 0..120 {
+      assert!(!service.set_policy(ImPolicy::ForceAscii));
+    }
+    service.update(Duration::from_millis(749));
+    assert_eq!(state.lock().unwrap().calls, 1);
+    service.update(Duration::from_millis(1));
+    assert_eq!(state.lock().unwrap().calls, 2);
+    state.lock().unwrap().get_error = None;
+    assert!(!service.set_policy(ImPolicy::ForceAscii));
+    assert!(service.reconcile_now());
+    assert!(service.last_error().is_none());
+    let calls = state.lock().unwrap().calls;
+    for _ in 0..120 {
+      assert!(service.set_policy(ImPolicy::ForceAscii));
+    }
+    assert_eq!(state.lock().unwrap().calls, calls);
+    assert!(service.set_policy(ImPolicy::Free));
+    let calls = state.lock().unwrap().calls;
+    assert!(service.set_policy(ImPolicy::Free));
+    assert_eq!(state.lock().unwrap().calls, calls);
+  }
+
+  #[test]
+  fn failed_active_reconciliation_does_not_delay_release_or_drop() {
+    let state = Arc::new(Mutex::new(FakeState {
+      current: "zh".into(),
+      ime_state: Some(true),
+      ..Default::default()
+    }));
+    let mut service = service_with_state(state.clone(), Some("ascii".into()));
+    assert!(service.set_policy(ImPolicy::ForceAscii));
+    state.lock().unwrap().ime_get_error = Some("IME unavailable".into());
+    service.update(RECONCILE_INTERVAL);
+    assert!(service.last_error().is_some());
+    let calls = state.lock().unwrap().calls;
+    for _ in 0..60 {
+      assert!(!service.set_policy(ImPolicy::ForceAscii));
+    }
+    assert_eq!(state.lock().unwrap().calls, calls);
+    state.lock().unwrap().ime_set_error = Some("busy".into());
+    assert!(!service.set_policy(ImPolicy::Free));
+    assert_eq!(state.lock().unwrap().current, "zh");
+    let calls = state.lock().unwrap().calls;
+    for _ in 0..60 {
+      assert!(!service.set_policy(ImPolicy::Free));
+    }
+    assert_eq!(state.lock().unwrap().calls, calls);
+    state.lock().unwrap().ime_set_error = None;
+    drop(service);
+    let state = state.lock().unwrap();
+    assert_eq!(state.ime_state, Some(true));
+    assert_eq!(state.set_calls, ["ascii", "zh"]);
+  }
+
+  #[test]
+  fn automatic_retry_restores_only_the_unfinished_part_of_release() {
+    let state = Arc::new(Mutex::new(FakeState {
+      current: "zh".into(),
+      ime_state: Some(true),
+      ..Default::default()
+    }));
+    let mut service = service_with_state(state.clone(), Some("ascii".into()));
+    assert!(service.set_policy(ImPolicy::ForceAscii));
+    state.lock().unwrap().ime_set_error = Some("busy".into());
+    assert!(!service.set_policy(ImPolicy::Free));
+    state.lock().unwrap().ime_set_error = None;
+    service.update(RECONCILE_INTERVAL);
+    assert_eq!(service.policy(), ImPolicy::Free);
+    assert!(!service.is_input_method_restricted());
+    assert!(service.last_error().is_none());
+    let state = state.lock().unwrap();
+    assert_eq!(state.set_calls, ["ascii", "zh"]);
+    assert_eq!(state.ime_set_calls, [false, true]);
   }
 }

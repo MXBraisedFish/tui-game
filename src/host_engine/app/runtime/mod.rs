@@ -301,7 +301,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       world.state.current_overlay_kind(),
     );
     with_fault_domain(HostFaultDomain::Runtime, || {
-      services.input.restrict_terminal_shortcut_repeats(
+      services.input_capture.restrict_terminal_shortcut_repeats(
         !world.state.is_game_mode() || world.state.current_overlay_kind().is_some(),
       );
       services.input.begin_frame();
@@ -355,6 +355,9 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
           .lua_events
           .clear_pending_actions(LuaSessionKind::Game);
       }
+      services
+        .input
+        .ingest_events(services.input_capture.drain_events());
       services.input.poll();
       if world.state.current_overlay_kind().is_some()
         || world.state.is_game_mode()
@@ -728,6 +731,9 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
   const EXCEPTION_EXIT_COUNTDOWN_SECONDS: u8 = 3;
 
   services.input.clear();
+  services
+    .input_capture
+    .restrict_terminal_shortcut_repeats(true);
   apply_input_mode_policy(services, InputModePolicy::normal());
   load_exit_warning_action_map(services);
 
@@ -742,7 +748,7 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
     let until_exit = deadline - now;
     let remaining = (until_exit.as_secs() + u64::from(until_exit.subsec_nanos() > 0)) as u8;
     services.input.begin_frame();
-    services.log_input_errors();
+    services.ingest_input_outside_runtime();
     services
       .engine_events
       .extend(services.async_runtime.poll_events());
@@ -754,7 +760,7 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
       services.presenter.request_render();
     });
     services.input.poll_system_events();
-    services.input.dispatch_action_events(&mut services.log);
+    services.input.dispatch_action_events();
     let mode = ExitWarningMode::Exception {
       seconds_left: remaining,
     };

@@ -15,9 +15,9 @@ use tg_core_style::{TerminalColor, TextColor, TextStyle};
 use tg_service_clipboard::ClipboardService;
 use tg_service_layer::LayerService;
 use tg_service_layout::LayoutService;
+use tg_service_system_open::{is_valid_link_target, open_link_target, resolve_link_target};
 use tg_service_widget::{
   HyperlinkEvent, HyperlinkOptions, HyperlinkService, TextInputService, UiEvent, UiObjectPool,
-  is_valid_link_target, open_link_target, resolve_link_target,
 };
 
 struct TemporaryRoot(Option<PathBuf>);

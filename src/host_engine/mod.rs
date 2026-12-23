@@ -52,8 +52,8 @@ fn run_host(launch: Option<app::CliLaunch>) -> Result<(), ProcessFailure> {
     run_id: "boot",
     path: &path,
   };
-  let output = prepare_host(&boot_record, TerminalService::force_restore, || {
-    install_panic_hook(TerminalService::force_restore, path.clone());
+  let output = prepare_host(&boot_record, restore_idle_terminal, || {
+    install_panic_hook(restore_idle_terminal, path.clone());
     boot::prepare(root)
   });
   let mut output = match output {
@@ -105,7 +105,7 @@ fn run_host(launch: Option<app::CliLaunch>) -> Result<(), ProcessFailure> {
           ExitState::new()
         }
       },
-      TerminalService::force_restore,
+      restore_idle_terminal,
     )
   });
 
@@ -130,7 +130,7 @@ fn run_host(launch: Option<app::CliLaunch>) -> Result<(), ProcessFailure> {
     original,
     launch_failure.or(cancelled),
     &record,
-    TerminalService::force_restore,
+    restore_idle_terminal,
   );
   set_lifecycle_phase(LifecyclePhase::Stopped);
   result
@@ -232,6 +232,14 @@ fn finish_host(
         (ProcessExitCode::SHUTDOWN_INCOMPLETE, message)
       }))
     }
+  }
+}
+
+// A supervised fault can reach recovery before shutdown has stopped capture.
+// Reserve the reader slot so even emergency restoration cannot race a read.
+fn restore_idle_terminal() {
+  if let Some(_exclusive) = TerminalService::new().take_event_reader() {
+    TerminalService::force_restore();
   }
 }
 

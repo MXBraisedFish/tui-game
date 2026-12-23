@@ -1150,15 +1150,11 @@ mod tests {
     ));
 
     let mut input = InputService::new();
-    let mut log = crate::host_engine::services::LogService::new();
     input.enable_raw_key_capture();
-    input.queue_key_event(
-      crate::host_engine::services::KeyEvent {
-        key: Key::A,
-        kind: KeyEventKind::Press,
-      },
-      &mut log,
-    );
+    input.queue_key_event(crate::host_engine::services::KeyEvent {
+      key: Key::A,
+      kind: KeyEventKind::Press,
+    });
     input.poll();
     assert!(!ui.handle_raw_key_events(&mut input, Duration::from_millis(79)));
     assert!(ui.rows[0].keys.is_empty());

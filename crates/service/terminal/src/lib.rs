@@ -12,12 +12,13 @@
 //! ```
 
 use std::io::{self, Stdout, Write, stdout};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::cursor::{Hide, Show};
 
 use crossterm::event::{
   DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-  EnableFocusChange, EnableMouseCapture,
+  EnableFocusChange, EnableMouseCapture, PopKeyboardEnhancementFlags,
 };
 
 use crossterm::execute;
@@ -27,90 +28,133 @@ use crossterm::terminal::{
 };
 
 mod capabilities;
+mod events;
+mod keyboard;
 
 pub use capabilities::TerminalCapabilities;
+pub use events::{
+  TerminalEvent, TerminalEventReader, TerminalKeyCode, TerminalKeyEventKind, TerminalKeyModifiers,
+  TerminalMediaKeyCode, TerminalModifierKeyCode, TerminalMouseButton, TerminalMouseEvent,
+  TerminalMouseEventKind, TerminalRawKeyEvent,
+};
+pub use keyboard::KeyboardEnhancementStatus;
+
+static SURFACE_TAKEN: AtomicBool = AtomicBool::new(false);
+static KITTY_ENHANCEMENT_PUSHED: AtomicBool = AtomicBool::new(false);
 
 /// The public entry point for terminal operations.
 pub struct TerminalService {
-  surface: Option<TerminalSurface>,
+  surface: Option<TerminalSurface<Stdout>>,
   capabilities: TerminalCapabilities,
 }
 
-struct TerminalSurface {
-  stdout: Stdout,
-  active: bool,
+trait TerminalBackend {
+  fn enable_raw(&mut self) -> io::Result<()>;
+  fn enter_screen(&mut self) -> io::Result<()>;
+  fn negotiate(&mut self) -> KeyboardEnhancementStatus;
+  fn enable_capture(&mut self) -> io::Result<()>;
+  fn pop_keyboard(&mut self) -> io::Result<()>;
+  fn restore_screen(&mut self) -> bool;
+  fn disable_raw(&mut self) -> io::Result<()>;
 }
 
-impl TerminalSurface {
-  /// Acquire raw mode and alternate-screen ownership, restoring the terminal if partial setup
-  /// fails.
-  ///
-  /// # Errors
-  ///
-  /// Propagate terminal I/O errors while enabling raw mode, alternate-screen output, and event
-  /// capture.
-  fn enter() -> io::Result<Self> {
-    enable_raw_mode()?;
-
-    let mut stdout = stdout();
-    let result = (|| {
-      execute!(stdout, EnterAlternateScreen)?;
-      execute!(stdout, EnableMouseCapture)?;
-      execute!(stdout, EnableFocusChange)?;
-      execute!(stdout, EnableBracketedPaste)?;
-      execute!(stdout, Hide)?;
-      stdout.flush()?;
-
-      Ok(Self {
-        stdout,
-        active: true,
-      })
-    })();
-
-    if result.is_err() {
-      TerminalService::force_restore();
-    }
-    result
+impl TerminalBackend for Stdout {
+  fn enable_raw(&mut self) -> io::Result<()> {
+    enable_raw_mode()
   }
-
-  fn writer(&mut self) -> &mut Stdout {
-    &mut self.stdout
+  fn enter_screen(&mut self) -> io::Result<()> {
+    execute!(self, EnterAlternateScreen)
   }
-
-  /// Restore cursor, capture, screen, and raw-mode state once, using best-effort cleanup for
-  /// Drop.
-  fn restore(&mut self) -> bool {
-    if !self.active {
-      return true;
-    }
-
-    let mut ok = true;
-
-    ok &= execute!(
-      self.stdout,
+  fn negotiate(&mut self) -> KeyboardEnhancementStatus {
+    keyboard::negotiate()
+  }
+  fn enable_capture(&mut self) -> io::Result<()> {
+    execute!(
+      self,
+      EnableMouseCapture,
+      EnableFocusChange,
+      EnableBracketedPaste,
+      Hide
+    )
+  }
+  fn pop_keyboard(&mut self) -> io::Result<()> {
+    // Execute flushes the Pop before any screen or mode restoration.
+    execute!(self, PopKeyboardEnhancementFlags)
+  }
+  fn restore_screen(&mut self) -> bool {
+    let mut ok = execute!(
+      self,
       crossterm::style::SetAttribute(crossterm::style::Attribute::Reset)
     )
     .is_ok();
-    ok &= execute!(self.stdout, Show).is_ok();
-    ok &= execute!(self.stdout, DisableFocusChange).is_ok();
-    ok &= execute!(self.stdout, DisableBracketedPaste).is_ok();
-    ok &= execute!(self.stdout, DisableMouseCapture).is_ok();
-    ok &= execute!(self.stdout, LeaveAlternateScreen).is_ok();
-    ok &= self.stdout.flush().is_ok();
-
-    ok &= disable_raw_mode().is_ok();
-    ok &= io::stderr().flush().is_ok();
-
-    if ok {
-      self.active = false;
-    }
+    ok &= execute!(self, Show).is_ok();
+    ok &= execute!(self, DisableFocusChange).is_ok();
+    ok &= execute!(self, DisableBracketedPaste).is_ok();
+    ok &= execute!(self, DisableMouseCapture).is_ok();
+    ok &= execute!(self, LeaveAlternateScreen).is_ok();
     ok
+  }
+  fn disable_raw(&mut self) -> io::Result<()> {
+    let result = disable_raw_mode();
+    result.and(io::stderr().flush())
   }
 }
 
-impl Drop for TerminalSurface {
+// A retry after partial cleanup must never pop a flag owned by the parent application.
+fn restore_terminal(backend: &mut impl TerminalBackend) -> bool {
+  let mut ok = true;
+  if KITTY_ENHANCEMENT_PUSHED.swap(false, Ordering::AcqRel) {
+    ok = backend.pop_keyboard().is_ok();
+  }
+  ok &= backend.restore_screen();
+  ok &= backend.disable_raw().is_ok();
+  ok
+}
+
+struct TerminalSurface<B: TerminalBackend> {
+  backend: B,
+  active: bool,
+  keyboard: KeyboardEnhancementStatus,
+}
+
+impl<B: TerminalBackend> TerminalSurface<B> {
+  fn enter(backend: B) -> io::Result<Self> {
+    // Hold the reader slot from before raw-mode entry through the entire negotiation.
+    let _reader = TerminalEventReader::acquire()
+      .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "terminal reader is busy"))?;
+    SURFACE_TAKEN
+      .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+      .map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "terminal already owned"))?;
+    let mut surface = Self {
+      backend,
+      active: false,
+      keyboard: KeyboardEnhancementStatus::Disabled,
+    };
+    surface.backend.enable_raw()?;
+    // From here on Drop rolls back any failed setup, including after a successful push.
+    surface.active = true;
+    surface.backend.enter_screen()?;
+    surface.keyboard = surface.backend.negotiate();
+    if surface.keyboard == KeyboardEnhancementStatus::KittyEnhanced {
+      KITTY_ENHANCEMENT_PUSHED.store(true, Ordering::Release);
+    }
+    surface.backend.enable_capture()?;
+    Ok(surface)
+  }
+
+  fn restore(&mut self) -> bool {
+    if self.active {
+      self.active = !restore_terminal(&mut self.backend);
+      self.keyboard = KeyboardEnhancementStatus::Disabled;
+    }
+    !self.active
+  }
+}
+
+impl<B: TerminalBackend> Drop for TerminalSurface<B> {
   fn drop(&mut self) {
     self.restore();
+    SURFACE_TAKEN.store(false, Ordering::Release);
   }
 }
 
@@ -121,6 +165,78 @@ impl TerminalService {
       surface: None,
       capabilities: TerminalCapabilities::detect(),
     }
+  }
+
+  /// Query physical columns and rows without entering raw mode or the alternate screen.
+  ///
+  /// # Errors
+  ///
+  /// Propagate platform errors when the terminal size cannot be queried.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_terminal::TerminalService;
+  /// let terminal = TerminalService::new();
+  /// let (_columns, _rows) = TerminalService::query_physical_size().unwrap_or((95, 24));
+  /// assert!(!terminal.is_active());
+  /// ```
+  pub fn query_physical_size() -> io::Result<(u16, u16)> {
+    crossterm::terminal::size()
+  }
+
+  /// Return the negotiation outcome for the current session, or disabled outside a session.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_terminal::{KeyboardEnhancementStatus, TerminalService};
+  /// let terminal = TerminalService::new();
+  /// assert_eq!(terminal.keyboard_enhancement_status(), KeyboardEnhancementStatus::Disabled);
+  /// assert!(!terminal.supports_real_key_release());
+  /// assert!(!terminal.is_kitty_enhancement_active());
+  /// ```
+  pub fn keyboard_enhancement_status(&self) -> KeyboardEnhancementStatus {
+    match self.surface.as_ref().map(|surface| surface.keyboard) {
+      Some(KeyboardEnhancementStatus::KittyEnhanced)
+        if !KITTY_ENHANCEMENT_PUSHED.load(Ordering::Acquire) =>
+      {
+        KeyboardEnhancementStatus::Disabled
+      }
+      status => status.unwrap_or_default(),
+    }
+  }
+
+  /// Report whether the current session can deliver native key releases.
+  pub fn supports_real_key_release(&self) -> bool {
+    matches!(
+      self.keyboard_enhancement_status(),
+      KeyboardEnhancementStatus::WindowsNative | KeyboardEnhancementStatus::KittyEnhanced
+    )
+  }
+
+  /// Report whether this session owns a keyboard enhancement push awaiting restoration.
+  pub fn is_kitty_enhancement_active(&self) -> bool {
+    self.keyboard_enhancement_status() == KeyboardEnhancementStatus::KittyEnhanced
+  }
+
+  /// Acquire the process-wide reader unless another reader or keyboard probe owns it.
+  ///
+  /// Acquire after [entry](Self::enter) when using an alternate screen. Drop the reader
+  /// before entering another session. The handle can move to a dedicated input thread.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_terminal::TerminalService;
+  /// let mut terminal = TerminalService::new();
+  /// let reader = terminal.take_event_reader().unwrap();
+  /// assert!(TerminalService::new().take_event_reader().is_none());
+  /// drop(reader);
+  /// assert!(terminal.take_event_reader().is_some());
+  /// ```
+  pub fn take_event_reader(&mut self) -> Option<TerminalEventReader> {
+    TerminalEventReader::acquire()
   }
 
   /// Return the current capabilities.
@@ -158,13 +274,14 @@ impl TerminalService {
   /// # Errors
   ///
   /// Propagate terminal I/O errors while enabling raw mode, alternate-screen output, and event
-  /// capture.
+  /// capture. Return [`io::ErrorKind::WouldBlock`] for an outstanding reader or
+  /// [`io::ErrorKind::AlreadyExists`] for a session held by another service.
   pub fn enter(&mut self) -> io::Result<()> {
     if self.surface.is_some() {
       return Ok(());
     }
 
-    self.surface = Some(TerminalSurface::enter()?);
+    self.surface = Some(TerminalSurface::enter(stdout())?);
     Ok(())
   }
 
@@ -192,7 +309,7 @@ impl TerminalService {
 
   /// Return mutable access to the owned writer.
   pub fn writer_mut(&mut self) -> Option<&mut Stdout> {
-    self.surface.as_mut().map(|surface| surface.writer())
+    self.surface.as_mut().map(|surface| &mut surface.backend)
   }
 
   /// Set the active terminal window or tab title.
@@ -229,24 +346,7 @@ impl TerminalService {
 
   /// Attempt terminal restoration without requiring a live terminal service instance.
   pub fn force_restore() {
-    // Forced restoration is best-effort and has no log-service dependency.
-
-    let _ = disable_raw_mode();
-
-    let mut stdout = stdout();
-
-    let _ = execute!(
-      stdout,
-      crossterm::style::SetAttribute(crossterm::style::Attribute::Reset)
-    );
-    let _ = execute!(stdout, Show);
-    let _ = execute!(stdout, DisableFocusChange);
-    let _ = execute!(stdout, DisableBracketedPaste);
-    let _ = execute!(stdout, DisableMouseCapture);
-    let _ = execute!(stdout, LeaveAlternateScreen);
-    let _ = stdout.flush();
-
-    let _ = io::stderr().flush();
+    restore_terminal(&mut stdout());
   }
 }
 
@@ -269,5 +369,153 @@ mod tests {
     assert!(!terminal.capabilities().unicode);
     assert!(terminal.capabilities().truecolor);
     assert!(terminal.capabilities().mouse);
+  }
+
+  use KeyboardEnhancementStatus::*;
+  use std::{cell::RefCell, rc::Rc, sync::Mutex};
+
+  // These tests deliberately share the real process-wide ownership guards.
+  static TERMINAL_TEST: Mutex<()> = Mutex::new(());
+
+  #[derive(Clone, Default)]
+  struct FakeTerminal {
+    calls: Rc<RefCell<Vec<&'static str>>>,
+    status: KeyboardEnhancementStatus,
+    fail_capture: bool,
+    fail_pop: bool,
+  }
+  impl TerminalBackend for FakeTerminal {
+    fn enable_raw(&mut self) -> io::Result<()> {
+      self.calls.borrow_mut().push("raw");
+      Ok(())
+    }
+    fn enter_screen(&mut self) -> io::Result<()> {
+      self.calls.borrow_mut().push("enter");
+      Ok(())
+    }
+    fn negotiate(&mut self) -> KeyboardEnhancementStatus {
+      assert!(TerminalEventReader::acquire().is_none());
+      if self.status == KittyEnhanced {
+        self.calls.borrow_mut().push("push");
+      }
+      self.status
+    }
+    fn enable_capture(&mut self) -> io::Result<()> {
+      self.calls.borrow_mut().push("capture");
+      if self.fail_capture {
+        Err(io::Error::other("capture failed"))
+      } else {
+        Ok(())
+      }
+    }
+    fn pop_keyboard(&mut self) -> io::Result<()> {
+      self.calls.borrow_mut().push("pop");
+      if self.fail_pop {
+        Err(io::Error::other("pop failed"))
+      } else {
+        Ok(())
+      }
+    }
+    fn restore_screen(&mut self) -> bool {
+      self.calls.borrow_mut().push("leave");
+      true
+    }
+    fn disable_raw(&mut self) -> io::Result<()> {
+      self.calls.borrow_mut().push("normal");
+      Ok(())
+    }
+  }
+
+  #[test]
+  fn only_the_owner_can_read_or_negotiate() {
+    let _guard = TERMINAL_TEST.lock().unwrap();
+    let reader = TerminalService::new().take_event_reader().unwrap();
+    assert!(
+      matches!(TerminalSurface::enter(FakeTerminal::default()), Err(error) if error.kind()==io::ErrorKind::WouldBlock)
+    );
+    std::thread::spawn(move || {
+      assert!(TerminalService::new().take_event_reader().is_none());
+      drop(reader);
+    })
+    .join()
+    .unwrap();
+    let surface = TerminalSurface::enter(FakeTerminal::default()).unwrap();
+    assert!(
+      matches!(TerminalSurface::enter(FakeTerminal::default()), Err(error) if error.kind()==io::ErrorKind::AlreadyExists)
+    );
+    assert!(TerminalService::new().take_event_reader().is_some());
+    drop(surface);
+  }
+
+  #[test]
+  fn unsuccessful_probes_and_native_mode_never_pop() {
+    let _guard = TERMINAL_TEST.lock().unwrap();
+    for status in [
+      Disabled,
+      Unsupported,
+      ProbeFailed,
+      ProbeTimedOut,
+      WindowsNative,
+    ] {
+      let backend = FakeTerminal {
+        status,
+        ..Default::default()
+      };
+      drop(TerminalSurface::enter(backend.clone()).unwrap());
+      assert_eq!(
+        *backend.calls.borrow(),
+        ["raw", "enter", "capture", "leave", "normal"]
+      );
+    }
+  }
+
+  #[test]
+  fn rollback_normal_exit_and_drop_pop_once_before_leaving() {
+    let _guard = TERMINAL_TEST.lock().unwrap();
+    for (fail_capture, explicit) in [(true, false), (false, true), (false, false)] {
+      let backend = FakeTerminal {
+        status: KittyEnhanced,
+        fail_capture,
+        ..Default::default()
+      };
+      let result = TerminalSurface::enter(backend.clone());
+      assert_eq!(result.is_err(), fail_capture);
+      if let Ok(mut surface) = result {
+        if explicit {
+          assert!(surface.restore());
+          assert!(surface.restore());
+        }
+        drop(surface);
+      }
+      assert_eq!(
+        *backend.calls.borrow(),
+        ["raw", "enter", "push", "capture", "pop", "leave", "normal"]
+      );
+    }
+  }
+
+  #[test]
+  fn emergency_restore_and_cleanup_retries_share_the_pop_guard() {
+    let _guard = TERMINAL_TEST.lock().unwrap();
+    for fail_pop in [true, false] {
+      let mut backend = FakeTerminal {
+        status: KittyEnhanced,
+        fail_pop,
+        ..Default::default()
+      };
+      let mut surface = TerminalSurface::enter(backend.clone()).unwrap();
+      if fail_pop {
+        assert!(!surface.restore());
+      } else {
+        assert!(restore_terminal(&mut backend));
+      }
+      drop(surface);
+      assert_eq!(
+        *backend.calls.borrow(),
+        [
+          "raw", "enter", "push", "capture", "pop", "leave", "normal", "leave", "normal"
+        ]
+      );
+    }
   }
 }

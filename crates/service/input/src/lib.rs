@@ -1,22 +1,18 @@
-//! Keyboard and terminal event collection, frame state, and ordered action dispatch.
+//! Pure input state, frame transitions, and ordered action dispatch.
 //!
 //! # Examples
 //!
 //! ```rust
 //! use tg_core_input::{Key, KeyEvent, KeyEventKind};
 //! use tg_service_input::InputService;
-//! use tg_service_log::LogService;
 //!
 //! fn main() {
 //!   let mut input = InputService::new();
-//!   let mut log = LogService::new();
-//!
 //!   input.queue_key_event(
 //!     KeyEvent {
 //!       key: Key::A,
 //!       kind: KeyEventKind::Press,
 //!     },
-//!     &mut log,
 //!   );
 //!   input.poll();
 //!
@@ -28,7 +24,7 @@
 
 mod service;
 
-pub use service::{CommittedTextEvent, InputListenerError, InputNotification, InputService};
+pub use service::{CommittedTextEvent, InputNotification, InputService};
 pub use tg_core_input::{ActionMapEntry, translate_action_map};
 pub use tg_core_input::{
   FocusEvent, MouseButton, MouseEvent, MouseEventKind, ScrollDirection, SystemEvent,

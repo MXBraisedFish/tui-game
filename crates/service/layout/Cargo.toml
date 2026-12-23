@@ -5,4 +5,3 @@ edition.workspace = true
 
 [dependencies]
 tg-core-geometry = { path = "../../core/geometry" }
-crossterm = { workspace = true }

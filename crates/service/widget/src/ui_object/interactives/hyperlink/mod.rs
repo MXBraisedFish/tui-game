@@ -1,9 +1,7 @@
 //! Link text, clickable geometry, and pointer event routing.
 
 mod state;
-mod target;
 mod types;
-pub use target::{is_valid_link_target, open_link_target, resolve_link_target};
 
 pub(crate) use self::state::HyperlinkObjects;
 use self::state::HyperlinkState;

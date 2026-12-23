@@ -25,7 +25,8 @@ use std::rc::Rc;
 /// * `scroll_box` - The scroll box service instance used by this owner.
 /// * `progress_bar` - The progress bar service instance used by this owner.
 /// * `table` - The table service instance used by this owner.
-/// * `input` - The input service instance used by this owner.
+/// * `input_capture` - The device readers and their ordered event stream.
+/// * `input` - The frame-local input state and action mappings.
 /// * `input_method` - The input method service instance used by this owner.
 /// * `image` - The image service instance used by this owner.
 /// * `storage` - The storage service instance used by this owner.
@@ -72,7 +73,9 @@ pub struct EngineServices {
   pub progress_bar: ProgressBarService,
   /// The table service instance used by this owner.
   pub table: TableService,
-  /// The input service instance used by this owner.
+  /// The device readers and their ordered event stream.
+  pub input_capture: InputCaptureService,
+  /// The frame-local input state and action mappings.
   pub input: InputService,
   /// The input method service instance used by this owner.
   pub input_method: Rc<RefCell<InputMethodService>>,
@@ -133,9 +136,10 @@ impl EngineServices {
     Self::assemble(storage, log).expect("test deployment root must accept the package log path")
   }
 
-  /// Record input listener failures without routing them through the task queue.
-  pub(crate) fn log_input_errors(&mut self) {
-    for error in self.input.drain_listener_errors() {
+  /// Collect device input during boot and recovery, outside normal engine event routing.
+  pub(crate) fn ingest_input_outside_runtime(&mut self) {
+    self.input.ingest_events(self.input_capture.drain_events());
+    for error in self.input_capture.drain_errors() {
       self
         .log
         .warn_operation_failed(LogSource::Input, "input_listener", "input_channel", error.0);
@@ -153,7 +157,7 @@ impl EngineServices {
       })?;
     let image_cache_dir = storage.path("data/cache/images");
     let async_runtime = AsyncRuntime::new();
-    let input = InputService::with_wake_handle(async_runtime.wake_handle());
+    let input_capture = InputCaptureService::new(async_runtime.wake_handle());
 
     Ok(Self {
       async_runtime,
@@ -173,7 +177,8 @@ impl EngineServices {
       text_input: TextInputService::new(),
       package: PackageService::new(),
       popup: PopupService::new(),
-      input,
+      input_capture,
+      input: InputService::new(),
       input_method: Rc::new(RefCell::new(InputMethodService::new())),
       image: ImageService::new(Some(image_cache_dir)),
       package_previews: PackagePreviewCache::new(),
@@ -185,7 +190,10 @@ impl EngineServices {
       i18n: I18nService::new(),
       rich_text: RichTextService::new(),
       layers: LayerService::new(),
-      layout: LayoutService::new(),
+      layout: {
+        let (width, height) = TerminalService::query_physical_size().unwrap_or((95, 24));
+        LayoutService::with_physical_size(Size { width, height })
+      },
       compositor: FrameCompositor::new(),
       presenter: FramePresenter::new(),
     })

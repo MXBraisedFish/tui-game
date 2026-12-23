@@ -3,7 +3,8 @@
 use super::*;
 use crate::object_pool::LuaLinkBinding;
 use tg_core_style::TextStyle;
-use tg_service_widget::{HyperlinkId, HyperlinkService, is_valid_link_target};
+use tg_service_system_open::is_valid_link_target;
+use tg_service_widget::{HyperlinkId, HyperlinkService};
 
 const MAX_LINKS: usize = 1024;
 const FIELDS: &[&str] = &[

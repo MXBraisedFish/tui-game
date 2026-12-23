@@ -183,7 +183,7 @@ pub(crate) fn main() {
   assert_eq!(requests[0].0, root.0.join("assets"));
   assert_eq!(requests[0].1, "./manual.txt");
   assert!(requests[0].2);
-  assert!(tg_service_widget::resolve_link_target(&requests[0].0, &requests[0].1).is_some());
+  assert!(tg_service_system_open::resolve_link_target(&requests[0].0, &requests[0].1).is_some());
   let events = session
     .with_objects_mut(|objects| {
       objects.route_widget_mouse(&canvas, mouse(MouseEventKind::Press, 0, 3))

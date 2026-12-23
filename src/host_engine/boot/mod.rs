@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use crate::host_engine::app::{BootOutput, EngineEvent, EngineServices, RuntimeWorld};
 use crate::host_engine::core::{HostFault, HostFaultDomain, catch_host_fault, with_fault_domain};
 use crate::host_engine::services::{
-  HOST_VERSION, HostLogMessage, Key, LayerBand, LayerGroupId, LogSource, PackageEvent,
+  GlobalHookPolicy, HOST_VERSION, HostLogMessage, Key, LayerBand, LayerGroupId, LogSource,
+  PackageEvent, TerminalService,
 };
 use crate::host_engine::ui::{BootLoadingUi, BootProgress, BootStage};
 
@@ -43,11 +44,27 @@ pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
         format!("failed to enter terminal mode: {error}"),
       )
     })?;
-    // Capture focus changes throughout package scanning and other potentially slow boot work.
-    services.input.restrict_terminal_shortcut_repeats(true);
+    // Negotiation has released its reader. Start capture before the package scan.
+    let reader = services.terminal.take_event_reader().ok_or_else(|| {
+      HostFault::error(
+        HostFaultDomain::TerminalRender,
+        "terminal reader already in use",
+      )
+    })?;
     services
-      .input
-      .start_system_listener(&mut services.async_runtime);
+      .input_capture
+      .restrict_terminal_shortcut_repeats(true);
+    if !services.input_capture.start(
+      &mut services.async_runtime,
+      reader,
+      services.terminal.keyboard_enhancement_status(),
+      GlobalHookPolicy::Auto,
+    ) {
+      return Err(HostFault::error(
+        HostFaultDomain::Boot,
+        "input capture already running",
+      ));
+    }
     prepare_supervised(&mut services, &mut world)
   });
   Ok(BootOutput::from_boot_result(services, world, result))
@@ -157,9 +174,6 @@ fn prepare_supervised(
   log_stage_complete(services, BootStage::Packages);
 
   present_progress(services, BootProgress::at(BootStage::Listeners))?;
-  services
-    .input
-    .start_key_listener(&mut services.async_runtime);
   services.package.start_watcher(&mut services.async_runtime);
   log_stage_complete(services, BootStage::Listeners);
 
@@ -170,7 +184,7 @@ fn prepare_supervised(
   let ready_until = Instant::now() + Duration::from_millis(80);
   while Instant::now() < ready_until {
     services.async_runtime.wait_until(ready_until);
-    services.log_input_errors();
+    services.ingest_input_outside_runtime();
     services
       .engine_events
       .extend(services.async_runtime.poll_events());
@@ -192,7 +206,7 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
           .get_runtime_text("boot_loading", "boot_loading.scan_timeout"),
       ));
     }
-    services.log_input_errors();
+    services.ingest_input_outside_runtime();
     services.input.begin_frame();
     services.input.poll();
     if services.input.was_pressed(Key::Fn(4)) {
@@ -244,7 +258,7 @@ fn present_progress(
   progress: BootProgress,
 ) -> Result<(), HostFault> {
   with_fault_domain(HostFaultDomain::TerminalRender, || {
-    if let Ok((width, height)) = crossterm::terminal::size()
+    if let Ok((width, height)) = TerminalService::query_physical_size()
       && (width != services.layout.physical_width() || height != services.layout.physical_height())
     {
       services.layout.resize_physical(width, height);

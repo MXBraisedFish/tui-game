@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
+use super::position;
 use super::types::{Position, Rect, Size};
-use super::{measure, position};
 
 /// Identifier for an independently positioned logical viewport within the physical terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,9 +25,25 @@ impl Default for LayoutService {
 }
 
 impl LayoutService {
-  /// Create a layout service with its initial state.
+  /// Create a 95-column by 24-row layout without querying a terminal.
   pub fn new() -> Self {
-    let physical = measure::get_terminal_size();
+    Self::with_physical_size(Size {
+      width: 95,
+      height: 24,
+    })
+  }
+
+  /// Create a layout service with an explicitly supplied physical size.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_geometry::Size;
+  /// use tg_service_layout::LayoutService;
+  /// let layout = LayoutService::with_physical_size(Size { width: 120, height: 36 });
+  /// assert_eq!(layout.physical_size(), Size { width: 120, height: 36 });
+  /// ```
+  pub fn with_physical_size(physical: Size) -> Self {
     Self {
       physical,
       viewport_request: None,
@@ -354,6 +370,26 @@ impl LayoutService {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn initial_viewport_uses_the_supplied_or_default_dimensions() {
+    let default = LayoutService::default();
+    assert_eq!(
+      default.physical_size(),
+      Size {
+        width: 95,
+        height: 24
+      }
+    );
+    assert_eq!(default.developer_size(), default.physical_size());
+    let size = Size {
+      width: 132,
+      height: 48,
+    };
+    let injected = LayoutService::with_physical_size(size);
+    assert_eq!(injected.physical_size(), size);
+    assert_eq!(injected.developer_size(), size);
+  }
 
   #[test]
   fn viewport_clips_resizes_and_resets() {

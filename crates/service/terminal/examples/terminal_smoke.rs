@@ -10,6 +10,13 @@ fn main() {
   terminal.apply_capability_profile(Some(true), Some("truecolor"), Some(true));
   assert!(terminal.capabilities().truecolor);
   assert!(!terminal.is_active());
+  assert!(!terminal.supports_real_key_release());
+  assert!(!terminal.is_kitty_enhancement_active());
+  let _size = TerminalService::query_physical_size();
+  let reader = terminal.take_event_reader().expect("first reader");
+  assert!(TerminalService::new().take_event_reader().is_none());
+  drop(reader);
+  assert!(terminal.take_event_reader().is_some());
   assert_eq!(
     terminal.set_title("Tui Game").unwrap_err().kind(),
     std::io::ErrorKind::NotConnected

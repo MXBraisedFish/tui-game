@@ -8,7 +8,7 @@ use crate::host_engine::core::{ExitState, HostFault, HostFaultDomain, catch_host
 
 use super::services::{HostLogMessage, LogSource, TerminalService};
 
-/// Stop script sessions, wait for pending writes, and release terminal ownership.
+/// Stop capture, release the input method and terminal, then stop scripts and pending work.
 ///
 /// Return whether cleanup completed when no cleanup step panicked.
 ///
@@ -33,12 +33,27 @@ pub fn close(
   };
   let deadline = Instant::now() + Duration::from_secs(10);
 
+  cleanup.require(|| {
+    services
+      .input_capture
+      .stop(&mut services.async_runtime, deadline)
+  });
   cleanup.require(|| services.input_method.borrow_mut().release_input_method());
-  restore_terminal(
-    &mut cleanup,
-    || services.terminal.try_exit(),
-    TerminalService::force_restore,
-  );
+  // Reserve the vacated slot during restoration. A timed-out reader must never
+  // race a terminal mode change, even on the fallback path.
+  if let Some(_exclusive) = services.terminal.take_event_reader() {
+    restore_terminal(
+      &mut cleanup,
+      || services.terminal.try_exit(),
+      TerminalService::force_restore,
+    );
+  } else {
+    cleanup.complete = false;
+    services
+      .input_capture
+      .defer_terminal_restore(std::mem::take(&mut services.terminal));
+    let _ = writeln!(io::stderr(), "Shutdown: terminal reader still active");
+  }
   let (logs, faults) = world.lua_sessions.stop_all_sessions();
   for fault in faults {
     cleanup.record_fault(fault);

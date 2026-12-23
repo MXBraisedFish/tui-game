@@ -1,0 +1,17 @@
+[package]
+name = "tg-service-system-open"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tg-core-sandbox-path = { path = "../../core/sandbox_path" }
+tg-service-async = { path = "../async" }
+tg-service-clipboard = { path = "../clipboard" }
+dunce = "1.0"
+url = "2.5"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_Registry"] }
+
+[target.'cfg(not(windows))'.dependencies]
+open = "5.4.5"

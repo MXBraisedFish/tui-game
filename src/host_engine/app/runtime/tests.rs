@@ -17,6 +17,64 @@ use crate::host_engine::services::{
 };
 
 #[test]
+fn captured_escape_reaches_exception_page_and_shutdown_returns_the_reader() {
+  use crate::host_engine::{core::ExitState, shutdown};
+  use tg_service_input_capture::CaptureReport;
+  use tg_service_terminal::{
+    KeyboardEnhancementStatus, TerminalEvent, TerminalKeyCode as Code, TerminalKeyEventKind,
+    TerminalRawKeyEvent,
+  };
+  let root = std::env::temp_dir().join(format!(
+    "tg-capture-{}-{}",
+    std::process::id(),
+    SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .unwrap()
+      .as_nanos()
+  ));
+  std::fs::create_dir(&root).unwrap();
+  let mut services = EngineServices::for_test(root.clone());
+  let reader = services.terminal.take_event_reader().unwrap();
+  let mut escape = Some(CaptureReport::Terminal(TerminalEvent::Key(
+    TerminalRawKeyEvent {
+      code: Code::Esc,
+      kind: TerminalKeyEventKind::Press,
+      modifiers: Default::default(),
+      keypad: false,
+      caps_lock: false,
+      num_lock: false,
+    },
+  )));
+  assert!(services.input_capture.start_with_source(
+    &mut services.async_runtime,
+    KeyboardEnhancementStatus::Unsupported,
+    false,
+    move |timeout| {
+      let _reader = &reader;
+      if escape.is_none() {
+        std::thread::sleep(timeout);
+      }
+      Ok(escape.take())
+    }
+  ));
+  assert!(services.terminal.take_event_reader().is_none());
+  let mut world = RuntimeWorld::new();
+  let start = std::time::Instant::now();
+  run_exception(&mut services, &mut world);
+  assert!(start.elapsed() < Duration::from_secs(3));
+  assert!(world.state.is_shutdown());
+  assert!(services.input.was_pressed(tg_service_input::Key::Esc));
+  assert_eq!(
+    services.input.backend_status(),
+    &services.input_capture.backend_status()
+  );
+  assert!(shutdown::close(&mut services, world, ExitState::new()).unwrap());
+  assert!(services.terminal.take_event_reader().is_some());
+  drop(services);
+  std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn exception_page_accepts_terminal_escape_and_times_out_without_input() {
   use std::time::Instant;
   use tg_service_input::TerminalKeyEvent;
@@ -39,14 +97,13 @@ fn exception_page_accepts_terminal_escape_and_times_out_without_input() {
         id: tg_service_async::TaskId(7),
       },
     ));
-  services.input.queue_system_event(
-    SystemEvent::TerminalKey(TerminalKeyEvent {
+  services
+    .input
+    .queue_system_event(SystemEvent::TerminalKey(TerminalKeyEvent {
       code: TerminalKeyCode::Esc,
       ctrl: false,
       shift: false,
-    }),
-    &mut services.log,
-  );
+    }));
 
   let mut world = RuntimeWorld::new();
   let start = Instant::now();
@@ -206,28 +263,22 @@ fn skipping_actions_defers_both_tap_edges_but_keeps_keys_and_closing_releases() 
 
 #[test]
 fn input_method_stays_free_through_unconfirmed_boot_and_focus_loss() {
-  use crate::host_engine::services::{
-    ImPolicy, InputService, Key, KeyEvent, KeyEventKind, LogService,
-  };
+  use crate::host_engine::services::{ImPolicy, InputService, Key, KeyEvent, KeyEventKind};
   use tg_service_input::FocusEvent;
   let mut input = InputService::new();
-  let mut log = LogService::new();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    },
-    &mut log,
-  );
+  input.queue_key_event(KeyEvent {
+    key: Key::A,
+    kind: KeyEventKind::Press,
+  });
   input.poll();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
   input.poll();
   input.clear();
   input.begin_frame();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
   input.poll();
   assert_eq!(
     input_method_policy(&input, false, false),
@@ -235,7 +286,7 @@ fn input_method_stays_free_through_unconfirmed_boot_and_focus_loss() {
   );
   assert_eq!(input_method_policy(&input, true, false), ImPolicy::Free);
   assert_eq!(input_method_policy(&input, false, true), ImPolicy::Free);
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
   input.poll();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
 }

@@ -33,7 +33,6 @@
 //! }
 //! ```
 
-mod measure;
 mod position;
 mod service;
 use tg_core_geometry as types;

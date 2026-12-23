@@ -15,7 +15,6 @@ use tg_core_input::{FocusEvent, SystemEvent};
 use tg_service_input::{CommittedTextEvent, InputNotification, InputService};
 use tg_service_input_method::InputMethodService;
 use tg_service_layout::Size;
-use tg_service_log::LogService;
 use tg_service_lua::{
   LuaApiConfig, LuaEventBroker, LuaEventData, LuaEventRoute, LuaService, LuaSessionKind,
   LuaSessionSpec, LuaSessionToken,
@@ -102,7 +101,6 @@ fn main() {
   let mut broker = LuaEventBroker::new();
   broker.synchronize_sessions(Some(token), None);
   let mut input = InputService::new();
-  let mut log = LogService::new();
   input.begin_frame();
   for text in ["ordinary", "中文", "paste\ntext", "reject", "stale"] {
     input.queue_committed_text(CommittedTextEvent { text: text.into() });
@@ -128,11 +126,11 @@ fn main() {
   );
 
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
   input.queue_committed_text(CommittedTextEvent {
     text: "unfocused".into(),
   });
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
   input.queue_committed_text(CommittedTextEvent {
     text: "fresh".into(),
   });

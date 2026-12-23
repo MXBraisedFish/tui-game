@@ -31,9 +31,11 @@ tg-core-package-id = { path = "crates/core/package_id" }
 tg-core-unicode = { path = "crates/core/unicode" }
 tg-core-version = { path = "crates/core/version" }
 tg-service-terminal = { path = "crates/service/terminal" }
+tg-service-system-open = { path = "crates/service/system_open" }
 tg-service-lua = { path = "crates/service/lua" }
 tg-service-widget = { path = "crates/service/widget" }
 tg-service-input = { path = "crates/service/input" }
+tg-service-input-capture = { path = "crates/service/input_capture" }
 tg-service-package = { path = "crates/service/package" }
 tg-service-copy-mode = { path = "crates/service/copy_mode" }
 tg-service-export = { path = "crates/service/export" }
@@ -58,7 +60,6 @@ tg-service-canvas = { path = "crates/service/canvas" }
 tg-service-clipboard = { path = "crates/service/clipboard" }
 tg-service-file = { path = "crates/service/file" }
 tg-service-image = { path = "crates/service/image" }
-crossterm = { workspace = true }
 ring = "0.17.14"
 serde = { workspace = true }
 unicode-width = { workspace = true }

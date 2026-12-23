@@ -13,7 +13,6 @@ use std::{
 use tg_core_input::{FocusEvent, Key, KeyBinding, KeyEvent, KeyEventKind, SystemEvent, key_token};
 use tg_service_input::{InputNotification, InputService};
 use tg_service_layout::Size;
-use tg_service_log::LogService;
 use tg_service_lua::{
   LuaEventBroker, LuaEventData, LuaEventRoute, LuaHostCommand, LuaService, LuaSession,
   LuaSessionKind, LuaSessionSpec, LuaSessionToken,
@@ -102,7 +101,6 @@ fn main() {
   let mut broker = LuaEventBroker::new();
   broker.synchronize_sessions(Some(token), None);
   let mut input = InputService::new();
-  let mut log = LogService::new();
   let binding = |action: &str, key, priority| KeyBinding {
     action: action.into(),
     pattern: tg_core_input::KeyPattern::Single(key),
@@ -114,13 +112,10 @@ fn main() {
   ]);
   input.load_system_key_bindings(vec![binding("host", Key::Esc, 0)]);
   input.begin_frame();
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Press,
-    },
-    &mut log,
-  );
+  input.queue_key_event(KeyEvent {
+    key: Key::Esc,
+    kind: KeyEventKind::Press,
+  });
   input.poll();
   route(&input, &mut session, &mut broker, token, 1);
   deliver(&mut session, &mut broker);
@@ -131,7 +126,7 @@ fn main() {
   input.begin_frame();
   input.poll();
   assert!(input.notifications().is_empty());
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
   input.poll();
   route(&input, &mut session, &mut broker, token, 3);
   deliver(&mut session, &mut broker);
@@ -151,39 +146,30 @@ fn main() {
     ])
   );
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }), &mut log);
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Press,
-    },
-    &mut log,
-  );
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
+  input.queue_key_event(KeyEvent {
+    key: Key::Esc,
+    kind: KeyEventKind::Press,
+  });
   input.poll();
   assert_eq!(
     input.notifications(),
     [InputNotification::Focus { gained: true }]
   );
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Release,
-    },
-    &mut log,
-  );
+  input.queue_key_event(KeyEvent {
+    key: Key::Esc,
+    kind: KeyEventKind::Release,
+  });
   input.poll();
   input.load_key_bindings(vec![
     binding("exit", Key::Esc, 10),
     binding("pause", Key::Space, 0),
   ]);
   input.begin_frame();
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Space,
-      kind: KeyEventKind::Press,
-    },
-    &mut log,
-  );
+  input.queue_key_event(KeyEvent {
+    key: Key::Space,
+    kind: KeyEventKind::Press,
+  });
   input.poll();
   assert_eq!(
     input
@@ -210,20 +196,14 @@ fn main() {
     .unwrap();
   deliver(&mut session, &mut broker);
   input.begin_frame();
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Space,
-      kind: KeyEventKind::Release,
-    },
-    &mut log,
-  );
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Press,
-    },
-    &mut log,
-  );
+  input.queue_key_event(KeyEvent {
+    key: Key::Space,
+    kind: KeyEventKind::Release,
+  });
+  input.queue_key_event(KeyEvent {
+    key: Key::Esc,
+    kind: KeyEventKind::Press,
+  });
   input.poll();
   route(&input, &mut session, &mut broker, token, 5);
   deliver(&mut session, &mut broker);
@@ -232,7 +212,7 @@ fn main() {
     .unwrap()
     .len();
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
   input.poll();
   route(&input, &mut session, &mut broker, token, 6);
   deliver(&mut session, &mut broker);
@@ -242,17 +222,14 @@ fn main() {
     &[serde_json::json!("focus:false")]
   );
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
   input.poll();
   assert!(input.notifications().is_empty());
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }), &mut log);
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Press,
-    },
-    &mut log,
-  );
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
+  input.queue_key_event(KeyEvent {
+    key: Key::Esc,
+    kind: KeyEventKind::Press,
+  });
   input.poll();
   assert_eq!(
     input.notifications(),
@@ -271,20 +248,14 @@ fn main() {
     .unwrap();
   deliver(&mut session, &mut broker);
   input.begin_frame();
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Release,
-    },
-    &mut log,
-  );
-  input.queue_key_event(
-    KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Press,
-    },
-    &mut log,
-  );
+  input.queue_key_event(KeyEvent {
+    key: Key::Esc,
+    kind: KeyEventKind::Release,
+  });
+  input.queue_key_event(KeyEvent {
+    key: Key::Esc,
+    kind: KeyEventKind::Press,
+  });
   input.poll();
   route(&input, &mut session, &mut broker, token, 8);
   deliver(&mut session, &mut broker);
@@ -293,7 +264,7 @@ fn main() {
     .unwrap()
     .len();
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }), &mut log);
+  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
   input.poll();
   route(&input, &mut session, &mut broker, token, 9);
   deliver(&mut session, &mut broker);
@@ -319,21 +290,15 @@ fn main() {
       .unwrap();
     deliver(&mut session, &mut broker);
     input.begin_frame();
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }), &mut log);
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Esc,
-        kind: KeyEventKind::Release,
-      },
-      &mut log,
-    );
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Esc,
-        kind: KeyEventKind::Press,
-      },
-      &mut log,
-    );
+    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
+    input.queue_key_event(KeyEvent {
+      key: Key::Esc,
+      kind: KeyEventKind::Release,
+    });
+    input.queue_key_event(KeyEvent {
+      key: Key::Esc,
+      kind: KeyEventKind::Press,
+    });
     input.poll();
     route(&input, &mut session, &mut broker, token, frame);
     deliver(&mut session, &mut broker);

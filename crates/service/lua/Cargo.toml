@@ -35,6 +35,7 @@ tg-core-random = { path = "../../core/random" }
 tg-service-render = { path = "../render" }
 tg-service-compositor = { path = "../compositor" }
 tg-service-rich-text = { path = "../rich_text" }
+tg-service-system-open = { path = "../system_open" }
 tg-service-text-layout = { path = "../text_layout" }
 tg-service-time = { path = "../time" }
 tg-service-widget = { path = "../widget" }

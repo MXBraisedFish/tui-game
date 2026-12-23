@@ -1,5 +1,7 @@
 //! Portable terminal key, mouse, resize, and focus event payloads.
 
+use crate::KeyEvent;
+
 /// A key code reported by the terminal input backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalKeyCode {
@@ -145,6 +147,104 @@ pub enum SystemEvent {
   Mouse(MouseEvent),
   /// A terminal key notification delivered to the owning consumer.
   TerminalKey(TerminalKeyEvent),
+}
+
+/// The active source of physical keyboard transitions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum InputBackendKind {
+  /// The terminal reports native key presses and releases.
+  TerminalNative,
+  /// A global operating-system keyboard hook is providing physical keys.
+  GlobalHook,
+  /// The terminal can report only a limited set of pulse-style keys.
+  TerminalBasic,
+  /// A deterministic injected source used by tests and standalone examples.
+  #[default]
+  Mock,
+}
+
+/// Input features supplied by the active combination of devices.
+///
+/// # Fields
+///
+/// * `real_key_release` - Physical releases instead of synthesized pulses.
+/// * `key_repeat` - Repeat reporting by the source.
+/// * `modifier_sides` - Independent left and right modifiers.
+/// * `confirmed_focus` - Support for explicit terminal focus reports.
+/// * `committed_text` - Terminal character input.
+/// * `bracketed_paste` - Paste boundaries reported by the terminal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputCapabilities {
+  /// Whether physical key releases are reported.
+  pub real_key_release: bool,
+  /// Whether physical key repeats are reported.
+  pub key_repeat: bool,
+  /// Whether left and right modifier keys can be distinguished.
+  pub modifier_sides: bool,
+  /// Whether terminal focus notifications are available.
+  pub confirmed_focus: bool,
+  /// Whether committed text is available.
+  pub committed_text: bool,
+  /// Whether bracketed paste is available.
+  pub bracketed_paste: bool,
+}
+
+/// A snapshot of the physical source and the associated terminal capabilities.
+///
+/// # Fields
+///
+/// * `active_backend` - The owner of physical transitions.
+/// * `capabilities` - The combined feature set.
+/// * `generation` - The identity of the current physical input stream.
+/// * `global_hook_enabled` - Whether the optional hook is enabled.
+/// * `global_hook_observed` - Whether the hook has delivered a mapped key.
+/// * `fallback_reason` - Diagnostics for reduced capabilities.
+///
+/// # Examples
+///
+/// ```rust
+/// use tg_core_input::{InputBackendKind, InputBackendStatus};
+/// let status = InputBackendStatus::default();
+/// assert_eq!(status.active_backend, InputBackendKind::Mock);
+/// assert!(!status.global_hook_observed && !status.capabilities.real_key_release);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InputBackendStatus {
+  /// The backend currently used for physical key transitions.
+  pub active_backend: InputBackendKind,
+  /// Capabilities available from the currently active input sources.
+  pub capabilities: InputCapabilities,
+  /// A monotonically increasing backend transition counter.
+  pub generation: u64,
+  /// Whether the optional global hook is enabled for this session.
+  pub global_hook_enabled: bool,
+  /// Whether the global hook produced a valid key event.
+  pub global_hook_observed: bool,
+  /// A diagnostic explanation when a preferred backend was skipped.
+  pub fallback_reason: Option<String>,
+}
+
+/// A value event transported from input capture into the pure input state machine.
+///
+/// # Examples
+///
+/// ```rust
+/// use tg_core_input::{CapturedInputEvent, Key, KeyEvent, KeyEventKind};
+/// let key = KeyEvent { key: Key::Esc, kind: KeyEventKind::Press };
+/// assert_eq!(CapturedInputEvent::Key(key).clone(), CapturedInputEvent::Key(key));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CapturedInputEvent {
+  /// A physical key transition.
+  Key(KeyEvent),
+  /// Text committed by the terminal or paste protocol.
+  Text(String),
+  /// A terminal system event.
+  System(SystemEvent),
+  /// The initial profile or a status update. A new generation closes the previous stream.
+  BackendChanged(InputBackendStatus),
+  /// Terminal activity that confirms input focus independently of a global hook.
+  TerminalActivity,
 }
 
 #[cfg(test)]

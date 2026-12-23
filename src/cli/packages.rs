@@ -362,7 +362,8 @@ fn list(
   use unicode_width::UnicodeWidthStr;
 
   let pager = !json && page.is_none() && interactive();
-  let (columns, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+  let (columns, rows) =
+    tg_service_terminal::TerminalService::query_physical_size().unwrap_or((80, 24));
   let page_size = usize::from(rows.saturating_sub(3).max(1));
   let total = entries.len().div_ceil(page_size).max(1);
   let mut current = page.unwrap_or(1);

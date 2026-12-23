@@ -382,7 +382,7 @@ fn display_path(path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::host_engine::services::{KeyEvent, LogService};
+  use crate::host_engine::services::KeyEvent;
 
   #[test]
   fn countdown_blocks_confirm_until_ready_and_allows_same_frame_cancel() {
@@ -412,32 +412,22 @@ mod tests {
 
     // Pressing 1 during countdown does not confirm, and a following Esc in the same frame still cancels.
     let mut input = InputService::new();
-    let mut log = LogService::new();
     input.enable_raw_key_capture();
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Num(1),
-        kind: KeyEventKind::Press,
-      },
-      &mut log,
-    );
+    input.queue_key_event(KeyEvent {
+      key: Key::Num(1),
+      kind: KeyEventKind::Press,
+    });
     input.poll();
     assert_eq!(ui.handle_raw_key_events(&mut input), None);
 
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Num(1),
-        kind: KeyEventKind::Press,
-      },
-      &mut log,
-    );
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Esc,
-        kind: KeyEventKind::Press,
-      },
-      &mut log,
-    );
+    input.queue_key_event(KeyEvent {
+      key: Key::Num(1),
+      kind: KeyEventKind::Press,
+    });
+    input.queue_key_event(KeyEvent {
+      key: Key::Esc,
+      kind: KeyEventKind::Press,
+    });
     input.poll();
     assert_eq!(
       ui.handle_raw_key_events(&mut input),
@@ -445,13 +435,10 @@ mod tests {
     );
 
     // Release events are ignored.
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Esc,
-        kind: KeyEventKind::Release,
-      },
-      &mut log,
-    );
+    input.queue_key_event(KeyEvent {
+      key: Key::Esc,
+      kind: KeyEventKind::Release,
+    });
     input.poll();
     assert_eq!(ui.handle_raw_key_events(&mut input), None);
 
@@ -466,13 +453,10 @@ mod tests {
       })),
       Some(ClearWarningCommand::Confirm)
     );
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Numpad(1),
-        kind: KeyEventKind::Press,
-      },
-      &mut log,
-    );
+    input.queue_key_event(KeyEvent {
+      key: Key::Numpad(1),
+      kind: KeyEventKind::Press,
+    });
     input.poll();
     assert_eq!(
       ui.handle_raw_key_events(&mut input),

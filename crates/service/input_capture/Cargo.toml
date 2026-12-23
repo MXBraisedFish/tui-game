@@ -1,0 +1,10 @@
+[package]
+name = "tg-service-input-capture"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rdev = "0.5"
+tg-core-input = { path = "../../core/input" }
+tg-service-async = { path = "../async" }
+tg-service-terminal = { path = "../terminal" }

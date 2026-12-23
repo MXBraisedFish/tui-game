@@ -4,8 +4,17 @@ use tg_core_geometry::{Rect, Size};
 use tg_service_layout::LayoutService;
 
 fn main() {
-  let mut layout = LayoutService::new();
-  layout.resize_physical(100, 40);
+  assert_eq!(
+    LayoutService::new().physical_size(),
+    Size {
+      width: 95,
+      height: 24
+    }
+  );
+  let mut layout = LayoutService::with_physical_size(Size {
+    width: 100,
+    height: 40,
+  });
   layout.set_developer_viewport(Rect {
     x: 10,
     y: 5,

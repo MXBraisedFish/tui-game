@@ -432,11 +432,12 @@ pub(super) fn apply_lua_host_commands(
         target,
         copy,
       } => {
-        let _ = tg_service_widget::open_link_target(
-          &assets_root,
-          &target,
-          copy,
-          &mut services.clipboard.borrow_mut(),
+        let mut clipboard = copy.then(|| services.clipboard.borrow_mut());
+        tg_service_system_open::SystemOpenService::open_link_async(
+          &services.async_runtime,
+          assets_root,
+          target,
+          clipboard.as_deref_mut(),
         );
       }
       LuaHostCommand::FileRequest {

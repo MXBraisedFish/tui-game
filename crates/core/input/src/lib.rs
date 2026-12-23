@@ -17,7 +17,8 @@ mod key_token;
 
 pub use action_map::{ActionMapEntry, ActionMapTranslateError, translate_action_map};
 pub use events::{
-  FocusEvent, MouseButton, MouseEvent, MouseEventKind, ResizeEvent, ScrollDirection, SystemEvent,
+  CapturedInputEvent, FocusEvent, InputBackendKind, InputBackendStatus, InputCapabilities,
+  MouseButton, MouseEvent, MouseEventKind, ResizeEvent, ScrollDirection, SystemEvent,
   TerminalKeyCode, TerminalKeyEvent,
 };
 pub use key::{

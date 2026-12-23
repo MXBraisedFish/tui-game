@@ -595,7 +595,8 @@ impl LuaSession {
       {
         return Ok(());
       }
-      if event.scroll_offset.is_none() && tg_service_widget::is_valid_link_target(&event.href) {
+      if event.scroll_offset.is_none() && tg_service_system_open::is_valid_link_target(&event.href)
+      {
         let mut api = self.api_state.borrow_mut();
         let assets_root = api.context.assets_root.clone();
         api::push_host_command(

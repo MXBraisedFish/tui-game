@@ -146,26 +146,21 @@ fn is_navigation(action: &str) -> bool {
 mod tests {
   use super::*;
   use tg_service_input::{FocusEvent, Key, KeyEvent, KeyEventKind, SystemEvent};
-  use tg_service_log::LogService;
 
   #[test]
   fn repeats_one_navigation_step_after_delay_and_never_catches_up() {
     let mut input = InputService::new();
-    let mut log = LogService::new();
     let binding = KeyBinding {
       pattern: KeyPattern::Single(Key::Down),
       action: "game_list.focus_down".to_string(),
       priority: 0,
     };
     input.load_key_bindings(vec![binding.clone()]);
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }), &mut log);
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Down,
-        kind: KeyEventKind::Press,
-      },
-      &mut log,
-    );
+    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
+    input.queue_key_event(KeyEvent {
+      key: Key::Down,
+      kind: KeyEventKind::Press,
+    });
     input.poll();
     let owner = UiNodeKind::GameList;
     let now = Instant::now();
@@ -185,13 +180,10 @@ mod tests {
     assert_eq!(repeat.next(Some(owner), &input, late), Some(event));
     assert!(repeat.next(Some(owner), &input, late).is_none());
     assert!(repeat.next(Some(owner), &input, late + INTERVAL).is_some());
-    input.queue_key_event(
-      KeyEvent {
-        key: Key::Down,
-        kind: KeyEventKind::Release,
-      },
-      &mut log,
-    );
+    input.queue_key_event(KeyEvent {
+      key: Key::Down,
+      kind: KeyEventKind::Release,
+    });
     input.poll();
     assert!(
       repeat

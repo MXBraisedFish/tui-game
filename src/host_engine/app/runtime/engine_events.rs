@@ -34,8 +34,8 @@ pub(super) fn drain_engine_events(
   let mut export_events = Vec::new();
 
   let diagnostics = services
-    .input
-    .drain_listener_errors()
+    .input_capture
+    .drain_errors()
     .into_iter()
     .map(|error| EngineEvent::Log {
       source: LogSource::Input,

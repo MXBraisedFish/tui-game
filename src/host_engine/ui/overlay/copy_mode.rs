@@ -369,7 +369,7 @@ fn contains(rect: CopyRect, x: u16, y: u16) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::host_engine::services::{InputEventType, LogService, MouseEvent};
+  use crate::host_engine::services::{InputEventType, MouseEvent};
 
   #[test]
   fn pointer_drag_selects_cells_and_only_explicit_select_all_expands_to_the_frame() {
@@ -381,7 +381,6 @@ mod tests {
     frame.set(2, 1, ComposedCell::Text(CanvasCell::new("y")));
     ui.start(frame);
     let mut input = InputService::new();
-    let mut log = LogService::new();
     let i18n = I18nService::new();
 
     for (kind, x) in [
@@ -391,16 +390,13 @@ mod tests {
       (MouseEventKind::Drag, 2),
       (MouseEventKind::Release, 2),
     ] {
-      input.queue_system_event(
-        SystemEvent::Mouse(MouseEvent {
-          kind,
-          button: Some(MouseButton::Left),
-          scroll: None,
-          x,
-          y: 1,
-        }),
-        &mut log,
-      );
+      input.queue_system_event(SystemEvent::Mouse(MouseEvent {
+        kind,
+        button: Some(MouseButton::Left),
+        scroll: None,
+        x,
+        y: 1,
+      }));
     }
     assert_eq!(ui.handle_input(&mut input, &layout, &i18n, &[]), None);
     let (frame, rect) = ui.current_selection().unwrap();

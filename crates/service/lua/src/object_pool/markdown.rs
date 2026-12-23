@@ -1,8 +1,8 @@
 //! Session-owned Markdown documents backed by private embedded scrollboxes.
 use super::*;
+use tg_service_system_open::is_valid_link_target;
 use tg_service_widget::{
   MarkdownEvent, MarkdownLayout, MarkdownService, MarkdownViewId, MarkdownViewOptions,
-  is_valid_link_target,
 };
 /// A Markdown source, native document and private scrolling surface.
 pub(crate) struct LuaMarkdownBinding {

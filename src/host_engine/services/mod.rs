@@ -74,6 +74,7 @@ pub use tg_service_async::TaskId;
 pub use tg_service_clipboard::ClipboardService;
 pub use tg_service_copy_mode::{CopyModeService, CopyRect};
 
+pub use tg_service_input_capture::{GlobalHookPolicy, InputCaptureService};
 pub use tg_service_input_method::{ImPolicy, InputMethodService};
 pub use tg_service_popup::{PopupDismissEvent, PopupRequest, PopupService, PopupSpec};
 pub use tg_service_rich_text::{
