@@ -26,11 +26,15 @@ path = "src/main.rs"
 
 [dependencies]
 tg-core-fault = { path = "crates/core/fault" }
+tg-core-frame = { path = "crates/core/frame" }
 tg-core-geometry = { path = "crates/core/geometry" }
 tg-core-input = { path = "crates/core/input" }
 tg-core-package-id = { path = "crates/core/package_id" }
+tg-core-ui-nav = { path = "crates/core/ui_nav" }
 tg-core-unicode = { path = "crates/core/unicode" }
 tg-core-version = { path = "crates/core/version" }
+tg-service-app-shell = { path = "crates/service/app_shell" }
+tg-service-frame = { path = "crates/service/frame" }
 tg-service-terminal = { path = "crates/service/terminal" }
 tg-service-system-open = { path = "crates/service/system_open" }
 tg-service-lua = { path = "crates/service/lua" }

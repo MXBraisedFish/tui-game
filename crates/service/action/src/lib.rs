@@ -2,7 +2,8 @@
 //!
 //! [`ActionService`] evaluates keyboard, pointer-button, and mixed trigger patterns across three
 //! ordered scopes ([`ActionScope::System`] > [`ActionScope::Overlay`] > [`ActionScope::Page`])
-//! without owning input devices or frame queues.
+//! without owning input devices or frame queues. Dynamic layers share the same physical input
+//! but have independent arbitration and output. See [`ActionService::create_layer`].
 //!
 //! # Examples
 //!
@@ -36,14 +37,17 @@
 //! assert_eq!(actions.events()[0].state, KeyState::Held);
 //! ```
 
+mod layers;
+use layers::Layers;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 pub use tg_core_input::{
-  ActionBinding, ActionEvent, ActionMapEntry, ActionMapTranslateError, ActionScope, InputEventType,
-  InputTrigger, KeyState, TriggerPattern, TriggerPatternError, TriggerTransition,
-  canonical_trigger_token, display_trigger_token, format_trigger_display, parse_trigger_token,
-  translate_action_bindings, trigger_token,
+  ActionBinding, ActionEvent, ActionLayerId, ActionMapEntry, ActionMapTranslateError,
+  ActionMaskPolicy, ActionScope, ActionTransitionReason, EventEnvelope, InputEventType,
+  InputTrigger, KeyState, LayeredActionEvent, ModifiersState, TriggerPattern, TriggerPatternError,
+  TriggerTransition, canonical_trigger_token, display_trigger_token, format_trigger_display,
+  parse_trigger_token, translate_action_bindings, trigger_token,
 };
 
 #[derive(Clone, Copy)]
@@ -77,6 +81,7 @@ pub struct ActionService {
   suppressed_patterns: HashSet<TriggerPattern>,
   active: HashMap<(ActionScope, String), Active>,
   events: Vec<ActionEvent>,
+  layers: Layers,
 }
 
 impl ActionService {
@@ -93,6 +98,7 @@ impl ActionService {
       suppressed_patterns: HashSet::new(),
       active: HashMap::new(),
       events: Vec::new(),
+      layers: Layers::default(),
     }
   }
 
@@ -173,6 +179,7 @@ impl ActionService {
   /// notifications so actions pressed in an earlier frame transition to [`KeyState::Held`] once.
   pub fn begin_frame(&mut self) {
     self.events.clear();
+    self.clear_pending_layer_events();
     self.frame = self.frame.wrapping_add(1);
   }
 
@@ -182,7 +189,9 @@ impl ActionService {
       if !self.held.insert(trigger) {
         return;
       }
+      self.layers.on_press(trigger);
     } else {
+      self.layers.release(trigger);
       let was_held = self.held.remove(&trigger);
       let mut unblocked = false;
       for blocked in &mut self.blocked {
@@ -198,6 +207,7 @@ impl ActionService {
       }
     }
     self.reconcile();
+    self.layers.resolve(&self.held, self.frame);
   }
 
   /// Apply ordered trigger transitions produced during the current frame.
@@ -209,6 +219,7 @@ impl ActionService {
 
   /// Promote actions pressed in an earlier frame to [`KeyState::Held`] once.
   pub fn advance_held(&mut self) {
+    self.layers.advance(self.frame);
     let mut promoting = self
       .active
       .iter()
@@ -232,6 +243,7 @@ impl ActionService {
   /// Close active actions across all scopes and block held triggers until their releases arrive.
   pub fn on_focus_lost(&mut self) {
     self.close_all();
+    self.layers.reset(&self.held);
     for blocked in &mut self.blocked {
       blocked.extend(self.held.iter().copied());
     }
@@ -246,6 +258,7 @@ impl ActionService {
   /// Remove a trigger released while unfocused from the held state and all scope block sets.
   pub fn on_trigger_released_while_unfocused(&mut self, trigger: InputTrigger) {
     self.held.remove(&trigger);
+    self.layers.release(trigger);
     for blocked in &mut self.blocked {
       blocked.remove(&trigger);
     }
@@ -272,6 +285,7 @@ impl ActionService {
   /// Clear pending frame events without altering active action states.
   pub fn clear_pending(&mut self) {
     self.events.clear();
+    self.clear_pending_layer_events();
   }
 
   fn refresh_overlay_mask(&mut self) {
@@ -312,22 +326,7 @@ impl ActionService {
       }
     }
 
-    let patterns = candidates
-      .iter()
-      .map(|(_, binding, _)| binding.pattern)
-      .collect::<Vec<_>>();
-    let mut newly_suppressed = Vec::new();
-    candidates.retain(|(_, binding, _)| {
-      let preempted = patterns
-        .iter()
-        .any(|other| binding.pattern.len() < other.len() && binding.pattern.is_subset_of(*other));
-      if preempted {
-        newly_suppressed.push(binding.pattern);
-      }
-      !preempted
-    });
-    self.suppressed_patterns.extend(newly_suppressed);
-
+    suppress_subsets(&mut candidates, &mut self.suppressed_patterns);
     candidates.sort_by(|(scope_a, a, index_a), (scope_b, b, index_b)| {
       scope_b
         .precedence()
@@ -420,6 +419,26 @@ impl Default for ActionService {
   }
 }
 
+fn suppress_subsets<S>(
+  candidates: &mut Vec<(S, &ActionBinding, usize)>,
+  suppressed: &mut HashSet<TriggerPattern>,
+) {
+  let patterns = candidates
+    .iter()
+    .map(|(_, binding, _)| binding.pattern)
+    .collect::<Vec<_>>();
+  let mut newly_suppressed = Vec::new();
+  candidates.retain(|(_, binding, _)| {
+    let preempted = patterns
+      .iter()
+      .any(|other| binding.pattern.len() < other.len() && binding.pattern.is_subset_of(*other));
+    if preempted {
+      newly_suppressed.push(binding.pattern);
+    }
+    !preempted
+  });
+  suppressed.extend(newly_suppressed);
+}
 fn scope_index(scope: ActionScope) -> usize {
   match scope {
     ActionScope::System => 0,
@@ -870,6 +889,439 @@ mod tests {
     assert_eq!(
       actions.events().iter().map(|e| e.state).collect::<Vec<_>>(),
       vec![KeyState::Released]
+    );
+  }
+
+  use ActionMaskPolicy::{Opaque, Transparent};
+
+  #[test]
+  fn dynamic_ties_empty_masks_and_priority_changes_guard_held_input() {
+    let mut service = ActionService::new();
+    let key = InputTrigger::Key(Key::A);
+    let page = service.create_layer(0, Transparent);
+    service.set_layer_bindings(page, vec![binding(&[key], "page", 0)]);
+    service.apply_trigger(key, true);
+    let modal = service.create_layer(0, Opaque);
+    assert!(service.is_layer_masked(page));
+    assert_eq!(service.layer_events()[1].state, KeyState::Released);
+    let later = service.create_layer(0, Transparent);
+    assert!(!service.is_layer_masked(later));
+    service.set_layer_priority(page, i32::MAX);
+    assert!(!service.is_layer_masked(page));
+    service.apply_trigger(key, true);
+    assert!(!service.is_layer_action_active(page, "page"));
+    service.apply_trigger(key, false);
+    service.apply_trigger(key, true);
+    assert!(service.is_layer_action_active(page, "page"));
+    service.set_layer_priority(modal, i32::MAX);
+    assert!(service.is_layer_masked(page));
+    assert!(service.set_layer_mask_policy(modal, Transparent));
+    assert!(!service.is_layer_masked(page));
+    assert!(service.set_layer_mask_policy(modal, Opaque));
+    assert!(service.set_layer_enabled(modal, false));
+    assert!(!service.is_layer_masked(page));
+    assert!(service.set_layer_enabled(modal, true));
+    assert!(service.remove_layer(modal));
+    assert!(!service.is_layer_masked(page));
+    assert!(!service.is_layer_action_active(page, "page"));
+    assert!(!service.remove_layer(modal));
+    assert!(!service.set_layer_bindings(modal, Vec::new()));
+    assert_eq!(service.layer_bindings(modal), None);
+    assert_eq!(service.layer_mask_policy(modal), None);
+    assert!(!service.set_layer_priority(modal, 2));
+    assert!(!service.set_layer_enabled(modal, true));
+    assert!(!service.set_layer_mask_policy(modal, Opaque));
+  }
+
+  #[test]
+  fn cross_layer_supersets_consume_reversed_pairs_and_never_revive_subsets() {
+    let mut s = ActionService::new();
+    let a = InputTrigger::Key(Key::A);
+    let side = InputTrigger::Mouse(MouseButton::Back);
+    let high = s.create_layer(5, Transparent);
+    let low = s.create_layer(-5, Transparent);
+    s.set_layer_bindings(
+      high,
+      vec![binding(&[a], "single", 5), binding(&[side, a], "pair", 0)],
+    );
+    s.set_layer_bindings(low, vec![binding(&[a, side], "other", 100)]);
+    s.apply_transitions(&[
+      TriggerTransition {
+        trigger: a,
+        pressed: true,
+      },
+      TriggerTransition {
+        trigger: side,
+        pressed: true,
+      },
+    ]);
+    assert_eq!(
+      s.layer_events()
+        .iter()
+        .map(|e| (e.action.as_str(), e.state))
+        .collect::<Vec<_>>(),
+      [
+        ("single", KeyState::Pressed),
+        ("single", KeyState::Released),
+        ("pair", KeyState::Pressed)
+      ]
+    );
+    s.begin_frame();
+    s.set_layer_priority(low, 6);
+    assert_eq!(
+      s.layer_events()
+        .iter()
+        .map(|e| (e.layer, e.priority, e.state, e.event_type))
+        .collect::<Vec<_>>(),
+      [
+        (high, 5, KeyState::Released, InputEventType::Mixed),
+        (low, 6, KeyState::Pressed, InputEventType::Mixed)
+      ]
+    );
+    s.apply_trigger(side, false);
+    assert!(!s.is_layer_action_active(high, "single"));
+    s.apply_trigger(a, false);
+    s.clear_layer(high);
+    s.set_layer_bindings(high, vec![binding(&[a], "single", 5)]);
+    s.set_layer_priority(high, 10);
+    s.apply_trigger(a, true);
+    s.apply_trigger(side, true);
+    assert!(s.is_layer_action_active(low, "other"));
+    assert!(!s.is_layer_action_active(high, "single"));
+    s.apply_trigger(side, false);
+    assert!(!s.is_layer_action_active(high, "single"));
+  }
+
+  #[test]
+  fn independent_channels_rebinding_and_boundaries_preserve_action_lifetimes() {
+    let mut s = ActionService::new();
+    let a = InputTrigger::Key(Key::A);
+    let b = InputTrigger::Key(Key::B);
+    let one = s.create_layer(0, Transparent);
+    let two = s.create_layer(1, Transparent);
+    let first = binding(&[a], "same", 0);
+    s.set_bindings(ActionScope::Page, vec![first.clone()]);
+    s.set_layer_bindings(one, vec![first.clone()]);
+    s.set_layer_bindings(two, vec![binding(&[b], "same", 1)]);
+    s.apply_trigger(a, true);
+    s.apply_trigger(b, true);
+    assert!(!s.set_layer_bindings(one, vec![first]));
+    s.advance_held();
+    assert_eq!(s.drain_layer_events().len(), 2);
+    assert_eq!(s.events().len(), 1);
+    s.begin_frame();
+    s.advance_held();
+    s.advance_held();
+    assert_eq!(
+      s.layer_events()
+        .iter()
+        .map(|e| (e.layer, e.state))
+        .collect::<Vec<_>>(),
+      [(two, KeyState::Held), (one, KeyState::Held)]
+    );
+    s.clear_pending_layer_events();
+    assert_eq!(s.events().len(), 1);
+    s.set_layer_bindings(one, vec![binding(&[a], "new", 0)]);
+    assert_eq!(s.layer_events()[0].state, KeyState::Released);
+    assert!(s.is_layer_action_active(two, "same"));
+    assert!(s.is_action_active(ActionScope::Page, "same"));
+    s.clear_pending();
+    assert!(s.layer_events().is_empty() && s.events().is_empty());
+    s.remove_layer(two);
+    assert_eq!(s.layer_events()[0].layer, two);
+    assert_eq!(s.layer_events()[0].state, KeyState::Released);
+    assert!(!s.is_layer_action_active(one, "new"));
+    for boundary in [
+      ActionService::on_focus_lost,
+      ActionService::on_backend_generation_changed,
+    ] {
+      s.on_trigger_released_while_unfocused(a);
+      s.apply_trigger(a, true);
+      assert!(s.is_layer_action_active(one, "new"));
+      boundary(&mut s);
+      assert_eq!(s.layer_events().last().unwrap().state, KeyState::Released);
+      s.apply_trigger(a, true);
+      assert!(!s.is_layer_action_active(one, "new"));
+    }
+  }
+
+  #[test]
+  fn action_details_report_whitelisted_bindings_and_current_modifiers() {
+    use ActionTransitionReason::Input;
+
+    let mut actions = ActionService::new();
+    let layer = actions.create_layer(0, ActionMaskPolicy::Transparent);
+    let a = InputTrigger::Key(Key::A);
+    let ctrl = InputTrigger::Key(Key::LeftCtrl);
+    let alt = InputTrigger::Key(Key::LeftAlt);
+    let modifiers = ModifiersState {
+      ctrl: true,
+      alt: true,
+      ..Default::default()
+    };
+    let pattern = TriggerPattern::single(a);
+    actions.set_layer_bindings(
+      layer,
+      vec![binding(&[a], "select", 1), binding(&[a], "activate", 5)],
+    );
+    actions.begin_frame();
+    actions.set_modifiers(modifiers);
+    for trigger in [ctrl, alt, a] {
+      actions.apply_trigger(trigger, true);
+    }
+    let assert_details = |events: &[LayeredActionEvent], state, modifiers| {
+      assert_eq!(
+        events
+          .iter()
+          .map(|event| event.action.as_str())
+          .collect::<Vec<_>>(),
+        ["activate", "select"]
+      );
+      for event in events {
+        assert_eq!(
+          (
+            event.layer,
+            event.state,
+            event.pattern,
+            event.modifiers,
+            event.reason
+          ),
+          (layer, state, pattern, modifiers, Input)
+        );
+      }
+    };
+    assert_details(actions.layer_events(), KeyState::Pressed, modifiers);
+
+    actions.begin_frame();
+    actions.advance_held();
+    assert_details(actions.layer_events(), KeyState::Held, modifiers);
+    actions.clear_pending_layer_events();
+    actions.set_modifiers(ModifiersState::default());
+    for trigger in [ctrl, alt, a] {
+      actions.apply_trigger(trigger, false);
+    }
+    assert_details(
+      actions.layer_events(),
+      KeyState::Released,
+      ModifiersState::default(),
+    );
+  }
+
+  #[test]
+  fn action_release_reasons_distinguish_each_boundary() {
+    use ActionMaskPolicy::{Opaque, Transparent};
+    use ActionTransitionReason::*;
+
+    let key = InputTrigger::Key(Key::A);
+    let bound = binding(&[key], "run", 1);
+    let modifiers = ModifiersState {
+      shift: true,
+      ..Default::default()
+    };
+    let mut actions = ActionService::new();
+    for (boundary, reason) in [
+      ("input", Input),
+      ("focus", FocusLost),
+      ("backend", FocusLost),
+      ("mask", Occluded),
+      ("bindings", Rebound),
+      ("clear", Rebound),
+      ("disabled", Disabled),
+      ("region", Occluded),
+      ("remove", LayerRemoved),
+    ] {
+      let layer = actions.create_layer(0, Transparent);
+      actions.set_layer_bindings(layer, vec![bound.clone()]);
+      actions.apply_trigger(key, true);
+      actions.clear_pending_layer_events();
+      actions.set_modifiers(modifiers);
+      match boundary {
+        "input" => actions.apply_trigger(key, false),
+        "focus" => actions.on_focus_lost(),
+        "backend" => actions.on_backend_generation_changed(),
+        "mask" => {
+          let modal = actions.create_layer(1, Opaque);
+          assert!(actions.remove_layer(modal));
+        }
+        "bindings" => assert!(actions.set_layer_bindings(layer, vec![binding(&[key], "walk", 1)])),
+        "clear" => assert!(actions.clear_layer(layer)),
+        "disabled" => assert!(actions.set_layer_enabled(layer, false)),
+        "region" => assert!(actions.set_layer_enabled_with_reason(layer, false, Occluded)),
+        "remove" => assert!(actions.remove_layer(layer)),
+        _ => unreachable!(),
+      }
+      let [event] = actions.layer_events() else {
+        panic!("expected one release for {boundary}")
+      };
+      assert_eq!(event.layer, layer);
+      assert_eq!(event.state, KeyState::Released);
+      assert_eq!(event.reason, reason);
+      assert_eq!(event.pattern, bound.pattern);
+      assert_eq!(event.modifiers, modifiers);
+      assert_eq!(event.action, "run");
+      actions.remove_layer(layer);
+      actions.apply_trigger(key, false);
+      actions.set_modifiers(ModifiersState::default());
+    }
+  }
+
+  #[test]
+  fn bump_reassigns_same_priority_input_and_masking_without_crossing_higher_layers() {
+    use ActionMaskPolicy::{Opaque, Transparent};
+    let mut actions = ActionService::new();
+    let high = actions.create_layer(2, Transparent);
+    let left = actions.create_layer(1, Transparent);
+    let right = actions.create_layer(1, Transparent);
+    let a = InputTrigger::Key(Key::A);
+    let b = InputTrigger::Key(Key::B);
+    actions.set_layer_bindings(high, vec![binding(&[b], "high", 0)]);
+    for layer in [left, right] {
+      actions.set_layer_bindings(
+        layer,
+        vec![binding(&[a], "local", 0), binding(&[b], "local_b", 0)],
+      );
+    }
+    actions.apply_trigger(a, true);
+    assert_eq!(actions.layer_events()[0].layer, right);
+    actions.clear_pending_layer_events();
+    assert!(actions.bump_layer_order(left));
+    assert_eq!(actions.layer_priority(left), Some(1));
+    assert_eq!(
+      actions
+        .layer_events()
+        .iter()
+        .map(|event| (event.layer, event.state))
+        .collect::<Vec<_>>(),
+      [(right, KeyState::Released), (left, KeyState::Pressed)]
+    );
+    actions.apply_trigger(b, true);
+    assert_eq!(actions.layer_events().last().unwrap().layer, high);
+    assert!(actions.set_layer_mask_policy(right, Opaque));
+    assert!(!actions.is_layer_masked(left));
+    actions.clear_pending_layer_events();
+    assert!(actions.bump_layer_order(right));
+    assert!(actions.is_layer_masked(left));
+    assert_eq!(
+      actions
+        .layer_events()
+        .iter()
+        .map(|event| (event.layer, event.state, event.reason))
+        .collect::<Vec<_>>(),
+      [
+        (left, KeyState::Released, ActionTransitionReason::Occluded),
+        (right, KeyState::Pressed, ActionTransitionReason::Input),
+      ]
+    );
+    assert!(actions.is_layer_action_active(high, "high"));
+    assert!(!actions.bump_layer_order(ActionLayerId(u64::MAX)));
+  }
+
+  #[test]
+  fn pointer_eligibility_routes_primary_presses_and_keeps_the_drag_until_release() {
+    let mut actions = ActionService::new();
+    let right = actions.create_layer(0, ActionMaskPolicy::Transparent);
+    let left = actions.create_layer(0, ActionMaskPolicy::Transparent);
+    assert!(actions.is_layer_pointer_eligible(left));
+    assert!(actions.set_layer_pointer_eligible(left, false));
+    let unknown = ActionLayerId(u64::MAX);
+    assert!(!actions.set_layer_pointer_eligible(unknown, true));
+    assert!(!actions.is_layer_pointer_eligible(unknown));
+
+    let ctrl = InputTrigger::Key(Key::LeftCtrl);
+    let key = InputTrigger::Key(Key::A);
+    let click = InputTrigger::Mouse(MouseButton::Left);
+    let middle = InputTrigger::Mouse(MouseButton::Middle);
+    let secondary = InputTrigger::Mouse(MouseButton::Right);
+    let mut left_bindings = vec![
+      binding(&[click], "left_click", 1),
+      binding(&[ctrl, middle], "left_combo", 1),
+      binding(&[secondary], "left_secondary", 1),
+      binding(&[key], "key", 1),
+    ];
+    for button in [
+      MouseButton::Back,
+      MouseButton::Forward,
+      MouseButton::Extra(7),
+    ] {
+      left_bindings.push(binding(&[InputTrigger::Mouse(button)], "side", 1));
+    }
+    actions.set_layer_bindings(left, left_bindings);
+    actions.set_layer_bindings(right, vec![binding(&[click], "drag", 1)]);
+
+    for trigger in [ctrl, middle, secondary, click] {
+      actions.apply_trigger(trigger, true);
+    }
+    assert_eq!(actions.layer_events().len(), 1);
+    assert_eq!(actions.layer_events()[0].layer, right);
+    assert_eq!(actions.layer_events()[0].action, "drag");
+    actions.apply_trigger(key, true);
+    assert!(actions.is_layer_action_active(left, "key"));
+    for button in [
+      MouseButton::Back,
+      MouseButton::Forward,
+      MouseButton::Extra(7),
+    ] {
+      let side = InputTrigger::Mouse(button);
+      actions.apply_trigger(side, true);
+      assert!(actions.is_layer_action_active(left, "side"));
+      actions.apply_trigger(side, false);
+    }
+    actions.apply_trigger(key, false);
+
+    assert!(actions.set_layer_pointer_eligible(right, false));
+    assert!(actions.set_layer_pointer_eligible(left, true));
+    actions.begin_frame();
+    actions.apply_trigger(key, true);
+    actions.advance_held();
+    assert!(!actions.is_layer_action_active(left, "left_click"));
+    assert!(!actions.is_layer_action_active(left, "left_combo"));
+    assert!(!actions.is_layer_action_active(left, "left_secondary"));
+    assert!(
+      actions
+        .layer_events()
+        .iter()
+        .any(|event| event.layer == right && event.state == KeyState::Held)
+    );
+    actions.apply_trigger(click, false);
+    let release = actions.layer_events().last().unwrap();
+    assert_eq!(
+      (release.layer, release.state, release.pattern),
+      (right, KeyState::Released, TriggerPattern::single(click))
+    );
+    actions.apply_trigger(click, true);
+    assert!(actions.is_layer_action_active(left, "left_click"));
+    assert!(!actions.is_layer_action_active(right, "drag"));
+  }
+
+  #[test]
+  fn binding_order_and_duplicate_action_winners_are_stable() {
+    let mut s = ActionService::new();
+    let id = s.create_layer(1, Transparent);
+    let a = InputTrigger::Key(Key::A);
+    let b = InputTrigger::Key(Key::B);
+    let c = InputTrigger::Key(Key::C);
+    s.set_layer_bindings(
+      id,
+      vec![
+        binding(&[a], "first", 1),
+        binding(&[a], "second", 1),
+        binding(&[a], "third", 2),
+        binding(&[b, c], "pair", 1),
+        binding(&[b, c], "first", 1),
+      ],
+    );
+    for key in [a, b, c] {
+      s.apply_trigger(key, true);
+    }
+    assert_eq!(s.layer_events().len(), 4);
+    s.begin_frame();
+    s.advance_held();
+    assert_eq!(
+      s.layer_events()
+        .iter()
+        .map(|e| e.action.as_str())
+        .collect::<Vec<_>>(),
+      ["third", "pair", "first", "second"]
     );
   }
 }

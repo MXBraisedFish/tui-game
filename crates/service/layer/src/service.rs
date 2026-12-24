@@ -7,7 +7,7 @@ use tg_core_style::{CanvasCell, TextColor};
 use tg_service_canvas::{
   CanvasBuffer, CellEffectCell, CellEffectChange, CellEffectRegion, CellFrameSnapshot, CellSurface,
 };
-use tg_service_layout::LayoutService;
+use tg_service_layout::{LayoutService, ViewportId};
 
 use crate::layer::{
   BackgroundBase, LayerBand, LayerGeometry, LayerGroupId, LayerId, LayerSlice, LayerSpec,
@@ -18,6 +18,7 @@ const FIRST_DYNAMIC_GROUP_ID: u64 = 100;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LayerGroup {
   viewport: Rect,
+  viewport_binding: Option<ViewportId>,
   group_order: u32,
   primary_layer: Option<LayerId>,
   composed_override: Option<CanvasBuffer>,
@@ -117,40 +118,44 @@ impl LayerService {
     }
   }
 
-  /// Synchronize physical size and reserved group viewports from layout.
+  /// Synchronize physical size, reserved group viewports, and explicit viewport bindings.
   pub fn begin_frame(&mut self, layout: &LayoutService) {
     let physical = layout.physical_size();
     if self.background.size != physical {
       self.resize_physical(physical.width, physical.height);
     }
-    self.set_group_viewport(
-      LayerGroupId::DEFAULT_SESSION,
-      layout.developer_viewport_rect(),
-      0,
-    );
     let full = Rect {
       x: 0,
       y: 0,
       width: physical.width,
       height: physical.height,
     };
-    for id in [
-      LayerGroupId::HOST_CHROME,
-      LayerGroupId::OVERLAY,
-      LayerGroupId::SYSTEM_POPUP,
+    for (id, viewport) in [
+      (
+        LayerGroupId::DEFAULT_SESSION,
+        layout.developer_viewport_rect(),
+      ),
+      (LayerGroupId::HOST_CHROME, full),
+      (LayerGroupId::OVERLAY, full),
+      (LayerGroupId::SYSTEM_POPUP, full),
     ] {
-      self.set_group_viewport(id, full, 0);
+      if self.group_viewport_binding(id).is_none() {
+        self.set_group_viewport(id, viewport, 0);
+      }
     }
     self.track_cell_sources = false;
     self.source_backgrounds_resolved = false;
-    let mut override_cleared = false;
     for group in self.groups.values_mut() {
-      if group.composed_override.take().is_some() {
-        override_cleared = true;
+      if let Some(id) = group.viewport_binding {
+        let viewport = layout.group_viewport_rect(id);
+        if group.viewport != viewport {
+          group.viewport = viewport;
+          self.topology_dirty = true;
+        }
       }
-    }
-    if override_cleared {
-      self.topology_dirty = true;
+      if group.composed_override.take().is_some() {
+        self.topology_dirty = true;
+      }
     }
   }
 
@@ -165,6 +170,80 @@ impl LayerService {
   /// Register or update a group viewport and its within-band order.
   pub fn set_group_viewport(&mut self, id: LayerGroupId, viewport: Rect, group_order: u32) {
     self.ensure_group(id, viewport, group_order);
+  }
+
+  /// Report whether a group is registered.
+  pub fn has_group(&self, id: LayerGroupId) -> bool {
+    self.groups.contains_key(&id)
+  }
+
+  /// Return the current within-band order of a registered group.
+  pub fn group_order_of(&self, id: LayerGroupId) -> Option<u32> {
+    self.groups.get(&id).map(|group| group.group_order)
+  }
+
+  /// Update a group's within-band order in place. Return false for an unknown group.
+  ///
+  /// On frame start, unbound reserved groups use their usual order of zero.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_geometry::Rect;
+  /// use tg_service_layer::LayerService;
+  /// let mut layers = LayerService::new();
+  /// let id = layers.create_group(Rect::default(), 5);
+  /// assert!(layers.has_group(id));
+  /// assert!(layers.set_group_order(id, 2));
+  /// assert_eq!(layers.group_order_of(id), Some(2));
+  /// ```
+  pub fn set_group_order(&mut self, id: LayerGroupId, group_order: u32) -> bool {
+    let Some(group) = self.groups.get_mut(&id) else {
+      return false;
+    };
+    if group.group_order != group_order {
+      group.group_order = group_order;
+      self.topology_dirty = true;
+    }
+    true
+  }
+
+  /// Set the layout viewport used from the next frame onward.
+  ///
+  /// Return false for an unknown group. Unbinding a dynamic group keeps its last rectangle.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_geometry::Rect;
+  /// use tg_service_layer::LayerService;
+  /// use tg_service_layout::LayoutService;
+  /// let mut layout = LayoutService::new();
+  /// let vp = layout.allocate_viewport();
+  /// let rect = Rect { x: 5, y: 3, width: 10, height: 4 };
+  /// layout.set_group_viewport(vp, rect);
+  /// let mut layers = LayerService::new();
+  /// let group = layers.create_group(Rect::default(), 4);
+  /// assert!(layers.bind_group_viewport(group, Some(vp)));
+  /// assert_eq!(layers.group_viewport_binding(group), Some(vp));
+  /// layers.begin_frame(&layout);
+  /// assert_eq!(layers.group_viewport(group), rect);
+  /// assert_eq!(layers.group_order_of(group), Some(4));
+  /// ```
+  pub fn bind_group_viewport(&mut self, id: LayerGroupId, viewport: Option<ViewportId>) -> bool {
+    let Some(group) = self.groups.get_mut(&id) else {
+      return false;
+    };
+    group.viewport_binding = viewport;
+    true
+  }
+
+  /// Return the explicitly bound layout viewport, if any.
+  pub fn group_viewport_binding(&self, id: LayerGroupId) -> Option<ViewportId> {
+    self
+      .groups
+      .get(&id)
+      .and_then(|group| group.viewport_binding)
   }
 
   /// Return a clipped group viewport.
@@ -263,6 +342,7 @@ impl LayerService {
           .entry(group)
           .or_insert_with(|| LayerGroup {
             viewport,
+            viewport_binding: None,
             group_order: 0,
             primary_layer: None,
             composed_override: None,
@@ -946,6 +1026,7 @@ impl LayerService {
           id,
           LayerGroup {
             viewport: clipped,
+            viewport_binding: None,
             group_order,
             primary_layer: None,
             composed_override: None,
@@ -957,7 +1038,7 @@ impl LayerService {
   }
 
   fn group_order(&self, id: LayerGroupId) -> u32 {
-    self.groups.get(&id).map_or(0, |group| group.group_order)
+    self.group_order_of(id).unwrap_or(0)
   }
 
   fn is_descendant_of(&self, candidate: LayerId, ancestor: LayerId) -> bool {
@@ -1251,5 +1332,101 @@ mod tests {
     service.clear_dirty_tracking();
     assert!(!service.topology_dirty());
     assert!(!service.layer(root).unwrap().buffer.any_dirty_row());
+  }
+
+  #[test]
+  fn bound_groups_follow_visibility_and_resize_without_changing_order() {
+    use tg_service_layout::{DockNode, RegionSize, SplitAxis};
+    let mut layout = LayoutService::new();
+    layout.resize_physical(20, 10);
+    let (left, right) = (layout.allocate_viewport(), layout.allocate_viewport());
+    layout.set_dock_tree(Some(DockNode::Slot {
+      id: left,
+      size: RegionSize::Fill(1),
+      visible: true,
+    }));
+    layout
+      .split_region(
+        left,
+        SplitAxis::Horizontal,
+        right,
+        RegionSize::Fixed(5),
+        false,
+      )
+      .unwrap();
+    let mut layers = LayerService::new();
+    layers.begin_frame(&layout);
+    let first = layers.create_group(Rect::default(), 3);
+    let second = layers.create_group(Rect::default(), 2);
+    let unknown = LayerGroupId(999);
+    assert!(!layers.has_group(unknown));
+    assert!(!layers.bind_group_viewport(unknown, Some(left)));
+    assert!(!layers.set_group_order(unknown, 0));
+    assert_eq!(layers.group_order_of(unknown), None);
+    assert!(layers.bind_group_viewport(first, Some(left)));
+    assert!(layers.bind_group_viewport(second, Some(right)));
+    let a = layers.create_layer(layer_spec(
+      first,
+      LayerBand::Session,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 15,
+        height: 8,
+      },
+    ));
+    let b = layers.create_layer(layer_spec(
+      second,
+      LayerBand::Session,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 5,
+        height: 8,
+      },
+    ));
+    layers.begin_frame(&layout);
+    assert_eq!(layers.resolved_layer_clip(b).unwrap().x, 15);
+    assert_eq!(
+      layers
+        .ordered_layers()
+        .iter()
+        .map(|layer| layer.id)
+        .collect::<Vec<_>>(),
+      [b, a]
+    );
+    layers.clear_dirty_tracking();
+    assert!(layers.set_group_order(first, 3));
+    assert!(!layers.topology_dirty());
+    assert!(layers.set_group_order(first, 1));
+    assert!(layers.topology_dirty());
+    assert_eq!(
+      layers
+        .ordered_layers()
+        .iter()
+        .map(|layer| layer.id)
+        .collect::<Vec<_>>(),
+      [a, b]
+    );
+    layout.set_region_visible(right, false);
+    layers.clear_dirty_tracking();
+    layers.begin_frame(&layout);
+    assert!(layers.topology_dirty());
+    assert_eq!(layers.group_viewport(first).width, 20);
+    assert_eq!(layers.group_viewport(second), Rect::default());
+    assert_eq!(layers.resolved_layer_clip(b), None);
+    assert_eq!(layers.group_order_of(first), Some(1));
+    layers.clear_dirty_tracking();
+    layers.begin_frame(&layout);
+    assert!(!layers.topology_dirty());
+    layout.set_region_visible(right, true);
+    layout.resize_physical(12, 8);
+    layers.begin_frame(&layout);
+    assert_eq!(layers.resolved_layer_clip(b).unwrap().x, 7);
+    assert!(layers.bind_group_viewport(second, None));
+    assert_eq!(layers.group_viewport_binding(second), None);
+    layout.set_region_visible(right, false);
+    layers.begin_frame(&layout);
+    assert_eq!(layers.group_viewport(second).x, 7);
   }
 }

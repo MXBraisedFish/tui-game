@@ -4,7 +4,7 @@ use tg_core_geometry::{Rect, Size};
 use tg_core_style::CanvasCell;
 use tg_service_canvas::{CanvasBuffer, CellSurface};
 use tg_service_layer::{LayerBand, LayerGroupId, LayerService, LayerSpec};
-use tg_service_layout::LayoutService;
+use tg_service_layout::{DockNode, LayoutService, RegionSize, SplitAxis};
 
 fn main() {
   let mut layout = LayoutService::new();
@@ -164,6 +164,56 @@ fn main() {
   assert!(layers.layer(root).unwrap().buffer.any_dirty_row());
   layers.clear_dirty_tracking();
   assert!(!layers.layer(root).unwrap().buffer.any_dirty_row());
+
+  let (body, rail) = (layout.allocate_viewport(), layout.allocate_viewport());
+  layout.set_dock_tree(Some(DockNode::Slot {
+    id: body,
+    size: RegionSize::Fill(1),
+    visible: true,
+  }));
+  layout
+    .split_region(
+      body,
+      SplitAxis::Horizontal,
+      rail,
+      RegionSize::Fixed(4),
+      false,
+    )
+    .unwrap();
+  let second = layers.create_group(Rect::default(), 2);
+  assert!(layers.bind_group_viewport(group, Some(rail)));
+  assert!(layers.bind_group_viewport(second, Some(body)));
+  layers.begin_frame(&layout);
+  assert_eq!(layers.group_viewport(group).x, 16);
+  assert_eq!(layers.group_order_of(group), Some(8));
+  let other = layers.create_layer(LayerSpec::new(
+    second,
+    LayerBand::Session,
+    Rect {
+      x: 0,
+      y: 0,
+      width: 4,
+      height: 3,
+    },
+  ));
+  let order = |service: &LayerService| {
+    service
+      .ordered_layers()
+      .iter()
+      .filter_map(|layer| [other, scrolled_id].contains(&layer.id).then_some(layer.id))
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(order(&layers), [other, scrolled_id]);
+  layers.clear_dirty_tracking();
+  assert!(layers.set_group_order(group, 1));
+  assert!(layers.topology_dirty());
+  assert_eq!(order(&layers), [scrolled_id, other]);
+  layout.set_region_visible(rail, false);
+  layers.begin_frame(&layout);
+  assert_eq!(layers.group_viewport(group), Rect::default());
+  assert_eq!(layers.group_viewport(second).width, 20);
+  assert_eq!(layers.group_order_of(group), Some(1));
+  println!("dynamic layers ok, bound viewports and in-place ordering verified");
 
   println!(
     "layer ok: layers={}, root={:?}, child={:?}",

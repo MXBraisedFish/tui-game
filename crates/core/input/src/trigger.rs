@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::action_map::{ActionMapEntry, ActionMapTranslateError};
 use crate::key_token::{display_key_token, key_token, parse_key_token};
-use crate::{InputEventType, Key, KeyState, MouseButton};
+use crate::{EventSeq, InputEventType, Key, KeyState, ModifiersState, MouseButton};
 
 /// A keyboard or pointer button trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -41,6 +41,44 @@ pub struct TriggerTransition {
   pub trigger: InputTrigger,
   /// Whether the trigger is now pressed.
   pub pressed: bool,
+}
+
+/// A trigger transition with its original sequence and input routing context.
+///
+/// # Fields
+///
+/// * `seq` - The source event sequence.
+/// * `trigger` - The key or button that changed.
+/// * `pressed` - Whether the trigger became pressed.
+/// * `modifiers` - The effective modifiers at this edge.
+/// * `pointer_position` - The last known physical pointer cell at this edge.
+///
+/// # Examples
+///
+/// ```rust
+/// use tg_core_input::{EventSeq, InputTrigger, ModifiersState, MouseButton, TriggerEdge};
+/// let edge = TriggerEdge {
+///   seq: EventSeq(12),
+///   trigger: InputTrigger::Mouse(MouseButton::Left),
+///   pressed: true,
+///   modifiers: ModifiersState::default(),
+///   pointer_position: Some((40, 2)),
+/// };
+/// assert!(edge.pressed);
+/// assert_eq!(edge.pointer_position, Some((40, 2)));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TriggerEdge {
+  /// The source event sequence.
+  pub seq: EventSeq,
+  /// The key or button that changed.
+  pub trigger: InputTrigger,
+  /// Whether the trigger became pressed.
+  pub pressed: bool,
+  /// The effective modifiers at this edge.
+  pub modifiers: ModifiersState,
+  /// The last known physical pointer cell at this edge.
+  pub pointer_position: Option<(u16, u16)>,
 }
 
 /// Reject an invalid trigger combination.
@@ -124,6 +162,10 @@ impl TriggerPattern {
     {
       return Err(TriggerPatternError::Duplicate);
     }
+    // Derived equality and hashing also read the unused slots.
+    if triggers.len() == 2 {
+      sorted[2] = sorted[0];
+    }
     Ok(Self {
       triggers: sorted,
       len: triggers.len() as u8,
@@ -153,6 +195,26 @@ impl TriggerPattern {
   /// Return whether this pattern includes the supplied trigger.
   pub fn contains(self, trigger: InputTrigger) -> bool {
     self.as_slice().contains(&trigger)
+  }
+
+  /// Return whether the pattern contains the left, middle, or right mouse button.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_input::{InputTrigger, Key, MouseButton, TriggerPattern};
+  /// let ctrl = InputTrigger::Key(Key::LeftCtrl);
+  /// let click = TriggerPattern::pair(ctrl, InputTrigger::Mouse(MouseButton::Left)).unwrap();
+  /// assert!(click.has_primary_mouse_button());
+  /// assert!(!TriggerPattern::single(InputTrigger::Mouse(MouseButton::Back)).has_primary_mouse_button());
+  /// ```
+  pub fn has_primary_mouse_button(self) -> bool {
+    self.as_slice().iter().any(|trigger| {
+      matches!(
+        trigger,
+        InputTrigger::Mouse(MouseButton::Left | MouseButton::Middle | MouseButton::Right)
+      )
+    })
   }
 
   /// Return whether every trigger in this pattern occurs in other.
@@ -403,6 +465,113 @@ pub fn translate_action_bindings(
   Ok(bindings)
 }
 
+/// A registration identifier local to one action service.
+///
+/// # Fields
+///
+/// * `0` - The stable registration identifier.
+///
+/// # Examples
+///
+/// ```rust
+/// use tg_core_input::ActionLayerId;
+/// assert!(ActionLayerId(2) > ActionLayerId(1));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ActionLayerId(
+  /// The registration sequence.
+  pub u64,
+);
+
+/// The visibility policy of an enabled action layer.
+///
+/// # Examples
+///
+/// ```rust
+/// use tg_core_input::ActionMaskPolicy::{Transparent, Opaque};
+/// assert_ne!(Transparent, Opaque);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionMaskPolicy {
+  /// Allow lower layers to match unconsumed patterns.
+  Transparent,
+  /// Hide lower priorities and less recent ties, even without bindings.
+  Opaque,
+}
+
+/// The cause of an action state transition.
+///
+/// # Examples
+///
+/// ```rust
+/// use tg_core_input::ActionTransitionReason;
+/// assert_eq!(ActionTransitionReason::default(), ActionTransitionReason::Input);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ActionTransitionReason {
+  /// An ordinary transition from input matching or binding arbitration.
+  #[default]
+  Input,
+  /// Window focus was lost or the input backend changed generation.
+  FocusLost,
+  /// A higher layer blocked input to this layer.
+  Occluded,
+  /// The layer's bindings were replaced or cleared.
+  Rebound,
+  /// The layer was disabled.
+  Disabled,
+  /// The layer was removed.
+  LayerRemoved,
+}
+
+/// An action transition from a dynamic layer.
+///
+/// # Fields
+///
+/// * `layer` - The originating registration.
+/// * `priority` - The layer priority at emission.
+/// * `action` - The action name within the layer.
+/// * `state` - The lifecycle transition.
+/// * `event_type` - The device classification of the winning binding.
+/// * `pattern` - The matched binding's trigger pattern.
+/// * `modifiers` - The modifier snapshot at emission.
+/// * `reason` - The cause of the transition.
+///
+/// # Examples
+///
+/// ```rust
+/// use tg_core_input::{
+///   ActionLayerId, ActionTransitionReason, InputEventType, InputTrigger, Key, KeyState,
+///   LayeredActionEvent, ModifiersState, TriggerPattern,
+/// };
+/// let pattern = TriggerPattern::single(InputTrigger::Key(Key::Space));
+/// let event = LayeredActionEvent {
+///   layer: ActionLayerId(1), priority: -1, action: "jump".into(),
+///   state: KeyState::Pressed, event_type: InputEventType::Keyboard,
+///   pattern, modifiers: ModifiersState::default(), reason: ActionTransitionReason::Input,
+/// };
+/// assert_eq!(event.pattern, pattern);
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayeredActionEvent {
+  /// The owning layer.
+  pub layer: ActionLayerId,
+  /// The layer priority when emitted.
+  pub priority: i32,
+  /// The layer-local name.
+  pub action: String,
+  /// The new action state.
+  pub state: KeyState,
+  /// The contributing device category.
+  pub event_type: InputEventType,
+  /// The matched binding's trigger pattern.
+  pub pattern: TriggerPattern,
+  /// The modifier snapshot when the event was emitted.
+  pub modifiers: ModifiersState,
+  /// The cause of the transition.
+  pub reason: ActionTransitionReason,
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -443,6 +612,7 @@ mod tests {
     let mouse = InputTrigger::Mouse(MouseButton::Back);
     let combo = TriggerPattern::pair(mouse, key).unwrap();
     assert_eq!(combo.as_slice(), &[key, mouse]);
+    assert_eq!(combo, TriggerPattern::pair(key, mouse).unwrap());
     assert_eq!(combo.device_kind(), InputEventType::Mixed);
     assert!(TriggerPattern::single(key).is_subset_of(combo));
     assert_eq!(
@@ -466,6 +636,30 @@ mod tests {
       ]),
       Err(TriggerPatternError::TooMany)
     );
+  }
+
+  #[test]
+  fn primary_button_classification_uses_every_trigger() {
+    let key = InputTrigger::Key(Key::A);
+    let side = InputTrigger::Mouse(MouseButton::Back);
+    assert!(!TriggerPattern::single(key).has_primary_mouse_button());
+    for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+      let button = InputTrigger::Mouse(button);
+      assert!(TriggerPattern::single(button).has_primary_mouse_button());
+      assert!(
+        TriggerPattern::triple(key, side, button)
+          .unwrap()
+          .has_primary_mouse_button()
+      );
+    }
+    for button in [
+      MouseButton::Back,
+      MouseButton::Forward,
+      MouseButton::Extra(1),
+    ] {
+      let pattern = TriggerPattern::pair(key, InputTrigger::Mouse(button)).unwrap();
+      assert!(!pattern.has_primary_mouse_button());
+    }
   }
 
   #[test]

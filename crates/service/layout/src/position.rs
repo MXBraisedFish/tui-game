@@ -32,7 +32,7 @@ pub fn resolve_x(size: Size, x_anchor: &str, content_width: u16, offset_x: u16) 
   let term_w = size.width;
   match x_anchor {
     ALIGN_LEFT => offset_x,
-    ALIGN_CENTER => term_w.saturating_sub(content_width) / 2 + offset_x,
+    ALIGN_CENTER => (term_w.saturating_sub(content_width) / 2).saturating_add(offset_x),
     ALIGN_RIGHT => term_w
       .saturating_sub(content_width)
       .saturating_sub(offset_x),
@@ -52,7 +52,7 @@ pub fn resolve_y(size: Size, y_anchor: &str, content_height: u16, offset_y: u16)
   let term_h = size.height;
   match y_anchor {
     ALIGN_TOP => offset_y,
-    ALIGN_MIDDLE => term_h.saturating_sub(content_height) / 2 + offset_y,
+    ALIGN_MIDDLE => (term_h.saturating_sub(content_height) / 2).saturating_add(offset_y),
     ALIGN_BOTTOM => term_h
       .saturating_sub(content_height)
       .saturating_sub(offset_y),

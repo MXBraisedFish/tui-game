@@ -24,8 +24,8 @@ pub use events::{
   ScrollDirection, SystemEvent, TerminalKeyCode, TerminalKeyEvent,
 };
 pub use funnel::{
-  EditCommand, EventSeq, FunnelInputEvent, KeyTransition, KeyTransitionKind, ModifiersState,
-  PointerEvent, Sequenced, TextInputEvent, WindowEvent,
+  EditCommand, EventEnvelope, EventSeq, FunnelInputEvent, KeyTransition, KeyTransitionKind,
+  ModifiersState, PointerEvent, Sequenced, TextInputEvent, WindowEvent,
 };
 pub use key::{
   InputActionEvent, InputEventType, Key, KeyBinding, KeyEvent, KeyEventKind, KeyPattern, KeyState,
@@ -35,7 +35,8 @@ pub use key_token::{
   canonical_key_token, display_key_token, format_key_display, key_token, parse_key_token,
 };
 pub use trigger::{
-  ActionBinding, ActionEvent, ActionScope, InputTrigger, TriggerPattern, TriggerPatternError,
+  ActionBinding, ActionEvent, ActionLayerId, ActionMaskPolicy, ActionScope, ActionTransitionReason,
+  InputTrigger, LayeredActionEvent, TriggerEdge, TriggerPattern, TriggerPatternError,
   TriggerTransition, canonical_trigger_token, display_trigger_token, format_trigger_display,
   parse_trigger_token, translate_action_bindings, trigger_token,
 };

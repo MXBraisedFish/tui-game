@@ -4,11 +4,13 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use crate::host_engine::app::{EngineServices, RuntimeWorld};
-use crate::host_engine::core::{ExitState, HostFault, HostFaultDomain, catch_host_fault};
+use crate::host_engine::core::{
+  ExitState, HostFault, HostFaultDomain, LifecyclePhase, catch_host_fault,
+};
 
 use super::services::{HostLogMessage, LogSource, TerminalService};
 
-/// Stop capture, release the input method and terminal, then stop scripts and pending work.
+/// Stop capture, release the input method and terminal, then stop pending work.
 ///
 /// Return whether cleanup completed when no cleanup step panicked.
 ///
@@ -26,7 +28,8 @@ pub fn close(
   mut world: RuntimeWorld,
   _exit_state: ExitState,
 ) -> Result<bool, HostFault> {
-  world.state.enter_shutdown();
+  world.lifecycle_phase = LifecyclePhase::Shutdown;
+  super::core::set_lifecycle_phase(world.lifecycle_phase);
   let mut cleanup = Cleanup {
     complete: !world.important_write_failed,
     first_fault: None,
@@ -54,16 +57,6 @@ pub fn close(
       .defer_terminal_restore(std::mem::take(&mut services.terminal));
     let _ = writeln!(io::stderr(), "Shutdown: terminal reader still active");
   }
-  let (logs, faults) = world.lua_sessions.stop_all_sessions();
-  for fault in faults {
-    cleanup.record_fault(fault);
-  }
-  for log in logs {
-    cleanup.run(HostFaultDomain::Shutdown, || {
-      services.log.close_session(log)
-    });
-  }
-
   let write_barrier = cleanup.run(HostFaultDomain::Shutdown, || {
     services.async_runtime.write_barrier()
   });
@@ -77,7 +70,7 @@ pub fn close(
   if let Some(barrier) = &write_barrier {
     cleanup.require(|| {
       let writes = barrier.snapshot();
-      let profiles = services.storage.profiles_dir_path();
+      let profiles = services.env.storage.profiles_dir_path();
       let important = writes
         .writing
         .iter()
@@ -106,10 +99,10 @@ pub fn close(
     cleanup.require(|| {
       let mut saved = true;
       for (path, error) in barrier.snapshot().failed {
-        if path == services.storage.profile_game_save_path() {
+        if path == services.env.storage.profile_game_save_path() {
           saved = false;
         }
-        services.log.error_message(
+        services.env.log.error_message(
           LogSource::Shutdown,
           HostLogMessage::new(
             "log_info.shutdown.write_failed",
@@ -126,7 +119,7 @@ pub fn close(
   let complete = cleanup.complete;
   cleanup.run(HostFaultDomain::Shutdown, || {
     if complete {
-      services.log.info_message(
+      services.env.log.info_message(
         LogSource::Shutdown,
         HostLogMessage::new(
           "log_info.shutdown.completed",
@@ -134,7 +127,7 @@ pub fn close(
         ),
       );
     } else {
-      services.log.error_message(
+      services.env.log.error_message(
         LogSource::Shutdown,
         HostLogMessage::new(
           "log_info.shutdown.cleanup_failed",
@@ -143,7 +136,6 @@ pub fn close(
       );
     }
   });
-  world.state.enter_stopped();
   cleanup.result()
 }
 

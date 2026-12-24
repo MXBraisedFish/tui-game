@@ -2,6 +2,12 @@
 
 use std::collections::HashMap;
 
+mod regions;
+pub use regions::{
+  DockNode, FloatingBase, FloatingPlacement, FloatingRegionSpec, RegionChange, RegionSize,
+  SplitAxis,
+};
+
 use super::position;
 use super::types::{Position, Rect, Size};
 
@@ -16,6 +22,7 @@ pub struct LayoutService {
   viewport: Rect,
   group_requests: HashMap<ViewportId, Rect>,
   group_viewports: HashMap<ViewportId, Rect>,
+  regions: regions::Regions,
 }
 
 impl Default for LayoutService {
@@ -55,6 +62,7 @@ impl LayoutService {
       },
       group_requests: HashMap::new(),
       group_viewports: HashMap::new(),
+      regions: regions::Regions::default(),
     }
   }
 
@@ -100,6 +108,7 @@ impl LayoutService {
   pub fn resize_physical(&mut self, width: u16, height: u16) {
     self.physical = Size { width, height };
     self.resolve_viewport();
+    self.recompute_regions();
   }
 
   /// Apply the requested developer viewport within the physical terminal.
@@ -109,17 +118,26 @@ impl LayoutService {
   }
 
   /// Register or update a clipped viewport for an independent session or window group.
+  /// Return the resolved rectangle without modifying an ID owned by a dynamic region.
   pub fn set_group_viewport(&mut self, id: ViewportId, rect: Rect) -> Rect {
+    if self.regions.resolved_ids.contains(&id) {
+      return self.group_viewport_rect(id);
+    }
     self.group_requests.insert(id, rect);
     let clipped = self.clip_to_physical(rect);
     self.group_viewports.insert(id, clipped);
+    self.recompute_regions();
     clipped
   }
 
-  /// Remove a registered group viewport.
+  /// Remove a manually registered group viewport.
   pub fn remove_group_viewport(&mut self, id: ViewportId) -> bool {
-    self.group_requests.remove(&id);
-    self.group_viewports.remove(&id).is_some()
+    if self.group_requests.remove(&id).is_none() {
+      return false;
+    }
+    self.group_viewports.remove(&id);
+    self.recompute_regions();
+    true
   }
 
   /// Return the clipped viewport for `id`, falling back to the full physical terminal bounds.

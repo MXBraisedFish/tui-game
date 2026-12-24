@@ -70,7 +70,7 @@ mod tests {
 
     let mut output = BootOutput::from_boot_result(services, RuntimeWorld::new(), Err(fault));
 
-    assert_eq!(output.services.storage.root_dir(), root);
+    assert_eq!(output.services.env.storage.root_dir(), root);
     assert_eq!(output.fault.unwrap().phase, LifecyclePhase::Boot);
     let admission = output.services.async_runtime.admission();
     assert!(matches!(

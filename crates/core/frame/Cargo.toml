@@ -1,0 +1,6 @@
+[package]
+name = "tg-core-frame"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

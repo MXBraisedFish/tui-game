@@ -1,7 +1,10 @@
 //! Independent layout smoke entry exercising the public API and checking its results.
 
 use tg_core_geometry::{Rect, Size};
-use tg_service_layout::LayoutService;
+use tg_service_layout::{
+  DockNode, FloatingBase, FloatingPlacement, FloatingRegionSpec, LayoutService, RegionSize,
+  SplitAxis,
+};
 
 fn main() {
   assert_eq!(
@@ -41,6 +44,107 @@ fn main() {
     1,
   );
   assert_eq!((grouped.x, grouped.y), (15, 7));
+  let (body, bar, sidebar, popup) = (
+    layout.allocate_viewport(),
+    layout.allocate_viewport(),
+    layout.allocate_viewport(),
+    layout.allocate_viewport(),
+  );
+  layout.set_dock_tree(Some(DockNode::Slot {
+    id: body,
+    size: RegionSize::Fill(1),
+    visible: true,
+  }));
+  layout
+    .split_region(body, SplitAxis::Vertical, bar, RegionSize::Fixed(3), true)
+    .unwrap();
+  layout
+    .split_region(
+      body,
+      SplitAxis::Horizontal,
+      sidebar,
+      RegionSize::Fixed(25),
+      false,
+    )
+    .unwrap();
+  layout.upsert_floating_region(
+    popup,
+    FloatingRegionSpec {
+      base: FloatingBase::Region(sidebar),
+      placement: FloatingPlacement::Inset {
+        top: 1,
+        right: 1,
+        bottom: 1,
+        left: 1,
+      },
+      visible: true,
+    },
+  );
+  assert_eq!(
+    layout.group_viewport_rect(body),
+    Rect {
+      x: 0,
+      y: 3,
+      width: 75,
+      height: 37
+    }
+  );
+  assert_eq!(
+    layout.group_viewport_rect(popup),
+    Rect {
+      x: 76,
+      y: 4,
+      width: 23,
+      height: 35
+    }
+  );
+  assert!(
+    layout
+      .set_region_visible(bar, false)
+      .iter()
+      .any(|change| change.id == bar && !change.visible)
+  );
+  assert_eq!(
+    layout.group_viewport_rect(body),
+    Rect {
+      x: 0,
+      y: 0,
+      width: 75,
+      height: 40
+    }
+  );
+  assert_eq!(
+    layout.group_viewport_rect(popup),
+    Rect {
+      x: 76,
+      y: 1,
+      width: 23,
+      height: 38
+    }
+  );
+  let _ = layout.take_region_changes();
+  layout.resize_physical(80, 30);
+  assert!(
+    layout
+      .take_region_changes()
+      .iter()
+      .any(|change| change.id == popup && change.current.x == 56)
+  );
+  assert!(layout.is_region_visible(popup));
+  layout.remove_dock_region(sidebar);
+  assert!(!layout.is_region_visible(popup));
+  assert_eq!(layout.group_viewport_rect(body).width, 80);
+  assert_eq!(
+    layout.developer_viewport_rect(),
+    Rect {
+      x: 10,
+      y: 5,
+      width: 70,
+      height: 20
+    }
+  );
+  println!("dynamic layout ok, nested docking, hidden bar, resize and floating base verified");
+
   println!(
     "layout ok: viewport {:?}, centered x {x}",
     layout.developer_viewport_rect()

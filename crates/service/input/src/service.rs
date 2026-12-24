@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use tg_core_input::{
   EventSeq, FunnelInputEvent, InputBackendKind, InputBackendStatus, InputTrigger, Key, KeyState,
   KeyTransition, KeyTransitionKind, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
-  Sequenced, TextInputEvent, TriggerTransition, WindowEvent, key_token,
+  Sequenced, TextInputEvent, TriggerEdge, TriggerTransition, WindowEvent, key_token,
 };
 
 /// An ordered, device-independent input event retained for the current frame.
@@ -50,7 +50,7 @@ struct HeldMouseInfo {
 /// Feed [`Sequenced<FunnelInputEvent>`] via [`Self::ingest_funnel_events`] or
 /// [`Self::push_funnel_event`], call [`Self::begin_frame`] at frame boundaries, and call
 /// [`Self::poll`] to advance state and populate [`Self::frame_events`] and
-/// [`Self::trigger_transitions`].
+/// [`Self::trigger_edges`].
 pub struct InputService {
   queue: VecDeque<Sequenced<FunnelInputEvent>>,
   frame: u64,
@@ -71,6 +71,7 @@ pub struct InputService {
   suppress_text_this_frame: bool,
   frame_events: Vec<Sequenced<InputFrameEvent>>,
   trigger_transitions: Vec<TriggerTransition>,
+  trigger_edges: Vec<TriggerEdge>,
   unfocused_trigger_releases: Vec<InputTrigger>,
   focus_lost_in_frame: bool,
   backend_generation_changed_in_frame: bool,
@@ -103,6 +104,7 @@ impl InputService {
       suppress_text_this_frame: false,
       frame_events: Vec::new(),
       trigger_transitions: Vec::new(),
+      trigger_edges: Vec::new(),
       unfocused_trigger_releases: Vec::new(),
       focus_lost_in_frame: false,
       backend_generation_changed_in_frame: false,
@@ -170,6 +172,7 @@ impl InputService {
     self.released_keys.clear();
     self.frame_events.clear();
     self.trigger_transitions.clear();
+    self.trigger_edges.clear();
     self.unfocused_trigger_releases.clear();
     self.focus_lost_in_frame = false;
     self.backend_generation_changed_in_frame = false;
@@ -194,6 +197,7 @@ impl InputService {
     self.queue.clear();
     self.frame_events.clear();
     self.trigger_transitions.clear();
+    self.trigger_edges.clear();
     self.unfocused_trigger_releases.clear();
     self.pressed_keys.clear();
     self.released_keys.clear();
@@ -300,6 +304,24 @@ impl InputService {
   /// resolution.
   pub fn trigger_transitions(&self) -> &[TriggerTransition] {
     &self.trigger_transitions
+  }
+
+  /// Return this frame's trigger transitions with the routing context at each edge.
+  pub fn trigger_edges(&self) -> &[TriggerEdge] {
+    &self.trigger_edges
+  }
+
+  fn record_trigger(&mut self, seq: EventSeq, trigger: InputTrigger, pressed: bool) {
+    self
+      .trigger_transitions
+      .push(TriggerTransition { trigger, pressed });
+    self.trigger_edges.push(TriggerEdge {
+      seq,
+      trigger,
+      pressed,
+      modifiers: self.modifiers,
+      pointer_position: self.mouse_position,
+    });
   }
 
   /// Return physical triggers released while unfocused during the current frame.
@@ -441,6 +463,7 @@ impl InputService {
   }
 
   fn close_held_inputs(&mut self, seq: EventSeq, block_until_release: bool) {
+    self.modifiers = ModifiersState::default();
     let mut keys = self
       .held_keys
       .iter()
@@ -462,10 +485,7 @@ impl InputService {
           synthetic: true,
         },
       });
-      self.trigger_transitions.push(TriggerTransition {
-        trigger: InputTrigger::Key(key),
-        pressed: false,
-      });
+      self.record_trigger(seq, InputTrigger::Key(key), false);
     }
     self.held_keys.clear();
 
@@ -485,13 +505,9 @@ impl InputService {
           modifiers: ModifiersState::default(),
         }),
       });
-      self.trigger_transitions.push(TriggerTransition {
-        trigger: InputTrigger::Mouse(button),
-        pressed: false,
-      });
+      self.record_trigger(seq, InputTrigger::Mouse(button), false);
     }
     self.mouse_held_buttons.clear();
-    self.modifiers = ModifiersState::default();
   }
 
   fn apply_key_transition(&mut self, seq: EventSeq, transition: KeyTransition) {
@@ -548,10 +564,7 @@ impl InputService {
             synthetic: transition.synthetic,
           },
         });
-        self.trigger_transitions.push(TriggerTransition {
-          trigger: InputTrigger::Key(transition.key),
-          pressed: true,
-        });
+        self.record_trigger(seq, InputTrigger::Key(transition.key), true);
       }
       KeyTransitionKind::Repeat => {
         self.modifiers = self.effective_modifiers(transition.modifiers);
@@ -570,10 +583,7 @@ impl InputService {
               synthetic: transition.synthetic,
             },
           });
-          self.trigger_transitions.push(TriggerTransition {
-            trigger: InputTrigger::Key(transition.key),
-            pressed: false,
-          });
+          self.record_trigger(seq, InputTrigger::Key(transition.key), false);
         } else {
           self.modifiers = self.effective_modifiers(transition.modifiers);
         }
@@ -632,10 +642,7 @@ impl InputService {
             event: InputFrameEvent::Pointer(pointer),
           });
           if newly_pressed {
-            self.trigger_transitions.push(TriggerTransition {
-              trigger: InputTrigger::Mouse(button),
-              pressed: true,
-            });
+            self.record_trigger(seq, InputTrigger::Mouse(button), true);
           }
         }
         MouseEventKind::Release => {
@@ -652,10 +659,7 @@ impl InputService {
             event: InputFrameEvent::Pointer(pointer),
           });
           if was_held {
-            self.trigger_transitions.push(TriggerTransition {
-              trigger: InputTrigger::Mouse(button),
-              pressed: false,
-            });
+            self.record_trigger(seq, InputTrigger::Mouse(button), false);
           }
         }
         MouseEventKind::Drag => {
@@ -832,6 +836,66 @@ mod tests {
         modifiers: ModifiersState::default(),
       }),
     )
+  }
+
+  #[test]
+  fn trigger_edges_retain_the_original_position_modifiers_and_boundary() {
+    let mut input = InputService::new();
+    input.begin_frame();
+    input.ingest_funnel_events([
+      pointer_evt(
+        1,
+        MouseEventKind::Press,
+        Some(MouseButton::Left),
+        Some((60, 4)),
+      ),
+      pointer_evt(2, MouseEventKind::Move, None, Some((5, 4))),
+      key_evt(3, Key::LeftCtrl, KeyTransitionKind::Press),
+      pointer_evt(
+        4,
+        MouseEventKind::Press,
+        Some(MouseButton::Right),
+        Some((7, 2)),
+      ),
+      seq(
+        5,
+        FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+      ),
+    ]);
+    input.poll();
+    let edges = input.trigger_edges();
+    assert_eq!(edges[0].seq, EventSeq(1));
+    assert_eq!(edges[0].pointer_position, Some((60, 4)));
+    assert_eq!(
+      (edges[1].seq, edges[1].pointer_position),
+      (EventSeq(3), Some((5, 4)))
+    );
+    assert!(edges[1].modifiers.ctrl && edges[2].modifiers.ctrl);
+    assert_eq!(
+      (edges[2].seq, edges[2].pointer_position),
+      (EventSeq(4), Some((7, 2)))
+    );
+    assert_eq!(edges.len(), 6);
+    assert!(
+      edges[3..]
+        .iter()
+        .all(|edge| edge.seq == EventSeq(5) && !edge.pressed && edge.modifiers.is_empty())
+    );
+    assert_eq!(
+      edges
+        .iter()
+        .map(|edge| (edge.trigger, edge.pressed))
+        .collect::<Vec<_>>(),
+      input
+        .trigger_transitions()
+        .iter()
+        .map(|edge| (edge.trigger, edge.pressed))
+        .collect::<Vec<_>>()
+    );
+    input.clear();
+    assert!(input.trigger_edges().is_empty());
+    input.begin_frame();
+    assert!(input.trigger_edges().is_empty());
   }
 
   #[test]

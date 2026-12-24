@@ -2214,6 +2214,10 @@ name = "tg-core-fault"
 version = "2.0.0"
 
 [[package]]
+name = "tg-core-frame"
+version = "2.0.0"
+
+[[package]]
 name = "tg-core-geometry"
 version = "2.0.0"
 
@@ -2250,6 +2254,10 @@ name = "tg-core-style"
 version = "2.0.0"
 
 [[package]]
+name = "tg-core-ui-nav"
+version = "2.0.0"
+
+[[package]]
 name = "tg-core-unicode"
 version = "2.0.0"
 dependencies = [
@@ -2275,6 +2283,23 @@ dependencies = [
  "tg-core-arena",
  "tg-core-style",
  "unicode-width",
+]
+
+[[package]]
+name = "tg-service-app-shell"
+version = "2.0.0"
+dependencies = [
+ "tg-core-arena",
+ "tg-core-frame",
+ "tg-core-geometry",
+ "tg-core-input",
+ "tg-core-ui-nav",
+ "tg-service-action",
+ "tg-service-async",
+ "tg-service-frame",
+ "tg-service-input",
+ "tg-service-layer",
+ "tg-service-layout",
 ]
 
 [[package]]
@@ -2367,6 +2392,14 @@ dependencies = [
  "tg-core-atomic-fs",
  "tg-core-sandbox-path",
  "tg-service-async",
+]
+
+[[package]]
+name = "tg-service-frame"
+version = "2.0.0"
+dependencies = [
+ "tg-core-arena",
+ "tg-core-frame",
 ]
 
 [[package]]
@@ -2860,14 +2893,17 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "tg-core-fault",
+ "tg-core-frame",
  "tg-core-geometry",
  "tg-core-input",
  "tg-core-package-id",
  "tg-core-random",
+ "tg-core-ui-nav",
  "tg-core-unicode",
  "tg-core-version",
  "tg-service-action",
  "tg-service-animation",
+ "tg-service-app-shell",
  "tg-service-async",
  "tg-service-canvas",
  "tg-service-clipboard",
@@ -2875,6 +2911,7 @@ dependencies = [
  "tg-service-copy-mode",
  "tg-service-export",
  "tg-service-file",
+ "tg-service-frame",
  "tg-service-i18n",
  "tg-service-image",
  "tg-service-input",

@@ -1,0 +1,815 @@
+//! Assemble application scenes and execute commands from the shared host loop.
+
+use std::time::Instant;
+
+use super::{EngineEvent, EngineServices, RuntimeWorld};
+use crate::host_engine::core::{ExitState, HostFault, HostFaultDomain, catch_host_fault};
+use crate::host_engine::runtime::{RuntimeDriver, run_loop};
+use crate::host_engine::services::app_shell::{
+  AppShell, AppUnit, ShellServices, UnitId, UnitSpec, UnitTarget,
+};
+use crate::host_engine::services::*;
+use crate::host_engine::ui::units::{
+  BootLoadingUnit, ExitWarningUnit, HomeUnit, SystemHotkeyUnit, TopBarUnit, WindowSizeWarningUnit,
+};
+
+/// The domain services available to application callbacks.
+///
+/// Layout is borrowed through the unit context and layers through the render surface.
+#[allow(dead_code, reason = "Shared domain services for application units")]
+pub(crate) struct HostEnv {
+  pub render: RenderService,
+  pub i18n: I18nService,
+  pub storage: StorageService,
+  pub package: PackageService,
+  pub popup: PopupService,
+  pub animation: AnimationService,
+  pub random: RandomService,
+  pub time: TimeService,
+  pub log: LogService,
+  pub runtime_objects: RuntimeObjectPool,
+  global_fps: f64,
+}
+
+impl HostEnv {
+  pub(super) fn new(storage: StorageService, log: LogService) -> Self {
+    Self {
+      render: RenderService::new(),
+      i18n: I18nService::new(),
+      storage,
+      package: PackageService::new(),
+      popup: PopupService::new(),
+      animation: AnimationService::new(),
+      random: RandomService::new(),
+      time: TimeService::new(),
+      log,
+      runtime_objects: RuntimeObjectPool::new(),
+      global_fps: 0.0,
+    }
+  }
+
+  /// Return the measured rate of successful host presentations.
+  pub(crate) fn global_fps(&self) -> f64 {
+    self.global_fps
+  }
+
+  /// Store the scheduler's latest global presentation measurement.
+  pub(super) fn set_global_fps(&mut self, fps: f64) {
+    self.global_fps = fps;
+  }
+}
+
+/// Stable IDs for the host's chrome, main content, and full-screen overlays.
+///
+/// # Fields
+///
+/// * `top_chrome` - The two-row toolbar.
+/// * `main_slot` - The flexible content region.
+/// * `global_overlay` - The floating region covering the physical screen.
+#[derive(Clone, Copy)]
+pub(crate) struct HostRegions {
+  pub top_chrome: ViewportId,
+  pub main_slot: ViewportId,
+  pub global_overlay: ViewportId,
+}
+
+impl Default for HostRegions {
+  fn default() -> Self {
+    Self {
+      top_chrome: ViewportId(0),
+      main_slot: ViewportId(0),
+      global_overlay: ViewportId(0),
+    }
+  }
+}
+
+impl HostRegions {
+  /// Register a two-row toolbar, flexible body, and physical overlay.
+  pub(crate) fn initialize(layout: &mut LayoutService, toolbar: bool) -> Self {
+    let regions = Self {
+      top_chrome: layout.allocate_viewport(),
+      main_slot: layout.allocate_viewport(),
+      global_overlay: layout.allocate_viewport(),
+    };
+    layout.set_dock_tree(Some(DockNode::Split {
+      axis: SplitAxis::Vertical,
+      size: RegionSize::Fill(1),
+      visible: true,
+      children: vec![
+        DockNode::Slot {
+          id: regions.top_chrome,
+          size: RegionSize::Fixed(2),
+          visible: toolbar,
+        },
+        DockNode::Slot {
+          id: regions.main_slot,
+          size: RegionSize::Fill(1),
+          visible: true,
+        },
+      ],
+    }));
+    layout.upsert_floating_region(
+      regions.global_overlay,
+      FloatingRegionSpec {
+        base: FloatingBase::Physical,
+        placement: FloatingPlacement::Full,
+        visible: true,
+      },
+    );
+    regions
+  }
+}
+
+/// A boot stage with a display fraction in percent.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BootProgress {
+  pub label: &'static str,
+  pub percent: u8,
+}
+
+impl BootProgress {
+  /// Construct a progress message, clamped to the displayable range.
+  pub(crate) fn new(label: &'static str, percent: u8) -> Self {
+    Self {
+      label,
+      percent: percent.min(100),
+    }
+  }
+
+  /// Describe the current package scan progress.
+  fn packages(scanned: usize, total: usize) -> Self {
+    let progress = (scanned as u128 * 24)
+      .checked_div(total as u128)
+      .unwrap_or(0)
+      .min(24);
+    Self::new("Scanning packages", 58 + progress as u8)
+  }
+}
+
+/// Application events addressed to the shell's units.
+#[derive(Clone, Debug)]
+pub(crate) enum HostEvent {
+  BootProgress(BootProgress),
+  PackageScanFinished,
+  TopBarCycleRequested,
+  TopBarVisibilityChanged(bool),
+  WindowSizeRequirement {
+    required_width: u64,
+    required_height: u64,
+  },
+}
+
+/// Commands emitted by a unit for the application driver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "Application command contract for hosted units")]
+pub(crate) enum HostCommand {
+  Quit,
+  CancelBoot,
+  ExitExceptionNow,
+  ToggleTopBar,
+  CycleTopBar,
+  ShowNotice { text: String },
+  RequestGlobalRedraw,
+}
+
+pub(crate) type HostShell = AppShell<HostEnv, HostEvent, HostCommand>;
+pub(crate) type HostContext<'a> =
+  crate::host_engine::services::app_shell::UnitContext<'a, HostEnv, HostCommand>;
+
+fn shell_services(services: &mut EngineServices) -> (ShellServices<'_>, &mut HostEnv) {
+  (
+    ShellServices {
+      layout: &mut services.layout,
+      layers: &mut services.layers,
+      actions: &mut services.actions,
+      frames: &mut services.frames,
+    },
+    &mut services.env,
+  )
+}
+
+pub(crate) fn spawn(
+  shell: &mut HostShell,
+  services: &mut EngineServices,
+  spec: UnitSpec,
+  unit: impl AppUnit<HostEnv, HostEvent, HostCommand> + 'static,
+) -> UnitId {
+  let (mut parts, env) = shell_services(services);
+  shell.spawn_unit(spec, unit, &mut parts, env)
+}
+
+pub(crate) fn close_scene(shell: &mut HostShell, services: &mut EngineServices) {
+  let (mut parts, env) = shell_services(services);
+  let tasks = shell.despawn_all(&mut parts, env);
+  services.async_runtime.cancel_tasks(tasks);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scene {
+  Boot,
+  Home,
+  Exception,
+}
+
+pub(crate) struct HostDriver {
+  scene: Scene,
+  warning: Option<UnitId>,
+  scan_deadline: Option<Instant>,
+  scan_finished: bool,
+  pending: Vec<(UnitTarget, HostEvent)>,
+  requirement: Option<(u64, u64)>,
+  toolbar: Option<bool>,
+}
+
+impl HostDriver {
+  fn new(scene: Scene) -> Self {
+    Self {
+      scene,
+      warning: None,
+      scan_deadline: None,
+      scan_finished: false,
+      pending: Vec::new(),
+      requirement: None,
+      toolbar: None,
+    }
+  }
+
+  pub(crate) fn boot(
+    shell: &mut HostShell,
+    services: &mut EngineServices,
+    regions: HostRegions,
+  ) -> Self {
+    spawn(
+      shell,
+      services,
+      SystemHotkeyUnit::spec(regions.global_overlay),
+      SystemHotkeyUnit,
+    );
+    spawn(
+      shell,
+      services,
+      BootLoadingUnit::spec(regions.global_overlay),
+      BootLoadingUnit::default(),
+    );
+    Self::new(Scene::Boot)
+  }
+
+  pub(crate) fn progress(&mut self, progress: BootProgress) {
+    self
+      .pending
+      .push((UnitTarget::Broadcast, HostEvent::BootProgress(progress)));
+  }
+
+  pub(crate) fn wait_for_scan(&mut self, deadline: Instant) {
+    self.scan_deadline = Some(deadline);
+    self.scan_finished = false;
+  }
+
+  fn reconcile_window(
+    &mut self,
+    services: &mut EngineServices,
+    world: &RuntimeWorld,
+    shell: &mut HostShell,
+  ) {
+    if self.scene != Scene::Home {
+      return;
+    }
+    let required = (
+      95,
+      24 + if self
+        .toolbar
+        .unwrap_or(services.env.storage.display_settings_profile().top_toolbar)
+      {
+        2
+      } else {
+        0
+      },
+    );
+    let size = services.layout.physical_size();
+    let too_small = u64::from(size.width) < required.0 || u64::from(size.height) < required.1;
+    match (too_small, self.warning) {
+      (true, None) => {
+        let unit = WindowSizeWarningUnit::new(required.0, required.1);
+        self.warning = Some(spawn(
+          shell,
+          services,
+          WindowSizeWarningUnit::spec(world.regions.global_overlay),
+          unit,
+        ));
+      }
+      (false, Some(id)) => {
+        let (mut parts, env) = shell_services(services);
+        let tasks = shell.despawn_unit(id, &mut parts, env).unwrap_or_default();
+        services.async_runtime.cancel_tasks(tasks);
+        self.warning = None;
+      }
+      _ => {}
+    }
+    if self.requirement != Some(required) {
+      self.requirement = Some(required);
+      self.pending.push((
+        UnitTarget::Broadcast,
+        HostEvent::WindowSizeRequirement {
+          required_width: required.0,
+          required_height: required.1,
+        },
+      ));
+    }
+  }
+}
+
+impl RuntimeDriver for HostDriver {
+  fn on_background_events(
+    &mut self,
+    now: Instant,
+    services: &mut EngineServices,
+    world: &mut RuntimeWorld,
+    shell: &mut HostShell,
+    events: Vec<(u64, EngineEvent)>,
+  ) -> Result<Vec<(UnitTarget, HostEvent)>, HostFault> {
+    for (_, event) in events {
+      match event {
+        EngineEvent::Package(event) => {
+          match services
+            .env
+            .package
+            .handle_async_event(event, &mut services.env.log)
+          {
+            Some(PackageEvent::ScanStarted { total }) if self.scene == Scene::Boot => {
+              self.progress(BootProgress::packages(0, total))
+            }
+            Some(PackageEvent::ScanProgress { scanned, total }) if self.scene == Scene::Boot => {
+              self.progress(BootProgress::packages(scanned, total))
+            }
+            Some(PackageEvent::ScanFinished { .. }) => {
+              self.scan_finished = self.scan_deadline.take().is_some();
+              if self.scene == Scene::Boot {
+                self.progress(BootProgress::new("Packages ready", 82));
+              }
+              self
+                .pending
+                .push((UnitTarget::Broadcast, HostEvent::PackageScanFinished));
+            }
+            _ => {}
+          }
+        }
+        EngineEvent::Task(event)
+          if self.scan_deadline.is_some()
+            && !matches!(event, tg_service_async::TaskStatusEvent::Finished { .. }) =>
+        {
+          return Err(HostFault::error(
+            HostFaultDomain::Boot,
+            format!("initial package scan failed: {event:?}"),
+          ));
+        }
+        EngineEvent::Log { source, message } => {
+          services
+            .env
+            .log
+            .warn_operation_failed(source, "background_task", "host", message)
+        }
+        _ => {}
+      }
+    }
+    if self.scan_deadline.is_some_and(|deadline| now >= deadline) {
+      return Err(HostFault::error(
+        HostFaultDomain::Boot,
+        "initial package scan timed out",
+      ));
+    }
+    self.reconcile_window(services, world, shell);
+    Ok(std::mem::take(&mut self.pending))
+  }
+
+  fn handle_commands(
+    &mut self,
+    _now: Instant,
+    services: &mut EngineServices,
+    world: &mut RuntimeWorld,
+    shell: &mut HostShell,
+    commands: Vec<(UnitId, HostCommand)>,
+  ) {
+    for (_, command) in commands {
+      match command {
+        HostCommand::Quit | HostCommand::CancelBoot | HostCommand::ExitExceptionNow => {
+          world.shutdown_requested = true
+        }
+        HostCommand::ToggleTopBar => {
+          let mut profile = services.env.storage.display_settings_profile().clone();
+          profile.top_toolbar = !self.toolbar.unwrap_or(profile.top_toolbar);
+          self.toolbar = Some(profile.top_toolbar);
+          if let Err(error) = services
+            .env
+            .storage
+            .write_display_settings_profile(&profile, &mut services.env.log)
+          {
+            services.env.log.warn_operation_failed(
+              LogSource::Storage,
+              "toggle_toolbar",
+              "display_settings",
+              error.to_string(),
+            );
+          }
+          services
+            .layout
+            .set_region_visible(world.regions.top_chrome, profile.top_toolbar);
+          self.pending.push((
+            UnitTarget::Broadcast,
+            HostEvent::TopBarVisibilityChanged(profile.top_toolbar),
+          ));
+          services.frames.mark_global_dirty();
+        }
+        HostCommand::CycleTopBar => {
+          self
+            .pending
+            .push((UnitTarget::Broadcast, HostEvent::TopBarCycleRequested));
+          services.frames.mark_global_dirty();
+        }
+        HostCommand::ShowNotice { text } => {
+          services.env.popup.enqueue(PopupSpec::plain(
+            text,
+            TextColor::Rgb {
+              r: 240,
+              g: 240,
+              b: 240,
+            },
+          ));
+          services.frames.mark_global_dirty();
+        }
+        HostCommand::RequestGlobalRedraw => {
+          services.frames.mark_global_dirty();
+          services.presenter.request_render();
+        }
+      }
+    }
+    self.reconcile_window(services, world, shell);
+  }
+
+  fn is_finished(&self) -> bool {
+    self.scan_finished
+  }
+  fn deadline(&self) -> Option<Instant> {
+    self.scan_deadline
+  }
+}
+
+/// Run the application's neutral home scene through the shared scheduler.
+///
+/// # Errors
+///
+/// Return a supervised frame or callback failure.
+pub(crate) fn run_application(
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+) -> Result<ExitState, HostFault> {
+  drive_scene(Scene::Home, services, world)
+}
+
+/// Run the exceptional exit scene through the shared scheduler.
+///
+/// # Errors
+///
+/// Return a supervised frame or callback failure.
+pub(crate) fn run_exception(
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+) -> Result<ExitState, HostFault> {
+  world.shutdown_requested = false;
+  if world.regions.global_overlay == ViewportId(0) {
+    world.regions = HostRegions::initialize(&mut services.layout, false);
+  }
+  drive_scene(Scene::Exception, services, world)
+}
+
+fn drive_scene(
+  scene: Scene,
+  services: &mut EngineServices,
+  world: &mut RuntimeWorld,
+) -> Result<ExitState, HostFault> {
+  let mut shell = HostShell::new();
+  let mut driver = HostDriver::new(scene);
+  let mut previous = Instant::now();
+  let result = catch_host_fault(HostFaultDomain::Runtime, || {
+    spawn(
+      &mut shell,
+      services,
+      SystemHotkeyUnit::spec(world.regions.global_overlay),
+      SystemHotkeyUnit,
+    );
+    match scene {
+      Scene::Home => {
+        services.frames.set_global_fps_cap(
+          services
+            .env
+            .storage
+            .display_settings_profile()
+            .game_list_fps
+            .target_fps(),
+        );
+        let (mut parts, env) = shell_services(services);
+        shell.push_route(
+          world.regions.main_slot,
+          HomeUnit::spec(world.regions.main_slot),
+          HomeUnit::new(),
+          &mut parts,
+          env,
+        );
+        spawn(
+          &mut shell,
+          services,
+          TopBarUnit::spec(world.regions.top_chrome),
+          TopBarUnit::default(),
+        );
+      }
+      Scene::Exception => {
+        spawn(
+          &mut shell,
+          services,
+          ExitWarningUnit::spec(world.regions.global_overlay),
+          ExitWarningUnit::default(),
+        );
+      }
+      Scene::Boot => unreachable!("boot initializes its own scene"),
+    }
+    run_loop(&mut driver, services, world, &mut shell, &mut previous)
+  })
+  .and_then(|result| result);
+  let cleanup = catch_host_fault(HostFaultDomain::Runtime, || {
+    close_scene(&mut shell, services)
+  });
+  result.and(cleanup).map(|()| ExitState::new())
+}
+
+/// Return the timing policy for a unit that redraws only on demand.
+pub(crate) fn on_demand() -> app_shell::SessionTimingPolicy {
+  app_shell::SessionTimingPolicy::new().with_target_fps(app_shell::TargetFps::OnDemand)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::host_engine::runtime::step_once;
+  use std::time::Duration;
+
+  fn with_host(test: impl FnOnce(&mut EngineServices, &mut RuntimeWorld, Instant)) {
+    let root = std::env::temp_dir().join(format!(
+      "tg-host-shell-{}-{}",
+      std::process::id(),
+      next_event_seq(),
+    ));
+    std::fs::create_dir_all(root.join("data/profiles")).unwrap();
+    let mut services = EngineServices::for_test(root.clone());
+    let now = Instant::now();
+    services.frames = FrameService::new(now);
+    services.layout.resize_physical(120, 40);
+    let mut world = RuntimeWorld::new();
+    world.regions = HostRegions::initialize(&mut services.layout, true);
+    test(&mut services, &mut world, now);
+    drop(services);
+    std::fs::remove_dir_all(root).unwrap();
+  }
+
+  fn input(services: &mut EngineServices, event: FunnelInputEvent) {
+    services.input.push_funnel_event(Sequenced {
+      seq: EventSeq(next_event_seq()),
+      event,
+    });
+  }
+
+  fn press(services: &mut EngineServices, key: Key) {
+    input(
+      services,
+      FunnelInputEvent::Key(KeyTransition {
+        key,
+        kind: KeyTransitionKind::Press,
+        modifiers: ModifiersState::default(),
+        source: InputBackendKind::Mock,
+        synthetic: false,
+      }),
+    );
+  }
+
+  fn rendered_text(services: &EngineServices, shell: &HostShell, id: UnitId) -> String {
+    let group = shell.unit_layer_group(id).unwrap();
+    let layer = services
+      .layers
+      .layer(services.layers.primary_layer(group).unwrap())
+      .unwrap();
+    let mut screen = String::new();
+    for y in 0..layer.buffer.height() {
+      for x in 0..layer.buffer.width() {
+        if let Some(cell) = services.layers.layer_cell(layer.id, x, y) {
+          screen.push_str(&cell.text);
+        }
+      }
+      screen.push('\n');
+    }
+    screen
+  }
+
+  #[test]
+  fn boot_progress_and_f4_share_the_host_tick() {
+    with_host(|services, world, now| {
+      let mut shell = HostShell::new();
+      let mut driver = HostDriver::boot(&mut shell, services, world.regions);
+      let boot = shell.ordered_units()[1];
+      let mut previous = now;
+      driver.progress(BootProgress::new("Configuring terminal", 35));
+      step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
+      let screen = rendered_text(services, &shell, boot);
+      assert!(screen.contains("Configuring terminal") && screen.contains("35%"));
+      driver.progress(BootProgress::new("Indexing packages", 72));
+      press(services, Key::Fn(4));
+      step_once(
+        &mut driver,
+        services,
+        world,
+        &mut shell,
+        now + Duration::from_millis(1),
+        &mut previous,
+      )
+      .unwrap();
+      assert!(world.shutdown_requested);
+      let screen = rendered_text(services, &shell, boot);
+      assert!(screen.contains("Indexing packages") && screen.contains("72%"));
+      close_scene(&mut shell, services);
+    });
+  }
+
+  #[test]
+  fn system_quit_prefers_player_binding() {
+    with_host(|services, world, now| {
+      let mut profile = KeyBindingsProfile::default();
+      profile
+        .user
+        .global
+        .insert("host.quit".into(), vec![vec!["f9".into()]]);
+      services
+        .env
+        .storage
+        .write_key_bindings_profile(&profile, &mut services.env.log)
+        .unwrap();
+      let mut shell = HostShell::new();
+      let mut driver = HostDriver::boot(&mut shell, services, world.regions);
+      let mut previous = now;
+      press(services, Key::Fn(4));
+      step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
+      assert!(!world.shutdown_requested);
+      press(services, Key::Fn(9));
+      step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
+      assert!(world.shutdown_requested);
+      close_scene(&mut shell, services);
+    });
+  }
+
+  #[test]
+  fn exception_exit_uses_fixed_countdown_and_escape_action() {
+    for escape in [false, true] {
+      with_host(|services, world, now| {
+        let mut shell = HostShell::new();
+        let mut driver = HostDriver::new(Scene::Exception);
+        let warning = spawn(
+          &mut shell,
+          services,
+          ExitWarningUnit::spec(world.regions.global_overlay),
+          ExitWarningUnit::default(),
+        );
+        let mut previous = now;
+        step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
+        assert!(rendered_text(services, &shell, warning).contains("3 s"));
+        if escape {
+          press(services, Key::Esc);
+          step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
+        } else {
+          for tick in 1..=30 {
+            assert!(!world.shutdown_requested);
+            step_once(
+              &mut driver,
+              services,
+              world,
+              &mut shell,
+              now + Duration::from_millis(tick * 100),
+              &mut previous,
+            )
+            .unwrap();
+          }
+        }
+        assert!(world.shutdown_requested);
+        close_scene(&mut shell, services);
+      });
+    }
+  }
+
+  #[test]
+  fn toolbar_toggle_and_resize_reconcile_the_main_region_and_warning() {
+    with_host(|services, world, now| {
+      let mut shell = HostShell::new();
+      let mut driver = HostDriver::new(Scene::Home);
+      let mut previous = now;
+      spawn(
+        &mut shell,
+        services,
+        SystemHotkeyUnit::spec(world.regions.global_overlay),
+        SystemHotkeyUnit,
+      );
+      let home = spawn(
+        &mut shell,
+        services,
+        HomeUnit::spec(world.regions.main_slot),
+        HomeUnit::new(),
+      );
+      let top = spawn(
+        &mut shell,
+        services,
+        TopBarUnit::spec(world.regions.top_chrome),
+        TopBarUnit::default(),
+      );
+      step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
+      assert_eq!(
+        services
+          .layout
+          .group_viewport_rect(world.regions.main_slot)
+          .y,
+        2
+      );
+      press(services, Key::Fn(2));
+      step_once(
+        &mut driver,
+        services,
+        world,
+        &mut shell,
+        now + Duration::from_millis(10),
+        &mut previous,
+      )
+      .unwrap();
+      assert_eq!(
+        services.layout.group_viewport_rect(world.regions.main_slot),
+        Rect {
+          x: 0,
+          y: 0,
+          width: 120,
+          height: 40
+        }
+      );
+
+      input(
+        services,
+        FunnelInputEvent::Window(WindowEvent::Resized {
+          width: 80,
+          height: 15,
+        }),
+      );
+      step_once(
+        &mut driver,
+        services,
+        world,
+        &mut shell,
+        now + Duration::from_millis(20),
+        &mut previous,
+      )
+      .unwrap();
+      let warning = driver.warning.unwrap();
+      assert!(rendered_text(services, &shell, warning).contains("95 x 24"));
+      assert!(!services.layout.is_region_visible(world.regions.top_chrome));
+      assert!(
+        !services
+          .frames
+          .is_render_eligible(shell.unit_clock(top).unwrap())
+          .unwrap()
+      );
+      assert!(shell.unit_occlusion(home).unwrap().render_occluded);
+      assert_eq!(
+        services
+          .frames
+          .is_render_eligible(shell.unit_clock(home).unwrap()),
+        Some(false)
+      );
+      input(
+        services,
+        FunnelInputEvent::Window(WindowEvent::Resized {
+          width: 120,
+          height: 40,
+        }),
+      );
+      step_once(
+        &mut driver,
+        services,
+        world,
+        &mut shell,
+        now + Duration::from_millis(30),
+        &mut previous,
+      )
+      .unwrap();
+      assert_eq!(driver.warning, None);
+      assert!(!shell.contains(warning));
+      assert_eq!(
+        services
+          .frames
+          .is_render_eligible(shell.unit_clock(home).unwrap()),
+        Some(true)
+      );
+      assert!(rendered_text(services, &shell, home).contains("TUI GAME"));
+      close_scene(&mut shell, services);
+    });
+  }
+}

@@ -28,6 +28,64 @@ pub struct Sequenced<T> {
   pub event: T,
 }
 
+/// An event payload with its stream sequence and frame number.
+///
+/// # Fields
+///
+/// * `sequence` - The event's position in the ordered stream.
+/// * `frame` - The frame associated with the event.
+/// * `payload` - The event data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EventEnvelope<T> {
+  /// The event's position in the ordered stream.
+  pub sequence: EventSeq,
+  /// The frame associated with the event.
+  pub frame: u64,
+  /// The event data.
+  pub payload: T,
+}
+
+impl<T> EventEnvelope<T> {
+  /// Wrap an event with its sequence and frame.
+  ///
+  /// # Arguments
+  ///
+  /// * `sequence` - The event's position in the stream.
+  /// * `frame` - The frame associated with the event.
+  /// * `payload` - The event data to wrap.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_input::{EventEnvelope, EventSeq};
+  /// let envelope = EventEnvelope::new(EventSeq(9), 2, "ready");
+  /// assert_eq!(envelope.sequence, EventSeq(9));
+  /// assert_eq!(envelope.frame, 2);
+  /// assert_eq!(envelope.payload, "ready");
+  /// ```
+  pub const fn new(sequence: EventSeq, frame: u64, payload: T) -> Self {
+    Self {
+      sequence,
+      frame,
+      payload,
+    }
+  }
+
+  /// Transform the payload while preserving the event's sequence and frame.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_input::{EventEnvelope, EventSeq};
+  /// let text = EventEnvelope::new(EventSeq(9), 2, String::from("ready"));
+  /// let length = text.map(|value| value.len());
+  /// assert_eq!(length, EventEnvelope::new(EventSeq(9), 2, 5));
+  /// ```
+  pub fn map<U>(self, f: impl FnOnce(T) -> U) -> EventEnvelope<U> {
+    EventEnvelope::new(self.sequence, self.frame, f(self.payload))
+  }
+}
+
 /// A change to window focus, dimensions, or active input source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowEvent {
@@ -185,6 +243,15 @@ pub enum FunnelInputEvent {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn event_envelope_maps_an_owned_payload_without_changing_its_position() {
+    let envelope = EventEnvelope::new(EventSeq(27), 4, vec![5, 12]);
+    assert_eq!(
+      envelope.map(|mut payload| payload.pop()),
+      EventEnvelope::new(EventSeq(27), 4, Some(12))
+    );
+  }
 
   #[test]
   fn event_sequence_and_modifier_defaults_are_stable() {

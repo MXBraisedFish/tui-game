@@ -1,0 +1,17 @@
+[package]
+name = "tg-service-app-shell"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tg-core-arena = { path = "../../core/arena" }
+tg-core-frame = { path = "../../core/frame" }
+tg-core-geometry = { path = "../../core/geometry" }
+tg-core-input = { path = "../../core/input" }
+tg-core-ui-nav = { path = "../../core/ui_nav" }
+tg-service-action = { path = "../action" }
+tg-service-async = { path = "../async" }
+tg-service-frame = { path = "../frame" }
+tg-service-input = { path = "../input" }
+tg-service-layer = { path = "../layer" }
+tg-service-layout = { path = "../layout" }

@@ -37,5 +37,8 @@ mod position;
 mod service;
 use tg_core_geometry as types;
 
-pub use service::{LayoutService, ViewportId};
+pub use service::{
+  DockNode, FloatingBase, FloatingPlacement, FloatingRegionSpec, LayoutService, RegionChange,
+  RegionSize, SplitAxis, ViewportId,
+};
 pub use types::{Position, Rect, Size};

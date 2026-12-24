@@ -1,10 +1,12 @@
 //! Host import boundary re-exporting service crates without owning their implementations.
 
+#![allow(unused_imports, reason = "Shared service exports for hosted units")]
+
+#[allow(dead_code, reason = "Package preview support for hosted pages")]
 mod preview_cache;
 
 pub use preview_cache::{PackagePreviewCache, package_image_convert_mode};
 
-pub(crate) use crate::host_engine::app::host_object::{HostAreaKind, HostObjectPool};
 use tg_core_random as random;
 use tg_core_version as version;
 use tg_service_action as action;
@@ -37,6 +39,7 @@ pub use animation::{
   AnimationRepeatMode, AnimationRepeatOptions, AnimationService, AnimationSource, AnimationTarget,
   AnimationValue, TweenDefinition,
 };
+pub use app_shell::{ActionTransitionReason, EventEnvelope, InputSubscription, UnitKeyEvent};
 pub use canvas::CanvasCell;
 pub use compositor::{ComposedCell, ComposedFrame, FrameCompositor};
 pub use export::{ExportAsyncEvent, ExportService, ExportTask};
@@ -48,58 +51,11 @@ pub use input::{
   KeyState, KeyTransitionKind, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
   Sequenced, TextInputEvent as FunnelTextInputEvent, WindowEvent, format_key_display, key_token,
 };
-// Legacy UI bridge; remove when pages are rebuilt.
-pub use tg_core_input::{
-  InputActionEvent, InputEventType, MouseEvent, TerminalKeyCode, TerminalKeyEvent,
-};
-
-// Legacy UI bridge; remove when pages are rebuilt.
-/// Convert a scoped action event into the legacy UI action payload.
-pub fn action_event_to_legacy(event: &ActionEvent) -> InputActionEvent {
-  InputActionEvent {
-    event_type: event.event_type,
-    action: event.action.clone(),
-    state: event.state,
-  }
-}
-
-// Legacy UI bridge; remove when pages are rebuilt.
-/// Project a normalized pointer event with cell coordinates into the legacy UI mouse payload.
-pub fn pointer_event_to_legacy_mouse(pointer: PointerEvent) -> Option<MouseEvent> {
-  let (x, y) = pointer.position?;
-  Some(MouseEvent {
-    kind: pointer.kind,
-    button: pointer.button,
-    scroll: pointer.scroll,
-    x,
-    y,
-  })
-}
-
-// Legacy UI bridge; remove when pages are rebuilt.
-/// Convert a normalized text editing command into the legacy terminal editing key payload.
-pub fn edit_command_to_legacy_terminal_key(command: EditCommand) -> Option<TerminalKeyEvent> {
-  let (code, ctrl, shift) = match command {
-    EditCommand::Backspace => (TerminalKeyCode::Backspace, false, false),
-    EditCommand::Delete => (TerminalKeyCode::Delete, false, false),
-    EditCommand::Enter => (TerminalKeyCode::Enter, false, false),
-    EditCommand::Escape => (TerminalKeyCode::Esc, false, false),
-    EditCommand::MoveLeft { select, word } => (TerminalKeyCode::Left, word, select),
-    EditCommand::MoveRight { select, word } => (TerminalKeyCode::Right, word, select),
-    EditCommand::MoveUp { select } => (TerminalKeyCode::Up, false, select),
-    EditCommand::MoveDown { select } => (TerminalKeyCode::Down, false, select),
-    EditCommand::Home { select } => (TerminalKeyCode::Home, false, select),
-    EditCommand::End { select } => (TerminalKeyCode::End, false, select),
-    EditCommand::SelectAll => (TerminalKeyCode::Char('a'), true, false),
-    EditCommand::Copy => (TerminalKeyCode::Char('c'), true, false),
-    EditCommand::Cut => (TerminalKeyCode::Char('x'), true, false),
-    EditCommand::Paste => (TerminalKeyCode::Char('v'), true, false),
-    EditCommand::Tab => return None,
-  };
-  Some(TerminalKeyEvent { code, ctrl, shift })
-}
 pub use layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
-pub use layout::{LayoutService, Rect, Size};
+pub use layout::{
+  DockNode, FloatingBase, FloatingPlacement, FloatingRegionSpec, LayoutService, Rect, RegionSize,
+  Size, SplitAxis, ViewportId,
+};
 pub use log::{
   HostLogMessage, LogLevel, LogPrintOptions, LogService, LogSessionId, LogSessionKind, LogSource,
 };
@@ -122,9 +78,12 @@ pub use storage::{
   KeyBindingsProfile, PackageDefaultState, PackageStateProfile, ScreensaverPackageState,
   StorageScan, StorageService, USAGE_PATHS,
 };
+pub use tg_service_app_shell as app_shell;
 pub use tg_service_async::{TaskId, next_event_seq};
 pub use tg_service_clipboard::ClipboardService;
 pub use tg_service_copy_mode::{CopyModeService, CopyRect};
+pub use tg_service_frame::FrameService;
+pub use {tg_core_frame as frame, tg_core_ui_nav as ui_nav};
 
 pub use tg_service_input_capture::{GlobalHookPolicy, InputCaptureService};
 pub use tg_service_input_method::{ImPolicy, InputMethodService};
@@ -136,6 +95,7 @@ pub use tg_service_terminal::TerminalService;
 pub use tg_service_text_layout::{DrawTextParams, TextAlign};
 
 /// Measure localized or formatted text using the same layout rules as rendering.
+#[allow(dead_code, reason = "Text measurement shared by hosted pages")]
 pub fn measure_text_size(text: &str, params: Option<&RichTextParams>) -> Size {
   let mut draw = DrawTextParams::new(0, 0, text);
   draw.params = params.cloned();
@@ -144,17 +104,20 @@ pub fn measure_text_size(text: &str, params: Option<&RichTextParams>) -> Size {
 }
 
 /// Return the rendered width of localized or formatted text.
+#[allow(dead_code, reason = "Text measurement shared by hosted pages")]
 pub fn measure_text_width(text: &str, params: Option<&RichTextParams>) -> u16 {
   measure_text_size(text, params).width
 }
 
 /// Measure text after applying draw parameters.
+#[allow(dead_code, reason = "Text measurement shared by hosted pages")]
 pub fn measure_draw_text_size(params: &DrawTextParams) -> Size {
   let (width, height) = text_layout::measure_draw_text(params);
   Size { width, height }
 }
 
 /// Return the rendered width after applying draw parameters.
+#[allow(dead_code, reason = "Text measurement shared by hosted pages")]
 pub fn measure_draw_text_width(params: &DrawTextParams) -> u16 {
   measure_draw_text_size(params).width
 }
@@ -184,5 +147,7 @@ pub use input::{FunnelInputEvent, KeyTransition};
 pub use lua::LuaExecutionStats;
 #[cfg(test)]
 pub use package::PackageType;
+#[cfg(test)]
+pub use tg_core_input::InputEventType;
 #[cfg(test)]
 pub use time::SleepTask;

@@ -2,7 +2,8 @@
 //!
 //! [`InputService`] ingests sequenced [`FunnelInputEvent`] streams, maintains keyboard, pointer,
 //! modifier, window, focus, and text-track state, and emits [`InputFrameEvent`] sequences along
-//! with [`TriggerTransition`] edges for action resolution without owning devices or action maps.
+//! with [`TriggerEdge`] routing snapshots and [`TriggerTransition`] edges for action resolution
+//! without owning devices or action maps.
 //!
 //! # Examples
 //!
@@ -38,6 +39,6 @@ pub use tg_core_input::{
   EditCommand, EventSeq, FunnelInputEvent, InputBackendKind, InputBackendStatus, InputCapabilities,
   InputTrigger, Key, KeyState, KeyTransition, KeyTransitionKind, ModifiersState, MouseButton,
   MouseEventKind, PointerCapabilities, PointerEvent, PointerTier, ScrollDirection, Sequenced,
-  TextInputEvent, TriggerTransition, WindowEvent, canonical_key_token, display_key_token,
-  format_key_display, key_token, parse_key_token,
+  TextInputEvent, TriggerEdge, TriggerTransition, WindowEvent, canonical_key_token,
+  display_key_token, format_key_display, key_token, parse_key_token,
 };

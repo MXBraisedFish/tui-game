@@ -34,14 +34,6 @@ type ProcessFailure = (u8, String);
 ///
 /// Return the classified process status and message for a host failure or an incomplete shutdown.
 pub fn run() -> Result<(), ProcessFailure> {
-  run_host(None)
-}
-
-pub(crate) fn run_package(launch: app::CliLaunch) -> Result<(), ProcessFailure> {
-  run_host(Some(launch))
-}
-
-fn run_host(launch: Option<app::CliLaunch>) -> Result<(), ProcessFailure> {
   set_lifecycle_phase(LifecyclePhase::Boot);
   let root = app::current_deployment_root().map_err(|error| {
     set_lifecycle_phase(LifecyclePhase::Stopped);
@@ -65,19 +57,20 @@ fn run_host(launch: Option<app::CliLaunch>) -> Result<(), ProcessFailure> {
   };
   let services = &mut output.services;
   let mut world = output.world;
-  world.cli_launch = launch;
   let result = match output.fault {
     Some(fault) => Err(fault),
-    None if world.state.is_shutdown() => Ok(ExitState::new()),
+    None if world.shutdown_requested => Ok(ExitState::new()),
     None => {
-      set_lifecycle_phase(LifecyclePhase::Runtime);
+      world.lifecycle_phase = LifecyclePhase::Runtime;
+      set_lifecycle_phase(world.lifecycle_phase);
       catch_host_fault(HostFaultDomain::Runtime, || {
         log_lifecycle(services, "runtime");
-        runtime::run(services, &mut world)
+        app::host::run_application(services, &mut world)
       })
+      .and_then(|result| result)
     }
   };
-  let run_id = services.log.run_id().to_owned();
+  let run_id = services.env.log.run_id().to_owned();
   let record = FaultRecord {
     run_id: &run_id,
     path: &path,
@@ -94,13 +87,13 @@ fn run_host(launch: Option<app::CliLaunch>) -> Result<(), ProcessFailure> {
       |can_present| {
         let _ = services.input_method.borrow_mut().release_input_method();
         record.write(&fault);
-        services.log.error_message(
+        services.env.log.error_message(
           LogSource::Crash,
           HostLogMessage::new("log_info.crash.summary", "Host fault during {phase}.")
             .param("phase", format!("{:?}", fault.phase)),
         );
         if can_present {
-          runtime::run_exception(services, &mut world)
+          app::host::run_exception(services, &mut world).unwrap_or_else(|fault| panic!("{fault}"))
         } else {
           ExitState::new()
         }
@@ -109,29 +102,15 @@ fn run_host(launch: Option<app::CliLaunch>) -> Result<(), ProcessFailure> {
     )
   });
 
-  let launch_failure = world
-    .cli_error
-    .take()
-    .map(|error| (ProcessExitCode::GENERAL_FAILURE, error));
-  let cancelled = world
-    .cli_launch
-    .is_some()
-    .then(|| (ProcessExitCode::CANCELLED, String::new()));
-  world.state.enter_shutdown();
-  set_lifecycle_phase(world.state.lifecycle_phase());
+  world.lifecycle_phase = LifecyclePhase::Shutdown;
+  set_lifecycle_phase(world.lifecycle_phase);
   let closed = catch_host_fault(HostFaultDomain::Shutdown, || {
     shutdown::close(services, world, exit)
   })
   .and_then(|result| result);
   let dropped = catch_host_fault(HostFaultDomain::Shutdown, || drop(output.services));
   let closed = closed.and_then(|complete| dropped.map(|()| complete));
-  let result = finish_host(
-    closed,
-    original,
-    launch_failure.or(cancelled),
-    &record,
-    restore_idle_terminal,
-  );
+  let result = finish_host(closed, original, &record, restore_idle_terminal);
   set_lifecycle_phase(LifecyclePhase::Stopped);
   result
 }
@@ -209,12 +188,11 @@ fn recover_active_fault(
 fn finish_host(
   closed: Result<bool, HostFault>,
   original: Option<ProcessFailure>,
-  launch_failure: Option<ProcessFailure>,
   record: &FaultRecord<'_>,
   restore: impl FnOnce(),
 ) -> Result<(), ProcessFailure> {
   match closed {
-    Ok(true) => original.or(launch_failure).map_or(Ok(()), Err),
+    Ok(true) => original.map_or(Ok(()), Err),
     outcome => {
       let has_crash_log = if let Err(fault) = outcome {
         record.write(&fault);
@@ -253,7 +231,7 @@ fn force_restore(restore: impl FnOnce()) {
 }
 
 fn log_lifecycle(services: &mut EngineServices, phase: &'static str) {
-  services.log.info_message(
+  services.env.log.info_message(
     LogSource::Engine,
     HostLogMessage::new(
       "log_info.lifecycle.enter",
@@ -391,7 +369,6 @@ mod tests {
         let (code, message) = finish_host(
           Ok(true),
           Some(process_failure(&fault, &record)),
-          None,
           &record,
           || {
             panic!("successful cleanup should not attempt fallback");
@@ -411,10 +388,10 @@ mod tests {
         assert!(closed.is_err());
         assert!(admission.reserve(0).is_err());
         let record = FaultRecord {
-          run_id: services.log.run_id(),
+          run_id: services.env.log.run_id(),
           path: &path,
         };
-        let (code, message) = finish_host(closed, None, None, &record, restore).unwrap_err();
+        let (code, message) = finish_host(closed, None, &record, restore).unwrap_err();
         assert_eq!(code, ProcessExitCode::SHUTDOWN_INCOMPLETE);
         assert!(message.contains(path.to_str().unwrap()), "{message}");
         assert!(restored.get());
