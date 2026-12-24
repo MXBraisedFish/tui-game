@@ -2,8 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use tg_service_input::{
-  InputActionEvent, InputEventType, InputService, KeyBinding, KeyPattern, KeyState,
+use crate::host_engine::services::{
+  ActionBinding, ActionScope, ActionService, InputActionEvent, InputEventType, InputService,
+  InputTrigger, KeyState,
 };
 
 use super::UiNodeKind;
@@ -18,7 +19,7 @@ pub(super) struct NavigationRepeat {
 
 struct Pending {
   owner: UiNodeKind,
-  binding: KeyBinding,
+  binding: ActionBinding,
   next: Instant,
 }
 
@@ -32,6 +33,7 @@ impl NavigationRepeat {
     owner: Option<UiNodeKind>,
     event: &InputActionEvent,
     input: &InputService,
+    actions: &ActionService,
     now: Instant,
   ) {
     match event.state {
@@ -42,9 +44,9 @@ impl NavigationRepeat {
           return;
         }
         // Terminal-only key reports arrive as press/release pairs. They never arm this timer.
-        if let Some(binding) = input.key_bindings().iter().find(|binding| {
+        if let Some(binding) = actions.bindings(ActionScope::Page).iter().find(|binding| {
           binding.action == event.action
-            && matches!(binding.pattern, KeyPattern::Single(key) if input.is_down(key))
+            && matches!(binding.pattern.as_slice(), [InputTrigger::Key(key)] if input.is_down(*key))
         }) {
           self.arm(owner, binding.clone(), now);
         }
@@ -66,6 +68,7 @@ impl NavigationRepeat {
     &mut self,
     owner: Option<UiNodeKind>,
     input: &InputService,
+    actions: &ActionService,
     now: Instant,
   ) -> Option<InputActionEvent> {
     if !input.has_confirmed_focus() {
@@ -73,12 +76,12 @@ impl NavigationRepeat {
       return None;
     }
     self.take_due(owner, now, |binding| {
-      input.key_bindings().contains(binding)
-        && matches!(binding.pattern, KeyPattern::Single(key) if input.is_down(key))
+      actions.bindings(ActionScope::Page).contains(binding)
+        && matches!(binding.pattern.as_slice(), [InputTrigger::Key(key)] if input.is_down(*key))
     })
   }
 
-  fn arm(&mut self, owner: UiNodeKind, binding: KeyBinding, now: Instant) {
+  fn arm(&mut self, owner: UiNodeKind, binding: ActionBinding, now: Instant) {
     self.pending = Some(Pending {
       owner,
       binding,
@@ -90,7 +93,7 @@ impl NavigationRepeat {
     &mut self,
     owner: Option<UiNodeKind>,
     now: Instant,
-    still_bound_and_held: impl FnOnce(&KeyBinding) -> bool,
+    still_bound_and_held: impl FnOnce(&ActionBinding) -> bool,
   ) -> Option<InputActionEvent> {
     let pending = self.pending.as_mut()?;
     if Some(pending.owner) != owner || !still_bound_and_held(&pending.binding) {
@@ -145,49 +148,86 @@ fn is_navigation(action: &str) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use tg_service_input::{FocusEvent, Key, KeyEvent, KeyEventKind, SystemEvent};
+  use crate::host_engine::services::{
+    EventSeq, FunnelInputEvent, InputBackendKind, Key, KeyTransition, KeyTransitionKind,
+    ModifiersState, Sequenced, TriggerPattern, WindowEvent, action_event_to_legacy,
+  };
 
   #[test]
   fn repeats_one_navigation_step_after_delay_and_never_catches_up() {
     let mut input = InputService::new();
-    let binding = KeyBinding {
-      pattern: KeyPattern::Single(Key::Down),
+    let mut actions = ActionService::new();
+    let binding = ActionBinding {
+      pattern: TriggerPattern::single(InputTrigger::Key(Key::Down)),
       action: "game_list.focus_down".to_string(),
       priority: 0,
     };
-    input.load_key_bindings(vec![binding.clone()]);
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-    input.queue_key_event(KeyEvent {
-      key: Key::Down,
-      kind: KeyEventKind::Press,
-    });
+    actions.set_bindings(ActionScope::Page, vec![binding.clone()]);
+    input.begin_frame();
+    input.ingest_funnel_events([
+      Sequenced {
+        seq: EventSeq(1),
+        event: FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
+      },
+      Sequenced {
+        seq: EventSeq(2),
+        event: FunnelInputEvent::Key(KeyTransition {
+          key: Key::Down,
+          kind: KeyTransitionKind::Press,
+          modifiers: ModifiersState::default(),
+          source: InputBackendKind::Mock,
+          synthetic: false,
+        }),
+      },
+    ]);
     input.poll();
+    actions.begin_frame();
+    actions.apply_transitions(input.trigger_transitions());
+    actions.advance_held();
     let owner = UiNodeKind::GameList;
     let now = Instant::now();
     let mut repeat = NavigationRepeat::default();
-    let event = input.collect_action_events().into_iter().next().unwrap();
-    repeat.observe(Some(owner), &event, &input, now);
+    let event = action_event_to_legacy(&actions.events()[0]);
+    repeat.observe(Some(owner), &event, &input, &actions, now);
     assert!(
       repeat
         .next(
           Some(owner),
           &input,
+          &actions,
           now + INITIAL_DELAY - Duration::from_millis(1)
         )
         .is_none()
     );
     let late = now + Duration::from_secs(3);
-    assert_eq!(repeat.next(Some(owner), &input, late), Some(event));
-    assert!(repeat.next(Some(owner), &input, late).is_none());
-    assert!(repeat.next(Some(owner), &input, late + INTERVAL).is_some());
-    input.queue_key_event(KeyEvent {
-      key: Key::Down,
-      kind: KeyEventKind::Release,
-    });
-    input.poll();
+    assert_eq!(
+      repeat.next(Some(owner), &input, &actions, late),
+      Some(event)
+    );
+    assert!(repeat.next(Some(owner), &input, &actions, late).is_none());
     assert!(
       repeat
-        .next(Some(owner), &input, late + 2 * INTERVAL)
+        .next(Some(owner), &input, &actions, late + INTERVAL)
+        .is_some()
+    );
+    input.begin_frame();
+    input.push_funnel_event(Sequenced {
+      seq: EventSeq(3),
+      event: FunnelInputEvent::Key(KeyTransition {
+        key: Key::Down,
+        kind: KeyTransitionKind::Release,
+        modifiers: ModifiersState::default(),
+        source: InputBackendKind::Mock,
+        synthetic: false,
+      }),
+    });
+    input.poll();
+    actions.begin_frame();
+    actions.apply_transitions(input.trigger_transitions());
+    actions.advance_held();
+    assert!(
+      repeat
+        .next(Some(owner), &input, &actions, late + 2 * INTERVAL)
         .is_none()
     );
     repeat.arm(owner, binding.clone(), now);

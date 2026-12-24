@@ -12,7 +12,7 @@ use super::key_token::parse_key_token;
 ///
 /// * `action` - The nonempty action identifier delivered to consumers.
 /// * `description` - The visible action description.
-/// * `keys` - Alternative shortcuts; each inner list contains one key or a two-key combination.
+/// * `keys` - Alternative shortcuts; each inner list contains one to three trigger tokens.
 /// * `priority` - The nonnegative dispatch priority; larger values are dispatched first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionMapEntry {
@@ -57,6 +57,13 @@ pub enum ActionMapTranslateError {
     /// The binding index within the action.
     index: usize,
   },
+  /// A shortcut repeats a keyboard or pointer trigger.
+  RepeatedTrigger {
+    /// The action containing the invalid combination.
+    action: String,
+    /// The binding index within the action.
+    index: usize,
+  },
   /// An action registers the same normalized binding more than once.
   DuplicateBinding {
     /// The action containing the repeated binding.
@@ -94,6 +101,10 @@ impl fmt::Display for ActionMapTranslateError {
       Self::RepeatedKey { action, index } => write!(
         formatter,
         "action {action:?} repeats a key in its pattern at index {index}"
+      ),
+      Self::RepeatedTrigger { action, index } => write!(
+        formatter,
+        "action {action:?} repeats a trigger in its pattern at index {index}"
       ),
       Self::DuplicateBinding { action, index } => write!(
         formatter,

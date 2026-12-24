@@ -11,8 +11,8 @@ use std::{
   rc::Rc,
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tg_core_input::{FocusEvent, SystemEvent};
-use tg_service_input::{CommittedTextEvent, InputNotification, InputService};
+use tg_core_input::{EventSeq, FunnelInputEvent, Sequenced, TextInputEvent, WindowEvent};
+use tg_service_input::{InputFrameEvent, InputService};
 use tg_service_input_method::InputMethodService;
 use tg_service_layout::Size;
 use tg_service_lua::{
@@ -26,6 +26,14 @@ impl Drop for Deployment {
   fn drop(&mut self) {
     let _ = fs::remove_dir_all(&self.0);
   }
+}
+
+fn push(input: &mut InputService, seq: &mut u64, event: FunnelInputEvent) {
+  *seq += 1;
+  input.push_funnel_event(Sequenced {
+    seq: EventSeq(*seq),
+    event,
+  });
 }
 
 fn main() {
@@ -101,13 +109,21 @@ fn main() {
   let mut broker = LuaEventBroker::new();
   broker.synchronize_sessions(Some(token), None);
   let mut input = InputService::new();
+  let mut seq = 0u64;
   input.begin_frame();
   for text in ["ordinary", "中文", "paste\ntext", "reject", "stale"] {
-    input.queue_committed_text(CommittedTextEvent { text: text.into() });
+    push(
+      &mut input,
+      &mut seq,
+      FunnelInputEvent::Text(TextInputEvent::Commit {
+        text: text.into(),
+        is_paste: false,
+      }),
+    );
   }
   input.poll();
-  for notification in input.notifications() {
-    if let InputNotification::Text { text } = notification {
+  for sequenced in input.frame_events() {
+    if let InputFrameEvent::Text(TextInputEvent::Commit { text, .. }) = &sequenced.event {
       let data = LuaEventData::Input { text: text.clone() };
       let generation = session.input_generation(&data).unwrap();
       broker
@@ -126,21 +142,39 @@ fn main() {
   );
 
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-  input.queue_committed_text(CommittedTextEvent {
-    text: "unfocused".into(),
-  });
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-  input.queue_committed_text(CommittedTextEvent {
-    text: "fresh".into(),
-  });
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+  );
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Text(TextInputEvent::Commit {
+      text: "unfocused".into(),
+      is_paste: false,
+    }),
+  );
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
+  );
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Text(TextInputEvent::Commit {
+      text: "fresh".into(),
+      is_paste: false,
+    }),
+  );
   input.poll();
   assert!(session.focus_lost_input().is_empty());
   let texts = input
-    .notifications()
+    .frame_events()
     .iter()
-    .filter_map(|notification| match notification {
-      InputNotification::Text { text } => Some(text.as_str()),
+    .filter_map(|sequenced| match &sequenced.event {
+      InputFrameEvent::Text(TextInputEvent::Commit { text, .. }) => Some(text.as_str()),
       _ => None,
     })
     .collect::<Vec<_>>();

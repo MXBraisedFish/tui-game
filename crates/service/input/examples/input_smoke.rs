@@ -1,111 +1,131 @@
-//! Exercise shared actions and edge-only keyboard states without a terminal device.
+//! Exercise the purified single-queue input state machine without a terminal device.
 //!
 //! Run `cargo run -p tg-service-input --example input_smoke --locked`.
-//! Injected input verifies matching and cleanup; physical terminal focus remains a separate test.
 
-use tg_core_input::{
-  FocusEvent, Key, KeyBinding, KeyEvent, KeyEventKind, KeyPattern, KeyState, SystemEvent,
+use tg_service_input::{
+  EditCommand, EventSeq, FunnelInputEvent, InputBackendKind, InputFrameEvent, InputService,
+  InputTrigger, Key, KeyState, KeyTransition, KeyTransitionKind, ModifiersState, MouseButton,
+  MouseEventKind, PointerEvent, Sequenced, TextInputEvent, TriggerTransition, WindowEvent,
 };
-use tg_service_input::InputService;
 
 fn main() {
   let mut input = InputService::new();
-  assert!(!input.has_confirmed_focus());
-  input.load_key_bindings(vec![
-    KeyBinding {
-      action: "pause".into(),
-      pattern: KeyPattern::Single(Key::A),
-      priority: 0,
-    },
-    KeyBinding {
-      action: "exit".into(),
-      pattern: KeyPattern::Single(Key::A),
-      priority: 10,
-    },
-  ]);
-  input.begin_frame();
-
-  input.queue_key_event(KeyEvent {
-    key: Key::A,
-    kind: KeyEventKind::Press,
-  });
-  input.poll();
-
-  assert!(input.is_down(Key::A));
-  assert!(input.was_pressed(Key::A));
-  assert!(!input.has_confirmed_focus());
-  let events = input.collect_action_events();
-  assert_eq!(
-    events
-      .iter()
-      .map(|event| event.action.as_str())
-      .collect::<Vec<_>>(),
-    ["exit", "pause"]
-  );
-  assert!(events.iter().all(|event| event.state == KeyState::Pressed));
-  input.begin_frame();
-  input.poll();
-  assert!(
-    input
-      .collect_action_events()
-      .iter()
-      .all(|event| event.state == KeyState::Held)
-  );
-  input.begin_frame();
-  input.poll();
-  assert!(input.notifications().is_empty());
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-  input.poll();
-  assert_eq!(input.collect_action_events().len(), 2);
-  assert!(
-    input
-      .collect_action_events()
-      .iter()
-      .all(|event| event.state == KeyState::Released)
-  );
-  assert!(!input.is_down(Key::A));
-  assert!(!input.has_confirmed_focus());
-  input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-  input.queue_key_event(KeyEvent {
-    key: Key::A,
-    kind: KeyEventKind::Press,
-  });
-  input.poll();
-  assert!(!input.is_down(Key::A));
-  assert!(input.has_confirmed_focus());
-  input.queue_key_event(KeyEvent {
-    key: Key::A,
-    kind: KeyEventKind::Release,
-  });
-  input.queue_key_event(KeyEvent {
-    key: Key::A,
-    kind: KeyEventKind::Press,
-  });
-  input.poll();
-  assert_eq!(input.collect_action_events().len(), 2);
-  input.begin_frame();
-  let edit_key = tg_core_input::TerminalKeyEvent {
-    code: tg_core_input::TerminalKeyCode::Backspace,
-    ctrl: false,
-    shift: false,
+  let mut seq_num = 0u64;
+  let mut next = |event: FunnelInputEvent| {
+    seq_num += 1;
+    Sequenced {
+      seq: EventSeq(seq_num),
+      event,
+    }
   };
-  input.queue_committed_text(tg_service_input::CommittedTextEvent { text: "a".into() });
-  input.queue_system_event(SystemEvent::TerminalKey(edit_key));
-  input.poll();
-  let ordered = input
-    .notifications()
-    .iter()
-    .filter(|event| {
-      matches!(
-        event,
-        tg_service_input::InputNotification::Text { .. }
-          | tg_service_input::InputNotification::TerminalKey(_)
-      )
+  let key = |key, kind| {
+    FunnelInputEvent::Key(KeyTransition {
+      key,
+      kind,
+      modifiers: ModifiersState::default(),
+      source: InputBackendKind::Mock,
+      synthetic: false,
     })
-    .collect::<Vec<_>>();
-  assert!(
-    matches!(ordered.as_slice(), [tg_service_input::InputNotification::Text { text }, tg_service_input::InputNotification::TerminalKey(key)] if text == "a" && *key == edit_key)
+  };
+
+  assert!(!input.has_confirmed_focus());
+
+  // Frame 1: resize + key press + mouse press.
+  input.begin_frame();
+  input.ingest_funnel_events([
+    next(FunnelInputEvent::Window(WindowEvent::Resized {
+      width: 100,
+      height: 30,
+    })),
+    next(key(Key::A, KeyTransitionKind::Press)),
+    next(FunnelInputEvent::Pointer(PointerEvent {
+      kind: MouseEventKind::Press,
+      button: Some(MouseButton::Left),
+      scroll: None,
+      position: Some((5, 8)),
+      modifiers: ModifiersState::default(),
+    })),
+  ]);
+  input.poll();
+  assert_eq!(input.window_size(), Some((100, 30)));
+  assert!(input.is_down(Key::A) && input.was_pressed(Key::A));
+  assert!(input.is_mouse_down(MouseButton::Left));
+  assert!(input.has_confirmed_focus());
+  assert_eq!(
+    input.trigger_transitions(),
+    &[
+      TriggerTransition {
+        trigger: InputTrigger::Key(Key::A),
+        pressed: true,
+      },
+      TriggerTransition {
+        trigger: InputTrigger::Mouse(MouseButton::Left),
+        pressed: true,
+      },
+    ]
   );
-  println!("input ok: shared priority ordering, held once, focus release and fresh-press recovery");
+
+  // Frame 2: cross-frame keyboard Held and mouse Hold.
+  input.begin_frame();
+  input.poll();
+  assert!(matches!(
+    input.frame_events()[0].event,
+    InputFrameEvent::Key {
+      key: Key::A,
+      state: KeyState::Held,
+      synthetic: true,
+      ..
+    }
+  ));
+  assert!(matches!(
+    input.frame_events()[1].event,
+    InputFrameEvent::Pointer(PointerEvent {
+      kind: MouseEventKind::Hold,
+      button: Some(MouseButton::Left),
+      ..
+    })
+  ));
+
+  // Frame 3: focus loss closes held inputs before emitting Window(FocusChanged(false)).
+  input.begin_frame();
+  input.push_funnel_event(next(FunnelInputEvent::Window(WindowEvent::FocusChanged {
+    focused: false,
+  })));
+  input.poll();
+  assert!(input.focus_lost_in_frame());
+  assert!(!input.is_down(Key::A));
+  assert!(!input.is_mouse_down(MouseButton::Left));
+  assert!(matches!(
+    input.frame_events().last().unwrap().event,
+    InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false })
+  ));
+
+  // Frame 4: unfocused release unblocks A; focus regained + fresh press + text track.
+  input.begin_frame();
+  input.ingest_funnel_events([
+    next(key(Key::A, KeyTransitionKind::Release)),
+    next(FunnelInputEvent::Window(WindowEvent::FocusChanged {
+      focused: true,
+    })),
+    next(key(Key::A, KeyTransitionKind::Press)),
+    next(FunnelInputEvent::Text(TextInputEvent::Commit {
+      text: "hello".into(),
+      is_paste: false,
+    })),
+    next(FunnelInputEvent::Text(TextInputEvent::Edit(
+      EditCommand::Backspace,
+    ))),
+  ]);
+  input.poll();
+  assert_eq!(
+    input.unfocused_trigger_releases(),
+    &[InputTrigger::Key(Key::A)]
+  );
+  assert!(input.is_down(Key::A));
+  assert!(input.frame_events().iter().any(|e| matches!(
+    &e.event,
+    InputFrameEvent::Text(TextInputEvent::Commit { text, .. }) if text == "hello"
+  )));
+
+  println!("input ok: single funnel queue, focus guard, mouse hold, text isolation verified");
 }

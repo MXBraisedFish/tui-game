@@ -195,7 +195,7 @@ pub(super) fn start_game(
       },
     )
     .collect::<Vec<_>>();
-  if let Err(error) = crate::host_engine::services::translate_action_map(&action_entries) {
+  if let Err(error) = crate::host_engine::services::translate_action_bindings(&action_entries) {
     log_package_start_error(
       services,
       &package.id,
@@ -355,6 +355,7 @@ pub(super) fn start_game(
 fn show_game_start_fault(services: &mut EngineServices, world: &mut RuntimeWorld) {
   world.state.push_game_warning_overlay();
   services.input.clear();
+  services.actions.clear_pending();
   services.layers.request_render();
   services.presenter.request_render();
 }
@@ -377,15 +378,18 @@ pub(super) fn apply_cover_continue_command(
     CoverContinueCommand::Start => {
       let Some(package_id) = world.pending_new_game.take() else {
         let _ = world.state.remove_overlay_kind(OverlayKind::CoverContinue);
+        services.actions.clear_scope(ActionScope::Overlay);
         cover_continue_ui.reset();
         return;
       };
       let started = start_game(package_id, None, true, false, services, world);
       if started {
         let _ = world.state.remove_overlay_kind(OverlayKind::CoverContinue);
+        services.actions.clear_scope(ActionScope::Overlay);
         cover_continue_ui.reset();
       } else {
         let _ = world.state.remove_overlay_kind(OverlayKind::CoverContinue);
+        services.actions.clear_scope(ActionScope::Overlay);
         cover_continue_ui.reset();
         load_game_list_action_map(services);
       }
@@ -393,6 +397,7 @@ pub(super) fn apply_cover_continue_command(
     CoverContinueCommand::Back => {
       world.pending_new_game = None;
       let _ = world.state.remove_overlay_kind(OverlayKind::CoverContinue);
+      services.actions.clear_scope(ActionScope::Overlay);
       cover_continue_ui.reset();
       load_game_list_action_map(services);
     }
@@ -506,6 +511,7 @@ pub(super) fn apply_global_key_bindings_command(
         .is_ok()
       {
         services.input.clear();
+        services.actions.clear_pending();
         let _ = load_host_key_action_map(services);
         world.state.pop_ui_node();
       } else {
@@ -604,6 +610,7 @@ pub(super) fn apply_game_key_bindings_command(
         .is_ok()
       {
         services.input.clear();
+        services.actions.clear_pending();
         services
           .package
           .set_user_game_key_actions(profile.user.games);

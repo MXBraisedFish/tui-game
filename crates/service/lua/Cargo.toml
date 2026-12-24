@@ -43,4 +43,5 @@ toml = "1.1.2"
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+tg-service-action = { path = "../action" }
 tg-service-input = { path = "../input" }

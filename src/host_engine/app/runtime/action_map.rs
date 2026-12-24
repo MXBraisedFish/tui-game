@@ -1,6 +1,7 @@
 //! Host and page shortcut registration with stable declaration order.
 
 use super::*;
+use crate::host_engine::services::{ActionMapEntry, ActionScope, translate_action_bindings};
 use std::collections::BTreeMap;
 
 /// The host key copy mode used by this module.
@@ -118,16 +119,16 @@ pub(super) fn host_key_action_entries_from_profile(
 pub(super) fn load_host_key_action_map(services: &mut EngineServices) -> KeyBindingsProfile {
   let profile = synchronize_key_bindings_profile(services, true);
   let entries = host_key_action_entries_from_profile(services, &profile);
-  match translate_action_map(&entries) {
-    Ok(bindings) => services.input.load_system_key_bindings(bindings),
+  match translate_action_bindings(&entries) {
+    Ok(bindings) => services.actions.set_bindings(ActionScope::System, bindings),
     Err(error) => {
       services.log.error_operation_failed(
         LogSource::Input,
-        "translate_action_map",
+        "translate_action_bindings",
         "host",
         format!("{error:?}"),
       );
-      services.input.load_system_key_bindings(Vec::new());
+      services.actions.clear_scope(ActionScope::System);
     }
   }
   profile
@@ -148,14 +149,14 @@ pub(super) fn load_current_action_map(services: &mut EngineServices, world: &Run
     Some(UiNodeKind::Home) => load_home_action_map(services),
     Some(UiNodeKind::Settings) => load_settings_action_map(services),
     Some(UiNodeKind::KeyBindings) => {
-      load_action_map(services, &KeyBindingsUi::action_map(), "KeyBindingsUi")
+      load_page_action_map(services, &KeyBindingsUi::action_map(), "KeyBindingsUi")
     }
-    Some(UiNodeKind::GlobalKeyBindings) => load_action_map(
+    Some(UiNodeKind::GlobalKeyBindings) => load_page_action_map(
       services,
       &GlobalKeyBindingsUi::action_map(),
       "GlobalKeyBindingsUi",
     ),
-    Some(UiNodeKind::GameKeyBindings) => load_action_map(
+    Some(UiNodeKind::GameKeyBindings) => load_page_action_map(
       services,
       &GameKeyBindingsUi::action_map(),
       "GameKeyBindingsUi",
@@ -235,10 +236,12 @@ pub(super) fn load_game_action_map(services: &mut EngineServices, world: &Runtim
       })
     })
     .collect::<Vec<_>>();
-  match translate_action_map(&entries) {
-    Ok(bindings) => {
+  match translate_action_bindings(&entries) {
+    Ok(action_bindings) => {
       let provenance = game_keyboard_provenance(services, &package, &entry.key_actions);
-      services.input.load_key_bindings(bindings);
+      services
+        .actions
+        .set_bindings(ActionScope::Page, action_bindings);
       game_service.replace_keyboard_bindings(
         entry.key_actions,
         entry.key_default_actions,
@@ -259,34 +262,34 @@ pub(super) fn load_game_action_map(services: &mut EngineServices, world: &Runtim
 
 /// Install shortcuts owned by the window size view.
 pub(super) fn load_window_size_action_map(services: &mut EngineServices) {
-  load_action_map(services, &WindowSizeWarningUi::action_map(), "window_size");
+  load_overlay_action_map(services, &WindowSizeWarningUi::action_map(), "window_size");
 }
 
 /// Install shortcuts owned by the game warning view.
 pub(super) fn load_game_warning_action_map(services: &mut EngineServices) {
-  load_action_map(services, &GameWarningUi::action_map(), "game_warning");
+  load_overlay_action_map(services, &GameWarningUi::action_map(), "game_warning");
 }
 
 /// Install shortcuts owned by the cover continue view.
 pub(super) fn load_cover_continue_action_map(services: &mut EngineServices) {
-  load_action_map(services, &CoverContinueUi::action_map(), "CoverContinueUi");
+  load_overlay_action_map(services, &CoverContinueUi::action_map(), "CoverContinueUi");
 }
 
 /// Install shortcuts owned by the copy mode view.
 pub(super) fn load_copy_mode_action_map(services: &mut EngineServices) {
-  load_action_map(services, &CopyModeUi::action_map(), "CopyModeUi");
+  load_overlay_action_map(services, &CopyModeUi::action_map(), "CopyModeUi");
 }
 
 fn load_home_action_map(services: &mut EngineServices) {
-  load_action_map(services, &HomeUi::action_map(), "HomeUi");
+  load_page_action_map(services, &HomeUi::action_map(), "HomeUi");
 }
 
 fn load_settings_action_map(services: &mut EngineServices) {
-  load_action_map(services, &SettingsUi::action_map(), "SettingsUi");
+  load_page_action_map(services, &SettingsUi::action_map(), "SettingsUi");
 }
 
 fn load_display_settings_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &DisplaySettingsUi::action_map(),
     "DisplaySettingsUi",
@@ -294,7 +297,7 @@ fn load_display_settings_action_map(services: &mut EngineServices) {
 }
 
 fn load_screensaver_list_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &ScreensaverListUi::action_map(),
     "ScreensaverListUi",
@@ -302,7 +305,7 @@ fn load_screensaver_list_action_map(services: &mut EngineServices) {
 }
 
 fn load_security_settings_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &SecuritySettingsUi::action_map(),
     "SecuritySettingsUi",
@@ -310,7 +313,7 @@ fn load_security_settings_action_map(services: &mut EngineServices) {
 }
 
 fn load_storage_management_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &StorageManagementUi::action_map(),
     "StorageManagementUi",
@@ -318,7 +321,7 @@ fn load_storage_management_action_map(services: &mut EngineServices) {
 }
 
 fn load_storage_management_clear_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &StorageManagementClearUi::action_map(),
     "StorageManagementClearUi",
@@ -326,7 +329,7 @@ fn load_storage_management_clear_action_map(services: &mut EngineServices) {
 }
 
 fn load_storage_management_export_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &StorageManagementExportUi::action_map(),
     "StorageManagementExportUi",
@@ -334,7 +337,7 @@ fn load_storage_management_export_action_map(services: &mut EngineServices) {
 }
 
 fn load_storage_management_view_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &StorageManagementViewUi::action_map(),
     "StorageManagementViewUi",
@@ -343,7 +346,7 @@ fn load_storage_management_view_action_map(services: &mut EngineServices) {
 
 /// Install shortcuts owned by the export settings view.
 pub(super) fn load_export_settings_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_overlay_action_map(
     services,
     &ExportSettingsUi::action_map(),
     "ExportSettingsUi",
@@ -352,11 +355,11 @@ pub(super) fn load_export_settings_action_map(services: &mut EngineServices) {
 
 /// Install the immediate-exit shortcut for the exceptional shutdown page.
 pub(super) fn load_exit_warning_action_map(services: &mut EngineServices) {
-  load_action_map(services, &ExitWarningUi::action_map(), "ExitWarningUi");
+  load_page_action_map(services, &ExitWarningUi::action_map(), "ExitWarningUi");
 }
 
 fn load_language_select_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &LanguageSelectUi::action_map(),
     "LanguageSelectUi",
@@ -364,20 +367,20 @@ fn load_language_select_action_map(services: &mut EngineServices) {
 }
 
 fn load_mods_action_map(services: &mut EngineServices) {
-  load_action_map(services, &ModsUi::action_map(), "ModsUi");
+  load_page_action_map(services, &ModsUi::action_map(), "ModsUi");
 }
 
 /// Install shortcuts owned by the game list view.
 pub(super) fn load_game_list_action_map(services: &mut EngineServices) {
-  load_action_map(services, &GameListUi::action_map(), "GameListUi");
+  load_page_action_map(services, &GameListUi::action_map(), "GameListUi");
 }
 
 fn load_game_package_action_map(services: &mut EngineServices) {
-  load_action_map(services, &GamePackageUi::action_map(), "GamePackageUi");
+  load_page_action_map(services, &GamePackageUi::action_map(), "GamePackageUi");
 }
 
 fn load_screensaver_package_action_map(services: &mut EngineServices) {
-  load_action_map(
+  load_page_action_map(
     services,
     &ScreensaverPackageUi::action_map(),
     "ScreensaverPackageUi",
@@ -385,28 +388,41 @@ fn load_screensaver_package_action_map(services: &mut EngineServices) {
 }
 
 fn load_terminal_check_action_map(services: &mut EngineServices) {
-  load_action_map(services, &TerminalCheckUi::action_map(), "TerminalCheckUi");
+  load_page_action_map(services, &TerminalCheckUi::action_map(), "TerminalCheckUi");
 }
 
 fn load_about_action_map(services: &mut EngineServices) {
-  load_action_map(services, &AboutUi::action_map(), "AboutUi");
+  load_page_action_map(services, &AboutUi::action_map(), "AboutUi");
 }
 
-fn load_action_map(
+fn load_page_action_map(services: &mut EngineServices, action_map: &[ActionMapEntry], name: &str) {
+  load_scoped_action_map(services, ActionScope::Page, action_map, name);
+}
+
+fn load_overlay_action_map(
   services: &mut EngineServices,
-  action_map: &[crate::host_engine::services::ActionMapEntry],
+  action_map: &[ActionMapEntry],
   name: &str,
 ) {
-  match translate_action_map(action_map) {
-    Ok(bindings) => services.input.load_key_bindings(bindings),
+  load_scoped_action_map(services, ActionScope::Overlay, action_map, name);
+}
+
+fn load_scoped_action_map(
+  services: &mut EngineServices,
+  scope: ActionScope,
+  action_map: &[ActionMapEntry],
+  name: &str,
+) {
+  match translate_action_bindings(action_map) {
+    Ok(action_bindings) => services.actions.set_bindings(scope, action_bindings),
     Err(error) => {
       services.log.error_operation_failed(
         LogSource::Input,
-        "translate_action_map",
+        "translate_action_bindings",
         name,
         format!("{error:?}"),
       );
-      services.input.load_key_bindings(Vec::new());
+      services.actions.clear_scope(scope);
     }
   }
 }

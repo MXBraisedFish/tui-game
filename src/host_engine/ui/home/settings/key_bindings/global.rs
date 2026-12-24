@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
   ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
-  I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind, KeyState, LayerId,
+  I18nService, InputService, Key, KeyBindingsProfile, KeyState, KeyTransitionKind, LayerId,
   LayerService, LayoutService, MouseButton, Rect, RenderService, RichTextParams, RichTextService,
   RuntimeObjectPool, RuntimeObjectPoolOwner, TerminalColor, TextColor, TextMode, UiEvent,
   UiObjectPool, UiObjectPoolOwner, format_key_display, key_token,
@@ -298,7 +298,7 @@ impl GlobalKeyBindingsUi {
   }
 
   fn try_back(&self) -> Option<GlobalKeyBindingsCommand> {
-    if crate::host_engine::services::translate_action_map(
+    if crate::host_engine::services::translate_action_bindings(
       &self
         .rows
         .iter()
@@ -323,7 +323,7 @@ impl GlobalKeyBindingsUi {
       return false;
     };
     for event in input.take_raw_key_events() {
-      if event.kind == KeyEventKind::Press && !capture.keys.contains(&event.key) {
+      if event.kind == KeyTransitionKind::Press && !capture.keys.contains(&event.key) {
         capture.keys.push(event.key);
         if capture.elapsed.is_none() {
           capture.elapsed = Some(Duration::ZERO);
@@ -1151,9 +1151,17 @@ mod tests {
 
     let mut input = InputService::new();
     input.enable_raw_key_capture();
-    input.queue_key_event(crate::host_engine::services::KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
+    input.push_funnel_event(crate::host_engine::services::Sequenced {
+      seq: crate::host_engine::services::EventSeq(1),
+      event: crate::host_engine::services::FunnelInputEvent::Key(
+        crate::host_engine::services::KeyTransition {
+          key: Key::A,
+          kind: KeyTransitionKind::Press,
+          modifiers: crate::host_engine::services::ModifiersState::default(),
+          source: crate::host_engine::services::InputBackendKind::Mock,
+          synthetic: false,
+        },
+      ),
     });
     input.poll();
     assert!(!ui.handle_raw_key_events(&mut input, Duration::from_millis(79)));

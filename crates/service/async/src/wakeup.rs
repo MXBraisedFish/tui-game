@@ -96,8 +96,8 @@ impl<T> WakeChannel<T> {
 }
 
 struct Delivery<E> {
-  sender: Sender<E>,
-  overflow: Mutex<VecDeque<E>>,
+  sender: Sender<(u64, E)>,
+  overflow: Mutex<VecDeque<(u64, E)>>,
   wake: WakeHandle,
 }
 
@@ -112,7 +112,7 @@ impl<E> Clone for TaskEmitter<E> {
 }
 
 impl<E> TaskEmitter<E> {
-  pub(crate) fn new(sender: Sender<E>, wake: WakeHandle) -> Self {
+  pub(crate) fn new(sender: Sender<(u64, E)>, wake: WakeHandle) -> Self {
     Self(Arc::new(Delivery {
       sender,
       overflow: Mutex::default(),
@@ -120,18 +120,20 @@ impl<E> TaskEmitter<E> {
     }))
   }
 
-  pub(crate) fn overflow(&self) -> MutexGuard<'_, VecDeque<E>> {
+  pub(crate) fn overflow(&self) -> MutexGuard<'_, VecDeque<(u64, E)>> {
     self.0.overflow.lock().unwrap_or_else(|e| e.into_inner())
   }
 
   /// Queue a reliable event behind all earlier deliveries, including overflow.
   pub fn emit(&self, event: E) {
-    // Serialize the choice of queue with the host drain, including the empty-to-full transition.
+    // Serialize the choice of queue and sequence stamp with the host drain, including the
+    // empty-to-full transition, so sequence numbers match FIFO delivery order.
     let mut overflow = self.overflow();
+    let stamped = (crate::next_event_seq(), event);
     if !overflow.is_empty() {
-      overflow.push_back(event);
-    } else if let Err(TrySendError::Full(event)) = self.0.sender.try_send(event) {
-      overflow.push_back(event);
+      overflow.push_back(stamped);
+    } else if let Err(TrySendError::Full(stamped)) = self.0.sender.try_send(stamped) {
+      overflow.push_back(stamped);
     }
     drop(overflow);
     self.0.wake.wake();
@@ -143,7 +145,11 @@ impl<E> TaskEmitter<E> {
     let Ok(overflow) = self.0.overflow.try_lock() else {
       return false;
     };
-    if !overflow.is_empty() || self.0.sender.try_send(event).is_err() {
+    if !overflow.is_empty() || self.0.sender.is_full() {
+      return false;
+    }
+    let stamped = (crate::next_event_seq(), event);
+    if self.0.sender.try_send(stamped).is_err() {
       return false;
     }
     drop(overflow);

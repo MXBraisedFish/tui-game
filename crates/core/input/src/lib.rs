@@ -12,14 +12,20 @@
 
 mod action_map;
 mod events;
+mod funnel;
 mod key;
 mod key_token;
+mod trigger;
 
 pub use action_map::{ActionMapEntry, ActionMapTranslateError, translate_action_map};
 pub use events::{
   CapturedInputEvent, FocusEvent, InputBackendKind, InputBackendStatus, InputCapabilities,
-  MouseButton, MouseEvent, MouseEventKind, ResizeEvent, ScrollDirection, SystemEvent,
-  TerminalKeyCode, TerminalKeyEvent,
+  MouseButton, MouseEvent, MouseEventKind, PointerCapabilities, PointerTier, ResizeEvent,
+  ScrollDirection, SystemEvent, TerminalKeyCode, TerminalKeyEvent,
+};
+pub use funnel::{
+  EditCommand, EventSeq, FunnelInputEvent, KeyTransition, KeyTransitionKind, ModifiersState,
+  PointerEvent, Sequenced, TextInputEvent, WindowEvent,
 };
 pub use key::{
   InputActionEvent, InputEventType, Key, KeyBinding, KeyEvent, KeyEventKind, KeyPattern, KeyState,
@@ -27,4 +33,9 @@ pub use key::{
 };
 pub use key_token::{
   canonical_key_token, display_key_token, format_key_display, key_token, parse_key_token,
+};
+pub use trigger::{
+  ActionBinding, ActionEvent, ActionScope, InputTrigger, TriggerPattern, TriggerPatternError,
+  TriggerTransition, canonical_trigger_token, display_trigger_token, format_trigger_display,
+  parse_trigger_token, translate_action_bindings, trigger_token,
 };

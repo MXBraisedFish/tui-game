@@ -1,5 +1,6 @@
 //! Application completion-event aggregation and conversion into service-owned Lua routing inputs.
 
+use super::event_queue::ProgressCoalesceKey;
 use crate::host_engine::services::{
   ExportAsyncEvent, FileEvent, ImageEvent, LogSource, LuaRoutableEvent, PackageAsyncEvent,
   TimeAsyncEvent,
@@ -41,6 +42,18 @@ impl From<TaskStatusEvent> for EngineEvent {
 }
 
 impl EngineEvent {
+  /// Return the progress coalescing key when this background event is an expendable progress
+  /// notification.
+  pub fn progress_coalesce_key(&self) -> Option<ProgressCoalesceKey> {
+    match self {
+      Self::Export(ExportAsyncEvent::Progress { task_id, .. }) => Some(ProgressCoalesceKey {
+        domain: "export",
+        task_id: *task_id,
+      }),
+      _ => None,
+    }
+  }
+
   /// Return the current Lua routable.
   pub fn lua_routable(&self) -> Option<LuaRoutableEvent<'_>> {
     Some(match self {

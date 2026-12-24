@@ -1,8 +1,8 @@
 //! Map device-neutral terminal reports to physical keys, editing keys and committed text.
 
 use tg_core_input::{
-  Key, MouseButton, MouseEvent, MouseEventKind, ScrollDirection, SystemEvent, TerminalKeyCode,
-  TerminalKeyEvent, parse_key_token,
+  EditCommand, Key, ModifiersState, MouseButton, MouseEventKind, PointerEvent, ScrollDirection,
+  TerminalKeyCode, TerminalKeyEvent, parse_key_token,
 };
 use tg_service_terminal::{
   TerminalKeyCode as RawCode, TerminalKeyEventKind, TerminalKeyModifiers,
@@ -91,7 +91,42 @@ pub(super) fn committed_text(event: TerminalRawKeyEvent) -> Option<String> {
   }
 }
 
-pub(super) fn editing_key(event: TerminalRawKeyEvent) -> Option<SystemEvent> {
+pub(super) fn modifiers(raw: TerminalKeyModifiers) -> ModifiersState {
+  ModifiersState {
+    shift: raw.shift,
+    ctrl: raw.control,
+    alt: raw.alt,
+    meta: raw.super_key || raw.meta || raw.hyper,
+  }
+}
+
+pub(super) fn edit_command(event: TerminalKeyEvent) -> Option<EditCommand> {
+  use TerminalKeyCode as Code;
+  let select = event.shift;
+  let word = event.ctrl;
+  Some(match event.code {
+    Code::Char(ch) if event.ctrl => match ch.to_ascii_lowercase() {
+      'a' => EditCommand::SelectAll,
+      'c' => EditCommand::Copy,
+      'x' => EditCommand::Cut,
+      'v' => EditCommand::Paste,
+      _ => return None,
+    },
+    Code::Char(_) => return None,
+    Code::Enter => EditCommand::Enter,
+    Code::Esc => EditCommand::Escape,
+    Code::Backspace => EditCommand::Backspace,
+    Code::Delete => EditCommand::Delete,
+    Code::Left => EditCommand::MoveLeft { select, word },
+    Code::Right => EditCommand::MoveRight { select, word },
+    Code::Up => EditCommand::MoveUp { select },
+    Code::Down => EditCommand::MoveDown { select },
+    Code::Home => EditCommand::Home { select },
+    Code::End => EditCommand::End { select },
+  })
+}
+
+pub(super) fn editing_key(event: TerminalRawKeyEvent) -> Option<TerminalKeyEvent> {
   if event.kind == TerminalKeyEventKind::Release {
     return None;
   }
@@ -128,14 +163,10 @@ pub(super) fn editing_key(event: TerminalRawKeyEvent) -> Option<SystemEvent> {
     _ => return None,
   };
 
-  Some(SystemEvent::TerminalKey(TerminalKeyEvent {
-    code,
-    ctrl,
-    shift,
-  }))
+  Some(TerminalKeyEvent { code, ctrl, shift })
 }
 
-pub(super) fn mouse_event(me: TerminalMouseEvent) -> MouseEvent {
+pub(super) fn mouse_event(me: TerminalMouseEvent) -> PointerEvent {
   let (kind, button, scroll) = match me.kind {
     TerminalMouseEventKind::Down(btn) => (MouseEventKind::Press, Some(mouse_button(btn)), None),
     TerminalMouseEventKind::Up(btn) => (MouseEventKind::Release, Some(mouse_button(btn)), None),
@@ -153,12 +184,12 @@ pub(super) fn mouse_event(me: TerminalMouseEvent) -> MouseEvent {
     }
   };
 
-  MouseEvent {
+  PointerEvent {
     kind,
     button,
     scroll,
-    x: me.column,
-    y: me.row,
+    position: Some((me.column, me.row)),
+    modifiers: modifiers(me.modifiers),
   }
 }
 
@@ -217,17 +248,41 @@ mod tests {
   }
 
   fn terminal_code(event: TerminalRawKeyEvent) -> Option<TerminalKeyCode> {
-    match editing_key(event) {
-      Some(SystemEvent::TerminalKey(event)) => Some(event.code),
-      _ => None,
-    }
+    editing_key(event).map(|event| event.code)
   }
 
-  fn terminal_event(event: TerminalRawKeyEvent) -> Option<TerminalKeyEvent> {
-    match editing_key(event) {
-      Some(SystemEvent::TerminalKey(event)) => Some(event),
-      _ => None,
+  #[test]
+  fn editing_commands_preserve_navigation_and_shortcuts() {
+    for (ch, command) in [
+      ('A', EditCommand::SelectAll),
+      ('c', EditCommand::Copy),
+      ('x', EditCommand::Cut),
+      ('v', EditCommand::Paste),
+    ] {
+      let key = press(
+        RawCode::Char(ch),
+        TerminalKeyModifiers {
+          control: true,
+          ..Default::default()
+        },
+      );
+      assert_eq!(editing_key(key).and_then(edit_command), Some(command));
     }
+    assert_eq!(
+      editing_key(press(
+        RawCode::Left,
+        TerminalKeyModifiers {
+          control: true,
+          shift: true,
+          ..Default::default()
+        }
+      ))
+      .and_then(edit_command),
+      Some(EditCommand::MoveLeft {
+        select: true,
+        word: true
+      })
+    );
   }
 
   #[test]
@@ -341,7 +396,7 @@ mod tests {
       Some(TerminalKeyCode::Char('A'))
     );
     assert_eq!(
-      terminal_event(press(
+      editing_key(press(
         RawCode::Enter,
         TerminalKeyModifiers {
           control: true,
@@ -355,7 +410,7 @@ mod tests {
       })
     );
     assert_eq!(
-      terminal_event(press(
+      editing_key(press(
         RawCode::Char('a'),
         TerminalKeyModifiers {
           control: true,

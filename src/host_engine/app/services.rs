@@ -1,6 +1,6 @@
 //! Assembly of application service instances from a deployment root.
 
-use super::{AsyncRuntime, EngineEventQueue};
+use super::{AsyncRuntime, FrameEventQueue};
 use crate::host_engine::services::*;
 use std::cell::RefCell;
 use std::io;
@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// # Fields
 ///
 /// * `async_runtime` - The async runtime instance used by this owner.
-/// * `engine_events` - The engine events.
+/// * `frame_events` - The cross-source frame event funnel queue.
 /// * `random` - The random service instance used by this owner.
 /// * `animation` - The animation service instance used by this owner.
 /// * `package` - The package service instance used by this owner.
@@ -26,7 +26,8 @@ use std::rc::Rc;
 /// * `progress_bar` - The progress bar service instance used by this owner.
 /// * `table` - The table service instance used by this owner.
 /// * `input_capture` - The device readers and their ordered event stream.
-/// * `input` - The frame-local input state and action mappings.
+/// * `input` - The frame-local pure input state machine.
+/// * `actions` - The device-independent scoped action resolver.
 /// * `input_method` - The input method service instance used by this owner.
 /// * `image` - The image service instance used by this owner.
 /// * `storage` - The storage service instance used by this owner.
@@ -47,8 +48,8 @@ pub struct EngineServices {
   pub async_runtime: AsyncRuntime,
   /// The last presented frame available for copy mode.
   pub copy_mode: CopyModeService,
-  /// The engine events.
-  pub engine_events: EngineEventQueue,
+  /// The cross-source frame event funnel queue.
+  pub frame_events: FrameEventQueue,
   /// The random service instance used by this owner.
   pub random: RandomService,
   /// The animation service instance used by this owner.
@@ -75,8 +76,10 @@ pub struct EngineServices {
   pub table: TableService,
   /// The device readers and their ordered event stream.
   pub input_capture: InputCaptureService,
-  /// The frame-local input state and action mappings.
+  /// The frame-local pure input state machine.
   pub input: InputService,
+  /// The device-independent scoped action resolver.
+  pub actions: ActionService,
   /// The input method service instance used by this owner.
   pub input_method: Rc<RefCell<InputMethodService>>,
   /// The image service instance used by this owner.
@@ -138,12 +141,33 @@ impl EngineServices {
 
   /// Collect device input during boot and recovery, outside normal engine event routing.
   pub(crate) fn ingest_input_outside_runtime(&mut self) {
-    self.input.ingest_events(self.input_capture.drain_events());
+    self
+      .input
+      .ingest_funnel_events(self.input_capture.drain_funnel_events());
     for error in self.input_capture.drain_errors() {
       self
         .log
         .warn_operation_failed(LogSource::Input, "input_listener", "input_channel", error.0);
     }
+  }
+
+  /// Apply the pure input service's trigger edges and boundary flags to the scoped action
+  /// resolver.
+  pub(crate) fn sync_actions_from_input(&mut self) {
+    self.actions.begin_frame();
+    if self.input.backend_generation_changed_in_frame() {
+      self.actions.on_backend_generation_changed();
+    }
+    if self.input.focus_lost_in_frame() {
+      self.actions.on_focus_lost();
+    }
+    for &trigger in self.input.unfocused_trigger_releases() {
+      self.actions.on_trigger_released_while_unfocused(trigger);
+    }
+    self
+      .actions
+      .apply_transitions(self.input.trigger_transitions());
+    self.actions.advance_held();
   }
 
   fn assemble(storage: StorageService, mut log: LogService) -> io::Result<Self> {
@@ -161,7 +185,7 @@ impl EngineServices {
 
     Ok(Self {
       async_runtime,
-      engine_events: EngineEventQueue::new(),
+      frame_events: FrameEventQueue::new(),
       copy_mode: CopyModeService::new(),
       random: RandomService::new(),
       animation: AnimationService::new(),
@@ -179,6 +203,7 @@ impl EngineServices {
       popup: PopupService::new(),
       input_capture,
       input: InputService::new(),
+      actions: ActionService::new(),
       input_method: Rc::new(RefCell::new(InputMethodService::new())),
       image: ImageService::new(Some(image_cache_dir)),
       package_previews: PackagePreviewCache::new(),

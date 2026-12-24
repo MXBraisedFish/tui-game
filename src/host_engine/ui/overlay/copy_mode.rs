@@ -2,9 +2,9 @@
 
 use crate::host_engine::services::{
   ActionMapEntry, CanvasCell, ComposedCell, ComposedFrame, CopyModeService, CopyRect,
-  DrawTextParams, I18nService, InputActionEvent, InputService, KeyState, LayerId, LayerService,
-  LayoutService, MouseButton, MouseEventKind, RenderService, RichTextParams, SystemEvent,
-  TerminalColor, TextColor,
+  DrawTextParams, I18nService, InputActionEvent, InputFrameEvent, InputService, KeyState, LayerId,
+  LayerService, LayoutService, MouseButton, MouseEventKind, RenderService, RichTextParams,
+  TerminalColor, TextColor, WindowEvent,
 };
 
 /// A command selected in copy mode.
@@ -70,7 +70,7 @@ impl CopyModeUi {
   /// * `actions` - The translated shortcuts observed in the frame.
   pub fn handle_input(
     &mut self,
-    input: &mut InputService,
+    input: &InputService,
     layout: &LayoutService,
     i18n: &I18nService,
     actions: &[InputActionEvent],
@@ -80,7 +80,6 @@ impl CopyModeUi {
       menu.x = menu.x.min(size.width.saturating_sub(menu.width));
       menu.y = menu.y.min(size.height.saturating_sub(menu.height));
     }
-    let events = input.drain_system_events();
     for event in actions
       .iter()
       .filter(|event| event.state == KeyState::Pressed)
@@ -96,25 +95,28 @@ impl CopyModeUi {
     }
 
     let origin = self.frame_origin(layout);
-    for event in events {
-      match event {
-        SystemEvent::Focus(focus) if !focus.gained => {
+    for sequenced in input.frame_events() {
+      match &sequenced.event {
+        InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
           self.drag_anchor = None;
           self.drag_cursor = None;
         }
-        SystemEvent::Mouse(mouse) => {
-          let local = self.to_frame_pos(mouse.x, mouse.y, origin);
+        InputFrameEvent::Pointer(mouse) => {
+          let Some((mx, my)) = mouse.position else {
+            continue;
+          };
+          let local = self.to_frame_pos(mx, my, origin);
           match (mouse.kind, mouse.button) {
             (MouseEventKind::Press, Some(MouseButton::Left)) => {
               if let Some(y) = self
                 .menu
                 .filter(|menu| {
-                  mouse.x >= menu.x
-                    && mouse.x < menu.x.saturating_add(menu.width)
-                    && mouse.y >= menu.y
-                    && mouse.y < menu.y.saturating_add(menu.height)
+                  mx >= menu.x
+                    && mx < menu.x.saturating_add(menu.width)
+                    && my >= menu.y
+                    && my < menu.y.saturating_add(menu.height)
                 })
-                .map(|menu| mouse.y - menu.y)
+                .map(|menu| my - menu.y)
               {
                 self.menu = None;
                 match y {
@@ -146,7 +148,7 @@ impl CopyModeUi {
             (MouseEventKind::Press, Some(MouseButton::Right)) => {
               self.drag_anchor = None;
               self.drag_cursor = None;
-              self.open_menu(mouse.x, mouse.y, layout, i18n);
+              self.open_menu(mx, my, layout, i18n);
             }
             _ => {}
           }
@@ -369,7 +371,9 @@ fn contains(rect: CopyRect, x: u16, y: u16) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::host_engine::services::{InputEventType, MouseEvent};
+  use crate::host_engine::services::{
+    EventSeq, FunnelInputEvent, InputEventType, ModifiersState, PointerEvent, Sequenced,
+  };
 
   #[test]
   fn pointer_drag_selects_cells_and_only_explicit_select_all_expands_to_the_frame() {
@@ -383,24 +387,34 @@ mod tests {
     let mut input = InputService::new();
     let i18n = I18nService::new();
 
-    for (kind, x) in [
+    input.begin_frame();
+    for (index, (kind, x)) in [
       (MouseEventKind::Press, 1),
       (MouseEventKind::Release, 1),
       (MouseEventKind::Press, 1),
       (MouseEventKind::Drag, 2),
       (MouseEventKind::Release, 2),
-    ] {
-      input.queue_system_event(SystemEvent::Mouse(MouseEvent {
-        kind,
-        button: Some(MouseButton::Left),
-        scroll: None,
-        x,
-        y: 1,
-      }));
+    ]
+    .into_iter()
+    .enumerate()
+    {
+      input.push_funnel_event(Sequenced {
+        seq: EventSeq(index as u64 + 1),
+        event: FunnelInputEvent::Pointer(PointerEvent {
+          kind,
+          button: Some(MouseButton::Left),
+          scroll: None,
+          position: Some((x, 1)),
+          modifiers: ModifiersState::default(),
+        }),
+      });
     }
-    assert_eq!(ui.handle_input(&mut input, &layout, &i18n, &[]), None);
+    input.poll();
+    assert_eq!(ui.handle_input(&input, &layout, &i18n, &[]), None);
     let (frame, rect) = ui.current_selection().unwrap();
     assert_eq!(CopyModeService::plain_text(frame, rect), "xy");
+    input.begin_frame();
+    input.poll();
 
     let action = |name: &str| InputActionEvent {
       action: format!("copy_mode.{name}"),
@@ -408,7 +422,7 @@ mod tests {
       event_type: InputEventType::Keyboard,
     };
     assert_eq!(
-      ui.handle_input(&mut input, &layout, &i18n, &[action("select_all")]),
+      ui.handle_input(&input, &layout, &i18n, &[action("select_all")]),
       None
     );
     assert_eq!(
@@ -421,15 +435,15 @@ mod tests {
       }
     );
     assert_eq!(
-      ui.handle_input(&mut input, &layout, &i18n, &[action("copy")]),
+      ui.handle_input(&input, &layout, &i18n, &[action("copy")]),
       Some(CopyModeCommand::Copy)
     );
     assert_eq!(
-      ui.handle_input(&mut input, &layout, &i18n, &[action("copy_rich_text")]),
+      ui.handle_input(&input, &layout, &i18n, &[action("copy_rich_text")]),
       Some(CopyModeCommand::CopyRichText)
     );
     assert_eq!(
-      ui.handle_input(&mut input, &layout, &i18n, &[action("exit")]),
+      ui.handle_input(&input, &layout, &i18n, &[action("exit")]),
       Some(CopyModeCommand::Exit)
     );
     ui.finish();

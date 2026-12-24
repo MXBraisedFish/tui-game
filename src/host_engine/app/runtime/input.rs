@@ -1,5 +1,7 @@
 //! Frame input routing, key-binding capture guards, and input-method policy.
 
+use std::collections::VecDeque;
+
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,11 +75,7 @@ pub(super) fn cancel_interrupted_capture(
   let interrupted = rescanned
     || world.state.current_overlay_kind().is_some()
     || !services.input.is_focused()
-    || services
-      .input
-      .notifications()
-      .iter()
-      .any(|event| matches!(event, InputNotification::Focus { gained: false }));
+    || services.input.focus_lost_in_frame();
   let page = world.state.current_ui_kind();
   let global = (interrupted || page != Some(UiNodeKind::GlobalKeyBindings))
     && sessions
@@ -90,8 +88,9 @@ pub(super) fn cancel_interrupted_capture(
       .as_mut()
       .is_some_and(GameKeyBindingsUi::cancel_capture);
   if global || game {
-    services.input.take_raw_key_events();
+    let _ = services.input.take_raw_key_events();
     services.input.clear();
+    services.actions.clear_pending();
     apply_input_mode_policy(services, input_mode_policy(world));
     services.layers.request_render();
   }
@@ -116,16 +115,20 @@ pub(super) fn restore_input_modes_if_scope_changed(
 pub(super) fn input_mode_policy(world: &RuntimeWorld) -> InputModePolicy {
   match world.state.current_overlay_kind() {
     Some(OverlayKind::ClearWarning) => InputModePolicy::clear_warning(),
+    Some(OverlayKind::Screensaver | OverlayKind::LanguageLoading | OverlayKind::ExportLoading) => {
+      InputModePolicy {
+        action_map_dispatch: false,
+        raw_key_capture: false,
+      }
+    }
     _ => InputModePolicy::normal(),
   }
 }
 
 pub(super) fn apply_input_mode_policy(services: &mut EngineServices, policy: InputModePolicy) {
-  if policy.action_map_dispatch {
-    let _ = services.input.enable_action_map_dispatch();
-  } else {
-    let _ = services.input.disable_action_map_dispatch();
-  }
+  let _ = services
+    .actions
+    .set_scope_enabled(ActionScope::Page, policy.action_map_dispatch);
 
   if policy.raw_key_capture {
     let _ = services.input.enable_raw_key_capture();
@@ -140,46 +143,96 @@ pub(super) fn route_frame_input(
   sessions: &mut HostSessionHost,
 ) {
   let frame = sessions.frame;
-  for event in services.input.drain_system_event_observations(128) {
-    let data = match event {
-      SystemEvent::Focus(_) => None,
-      SystemEvent::Resize(event) => Some(LuaEventData::Resize {
-        width: event.width,
-        height: event.height,
-      }),
-      SystemEvent::Mouse(_) | SystemEvent::TerminalKey(_) => None,
-    };
-    if let Some(data) = data
-      && let Err(error) = sessions.lua_events.push_system(frame, data)
-    {
-      log_lua_enqueue_error(services, error);
-    }
-  }
 
   // Snapshot input ownership before executing host behavior; callbacks run after host routing.
   let accepts_game_keyboard = services.input.has_confirmed_focus()
     && world.state.is_game_mode()
     && world.state.current_overlay_kind().is_none()
     && !services.text_input.is_active();
-  let notifications = services.input.notifications().to_vec();
-  for notification in notifications.iter().cloned() {
-    let data = match notification {
-      InputNotification::TerminalKey(_) => None,
-      InputNotification::Text { text } => Some(LuaEventData::Input { text }),
-      InputNotification::Key { key, state } => Some(LuaEventData::Key {
-        key: crate::host_engine::services::key_token(key),
-        state: LuaActionState::from(state),
-      }),
-      InputNotification::Action { system: true, .. } => None,
-      InputNotification::Action {
-        event,
-        system: false,
-      } => Some(LuaEventData::Action {
-        action: event.action,
-        state: LuaActionState::from(event.state),
-      }),
-      InputNotification::Focus { gained } => {
-        if !gained {
+  let frame_events = services.input.frame_events().to_vec();
+  let action_events = services.actions.drain_events();
+  let action_seq = frame_events
+    .last()
+    .map_or_else(|| EventSeq(next_event_seq()), |item| item.seq);
+  let frame_batch = services
+    .frame_events
+    .build_frame(&frame_events, &action_events, action_seq);
+  let merged_actions: Vec<ActionEvent> = frame_batch.actions().cloned().collect();
+  let system_actions = system_action_events(&merged_actions);
+  // Legacy UI bridge; remove when pages are rebuilt.
+  let overlay_actions: Vec<InputActionEvent> = merged_actions
+    .iter()
+    .filter(|event| event.scope == ActionScope::Overlay)
+    .map(action_event_to_legacy)
+    .collect();
+  // Legacy UI bridge; remove when pages are rebuilt.
+  let page_actions: Vec<InputActionEvent> = merged_actions
+    .iter()
+    .filter(|event| event.scope == ActionScope::Page)
+    .map(action_event_to_legacy)
+    .collect();
+
+  let mut pending_game_actions: VecDeque<_> = merged_actions
+    .iter()
+    .filter(|event| event.scope == ActionScope::Page)
+    .cloned()
+    .collect();
+  let enqueue_game_input = |data: LuaEventData,
+                            services: &mut EngineServices,
+                            world: &RuntimeWorld,
+                            lua_events: &mut LuaEventBroker| {
+    if accepts_game_keyboard
+      && let Some(token) = world.lua_sessions.token(LuaSessionKind::Game)
+      && let Some(generation) = world
+        .lua_sessions
+        .game()
+        .and_then(|game| game.input_generation(&data))
+    {
+      let route = LuaEventRoute::Input { generation };
+      if let Err(error) = lua_events.push_owned(token, frame, data, route) {
+        log_lua_enqueue_error(services, error);
+      }
+    }
+  };
+
+  for sequenced in &frame_events {
+    match &sequenced.event {
+      InputFrameEvent::Text(FunnelTextInputEvent::Commit { text, .. }) => {
+        enqueue_game_input(
+          LuaEventData::Input { text: text.clone() },
+          services,
+          world,
+          &mut sessions.lua_events,
+        );
+      }
+      InputFrameEvent::Key { key, state, .. } => {
+        enqueue_game_input(
+          LuaEventData::Key {
+            key: crate::host_engine::services::key_token(*key),
+            state: LuaActionState::from(*state),
+          },
+          services,
+          world,
+          &mut sessions.lua_events,
+        );
+      }
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused }) => {
+        if !focused {
+          while let Some(action) = pending_game_actions.front() {
+            if action.state != KeyState::Released {
+              break;
+            }
+            let action = pending_game_actions.pop_front().unwrap();
+            enqueue_game_input(
+              LuaEventData::Action {
+                action: action.action,
+                state: LuaActionState::from(action.state),
+              },
+              services,
+              world,
+              &mut sessions.lua_events,
+            );
+          }
           world
             .lua_sessions
             .with_objects_mut(LuaSessionKind::Game, |objects| {
@@ -196,31 +249,28 @@ pub(super) fn route_frame_input(
         }
         if let Err(error) = sessions
           .lua_events
-          .push_system(frame, LuaEventData::Focus { gained })
+          .push_system(frame, LuaEventData::Focus { gained: *focused })
         {
           log_lua_enqueue_error(services, error);
         }
-        None
       }
-    };
-    if accepts_game_keyboard
-      && let Some(data) = data
-      && let Some(token) = world.lua_sessions.token(LuaSessionKind::Game)
-      && let Some(generation) = world
-        .lua_sessions
-        .game()
-        .and_then(|game| game.input_generation(&data))
-    {
-      let route = LuaEventRoute::Input { generation };
-      if let Err(error) = sessions.lua_events.push_owned(token, frame, data, route) {
-        log_lua_enqueue_error(services, error);
-      }
+      InputFrameEvent::Text(FunnelTextInputEvent::Edit(_))
+      | InputFrameEvent::Pointer(_)
+      | InputFrameEvent::Window(WindowEvent::Resized { .. } | WindowEvent::BackendChanged(_)) => {}
     }
   }
-
-  if world.state.current_overlay_kind() == Some(OverlayKind::CopyMode) {
-    load_copy_mode_action_map(services);
+  for action in pending_game_actions {
+    enqueue_game_input(
+      LuaEventData::Action {
+        action: action.action,
+        state: LuaActionState::from(action.state),
+      },
+      services,
+      world,
+      &mut sessions.lua_events,
+    );
   }
+
   if world.state.current_overlay_kind().is_none() {
     let capture_finished = match world.state.current_ui_kind() {
       Some(UiNodeKind::GlobalKeyBindings) => sessions
@@ -242,7 +292,7 @@ pub(super) fn route_frame_input(
       }
       // Binding capture owns raw key events and must not trigger host shortcuts or page actions.
       services.input.clear();
-      let _ = services.input.drain_system_events();
+      services.actions.clear_pending();
       return;
     }
     if matches!(
@@ -253,16 +303,15 @@ pub(super) fn route_frame_input(
     }
   }
 
-  let host_actions = services.input.collect_action_events();
   let owner = (
     world.state.current_ui_kind(),
     world.state.current_overlay_kind(),
   );
   let mut ordinary_input_valid = true;
-  for batch in host_action_batches(services.input.notifications()) {
-    let chord_flags = HostChordFlags::new(&batch);
-    for event in batch {
-      let events = std::slice::from_ref(&event);
+  if !system_actions.is_empty() {
+    let chord_flags = HostChordFlags::new(&system_actions);
+    for event in &system_actions {
+      let events = std::slice::from_ref(event);
       if event.action == HOST_KEY_COPY_MODE && event.state == KeyState::Pressed {
         toggle_copy_mode_session(services, world, sessions);
       }
@@ -279,6 +328,7 @@ pub(super) fn route_frame_input(
       let _ = handle_host_key_action(&event.action, event.state, world);
       if world.state.is_shutdown() {
         services.input.clear();
+        services.actions.clear_pending();
         sessions
           .lua_events
           .clear_pending_interactive(LuaSessionKind::Game);
@@ -293,6 +343,7 @@ pub(super) fn route_frame_input(
         // Host matches remain valid; the old page/game must not receive the rest of this batch.
         ordinary_input_valid = false;
         services.input.clear();
+        services.actions.clear_pending();
       }
     }
   }
@@ -305,9 +356,7 @@ pub(super) fn route_frame_input(
   if world.state.current_overlay_kind() == Some(OverlayKind::WindowSizeWarning) {
     let screensaver_was_active = world.lua_sessions.is_active(LuaSessionKind::Screensaver);
     let game_was_active = world.lua_sessions.is_active(LuaSessionKind::Game);
-    load_window_size_action_map(services);
-    services.input.dispatch_action_events();
-    route_input_events(services, world, sessions);
+    route_input_events(services, world, sessions, overlay_actions, Vec::new());
     if screensaver_was_active
       && world
         .state
@@ -326,9 +375,7 @@ pub(super) fn route_frame_input(
       synchronize_lua_event_sessions(services, world, &mut sessions.lua_events);
     }
   } else if world.state.current_overlay_kind() == Some(OverlayKind::GameWarning) {
-    load_game_warning_action_map(services);
-    services.input.dispatch_action_events();
-    while let Some(event) = services.input.next_action_event() {
+    for event in overlay_actions {
       if sessions
         .game_warning
         .as_mut()
@@ -340,34 +387,24 @@ pub(super) fn route_frame_input(
       }
     }
     services.input.clear();
-    let _ = services.input.drain_system_events();
+    services.actions.clear_pending();
   } else if world.state.current_overlay_kind() == Some(OverlayKind::ClearWarning) {
-    services.input.dispatch_action_events();
-    route_input_events(services, world, sessions);
+    route_input_events(services, world, sessions, Vec::new(), Vec::new());
   } else if world.state.current_overlay_kind() == Some(OverlayKind::CoverContinue) {
-    load_cover_continue_action_map(services);
-    services.input.dispatch_action_events();
-    route_input_events(services, world, sessions);
+    route_input_events(services, world, sessions, overlay_actions, Vec::new());
   } else if world.state.current_overlay_kind() == Some(OverlayKind::ExportSettings) {
     if services.text_input.is_active() {
-      // Suspend action dispatch while editing so Enter does not interrupt IME composition.
-      services.input.dispatch_system_action_events();
-      while let Some(event) = services.input.next_action_event() {
-        let _ = handle_host_key_action(event.action.as_str(), event.state, world);
-      }
       route_export_settings_text_input_events(services, world, sessions);
     } else {
-      load_export_settings_action_map(services);
-      services.input.dispatch_action_events();
-      route_export_settings_overlay_events(services, world, sessions);
+      route_export_settings_overlay_events(services, world, sessions, overlay_actions);
     }
   } else if world.state.current_overlay_kind() == Some(OverlayKind::CopyMode) {
     if let Some(copy_mode_ui) = sessions.copy_mode.as_mut()
       && let Some(command) = copy_mode_ui.handle_input(
-        &mut services.input,
+        &services.input,
         &services.layout,
         &services.i18n,
-        &host_actions,
+        &overlay_actions,
       )
     {
       match command {
@@ -420,32 +457,28 @@ pub(super) fn route_frame_input(
       }
     }
   } else if world.state.current_overlay_kind() == Some(OverlayKind::Screensaver) {
-    services.input.dispatch_system_action_events();
-    while let Some(event) = services.input.next_action_event() {
-      let _ = handle_host_key_action(event.action.as_str(), event.state, world);
-    }
-    let _ = services.input.drain_system_events();
     services.input.clear();
+    services.actions.clear_pending();
   } else if matches!(
     world.state.current_overlay_kind(),
     Some(OverlayKind::LanguageLoading | OverlayKind::ExportLoading)
   ) {
-    services.input.dispatch_system_action_events();
-    while let Some(event) = services.input.next_action_event() {
-      let _ = handle_host_key_action(event.action.as_str(), event.state, world);
-    }
     services.input.clear();
-    let _ = services.input.drain_system_events();
+    services.actions.clear_pending();
   } else if world.state.is_game_mode() {
     if accepts_game_keyboard && world.state.current_overlay_kind().is_none() {
       world
         .lua_sessions
         .with_objects_mut(LuaSessionKind::Game, |objects| {
-          for notification in &notifications {
-            match notification {
-              InputNotification::Text { text } => objects.route_input_text(text),
-              InputNotification::TerminalKey(key) => {
-                objects.route_input_key(&mut services.clipboard.borrow_mut(), *key)
+          for sequenced in frame_batch.chronological() {
+            match &sequenced.event {
+              FrameEvent::Text(FunnelTextInputEvent::Commit { text, .. }) => {
+                objects.route_input_text(text)
+              }
+              FrameEvent::Text(FunnelTextInputEvent::Edit(command)) => {
+                if let Some(key) = edit_command_to_legacy_terminal_key(*command) {
+                  objects.route_input_key(&mut services.clipboard.borrow_mut(), key);
+                }
               }
               _ => {}
             }
@@ -468,9 +501,10 @@ pub(super) fn route_frame_input(
       }
     }
     let allow_mouse = services.input.is_focused() && world.state.current_overlay_kind().is_none();
-    for event in services.input.drain_system_events() {
-      if let SystemEvent::Mouse(mouse) = event
+    for sequenced in frame_batch.chronological() {
+      if let FrameEvent::Pointer(pointer) = sequenced.event
         && allow_mouse
+        && let Some(mouse) = pointer_event_to_legacy_mouse(pointer)
         && let Some(token) = world.lua_sessions.token(LuaSessionKind::Game)
       {
         let events = world
@@ -501,15 +535,9 @@ pub(super) fn route_frame_input(
       }
     }
   } else if services.text_input.is_active() {
-    services.input.dispatch_system_action_events();
-    while let Some(event) = services.input.next_action_event() {
-      let _ = handle_host_key_action(event.action.as_str(), event.state, world);
-    }
     route_text_input_events(services, world, sessions);
   } else {
-    load_current_action_map(services, world);
-    services.input.dispatch_action_events();
-    route_input_events(services, world, sessions);
+    route_input_events(services, world, sessions, Vec::new(), page_actions);
   }
 
   sessions.sync_sessions(world, services);

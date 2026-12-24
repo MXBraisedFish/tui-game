@@ -1,5 +1,7 @@
 //! Portable terminal key, mouse, resize, and focus event payloads.
 
+use std::cmp::Ordering;
+
 use crate::KeyEvent;
 
 /// A key code reported by the terminal input backend.
@@ -72,7 +74,7 @@ pub struct FocusEvent {
 }
 
 /// The pointer button reported by a terminal mouse event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MouseButton {
   /// The left setting for mouse button.
   Left,
@@ -80,6 +82,12 @@ pub enum MouseButton {
   Middle,
   /// The right setting for mouse button.
   Right,
+  /// The browser-style back button.
+  Back,
+  /// The browser-style forward button.
+  Forward,
+  /// An additional numbered pointer button.
+  Extra(u8),
 }
 
 /// The type of pointer transition reported by the terminal.
@@ -189,6 +197,70 @@ pub struct InputCapabilities {
   pub bracketed_paste: bool,
 }
 
+/// The highest pointer capability level available from the active input sources.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PointerTier {
+  /// Side buttons, cell coordinates, motion, drag, and scrolling are available.
+  FullWithSideButtons,
+  /// Standard terminal pointer reporting is available.
+  TerminalStandard,
+  /// Basic pointer clicks are available.
+  BasicClicks,
+  /// No pointer input is available.
+  #[default]
+  Unavailable,
+}
+
+impl PointerTier {
+  /// Return the numeric capability level, where L3 is the most capable tier.
+  pub const fn level(self) -> u8 {
+    match self {
+      Self::FullWithSideButtons => 3,
+      Self::TerminalStandard => 2,
+      Self::BasicClicks => 1,
+      Self::Unavailable => 0,
+    }
+  }
+}
+
+impl PartialOrd for PointerTier {
+  fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    Some(self.cmp(other))
+  }
+}
+
+impl Ord for PointerTier {
+  fn cmp(&self, other: &Self) -> Ordering {
+    self.level().cmp(&other.level())
+  }
+}
+
+/// Features supplied by the active pointer source.
+///
+/// # Fields
+///
+/// * `available` - Whether any pointer input is available.
+/// * `cell_coordinates` - Whether positions use terminal cell coordinates.
+/// * `hover_motion` - Whether pointer movement without a button is reported.
+/// * `drag` - Whether pointer movement with a held button is reported.
+/// * `scroll` - Whether wheel or horizontal scrolling is reported.
+/// * `extra_buttons` - Whether buttons beyond left, middle, and right are reported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PointerCapabilities {
+  /// Whether any pointer input is available.
+  pub available: bool,
+  /// Whether positions use terminal cell coordinates.
+  pub cell_coordinates: bool,
+  /// Whether pointer movement without a button is reported.
+  pub hover_motion: bool,
+  /// Whether pointer movement with a held button is reported.
+  pub drag: bool,
+  /// Whether wheel or horizontal scrolling is reported.
+  pub scroll: bool,
+  /// Whether buttons beyond left, middle, and right are reported.
+  pub extra_buttons: bool,
+}
+
 /// A snapshot of the physical source and the associated terminal capabilities.
 ///
 /// # Fields
@@ -199,6 +271,8 @@ pub struct InputCapabilities {
 /// * `global_hook_enabled` - Whether the optional hook is enabled.
 /// * `global_hook_observed` - Whether the hook has delivered a mapped key.
 /// * `fallback_reason` - Diagnostics for reduced capabilities.
+/// * `pointer_tier` - The selected pointer fallback level.
+/// * `pointer_capabilities` - The pointer features currently available.
 ///
 /// # Examples
 ///
@@ -222,6 +296,10 @@ pub struct InputBackendStatus {
   pub global_hook_observed: bool,
   /// A diagnostic explanation when a preferred backend was skipped.
   pub fallback_reason: Option<String>,
+  /// The selected pointer fallback level.
+  pub pointer_tier: PointerTier,
+  /// Features currently supplied by pointer input.
+  pub pointer_capabilities: PointerCapabilities,
 }
 
 /// A value event transported from input capture into the pure input state machine.
@@ -267,5 +345,13 @@ mod tests {
         shift: false,
       })
     );
+  }
+
+  #[test]
+  fn pointer_tiers_compare_by_capability_level() {
+    assert!(PointerTier::FullWithSideButtons > PointerTier::TerminalStandard);
+    assert!(PointerTier::TerminalStandard > PointerTier::BasicClicks);
+    assert!(PointerTier::BasicClicks > PointerTier::Unavailable);
+    assert_eq!(PointerTier::Unavailable.level(), 0);
   }
 }

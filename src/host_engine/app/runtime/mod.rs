@@ -38,18 +38,20 @@ use session_host::HostSessionHost;
 use toolbar::TopToolbarRuntime;
 
 use crate::host_engine::app::{
-  EngineEvent, EngineServices, HostState, MainHostState, OverlayKind, OverlayStackTransition,
-  RuntimeClosingState, RuntimeWorld, UiNodeKind, UiNodeState,
+  EngineEvent, EngineServices, FrameEvent, HostState, MainHostState, OverlayKind,
+  OverlayStackTransition, RuntimeClosingState, RuntimeWorld, UiNodeKind, UiNodeState,
 };
 use crate::host_engine::core::{ExitState, FrameScheduler, HostFaultDomain, with_fault_domain};
 use crate::host_engine::services::{
-  ActionKeyMap, ActionMapEntry, BorderStyle, CopyModeService, DisplayLogoMode, DisplayOrderMode,
-  DrawTextParams, HostAreaKind, HostLogMessage, ImPolicy, InputActionEvent, InputNotification,
-  KeyBindingsProfile, KeyState, LogLevel, LogPrintOptions, LogSource, LuaActionState,
-  LuaEnqueueError, LuaErrorStage, LuaEventBroker, LuaEventData, LuaEventRoute, LuaHostCommand,
-  LuaSessionDiagnostics, LuaSessionError, LuaSessionKind, LuaSessionToken, LuaTaskOperation,
-  PackageEvent, PackageListEntry, PopupDismissEvent, PopupRequest, PopupSpec, RandomGeneratorId,
-  RandomSeed, Size, SystemEvent, TaskId, TerminalKeyCode, TextColor, UiEvent, translate_action_map,
+  ActionEvent, ActionKeyMap, ActionScope, BorderStyle, CopyModeService, DisplayLogoMode,
+  DisplayOrderMode, DrawTextParams, EditCommand, EventSeq, FunnelTextInputEvent, HostAreaKind,
+  HostLogMessage, ImPolicy, InputActionEvent, InputFrameEvent, KeyBindingsProfile, KeyState,
+  LogLevel, LogPrintOptions, LogSource, LuaActionState, LuaEnqueueError, LuaErrorStage,
+  LuaEventBroker, LuaEventData, LuaEventRoute, LuaHostCommand, LuaSessionDiagnostics,
+  LuaSessionError, LuaSessionKind, LuaSessionToken, LuaTaskOperation, PackageEvent,
+  PackageListEntry, PopupDismissEvent, PopupRequest, PopupSpec, RandomGeneratorId, RandomSeed,
+  Size, TaskId, TextColor, UiEvent, WindowEvent, action_event_to_legacy,
+  edit_command_to_legacy_terminal_key, next_event_seq, pointer_event_to_legacy_mouse,
 };
 use crate::host_engine::ui::{
   AboutUi, ClearWarningCommand, ClearWarningTarget, ClearWarningUi, CopyModeCommand, CopyModeUi,
@@ -284,8 +286,8 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
 
     let engine_events = with_fault_domain(HostFaultDomain::Runtime, || {
       services
-        .engine_events
-        .extend(services.async_runtime.poll_events());
+        .frame_events
+        .ingest_background(services.async_runtime.poll_sequenced_events());
       synchronize_lua_event_sessions(services, world, &mut sessions.lua_events);
       queue_lua_object_events(services, world, &mut sessions.lua_events, frame);
       drain_engine_events(
@@ -305,6 +307,9 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
         !world.state.is_game_mode() || world.state.current_overlay_kind().is_some(),
       );
       services.input.begin_frame();
+      services
+        .input
+        .set_text_input_active(services.text_input.is_active());
       let owner = if world.state.is_game_mode() && world.state.current_overlay_kind().is_none() {
         world.lua_sessions.token(LuaSessionKind::Game).map(|token| {
           (
@@ -318,34 +323,74 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       };
       let reuse = owner.is_some() && owner == game_bindings_owner;
       game_bindings_owner = owner;
-      let previous_bindings =
-        (!reuse && world.state.is_game_mode()).then(|| services.input.key_bindings().to_vec());
+      let previous_bindings = (!reuse && world.state.is_game_mode())
+        .then(|| services.actions.bindings(ActionScope::Page).to_vec());
       match world.state.current_overlay_kind() {
-        Some(OverlayKind::WindowSizeWarning) => load_window_size_action_map(services),
-        Some(OverlayKind::GameWarning) => load_game_warning_action_map(services),
-        Some(OverlayKind::CoverContinue) => load_cover_continue_action_map(services),
-        Some(OverlayKind::ExportSettings) => load_export_settings_action_map(services),
-        Some(OverlayKind::CopyMode) => load_copy_mode_action_map(services),
-        Some(_) => services.input.load_key_bindings(Vec::new()),
-        None if reuse => {}
-        None if world.state.is_game_mode() => {
-          if load_game_action_map(services, world) {
-            installed_game_bindings = world
-              .lua_sessions
-              .token(LuaSessionKind::Game)
-              .map(|token| (token, services.input.key_bindings().to_vec()));
+        Some(OverlayKind::WindowSizeWarning) => {
+          let _ = services
+            .actions
+            .set_scope_enabled(ActionScope::Overlay, true);
+          load_window_size_action_map(services);
+        }
+        Some(OverlayKind::GameWarning) => {
+          let _ = services
+            .actions
+            .set_scope_enabled(ActionScope::Overlay, true);
+          load_game_warning_action_map(services);
+        }
+        Some(OverlayKind::CoverContinue) => {
+          let _ = services
+            .actions
+            .set_scope_enabled(ActionScope::Overlay, true);
+          load_cover_continue_action_map(services);
+        }
+        Some(OverlayKind::ExportSettings) => {
+          if services.text_input.is_active() {
+            let _ = services
+              .actions
+              .set_scope_enabled(ActionScope::Overlay, false);
           } else {
-            let previous = installed_game_bindings
-              .as_ref()
-              .filter(|(token, _)| Some(*token) == world.lua_sessions.token(LuaSessionKind::Game))
-              .map(|(_, bindings)| bindings.clone())
-              .unwrap_or_default();
-            services.input.load_key_bindings(previous);
+            let _ = services
+              .actions
+              .set_scope_enabled(ActionScope::Overlay, true);
+            load_export_settings_action_map(services);
           }
         }
-        None => load_current_action_map(services, world),
+        Some(OverlayKind::CopyMode) => {
+          let _ = services
+            .actions
+            .set_scope_enabled(ActionScope::Overlay, true);
+          load_copy_mode_action_map(services);
+        }
+        Some(_) => services.actions.clear_scope(ActionScope::Overlay),
+        None => {
+          let _ = services
+            .actions
+            .set_scope_enabled(ActionScope::Overlay, true);
+          services.actions.clear_scope(ActionScope::Overlay);
+          if reuse {
+          } else if world.state.is_game_mode() {
+            if load_game_action_map(services, world) {
+              installed_game_bindings = world
+                .lua_sessions
+                .token(LuaSessionKind::Game)
+                .map(|token| (token, services.actions.bindings(ActionScope::Page).to_vec()));
+            } else {
+              let previous = installed_game_bindings
+                .as_ref()
+                .filter(|(token, _)| Some(*token) == world.lua_sessions.token(LuaSessionKind::Game))
+                .map(|(_, bindings)| bindings.clone())
+                .unwrap_or_default();
+              services.actions.set_bindings(ActionScope::Page, previous);
+            }
+          } else {
+            load_current_action_map(services, world);
+          }
+        }
       }
-      if previous_bindings.is_some_and(|previous| previous != services.input.key_bindings()) {
+      if previous_bindings
+        .is_some_and(|previous| previous != services.actions.bindings(ActionScope::Page))
+      {
         let releases = world
           .lua_sessions
           .game_mut()
@@ -357,18 +402,23 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       }
       services
         .input
-        .ingest_events(services.input_capture.drain_events());
+        .ingest_funnel_events(services.input_capture.drain_funnel_events());
+      for error in services.input_capture.drain_errors() {
+        services.log.warn_operation_failed(
+          LogSource::Input,
+          "input_listener",
+          "input_channel",
+          error.0,
+        );
+      }
       services.input.poll();
+      services.sync_actions_from_input();
       if world.state.current_overlay_kind().is_some()
         || world.state.is_game_mode()
         || services.text_input.is_active()
         || services.input.is_raw_key_capture_enabled()
         || !services.input.is_focused()
-        || services
-          .input
-          .notifications()
-          .iter()
-          .any(|event| matches!(event, InputNotification::Focus { gained: false }))
+        || services.input.focus_lost_in_frame()
       {
         world.navigation_repeat.clear();
       }
@@ -456,21 +506,22 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       break;
     }
 
-    services.input.poll_resize_events(|w, h| {
-      with_fault_domain(HostFaultDomain::TerminalRender, || {
-        services.layout.resize_physical(w, h);
-        services.layers.resize_physical(w, h);
-        services.layers.request_render();
-        services.presenter.request_render();
-      });
-      let _ = sessions.lua_events.push_system(
-        frame,
-        LuaEventData::Resize {
-          width: w,
-          height: h,
-        },
-      );
-    });
+    for sequenced in services.input.frame_events().to_vec() {
+      if let InputFrameEvent::Window(WindowEvent::Resized { width, height }) = sequenced.event {
+        with_fault_domain(HostFaultDomain::TerminalRender, || {
+          services.layout.resize_physical(width, height);
+          services.layers.resize_physical(width, height);
+          services.layers.request_render();
+          services.presenter.request_render();
+        });
+        if let Err(error) = sessions
+          .lua_events
+          .push_system(frame, LuaEventData::Resize { width, height })
+        {
+          log_lua_enqueue_error(services, error);
+        }
+      }
+    }
 
     manage_window_size_overlay(services, world);
     sessions.sync_sessions(world, services);
@@ -482,6 +533,7 @@ pub fn run(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState
       )
     {
       services.input.clear();
+      services.actions.clear_pending();
     }
     restore_input_modes_if_scope_changed(services, world, &mut input_mode_scope);
     sessions.deactivate_hidden_pools(world, services);
@@ -730,7 +782,11 @@ fn format_optional_state<T: std::fmt::Debug>(state: Option<T>) -> String {
 pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) -> ExitState {
   const EXCEPTION_EXIT_COUNTDOWN_SECONDS: u8 = 3;
 
-  services.input.clear();
+  services.input.begin_frame();
+  let _ = services.input.take_raw_key_events();
+  let _ = services.input.take_raw_mouse_events();
+  services.actions.clear_pending();
+  services.actions.clear_scope(ActionScope::Overlay);
   services
     .input_capture
     .restrict_terminal_shortcut_repeats(true);
@@ -750,25 +806,32 @@ pub fn run_exception(services: &mut EngineServices, world: &mut RuntimeWorld) ->
     services.input.begin_frame();
     services.ingest_input_outside_runtime();
     services
-      .engine_events
-      .extend(services.async_runtime.poll_events());
+      .frame_events
+      .ingest_background(services.async_runtime.poll_sequenced_events());
     services.input.poll();
-    services.input.poll_resize_events(|width, height| {
-      services.layout.resize_physical(width, height);
-      services.layers.resize_physical(width, height);
-      services.layers.request_render();
-      services.presenter.request_render();
-    });
-    services.input.poll_system_events();
-    services.input.dispatch_action_events();
+    services.sync_actions_from_input();
+    for sequenced in services.input.frame_events().to_vec() {
+      if let InputFrameEvent::Window(WindowEvent::Resized { width, height }) = sequenced.event {
+        services.layout.resize_physical(width, height);
+        services.layers.resize_physical(width, height);
+        services.layers.request_render();
+        services.presenter.request_render();
+      }
+    }
     let mode = ExitWarningMode::Exception {
       seconds_left: remaining,
     };
-    let escape = services.input.notifications().iter().any(|event| {
-      matches!(event, InputNotification::TerminalKey(key) if key.code == TerminalKeyCode::Esc && !key.ctrl && !key.shift)
+    let escape = services.input.frame_events().iter().any(|sequenced| {
+      matches!(
+        sequenced.event,
+        InputFrameEvent::Text(FunnelTextInputEvent::Edit(EditCommand::Escape))
+      )
     });
-    let exit_now = std::iter::from_fn(|| services.input.next_action_event())
-      .any(|event| ui.handle_event(&UiEvent::Action(event)) == Some(ExitWarningCommand::ExitNow));
+    let exit_now = services.actions.drain_events().into_iter().any(|event| {
+      event.scope == ActionScope::Page
+        && ui.handle_event(&UiEvent::Action(action_event_to_legacy(&event)))
+          == Some(ExitWarningCommand::ExitNow)
+    });
     if escape || exit_now {
       break;
     }

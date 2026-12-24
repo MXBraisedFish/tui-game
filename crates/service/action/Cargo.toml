@@ -1,0 +1,7 @@
+[package]
+name = "tg-service-action"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tg-core-input = { path = "../../core/input" }

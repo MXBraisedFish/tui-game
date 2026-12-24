@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::host_engine::services::{
   ActionMapEntry, BorderStyle, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions,
-  HitAreaService, I18nService, InputService, Key, KeyBindingsProfile, KeyEventKind, KeyState,
+  HitAreaService, I18nService, InputService, Key, KeyBindingsProfile, KeyState, KeyTransitionKind,
   LayerId, LayerService, LayoutService, MouseButton, Overflow, PackageInfo, Rect, RenderService,
   RichTextParams, RichTextService, RuntimeObjectPool, RuntimeObjectPoolOwner, ScrollBoxId,
   ScrollBoxOptions, ScrollBoxService, ScrollbarLayout, ScrollbarPolicy, ScrollbarVisibility,
@@ -651,7 +651,7 @@ impl GameKeyBindingsUi {
       return false;
     };
     for event in input.take_raw_key_events() {
-      if event.kind == KeyEventKind::Press && !capture.keys.contains(&event.key) {
+      if event.kind == KeyTransitionKind::Press && !capture.keys.contains(&event.key) {
         capture.keys.push(event.key);
         if capture.elapsed.is_none() {
           capture.elapsed = Some(Duration::ZERO);
@@ -862,7 +862,7 @@ impl GameKeyBindingsUi {
 
   fn try_back(&self) -> Option<GameKeyBindingsCommand> {
     if self.games.iter().any(|game| {
-      crate::host_engine::services::translate_action_map(
+      crate::host_engine::services::translate_action_bindings(
         &game
           .rows
           .iter()

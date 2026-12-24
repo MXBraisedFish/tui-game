@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use crate::host_engine::app::{BootOutput, EngineEvent, EngineServices, RuntimeWorld};
 use crate::host_engine::core::{HostFault, HostFaultDomain, catch_host_fault, with_fault_domain};
 use crate::host_engine::services::{
-  GlobalHookPolicy, HOST_VERSION, HostLogMessage, Key, LayerBand, LayerGroupId, LogSource,
-  PackageEvent, TerminalService,
+  EventSeq, GlobalHookPolicy, HOST_VERSION, HostLogMessage, Key, LayerBand, LayerGroupId,
+  LogSource, PackageEvent, TerminalService,
 };
 use crate::host_engine::ui::{BootLoadingUi, BootProgress, BootStage};
 
@@ -186,8 +186,8 @@ fn prepare_supervised(
     services.async_runtime.wait_until(ready_until);
     services.ingest_input_outside_runtime();
     services
-      .engine_events
-      .extend(services.async_runtime.poll_events());
+      .frame_events
+      .ingest_background(services.async_runtime.poll_sequenced_events());
   }
   Ok(())
 }
@@ -212,7 +212,7 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
     if services.input.was_pressed(Key::Fn(4)) {
       return Ok(false);
     }
-    for event in services.async_runtime.poll_events() {
+    for (seq, event) in services.async_runtime.poll_sequenced_events() {
       match event {
         EngineEvent::Package(event) => {
           let Some(event) = services
@@ -241,7 +241,7 @@ fn wait_for_initial_package_scan(services: &mut EngineServices) -> Result<bool, 
             format!("initial package scan failed: {error:?}"),
           ));
         }
-        other => services.engine_events.push(other),
+        other => services.frame_events.push_background(EventSeq(seq), other),
       }
     }
     if !finished {

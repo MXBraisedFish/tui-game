@@ -4,16 +4,17 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{
-  DisplayOrderMode, EngineEvent, EngineServices, OverlayKind, RandomSeed, RuntimeWorld,
-  ScreensaverOverlayUi, TerminalKeyCode, cursor_when_terminal_focused, defer_script_actions,
-  format_lua_fault_message, has_pressed_action, input_method_policy, queue_lua_overlay_transitions,
-  replace_lua_resize_size, run_exception, select_screensaver, sequential_screensaver_index,
-  toggle_screensaver,
+  DisplayOrderMode, EditCommand, EngineEvent, EngineServices, FunnelTextInputEvent, OverlayKind,
+  RandomSeed, RuntimeWorld, ScreensaverOverlayUi, WindowEvent, cursor_when_terminal_focused,
+  defer_script_actions, format_lua_fault_message, has_pressed_action, input_method_policy,
+  queue_lua_overlay_transitions, replace_lua_resize_size, run_exception, select_screensaver,
+  sequential_screensaver_index, toggle_screensaver,
 };
 use crate::host_engine::services::{
-  InputActionEvent, InputEventType, KeyState, LuaErrorStage, LuaEventBroker, LuaEventData,
-  LuaExecutionStats, LuaSessionDiagnostics, LuaSessionError, LuaSessionKind, LuaSessionToken,
-  MouseEvent, MouseEventKind, Rect, SystemEvent,
+  EventSeq, FunnelInputEvent, InputActionEvent, InputBackendKind, InputEventType, KeyState,
+  KeyTransition, KeyTransitionKind, LuaErrorStage, LuaEventBroker, LuaEventData, LuaExecutionStats,
+  LuaSessionDiagnostics, LuaSessionError, LuaSessionKind, LuaSessionToken, ModifiersState,
+  MouseEvent, MouseEventKind, Rect, Sequenced,
 };
 
 #[test]
@@ -77,7 +78,6 @@ fn captured_escape_reaches_exception_page_and_shutdown_returns_the_reader() {
 #[test]
 fn exception_page_accepts_terminal_escape_and_times_out_without_input() {
   use std::time::Instant;
-  use tg_service_input::TerminalKeyEvent;
 
   let root = std::env::temp_dir().join(format!(
     "tg-exception-page-{}-{}",
@@ -97,22 +97,23 @@ fn exception_page_accepts_terminal_escape_and_times_out_without_input() {
         id: tg_service_async::TaskId(7),
       },
     ));
-  services
-    .input
-    .queue_system_event(SystemEvent::TerminalKey(TerminalKeyEvent {
-      code: TerminalKeyCode::Esc,
-      ctrl: false,
-      shift: false,
-    }));
+  services.input.push_funnel_event(Sequenced {
+    seq: EventSeq(1),
+    event: FunnelInputEvent::Text(FunnelTextInputEvent::Edit(EditCommand::Escape)),
+  });
 
   let mut world = RuntimeWorld::new();
   let start = Instant::now();
   run_exception(&mut services, &mut world);
   assert!(world.state.is_shutdown());
   assert!(start.elapsed() < Duration::from_secs(3));
+  let buffered = services.frame_events.drain_background();
   assert!(matches!(
-    services.engine_events.drain().as_slice(),
-    [EngineEvent::Task(_)]
+    buffered.as_slice(),
+    [Sequenced {
+      seq,
+      event: EngineEvent::Task(_)
+    }] if seq.0 > 0
   ));
 
   let mut world = RuntimeWorld::new();
@@ -263,22 +264,34 @@ fn skipping_actions_defers_both_tap_edges_but_keeps_keys_and_closing_releases() 
 
 #[test]
 fn input_method_stays_free_through_unconfirmed_boot_and_focus_loss() {
-  use crate::host_engine::services::{ImPolicy, InputService, Key, KeyEvent, KeyEventKind};
-  use tg_service_input::FocusEvent;
+  use crate::host_engine::services::{ImPolicy, InputService, Key};
   let mut input = InputService::new();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
-  input.queue_key_event(KeyEvent {
-    key: Key::A,
-    kind: KeyEventKind::Press,
+  input.begin_frame();
+  input.push_funnel_event(Sequenced {
+    seq: EventSeq(1),
+    event: FunnelInputEvent::Key(KeyTransition {
+      key: Key::A,
+      kind: KeyTransitionKind::Press,
+      modifiers: ModifiersState::default(),
+      source: InputBackendKind::Mock,
+      synthetic: false,
+    }),
   });
   input.poll();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
+  input.push_funnel_event(Sequenced {
+    seq: EventSeq(2),
+    event: FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+  });
   input.poll();
   input.clear();
   input.begin_frame();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
+  input.push_funnel_event(Sequenced {
+    seq: EventSeq(3),
+    event: FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
+  });
   input.poll();
   assert_eq!(
     input_method_policy(&input, false, false),
@@ -286,7 +299,10 @@ fn input_method_stays_free_through_unconfirmed_boot_and_focus_loss() {
   );
   assert_eq!(input_method_policy(&input, true, false), ImPolicy::Free);
   assert_eq!(input_method_policy(&input, false, true), ImPolicy::Free);
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
+  input.push_funnel_event(Sequenced {
+    seq: EventSeq(4),
+    event: FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+  });
   input.poll();
   assert_eq!(input_method_policy(&input, false, false), ImPolicy::Free);
 }

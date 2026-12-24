@@ -19,11 +19,11 @@ use std::{
   sync::atomic::{AtomicU64, Ordering::Relaxed},
   time::{Duration, Instant},
 };
+use tg_core_input::{MouseEvent, MouseEventKind};
 use tg_service_async::{AsyncRuntime, TaskStatusEvent};
 use tg_service_canvas::{CanvasCell, CellEffectRegion, CellSurface};
 use tg_service_compositor::{ComposedCell, ComposedFrame, FrameCompositor};
 use tg_service_file::FileEvent;
-use tg_service_input::{MouseEvent, MouseEventKind};
 use tg_service_layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
 use tg_service_layout::{LayoutService, Rect, Size};
 use tg_service_log::LogService;

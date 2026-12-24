@@ -228,6 +228,19 @@ pub trait AsyncJob<E>: Send + 'static {
 
 const COMPUTE_LIMIT: usize = 4;
 
+// The process-wide event sequence is shared by all input and asynchronous producers.
+static NEXT_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Return the next process-wide event sequence number.
+///
+/// Numbers start at one and increase strictly for every successful call, including calls
+/// made concurrently by different producer threads. The counter deliberately uses relaxed
+/// ordering because the value orders events while the queue that carries each event provides
+/// the required publication synchronization.
+pub fn next_event_seq() -> u64 {
+  NEXT_EVENT_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Shared limits for live jobs and their retained payloads.
 pub const DEFAULT_WORKERS: usize = 8;
 /// Additional waiting positions.
@@ -377,7 +390,7 @@ impl<E> Pool<E> {
 /// Bounded worker pool with a dedicated deadline monitor.
 pub struct AsyncRuntime<E> {
   pool: Arc<Pool<E>>,
-  event_rx: Receiver<E>,
+  event_rx: Receiver<(u64, E)>,
   wake_handle: WakeHandle,
   wake_rx: Receiver<()>,
   workers: Vec<JoinableThread>,
@@ -604,13 +617,23 @@ impl<E: From<TaskStatusEvent> + Send + 'static> AsyncRuntime<E> {
 }
 
 impl<E> AsyncRuntime<E> {
-  /// Drain the main channel followed by its later overflow under one delivery lock.
-  pub fn poll_events(&self) -> Vec<E> {
+  /// Drain the main channel followed by its later overflow under one delivery lock, preserving
+  /// each event's process-wide enqueue sequence number.
+  pub fn poll_sequenced_events(&self) -> Vec<(u64, E)> {
     let mut overflow = self.pool.emitter.overflow();
     let mut events = Vec::with_capacity(self.event_rx.len() + overflow.len());
     events.extend(self.event_rx.try_iter());
     events.extend(overflow.drain(..));
     events
+  }
+
+  /// Drain the main channel followed by its later overflow under one delivery lock.
+  pub fn poll_events(&self) -> Vec<E> {
+    self
+      .poll_sequenced_events()
+      .into_iter()
+      .map(|(_, event)| event)
+      .collect()
   }
 
   /// Return an ordered event producer for a service running outside the pool.
@@ -873,7 +896,8 @@ mod scheduling {
       runtime
         .event_rx
         .recv_timeout(Duration::from_secs(2))
-        .unwrap(),
+        .unwrap()
+        .1,
       TaskStatusEvent::Cancelled { id: ids[0] }
     );
     let replacement = runtime.try_submit(Check(true)).unwrap();
@@ -882,7 +906,8 @@ mod scheduling {
         runtime
           .event_rx
           .recv_timeout(Duration::from_secs(5))
-          .unwrap(),
+          .unwrap()
+          .1,
         TaskStatusEvent::Expired { id }
       );
     }
@@ -895,7 +920,7 @@ mod scheduling {
     for _ in 0..8 {
       assert!(matches!(
         runtime.event_rx.recv_timeout(Duration::from_secs(2)),
-        Ok(TaskStatusEvent::Finished { .. })
+        Ok((_, TaskStatusEvent::Finished { .. }))
       ));
     }
     assert!(runtime.shutdown());
@@ -943,7 +968,8 @@ mod scheduling {
       runtime
         .event_rx
         .recv_timeout(Duration::from_secs(2))
-        .unwrap(),
+        .unwrap()
+        .1,
       TaskStatusEvent::Cancelled { id }
     );
     for _ in 0..128 {
@@ -952,7 +978,8 @@ mod scheduling {
         runtime
           .event_rx
           .recv_timeout(Duration::from_secs(2))
-          .unwrap(),
+          .unwrap()
+          .1,
         TaskStatusEvent::Finished { id: next }
       );
     }
@@ -979,7 +1006,8 @@ mod scheduling {
       runtime
         .event_rx
         .recv_timeout(Duration::from_secs(2))
-        .unwrap(),
+        .unwrap()
+        .1,
       TaskStatusEvent::Panicked { id }
     );
     for _ in 0..500 {
@@ -988,7 +1016,8 @@ mod scheduling {
         runtime
           .event_rx
           .recv_timeout(Duration::from_secs(2))
-          .unwrap(),
+          .unwrap()
+          .1,
         TaskStatusEvent::Finished { id }
       );
       runtime.cancel_task(id);

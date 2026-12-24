@@ -1,21 +1,25 @@
-//! Collect terminal input and optional physical key reports into one ordered stream.
+//! Collect terminal input and optional global key and side-button reports in sequence.
 //!
-//! The terminal remains the physical source until a mapped hook event arrives.
+//! A full hook takes over the keyboard only after a mapped key arrives.
 //! Use the same runtime for construction, startup and shutdown.
 //!
 //! # Examples
 //!
 //! ```rust
 //! use std::time::{Duration, Instant};
+//! use tg_core_input::{FunnelInputEvent, WindowEvent};
 //! use tg_service_async::{AsyncRuntime, TaskStatusEvent};
-//! use tg_service_input_capture::{CapturedInputEvent, InputCaptureService};
+//! use tg_service_input_capture::InputCaptureService;
 //! use tg_service_terminal::KeyboardEnhancementStatus;
 //! let mut runtime = AsyncRuntime::<TaskStatusEvent>::with_worker_count(1);
 //! let mut capture = InputCaptureService::new(runtime.wake_handle());
 //! capture.restrict_terminal_shortcut_repeats(true);
 //! assert!(capture.start_with_source(&mut runtime, KeyboardEnhancementStatus::Disabled,
 //!   false, |timeout| { std::thread::sleep(timeout); Ok(None) }));
-//! assert!(matches!(capture.drain_events().as_slice(), [CapturedInputEvent::BackendChanged(_)]));
+//! assert!(matches!(
+//!   capture.drain_funnel_events().as_slice(),
+//!   [event] if matches!(event.event, FunnelInputEvent::Window(WindowEvent::BackendChanged(_)))
+//! ));
 //! assert!(capture.stop(&mut runtime, Instant::now() + Duration::from_secs(2)));
 //! ```
 
@@ -29,7 +33,7 @@ use std::sync::{
   atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
-use tg_core_input::{InputBackendStatus, KeyEvent};
+use tg_core_input::{FunnelInputEvent, InputBackendStatus, KeyEvent, MouseButton, Sequenced};
 use tg_service_async::{
   AsyncRuntime, ManagedThreadId, ManagedThreadPolicy, StopSignal, WakeChannel, WakeHandle,
 };
@@ -38,8 +42,8 @@ use tg_service_terminal::{
 };
 
 pub use global::GlobalHookPolicy;
+use global::HookMode;
 use stream::Stream;
-pub use tg_core_input::CapturedInputEvent;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 // The native library owns one process-wide callback and cannot interrupt listen().
@@ -63,6 +67,8 @@ pub enum CaptureReport {
   Terminal(TerminalEvent),
   /// A mapped physical key from the optional global listener.
   GlobalKey(KeyEvent),
+  /// A side-button edge without independent terminal coordinates.
+  GlobalMouseButton { button: MouseButton, pressed: bool },
   /// The listener exited and terminal physical input must resume.
   HookFailed(String),
 }
@@ -88,6 +94,7 @@ impl Shared {
     match report {
       CaptureReport::Terminal(event) => stream.terminal(event),
       CaptureReport::GlobalKey(key) => stream.global_key(key),
+      CaptureReport::GlobalMouseButton { button, pressed } => stream.global_button(button, pressed),
       CaptureReport::HookFailed(reason) => {
         stream.hook_failed(reason.clone());
         let _ = self.errors.try_send(InputCaptureError(reason));
@@ -113,7 +120,7 @@ impl InputCaptureService {
   /// ```rust
   /// use tg_service_input_capture::InputCaptureService;
   /// let capture = InputCaptureService::new(Default::default());
-  /// assert!(capture.drain_events().is_empty());
+  /// assert!(capture.drain_funnel_events().is_empty());
   /// assert!(capture.drain_errors().is_empty());
   /// assert_eq!(capture.backend_status().generation, 0);
   /// ```
@@ -172,7 +179,9 @@ impl InputCaptureService {
     keyboard: KeyboardEnhancementStatus,
     policy: GlobalHookPolicy,
   ) -> bool {
-    let hook = policy.resolve(std::env::consts::OS, |name| std::env::var(name).ok());
+    let hook = policy.resolve(keyboard, std::env::consts::OS, |name| {
+      std::env::var(name).ok()
+    });
     if !self.start_reader(runtime, keyboard, hook, move |timeout| {
       reader
         .poll_event(timeout)
@@ -180,13 +189,13 @@ impl InputCaptureService {
     }) {
       return false;
     }
-    if hook.is_ok() {
+    if let Ok(mode) = hook {
       let shared = Arc::downgrade(&self.shared);
       self.hook = Some(runtime.spawn_managed_thread(
         "tg-input-global-key",
         ManagedThreadPolicy::Detached,
         move |stop, _| {
-          listen_global(shared, stop);
+          listen_global(shared, stop, mode);
         },
       ));
     }
@@ -200,7 +209,7 @@ impl InputCaptureService {
   ///
   /// * `runtime` - The owner of the joinable source thread.
   /// * `keyboard` - The simulated keyboard negotiation outcome.
-  /// * `hook_enabled` - Whether to accept injected global reports.
+  /// * `hook_enabled` - Whether to simulate a full keyboard and side-button hook.
   /// * `read` - Return at most one report within the supplied timeout, or `Ok(None)` on idle.
   ///
   /// # Panics
@@ -216,7 +225,9 @@ impl InputCaptureService {
     self.start_reader(
       runtime,
       keyboard,
-      hook_enabled.then_some(()).ok_or("Injected hook disabled"),
+      hook_enabled
+        .then_some(HookMode::Full)
+        .ok_or("Injected hook disabled"),
       read,
     )
   }
@@ -225,7 +236,7 @@ impl InputCaptureService {
     &mut self,
     runtime: &mut AsyncRuntime<E>,
     keyboard: KeyboardEnhancementStatus,
-    hook: Result<(), &'static str>,
+    hook: Result<HookMode, &'static str>,
     read: impl FnMut(Duration) -> io::Result<Option<CaptureReport>> + Send + 'static,
   ) -> bool {
     if self.reader.is_some() {
@@ -279,9 +290,19 @@ impl InputCaptureService {
     self.shared.lock().status.clone()
   }
 
-  /// Drain the ordered event stream, including retained overflow.
-  pub fn drain_events(&self) -> Vec<CapturedInputEvent> {
-    self.shared.lock().drain()
+  /// Enable or suppress all pointer delivery. Pointer delivery starts enabled.
+  pub fn set_pointer_enabled(&self, enabled: bool) {
+    self.shared.lock().set_pointer_enabled(enabled);
+  }
+
+  /// Limit enabled pointer input to terminal clicks and scrolling on basic terminals.
+  pub fn set_basic_clicks_only(&self, basic: bool) {
+    self.shared.lock().set_basic_clicks_only(basic);
+  }
+
+  /// Consume ordered funnel input, including retained overflow.
+  pub fn drain_funnel_events(&self) -> Vec<Sequenced<FunnelInputEvent>> {
+    self.shared.lock().drain_funnel()
   }
 
   /// Drain pending diagnostics without consuming input. The queue retains up to 64 errors.
@@ -332,27 +353,27 @@ impl InputCaptureService {
   }
 }
 
-fn listen_global(shared: Weak<Shared>, stop: StopSignal) {
+fn listen_global(shared: Weak<Shared>, stop: StopSignal, mode: HookMode) {
   if stop.is_stopped() {
     return;
   }
   let reason = if HOOK_TAKEN.swap(true, Ordering::AcqRel) {
-    "Global keyboard listener already in use".to_owned()
+    "Global input listener already in use".to_owned()
   } else {
     let callback = shared.clone();
     let signal = stop.clone();
     let result = rdev::listen(move |event| {
       if !signal.is_stopped()
-        && let Some(key) = global::key_event_from_rdev(event)
+        && let Some(report) = global::report(event.event_type, mode)
         && let Some(shared) = callback.upgrade()
       {
-        shared.deliver(&signal, CaptureReport::GlobalKey(key));
+        shared.deliver(&signal, report);
       }
     });
     HOOK_TAKEN.store(false, Ordering::Release);
     match result {
-      Ok(()) => "Global keyboard listener exited".to_owned(),
-      Err(error) => format!("Global keyboard listener failed: {error:?}"),
+      Ok(()) => "Global input listener exited".to_owned(),
+      Err(error) => format!("Global input listener failed: {error:?}"),
     }
   };
   if let Some(shared) = shared.upgrade() {
@@ -392,16 +413,22 @@ mod tests {
     input
       .shared
       .lock()
-      .begin(KeyboardEnhancementStatus::WindowsNative, Ok(()));
+      .begin(KeyboardEnhancementStatus::WindowsNative, Ok(HookMode::Full));
     let keys =
       [KeyEventKind::Press, KeyEventKind::Release].map(|kind| KeyEvent { key: Key::A, kind });
     for event in keys {
       input.shared.lock().global_key(event);
     }
-    assert_eq!(
-      &input.drain_events()[2..],
-      keys.map(CapturedInputEvent::Key)
-    );
+    let drained = input.drain_funnel_events();
+    assert_eq!(drained.len(), 4);
+    assert!(matches!(
+      drained[2].event,
+      FunnelInputEvent::Key(key) if key.key == Key::A && key.kind == tg_core_input::KeyTransitionKind::Press
+    ));
+    assert!(matches!(
+      drained[3].event,
+      FunnelInputEvent::Key(key) if key.key == Key::A && key.kind == tg_core_input::KeyTransitionKind::Release
+    ));
     assert_eq!(runtime.poll_events().len(), 2048);
   }
 
@@ -425,7 +452,7 @@ mod tests {
       }
     ));
     ready.recv_timeout(Duration::from_secs(2)).unwrap();
-    capture.drain_events();
+    capture.drain_funnel_events();
     assert!(!capture.stop(&mut runtime, Instant::now()));
     assert!(terminal.take_event_reader().is_none());
     capture.defer_terminal_restore(std::mem::take(&mut terminal));
@@ -440,7 +467,7 @@ mod tests {
     assert!(capture.stop(&mut runtime, Instant::now() + Duration::from_secs(2)));
     assert!(capture.late_restore.upgrade().is_none());
     assert!(terminal.take_event_reader().is_some());
-    assert!(capture.drain_events().is_empty());
+    assert!(capture.drain_funnel_events().is_empty());
     assert!(capture.stop(&mut runtime, Instant::now()));
   }
 }

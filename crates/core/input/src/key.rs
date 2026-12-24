@@ -265,6 +265,10 @@ pub struct KeyBinding {
 pub enum InputEventType {
   /// The keyboard setting for input event type.
   Keyboard,
+  /// A pointer-button input event.
+  Pointer,
+  /// An action pattern combines keyboard and pointer inputs.
+  Mixed,
 }
 
 /// An action name and input state produced by a matching key binding.

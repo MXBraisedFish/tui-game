@@ -190,8 +190,10 @@ impl FramePresenter {
       if active_style.is_some_and(|style| style != TextStyle::default()) {
         output.queue(ResetColor)?;
       }
+      // Any cell write moves the terminal cursor, so re-anchor `final_cursor` for IME/cursor
+      // placement while keeping 0-byte no-op frames untouched.
       if let Some((x, y)) = final_cursor
-        && (full_redraw || self.previous_cursor != final_cursor)
+        && (full_redraw || !output.is_empty() || self.previous_cursor != final_cursor)
       {
         output.queue(MoveTo(x, y))?;
       }
@@ -752,6 +754,63 @@ mod tests {
   }
 
   #[test]
+  fn partial_redraw_reanchors_unchanged_final_cursor() {
+    let mut presenter = FramePresenter::new();
+    let mut frame = ComposedFrame::new(4, 2);
+    for (x, ch) in "AB  ".chars().enumerate() {
+      frame.set(
+        x as u16,
+        0,
+        ComposedCell::Text(CanvasCell::styled(ch.to_string(), TextStyle::default())),
+      );
+    }
+    for (x, ch) in "FPS1".chars().enumerate() {
+      frame.set(
+        x as u16,
+        1,
+        ComposedCell::Text(CanvasCell::styled(ch.to_string(), TextStyle::default())),
+      );
+    }
+
+    let cursor = Some((2, 0));
+    let mut first_writer = TrackingWriter::default();
+    presenter
+      .present_to_writer(&frame, &mut first_writer, false, cursor, true, None)
+      .unwrap();
+    assert!(first_writer.bytes.ends_with(b"\x1b[1;3H"));
+
+    // Modify only row 1 (e.g., footer FPS update) while keeping `final_cursor` unchanged.
+    frame.set(
+      3,
+      1,
+      ComposedCell::Text(CanvasCell::styled("2", TextStyle::default())),
+    );
+    let dirty_row_1 = [1u64 << 1];
+    let mut partial_writer = TrackingWriter::default();
+    presenter
+      .present_to_writer(
+        &frame,
+        &mut partial_writer,
+        false,
+        cursor,
+        true,
+        Some(&dirty_row_1),
+      )
+      .unwrap();
+    assert!(!partial_writer.bytes.is_empty());
+    assert!(partial_writer.bytes.ends_with(b"\x1b[1;3H"));
+
+    // A subsequent identical frame with unchanged `final_cursor` must remain a 0-byte no-op.
+    let mut noop_writer = TrackingWriter::default();
+    presenter
+      .present_to_writer(&frame, &mut noop_writer, false, cursor, true, Some(&[0u64]))
+      .unwrap();
+    assert!(noop_writer.bytes.is_empty());
+    assert_eq!(noop_writer.writes, 0);
+    assert_eq!(noop_writer.flushes, 0);
+  }
+
+  #[test]
   fn merged_frame_write_handles_short_writes() {
     let mut presenter = FramePresenter::new();
     let frame = text_frame("AB");
@@ -845,7 +904,9 @@ mod tests {
       .unwrap();
 
     assert_eq!(static_writer.bytes, b"\x1b[1;2H");
-    assert_eq!(local_writer.bytes, b"\x1b[1;2H\x1b[0mC");
+    // Writing 'C' at (1, 0) advances the terminal cursor to (2, 0), so `final_cursor` must be
+    // re-anchored to (1, 0) after the local cell update.
+    assert_eq!(local_writer.bytes, b"\x1b[1;2H\x1b[0mC\x1b[1;2H");
     assert_eq!(full_writer.bytes, b"\x1b[1;1H\x1b[0mAC\x1b[1;2H");
     assert_eq!(
       [
@@ -853,7 +914,7 @@ mod tests {
         local_writer.bytes.len(),
         full_writer.bytes.len(),
       ],
-      [6, 11, 18]
+      [6, 17, 18]
     );
   }
 

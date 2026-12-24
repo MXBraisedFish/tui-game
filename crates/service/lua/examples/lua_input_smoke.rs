@@ -10,8 +10,13 @@ use std::{
   path::PathBuf,
   time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tg_core_input::{FocusEvent, Key, KeyBinding, KeyEvent, KeyEventKind, SystemEvent, key_token};
-use tg_service_input::{InputNotification, InputService};
+use tg_core_input::{
+  ActionBinding, ActionScope, EventSeq, FunnelInputEvent, InputBackendKind, InputTrigger, Key,
+  KeyState, KeyTransition, KeyTransitionKind, ModifiersState, Sequenced, TextInputEvent,
+  TriggerPattern, WindowEvent, key_token,
+};
+use tg_service_action::ActionService;
+use tg_service_input::{InputFrameEvent, InputService};
 use tg_service_layout::Size;
 use tg_service_lua::{
   LuaEventBroker, LuaEventData, LuaEventRoute, LuaHostCommand, LuaService, LuaSession,
@@ -23,6 +28,39 @@ impl Drop for Deployment {
   fn drop(&mut self) {
     let _ = fs::remove_dir_all(&self.0);
   }
+}
+
+fn push(input: &mut InputService, seq: &mut u64, event: FunnelInputEvent) {
+  *seq += 1;
+  input.push_funnel_event(Sequenced {
+    seq: EventSeq(*seq),
+    event,
+  });
+}
+
+fn key_event(key: Key, kind: KeyTransitionKind) -> FunnelInputEvent {
+  FunnelInputEvent::Key(KeyTransition {
+    key,
+    kind,
+    modifiers: ModifiersState::default(),
+    source: InputBackendKind::Mock,
+    synthetic: false,
+  })
+}
+
+fn sync_actions(input: &InputService, actions: &mut ActionService) {
+  actions.begin_frame();
+  if input.backend_generation_changed_in_frame() {
+    actions.on_backend_generation_changed();
+  }
+  if input.focus_lost_in_frame() {
+    actions.on_focus_lost();
+  }
+  for &trigger in input.unfocused_trigger_releases() {
+    actions.on_trigger_released_while_unfocused(trigger);
+  }
+  actions.apply_transitions(input.trigger_transitions());
+  actions.advance_held();
 }
 
 fn main() {
@@ -101,34 +139,50 @@ fn main() {
   let mut broker = LuaEventBroker::new();
   broker.synchronize_sessions(Some(token), None);
   let mut input = InputService::new();
-  let binding = |action: &str, key, priority| KeyBinding {
+  let mut actions = ActionService::new();
+  let mut seq = 0u64;
+  let binding = |action: &str, key, priority| ActionBinding {
     action: action.into(),
-    pattern: tg_core_input::KeyPattern::Single(key),
+    pattern: TriggerPattern::single(InputTrigger::Key(key)),
     priority,
   };
-  input.load_key_bindings(vec![
-    binding("pause", Key::Esc, 0),
-    binding("exit", Key::Esc, 10),
-  ]);
-  input.load_system_key_bindings(vec![binding("host", Key::Esc, 0)]);
+  actions.set_bindings(
+    ActionScope::Page,
+    vec![binding("pause", Key::Esc, 0), binding("exit", Key::Esc, 10)],
+  );
+  actions.set_bindings(ActionScope::System, vec![binding("host", Key::Esc, 0)]);
+
   input.begin_frame();
-  input.queue_key_event(KeyEvent {
-    key: Key::Esc,
-    kind: KeyEventKind::Press,
-  });
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Esc, KeyTransitionKind::Press),
+  );
   input.poll();
-  route(&input, &mut session, &mut broker, token, 1);
+  sync_actions(&input, &mut actions);
+  route(&input, &actions, &mut session, &mut broker, token, 1);
   deliver(&mut session, &mut broker);
+
   input.begin_frame();
   input.poll();
-  route(&input, &mut session, &mut broker, token, 2);
+  sync_actions(&input, &mut actions);
+  route(&input, &actions, &mut session, &mut broker, token, 2);
   deliver(&mut session, &mut broker);
+
   input.begin_frame();
   input.poll();
-  assert!(input.notifications().is_empty());
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
+  sync_actions(&input, &mut actions);
+  assert!(input.frame_events().is_empty());
+  assert!(actions.events().is_empty());
+
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+  );
   input.poll();
-  route(&input, &mut session, &mut broker, token, 3);
+  sync_actions(&input, &mut actions);
+  route(&input, &actions, &mut session, &mut broker, token, 3);
   deliver(&mut session, &mut broker);
   assert_eq!(
     session.save_game().unwrap().unwrap()["seen"],
@@ -145,41 +199,60 @@ fn main() {
       "focus:false"
     ])
   );
+
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-  input.queue_key_event(KeyEvent {
-    key: Key::Esc,
-    kind: KeyEventKind::Press,
-  });
-  input.poll();
-  assert_eq!(
-    input.notifications(),
-    [InputNotification::Focus { gained: true }]
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
   );
-  input.queue_key_event(KeyEvent {
-    key: Key::Esc,
-    kind: KeyEventKind::Release,
-  });
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Esc, KeyTransitionKind::Press),
+  );
   input.poll();
-  input.load_key_bindings(vec![
-    binding("exit", Key::Esc, 10),
-    binding("pause", Key::Space, 0),
-  ]);
-  input.begin_frame();
-  input.queue_key_event(KeyEvent {
-    key: Key::Space,
-    kind: KeyEventKind::Press,
-  });
-  input.poll();
+  sync_actions(&input, &mut actions);
+  assert_eq!(input.frame_events().len(), 1);
   assert_eq!(
-    input
-      .collect_action_events()
+    input.frame_events()[0].event,
+    InputFrameEvent::Window(WindowEvent::FocusChanged { focused: true })
+  );
+  assert!(actions.events().is_empty());
+
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Esc, KeyTransitionKind::Release),
+  );
+  input.poll();
+  sync_actions(&input, &mut actions);
+  actions.set_bindings(
+    ActionScope::Page,
+    vec![
+      binding("exit", Key::Esc, 10),
+      binding("pause", Key::Space, 0),
+    ],
+  );
+
+  input.begin_frame();
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Space, KeyTransitionKind::Press),
+  );
+  input.poll();
+  sync_actions(&input, &mut actions);
+  assert_eq!(
+    actions
+      .events()
       .iter()
+      .filter(|e| e.scope == ActionScope::Page)
       .map(|e| e.action.as_str())
       .collect::<Vec<_>>(),
     ["pause"]
   );
-  route(&input, &mut session, &mut broker, token, 4);
+  route(&input, &actions, &mut session, &mut broker, token, 4);
   // An undelivered press must not create an orphan release at an overlay boundary.
   assert!(session.focus_lost_input().is_empty());
   broker.clear_pending_interactive(LuaSessionKind::Game);
@@ -195,47 +268,70 @@ fn main() {
     )
     .unwrap();
   deliver(&mut session, &mut broker);
+
   input.begin_frame();
-  input.queue_key_event(KeyEvent {
-    key: Key::Space,
-    kind: KeyEventKind::Release,
-  });
-  input.queue_key_event(KeyEvent {
-    key: Key::Esc,
-    kind: KeyEventKind::Press,
-  });
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Space, KeyTransitionKind::Release),
+  );
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Esc, KeyTransitionKind::Press),
+  );
   input.poll();
-  route(&input, &mut session, &mut broker, token, 5);
+  sync_actions(&input, &mut actions);
+  route(&input, &actions, &mut session, &mut broker, token, 5);
   deliver(&mut session, &mut broker);
   let before_focus = session.save_game().unwrap().unwrap()["seen"]
     .as_array()
     .unwrap()
     .len();
+
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+  );
   input.poll();
-  route(&input, &mut session, &mut broker, token, 6);
+  sync_actions(&input, &mut actions);
+  route(&input, &actions, &mut session, &mut broker, token, 6);
   deliver(&mut session, &mut broker);
   let saved = session.save_game().unwrap().unwrap();
   assert_eq!(
     &saved["seen"].as_array().unwrap()[before_focus..],
     &[serde_json::json!("focus:false")]
   );
+
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-  input.poll();
-  assert!(input.notifications().is_empty());
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-  input.queue_key_event(KeyEvent {
-    key: Key::Esc,
-    kind: KeyEventKind::Press,
-  });
-  input.poll();
-  assert_eq!(
-    input.notifications(),
-    [InputNotification::Focus { gained: true }]
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
   );
-  route(&input, &mut session, &mut broker, token, 7);
+  input.poll();
+  sync_actions(&input, &mut actions);
+  assert!(input.frame_events().is_empty());
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
+  );
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Esc, KeyTransitionKind::Press),
+  );
+  input.poll();
+  sync_actions(&input, &mut actions);
+  assert_eq!(input.frame_events().len(), 1);
+  assert_eq!(
+    input.frame_events()[0].event,
+    InputFrameEvent::Window(WindowEvent::FocusChanged { focused: true })
+  );
+  route(&input, &actions, &mut session, &mut broker, token, 7);
   deliver(&mut session, &mut broker);
   broker
     .push_system(
@@ -247,26 +343,36 @@ fn main() {
     )
     .unwrap();
   deliver(&mut session, &mut broker);
+
   input.begin_frame();
-  input.queue_key_event(KeyEvent {
-    key: Key::Esc,
-    kind: KeyEventKind::Release,
-  });
-  input.queue_key_event(KeyEvent {
-    key: Key::Esc,
-    kind: KeyEventKind::Press,
-  });
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Esc, KeyTransitionKind::Release),
+  );
+  push(
+    &mut input,
+    &mut seq,
+    key_event(Key::Esc, KeyTransitionKind::Press),
+  );
   input.poll();
-  route(&input, &mut session, &mut broker, token, 8);
+  sync_actions(&input, &mut actions);
+  route(&input, &actions, &mut session, &mut broker, token, 8);
   deliver(&mut session, &mut broker);
   let before_focus = session.save_game().unwrap().unwrap()["seen"]
     .as_array()
     .unwrap()
     .len();
+
   input.begin_frame();
-  input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
+  push(
+    &mut input,
+    &mut seq,
+    FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+  );
   input.poll();
-  route(&input, &mut session, &mut broker, token, 9);
+  sync_actions(&input, &mut actions);
+  route(&input, &actions, &mut session, &mut broker, token, 9);
   deliver(&mut session, &mut broker);
   let saved = session.save_game().unwrap().unwrap();
   assert_eq!(
@@ -277,6 +383,7 @@ fn main() {
       serde_json::json!("focus:false"),
     ]
   );
+
   for (index, enabled) in [true, false].into_iter().enumerate() {
     let frame = 10 + index as u64 * 3;
     broker
@@ -290,17 +397,24 @@ fn main() {
       .unwrap();
     deliver(&mut session, &mut broker);
     input.begin_frame();
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-    input.queue_key_event(KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Release,
-    });
-    input.queue_key_event(KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Press,
-    });
+    push(
+      &mut input,
+      &mut seq,
+      FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
+    );
+    push(
+      &mut input,
+      &mut seq,
+      key_event(Key::Esc, KeyTransitionKind::Release),
+    );
+    push(
+      &mut input,
+      &mut seq,
+      key_event(Key::Esc, KeyTransitionKind::Press),
+    );
     input.poll();
-    route(&input, &mut session, &mut broker, token, frame);
+    sync_actions(&input, &mut actions);
+    route(&input, &actions, &mut session, &mut broker, token, frame);
     deliver(&mut session, &mut broker);
     let before_overlay = session.save_game().unwrap().unwrap()["seen"]
       .as_array()
@@ -333,6 +447,7 @@ fn main() {
     );
     input.begin_frame();
     input.poll();
+    sync_actions(&input, &mut actions);
     broker
       .push_system(frame + 2, LuaEventData::Overlay { started: false })
       .unwrap();
@@ -348,47 +463,79 @@ fn main() {
     );
     input.begin_frame();
     input.poll();
-    assert!(input.notifications().is_empty());
+    sync_actions(&input, &mut actions);
+    assert!(input.frame_events().is_empty());
+    assert!(actions.events().is_empty());
   }
   println!(
     "Lua input ok: shared bindings, idempotent subscriptions, optional focus and overlay releases, fresh input after recovery"
   );
 }
 
-/// Queue keyboard transitions under the current session subscriptions.
+/// Queue keyboard and page action transitions under the current session subscriptions.
 ///
 /// # Arguments
 ///
-/// * `input` - The ordered physical input journal.
+/// * `input` - The pure physical input state machine.
+/// * `actions` - The scoped action resolver synced from `input`.
 /// * `session` - The script receiving game input.
 /// * `broker` - The bounded session event queue.
 /// * `token` - The owner of this input batch.
 /// * `frame` - The host frame capturing the transitions.
 fn route(
   input: &InputService,
+  actions: &ActionService,
   session: &mut LuaSession,
   broker: &mut LuaEventBroker,
   token: LuaSessionToken,
   frame: u64,
 ) {
-  for notification in input.notifications() {
-    let data = match notification {
-      InputNotification::TerminalKey(_) => continue,
-      InputNotification::Text { text } => LuaEventData::Input { text: text.clone() },
-      InputNotification::Key { key, state } => LuaEventData::Key {
-        key: key_token(*key),
-        state: (*state).into(),
-      },
-      InputNotification::Action {
-        event,
-        system: false,
-      } => LuaEventData::Action {
-        action: event.action.clone(),
-        state: event.state.into(),
-      },
-      InputNotification::Action { system: true, .. } => continue,
-      InputNotification::Focus { gained } => {
-        if !gained {
+  let mut pending_page_actions: std::collections::VecDeque<_> = actions
+    .events()
+    .iter()
+    .filter(|event| event.scope == ActionScope::Page)
+    .cloned()
+    .collect();
+
+  let push_input = |data: LuaEventData, session: &LuaSession, broker: &mut LuaEventBroker| {
+    if let Some(generation) = session.input_generation(&data) {
+      broker
+        .push_owned(token, frame, data, LuaEventRoute::Input { generation })
+        .unwrap();
+    }
+  };
+
+  for sequenced in input.frame_events() {
+    match &sequenced.event {
+      InputFrameEvent::Text(TextInputEvent::Commit { text, .. }) => {
+        push_input(LuaEventData::Input { text: text.clone() }, session, broker);
+      }
+      InputFrameEvent::Key { key, state, .. } => {
+        push_input(
+          LuaEventData::Key {
+            key: key_token(*key),
+            state: (*state).into(),
+          },
+          session,
+          broker,
+        );
+      }
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused }) => {
+        if !focused {
+          while let Some(action) = pending_page_actions.front() {
+            if action.state != KeyState::Released {
+              break;
+            }
+            let action = pending_page_actions.pop_front().unwrap();
+            push_input(
+              LuaEventData::Action {
+                action: action.action,
+                state: action.state.into(),
+              },
+              session,
+              broker,
+            );
+          }
           for data in session.focus_lost_input() {
             broker
               .push_owned(token, frame, data, LuaEventRoute::InputRelease)
@@ -397,17 +544,24 @@ fn route(
           broker.clear_pending_interactive(LuaSessionKind::Game);
         }
         broker
-          .push_system(frame, LuaEventData::Focus { gained: *gained })
+          .push_system(frame, LuaEventData::Focus { gained: *focused })
           .unwrap();
-        continue;
       }
-    };
-    let Some(generation) = session.input_generation(&data) else {
-      continue;
-    };
-    broker
-      .push_owned(token, frame, data, LuaEventRoute::Input { generation })
-      .unwrap();
+      InputFrameEvent::Text(TextInputEvent::Edit(_))
+      | InputFrameEvent::Pointer(_)
+      | InputFrameEvent::Window(WindowEvent::Resized { .. } | WindowEvent::BackendChanged(_)) => {}
+    }
+  }
+
+  for action in pending_page_actions {
+    push_input(
+      LuaEventData::Action {
+        action: action.action,
+        state: action.state.into(),
+      },
+      session,
+      broker,
+    );
   }
 }
 

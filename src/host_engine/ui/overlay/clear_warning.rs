@@ -5,9 +5,9 @@ use std::{path::PathBuf, time::Duration};
 use crate::host_engine::services::text_layout::TextWrapMode;
 use crate::host_engine::services::{
   ActionMapEntry, DrawTextParams, HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaService,
-  I18nService, InputService, Key, KeyEventKind, LayerId, LayerService, LayoutService, MouseButton,
-  Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner, UiEvent,
-  UiObjectPool, UiObjectPoolOwner,
+  I18nService, InputService, Key, KeyTransitionKind, LayerId, LayerService, LayoutService,
+  MouseButton, Rect, RenderService, RichTextParams, RuntimeObjectPool, RuntimeObjectPoolOwner,
+  UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
 const CONFIRM_DELAY: Duration = Duration::from_secs(3);
@@ -109,7 +109,7 @@ impl ClearWarningUi {
   /// Consume raw key transitions for the active capture or confirmation interaction.
   pub fn handle_raw_key_events(&self, input: &mut InputService) -> Option<ClearWarningCommand> {
     for event in input.take_raw_key_events() {
-      if event.kind != KeyEventKind::Press {
+      if event.kind != KeyTransitionKind::Press {
         continue;
       }
       match event.key {
@@ -382,7 +382,22 @@ fn display_path(path: &std::path::Path) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::host_engine::services::KeyEvent;
+  use crate::host_engine::services::{
+    EventSeq, FunnelInputEvent, InputBackendKind, KeyTransition, ModifiersState, Sequenced,
+  };
+
+  fn push_key(input: &mut InputService, seq: u64, key: Key, kind: KeyTransitionKind) {
+    input.push_funnel_event(Sequenced {
+      seq: EventSeq(seq),
+      event: FunnelInputEvent::Key(KeyTransition {
+        key,
+        kind,
+        modifiers: ModifiersState::default(),
+        source: InputBackendKind::Mock,
+        synthetic: false,
+      }),
+    });
+  }
 
   #[test]
   fn countdown_blocks_confirm_until_ready_and_allows_same_frame_cancel() {
@@ -413,21 +428,12 @@ mod tests {
     // Pressing 1 during countdown does not confirm, and a following Esc in the same frame still cancels.
     let mut input = InputService::new();
     input.enable_raw_key_capture();
-    input.queue_key_event(KeyEvent {
-      key: Key::Num(1),
-      kind: KeyEventKind::Press,
-    });
+    push_key(&mut input, 1, Key::Num(1), KeyTransitionKind::Press);
     input.poll();
     assert_eq!(ui.handle_raw_key_events(&mut input), None);
 
-    input.queue_key_event(KeyEvent {
-      key: Key::Num(1),
-      kind: KeyEventKind::Press,
-    });
-    input.queue_key_event(KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Press,
-    });
+    push_key(&mut input, 2, Key::Num(1), KeyTransitionKind::Press);
+    push_key(&mut input, 3, Key::Esc, KeyTransitionKind::Press);
     input.poll();
     assert_eq!(
       ui.handle_raw_key_events(&mut input),
@@ -435,10 +441,7 @@ mod tests {
     );
 
     // Release events are ignored.
-    input.queue_key_event(KeyEvent {
-      key: Key::Esc,
-      kind: KeyEventKind::Release,
-    });
+    push_key(&mut input, 4, Key::Esc, KeyTransitionKind::Release);
     input.poll();
     assert_eq!(ui.handle_raw_key_events(&mut input), None);
 
@@ -453,10 +456,7 @@ mod tests {
       })),
       Some(ClearWarningCommand::Confirm)
     );
-    input.queue_key_event(KeyEvent {
-      key: Key::Numpad(1),
-      kind: KeyEventKind::Press,
-    });
+    push_key(&mut input, 5, Key::Numpad(1), KeyTransitionKind::Press);
     input.poll();
     assert_eq!(
       ui.handle_raw_key_events(&mut input),

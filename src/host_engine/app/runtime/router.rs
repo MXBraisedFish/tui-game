@@ -2,8 +2,7 @@
 
 use super::*;
 use crate::host_engine::services::{
-  HitAreaEvent, KeyState, MouseEvent, SystemEvent, TerminalKeyCode, UiEvent, UiObjectPool,
-  UiObjectPoolOwner,
+  HitAreaEvent, KeyState, MouseEvent, UiEvent, UiObjectPool, UiObjectPoolOwner,
 };
 
 /// Deliver terminal text-editing events to the current page's owned input pool.
@@ -12,10 +11,17 @@ pub(super) fn route_text_input_events(
   world: &mut RuntimeWorld,
   sessions: &mut HostSessionHost,
 ) {
-  for event in services.input.drain_system_events() {
-    match event {
-      SystemEvent::TerminalKey(key) => {
+  for sequenced in services.input.frame_events().to_vec() {
+    match sequenced.event {
+      InputFrameEvent::Text(FunnelTextInputEvent::Commit { text, .. }) => {
         if let Some(objects) = sessions.active_page_pool_mut(world) {
+          services.text_input.insert_text(objects, &text);
+        }
+      }
+      InputFrameEvent::Text(FunnelTextInputEvent::Edit(command)) => {
+        if let Some(key) = edit_command_to_legacy_terminal_key(command)
+          && let Some(objects) = sessions.active_page_pool_mut(world)
+        {
           services.text_input.route_terminal_key(
             objects,
             &mut services.clipboard.borrow_mut(),
@@ -23,10 +29,12 @@ pub(super) fn route_text_input_events(
           );
         }
       }
-      SystemEvent::Mouse(mouse) => {
-        route_component_mouse(services, world, sessions, mouse);
+      InputFrameEvent::Pointer(pointer) => {
+        if let Some(mouse) = pointer_event_to_legacy_mouse(pointer) {
+          route_component_mouse(services, world, sessions, mouse);
+        }
       }
-      SystemEvent::Focus(focus) if !focus.gained => {
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         if let Some(objects) = sessions.active_page_pool_mut(world) {
           services.hit_area.focus_lost(objects);
         }
@@ -42,13 +50,15 @@ pub(super) fn route_input_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
   sessions: &mut HostSessionHost,
+  overlay_actions: Vec<InputActionEvent>,
+  page_actions: Vec<InputActionEvent>,
 ) {
   if world.state.current_overlay_kind().is_some() {
     world.navigation_repeat.clear();
     match world.state.current_overlay_kind() {
       Some(OverlayKind::WindowSizeWarning) => {
         if let Some(ui) = sessions.window_size.as_mut() {
-          route_window_size_overlay_events(services, world, ui);
+          route_window_size_overlay_events(services, world, ui, overlay_actions);
         }
       }
       Some(OverlayKind::ClearWarning) => {
@@ -65,11 +75,11 @@ pub(super) fn route_input_events(
       }
       Some(OverlayKind::CoverContinue) => {
         if let Some(ui) = sessions.cover_continue.as_mut() {
-          route_cover_continue_overlay_events(services, world, ui);
+          route_cover_continue_overlay_events(services, world, ui, overlay_actions);
         }
       }
       Some(OverlayKind::ExportSettings) => {
-        route_export_settings_overlay_events(services, world, sessions);
+        route_export_settings_overlay_events(services, world, sessions, overlay_actions);
       }
       _ => {}
     }
@@ -81,10 +91,15 @@ pub(super) fn route_input_events(
     world.state.current_ui_kind(),
     world.state.current_overlay_kind(),
   );
-  while let Some(event) = services.input.next_action_event() {
-    world
-      .navigation_repeat
-      .observe(input_owner.0, &event, &services.input, Instant::now());
+  let was_text_active = services.text_input.is_active();
+  for event in page_actions {
+    world.navigation_repeat.observe(
+      input_owner.0,
+      &event,
+      &services.input,
+      &services.actions,
+      Instant::now(),
+    );
     if handle_host_key_action(event.action.as_str(), event.state, world) {
       if world.is_stopped() {
         break;
@@ -93,6 +108,10 @@ pub(super) fn route_input_events(
     }
     route_input_event(&UiEvent::Action(event), services, world, sessions);
     route_component_events(services, world, sessions);
+    if !was_text_active && services.text_input.is_active() {
+      services.input.set_text_input_active(true);
+      services.input.suppress_text_for_current_frame();
+    }
 
     if world.is_stopped()
       || input_owner
@@ -103,6 +122,7 @@ pub(super) fn route_input_events(
     {
       world.navigation_repeat.clear();
       services.input.clear();
+      services.actions.clear_pending();
       sessions.sync_sessions(world, services);
       return;
     }
@@ -116,9 +136,12 @@ pub(super) fn route_input_events(
         .map(|ui| ui.compute_positions(&services.layout, &services.i18n))
     })
     .flatten();
-  for event in services.input.drain_system_events() {
-    match event {
-      SystemEvent::Mouse(mouse) => {
+  for sequenced in services.input.frame_events().to_vec() {
+    match sequenced.event {
+      InputFrameEvent::Pointer(pointer) => {
+        let Some(mouse) = pointer_event_to_legacy_mouse(pointer) else {
+          continue;
+        };
         if matches!(
           mouse.kind,
           crate::host_engine::services::MouseEventKind::Press
@@ -137,7 +160,7 @@ pub(super) fn route_input_events(
           route_terminal_check_mouse_event(&mouse, positions, services, world, ui);
         }
       }
-      SystemEvent::Focus(focus) if !focus.gained => {
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         world.navigation_repeat.clear();
         if let Some(pool) = sessions.active_page_pool_mut(world) {
           services.hit_area.focus_lost(pool);
@@ -155,16 +178,19 @@ pub(super) fn route_input_events(
     {
       world.navigation_repeat.clear();
       services.input.clear();
+      services.actions.clear_pending();
       sessions.sync_sessions(world, services);
       return;
     }
   }
   if !services.text_input.is_active()
     && !services.input.is_raw_key_capture_enabled()
-    && let Some(event) =
-      world
-        .navigation_repeat
-        .next(input_owner.0, &services.input, Instant::now())
+    && let Some(event) = world.navigation_repeat.next(
+      input_owner.0,
+      &services.input,
+      &services.actions,
+      Instant::now(),
+    )
   {
     route_input_event(&UiEvent::Action(event), services, world, sessions);
     route_component_events(services, world, sessions);
@@ -290,8 +316,9 @@ fn route_window_size_overlay_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
   window_size_ui: &mut WindowSizeWarningUi,
+  overlay_actions: Vec<InputActionEvent>,
 ) {
-  while let Some(event) = services.input.next_action_event() {
+  for event in overlay_actions {
     if handle_host_key_action(event.action.as_str(), event.state, world) {
       if world.is_stopped() {
         break;
@@ -305,17 +332,19 @@ fn route_window_size_overlay_events(
       break;
     }
   }
-  for sys_event in services.input.drain_system_events() {
-    match sys_event {
-      SystemEvent::Mouse(mouse) => {
-        services.hit_area.route_mouse_event(
-          window_size_ui.objects_mut(),
-          &mut services.text_input,
-          &services.layers,
-          mouse,
-        );
+  for sequenced in services.input.frame_events().to_vec() {
+    match sequenced.event {
+      InputFrameEvent::Pointer(pointer) => {
+        if let Some(mouse) = pointer_event_to_legacy_mouse(pointer) {
+          services.hit_area.route_mouse_event(
+            window_size_ui.objects_mut(),
+            &mut services.text_input,
+            &services.layers,
+            mouse,
+          );
+        }
       }
-      SystemEvent::Focus(focus) if !focus.gained => {
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         services.hit_area.focus_lost(window_size_ui.objects_mut());
       }
       _ => {}
@@ -336,27 +365,23 @@ fn route_clear_warning_overlay_events(
   world: &mut RuntimeWorld,
   clear_warning_ui: &mut ClearWarningUi,
 ) {
-  while let Some(event) = services.input.next_action_event() {
-    let _ = handle_host_key_action(event.action.as_str(), event.state, world);
-    if world.is_stopped() {
-      return;
-    }
-  }
   if let Some(command) = clear_warning_ui.handle_raw_key_events(&mut services.input) {
     apply_clear_warning_command(command, clear_warning_ui, services, world);
     return;
   }
-  for sys_event in services.input.drain_system_events() {
-    match sys_event {
-      SystemEvent::Mouse(mouse) => {
-        services.hit_area.route_mouse_event(
-          clear_warning_ui.objects_mut(),
-          &mut services.text_input,
-          &services.layers,
-          mouse,
-        );
+  for sequenced in services.input.frame_events().to_vec() {
+    match sequenced.event {
+      InputFrameEvent::Pointer(pointer) => {
+        if let Some(mouse) = pointer_event_to_legacy_mouse(pointer) {
+          services.hit_area.route_mouse_event(
+            clear_warning_ui.objects_mut(),
+            &mut services.text_input,
+            &services.layers,
+            mouse,
+          );
+        }
       }
-      SystemEvent::Focus(focus) if !focus.gained => {
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         services.hit_area.focus_lost(clear_warning_ui.objects_mut());
       }
       _ => {}
@@ -374,8 +399,9 @@ fn route_cover_continue_overlay_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
   cover_continue_ui: &mut CoverContinueUi,
+  overlay_actions: Vec<InputActionEvent>,
 ) {
-  while let Some(event) = services.input.next_action_event() {
+  for event in overlay_actions {
     if handle_host_key_action(event.action.as_str(), event.state, world) {
       if world.is_stopped() {
         return;
@@ -387,17 +413,19 @@ fn route_cover_continue_overlay_events(
       return;
     }
   }
-  for system_event in services.input.drain_system_events() {
-    match system_event {
-      SystemEvent::Mouse(mouse) => {
-        services.hit_area.route_mouse_event(
-          cover_continue_ui.objects_mut(),
-          &mut services.text_input,
-          &services.layers,
-          mouse,
-        );
+  for sequenced in services.input.frame_events().to_vec() {
+    match sequenced.event {
+      InputFrameEvent::Pointer(pointer) => {
+        if let Some(mouse) = pointer_event_to_legacy_mouse(pointer) {
+          services.hit_area.route_mouse_event(
+            cover_continue_ui.objects_mut(),
+            &mut services.text_input,
+            &services.layers,
+            mouse,
+          );
+        }
       }
-      SystemEvent::Focus(focus) if !focus.gained => {
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         services
           .hit_area
           .focus_lost(cover_continue_ui.objects_mut());
@@ -697,9 +725,10 @@ pub(super) fn route_export_settings_overlay_events(
   services: &mut EngineServices,
   world: &mut RuntimeWorld,
   sessions: &mut HostSessionHost,
+  overlay_actions: Vec<InputActionEvent>,
 ) {
   let was_active = services.text_input.is_active();
-  while let Some(event) = services.input.next_action_event() {
+  for event in overlay_actions {
     if handle_host_key_action(event.action.as_str(), event.state, world) {
       if world.is_stopped() {
         break;
@@ -717,34 +746,43 @@ pub(super) fn route_export_settings_overlay_events(
       break;
     }
   }
-  // Do not deliver the same Enter to an input just focused by its action; that would submit
-  // immediately.
+  // Suppress same-frame text/edit events when an action just activated the text input so the
+  // activating key cannot immediately submit or insert into the field.
+  if !was_active && services.text_input.is_active() {
+    services.input.set_text_input_active(true);
+    services.input.suppress_text_for_current_frame();
+  }
 
-  let just_activated = !was_active && services.text_input.is_active();
-  for sys_event in services.input.drain_system_events() {
+  for sequenced in services.input.frame_events().to_vec() {
     let Some(export_settings_ui) = sessions.export_settings.as_mut() else {
       break;
     };
-    match sys_event {
-      SystemEvent::Mouse(mouse) => {
-        services.hit_area.route_mouse_event(
-          export_settings_ui.objects_mut(),
-          &mut services.text_input,
-          &services.layers,
-          mouse,
-        );
-      }
-      SystemEvent::TerminalKey(key) => {
-        if just_activated && key.code == TerminalKeyCode::Enter {
-          continue;
+    match sequenced.event {
+      InputFrameEvent::Pointer(pointer) => {
+        if let Some(mouse) = pointer_event_to_legacy_mouse(pointer) {
+          services.hit_area.route_mouse_event(
+            export_settings_ui.objects_mut(),
+            &mut services.text_input,
+            &services.layers,
+            mouse,
+          );
         }
-        services.text_input.route_terminal_key(
-          export_settings_ui.objects_mut(),
-          &mut services.clipboard.borrow_mut(),
-          key,
-        );
       }
-      SystemEvent::Focus(focus) if !focus.gained => {
+      InputFrameEvent::Text(FunnelTextInputEvent::Commit { text, .. }) => {
+        services
+          .text_input
+          .insert_text(export_settings_ui.objects_mut(), &text);
+      }
+      InputFrameEvent::Text(FunnelTextInputEvent::Edit(command)) => {
+        if let Some(key) = edit_command_to_legacy_terminal_key(command) {
+          services.text_input.route_terminal_key(
+            export_settings_ui.objects_mut(),
+            &mut services.clipboard.borrow_mut(),
+            key,
+          );
+        }
+      }
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         services
           .hit_area
           .focus_lost(export_settings_ui.objects_mut());
@@ -780,27 +818,36 @@ pub(super) fn route_export_settings_text_input_events(
   world: &mut RuntimeWorld,
   sessions: &mut HostSessionHost,
 ) {
-  for sys_event in services.input.drain_system_events() {
+  for sequenced in services.input.frame_events().to_vec() {
     let Some(export_settings_ui) = sessions.export_settings.as_mut() else {
       break;
     };
-    match sys_event {
-      SystemEvent::Mouse(mouse) => {
-        services.hit_area.route_mouse_event(
-          export_settings_ui.objects_mut(),
-          &mut services.text_input,
-          &services.layers,
-          mouse,
-        );
+    match sequenced.event {
+      InputFrameEvent::Pointer(pointer) => {
+        if let Some(mouse) = pointer_event_to_legacy_mouse(pointer) {
+          services.hit_area.route_mouse_event(
+            export_settings_ui.objects_mut(),
+            &mut services.text_input,
+            &services.layers,
+            mouse,
+          );
+        }
       }
-      SystemEvent::TerminalKey(key) => {
-        services.text_input.route_terminal_key(
-          export_settings_ui.objects_mut(),
-          &mut services.clipboard.borrow_mut(),
-          key,
-        );
+      InputFrameEvent::Text(FunnelTextInputEvent::Commit { text, .. }) => {
+        services
+          .text_input
+          .insert_text(export_settings_ui.objects_mut(), &text);
       }
-      SystemEvent::Focus(focus) if !focus.gained => {
+      InputFrameEvent::Text(FunnelTextInputEvent::Edit(command)) => {
+        if let Some(key) = edit_command_to_legacy_terminal_key(command) {
+          services.text_input.route_terminal_key(
+            export_settings_ui.objects_mut(),
+            &mut services.clipboard.borrow_mut(),
+            key,
+          );
+        }
+      }
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         services
           .hit_area
           .focus_lost(export_settings_ui.objects_mut());

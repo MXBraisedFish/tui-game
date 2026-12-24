@@ -13,7 +13,7 @@ mod world;
 
 pub use async_runtime::{AsyncRuntime, EngineEvent};
 pub use boot_output::BootOutput;
-pub use event_queue::EngineEventQueue;
+pub use event_queue::{FrameEvent, FrameEventQueue};
 pub use lua_sessions::LuaSessionManager;
 pub(crate) use runtime::{required_physical_size, run, run_exception};
 pub use services::EngineServices;

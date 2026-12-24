@@ -1,9 +1,11 @@
 //! Translate physical hook events without using the global text stream.
 
-use rdev::{Event, EventType, Key as RdevKey};
-use tg_core_input::{Key, KeyEvent, KeyEventKind};
+use super::CaptureReport;
+use rdev::{Button, EventType, Key as RdevKey};
+use tg_core_input::{Key, KeyEvent, KeyEventKind, MouseButton};
+use tg_service_terminal::KeyboardEnhancementStatus;
 
-/// The startup policy for the optional physical keyboard hook.
+/// The startup policy for the optional keyboard and side-button hook.
 ///
 /// # Examples
 ///
@@ -13,7 +15,7 @@ use tg_core_input::{Key, KeyEvent, KeyEventKind};
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GlobalHookPolicy {
-  /// Enable the hook on local Windows consoles. Prefer terminal input elsewhere.
+  /// Supplement native keyboards with side buttons on local Windows. Also listen for keys on basic terminals.
   #[default]
   Auto,
   /// Explicitly opt into hook capture, including on macOS or X11.
@@ -22,14 +24,21 @@ pub enum GlobalHookPolicy {
   Disabled,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HookMode {
+  SideButtons,
+  Full,
+}
+
 impl GlobalHookPolicy {
   pub(super) fn resolve(
     self,
+    keyboard: KeyboardEnhancementStatus,
     os: &str,
     env: impl Fn(&str) -> Option<String>,
-  ) -> Result<(), &'static str> {
+  ) -> Result<HookMode, &'static str> {
     match self {
-      Self::Enabled => return Ok(()),
+      Self::Enabled => return Ok(HookMode::Full),
       Self::Disabled => return Err("Global hook disabled by policy"),
       Self::Auto => {}
     }
@@ -42,7 +51,12 @@ impl GlobalHookPolicy {
     } else if present("WSL_INTEROP") || present("WSL_DISTRO_NAME") {
       Err("Terminal input preferred under WSL")
     } else if os == "windows" {
-      Ok(())
+      Ok(match keyboard {
+        KeyboardEnhancementStatus::WindowsNative | KeyboardEnhancementStatus::KittyEnhanced => {
+          HookMode::SideButtons
+        }
+        _ => HookMode::Full,
+      })
     } else if os == "linux"
       && (present("WAYLAND_DISPLAY")
         || env("XDG_SESSION_TYPE").is_some_and(|s| s.eq_ignore_ascii_case("wayland")))
@@ -180,16 +194,38 @@ fn key_from_rdev(key: RdevKey) -> Option<Key> {
   }
 }
 
-pub(super) fn key_event_from_rdev(event: Event) -> Option<KeyEvent> {
-  match event.event_type {
-    EventType::KeyPress(key) => key_from_rdev(key).map(|key| KeyEvent {
-      key,
-      kind: KeyEventKind::Press,
+fn mouse_side_button_from_rdev_code(os: &str, code: u8) -> MouseButton {
+  let back = match os {
+    "windows" => 1,
+    "macos" => 3,
+    _ => 8,
+  };
+  if code == back {
+    MouseButton::Back
+  } else if code == back + 1 {
+    MouseButton::Forward
+  } else {
+    MouseButton::Extra(code)
+  }
+}
+
+pub(super) fn report(event: EventType, mode: HookMode) -> Option<CaptureReport> {
+  match event {
+    EventType::ButtonPress(Button::Unknown(code))
+    | EventType::ButtonRelease(Button::Unknown(code)) => Some(CaptureReport::GlobalMouseButton {
+      button: mouse_side_button_from_rdev_code(std::env::consts::OS, code),
+      pressed: matches!(event, EventType::ButtonPress(_)),
     }),
-    EventType::KeyRelease(key) => key_from_rdev(key).map(|key| KeyEvent {
-      key,
-      kind: KeyEventKind::Release,
-    }),
+    EventType::KeyPress(key) | EventType::KeyRelease(key) if mode == HookMode::Full => {
+      Some(CaptureReport::GlobalKey(KeyEvent {
+        key: key_from_rdev(key)?,
+        kind: if matches!(event, EventType::KeyPress(_)) {
+          KeyEventKind::Press
+        } else {
+          KeyEventKind::Release
+        },
+      }))
+    }
     _ => None,
   }
 }
@@ -199,10 +235,73 @@ mod tests {
   use super::*;
 
   #[test]
+  fn hook_modes_and_side_buttons_are_platform_specific() {
+    use KeyboardEnhancementStatus::*;
+    for keyboard in [WindowsNative, KittyEnhanced, Unsupported, Disabled] {
+      let expected = if matches!(keyboard, WindowsNative | KittyEnhanced) {
+        HookMode::SideButtons
+      } else {
+        HookMode::Full
+      };
+      assert_eq!(
+        GlobalHookPolicy::Auto.resolve(keyboard, "windows", |_| None),
+        Ok(expected)
+      );
+      for os in ["windows", "macos", "linux"] {
+        assert_eq!(
+          GlobalHookPolicy::Enabled.resolve(keyboard, os, |_| None),
+          Ok(HookMode::Full)
+        );
+      }
+    }
+    for (os, back) in [("windows", 1), ("macos", 3), ("linux", 8)] {
+      assert_eq!(
+        mouse_side_button_from_rdev_code(os, back),
+        MouseButton::Back
+      );
+      assert_eq!(
+        mouse_side_button_from_rdev_code(os, back + 1),
+        MouseButton::Forward
+      );
+      assert_eq!(
+        mouse_side_button_from_rdev_code(os, 14),
+        MouseButton::Extra(14)
+      );
+    }
+    for mode in [HookMode::Full, HookMode::SideButtons] {
+      for button in [Button::Left, Button::Middle, Button::Right] {
+        assert!(report(EventType::ButtonPress(button), mode).is_none());
+        assert!(report(EventType::ButtonRelease(button), mode).is_none());
+      }
+      assert_eq!(
+        report(EventType::KeyPress(RdevKey::ControlLeft), mode).is_some(),
+        mode == HookMode::Full
+      );
+      for pressed in [true, false] {
+        let button = Button::Unknown(14);
+        let event = if pressed {
+          EventType::ButtonPress(button)
+        } else {
+          EventType::ButtonRelease(button)
+        };
+        assert_eq!(
+          report(event, mode),
+          Some(CaptureReport::GlobalMouseButton {
+            button: MouseButton::Extra(14),
+            pressed
+          })
+        );
+      }
+    }
+  }
+
+  #[test]
   fn automatic_hook_is_local_windows_only() {
     use GlobalHookPolicy::*;
     let resolve = |policy: GlobalHookPolicy, os: &str, key: &str, value: &str| {
-      policy.resolve(os, |name| (name == key).then(|| value.to_owned()))
+      policy.resolve(KeyboardEnhancementStatus::WindowsNative, os, |name| {
+        (name == key).then(|| value.to_owned())
+      })
     };
     assert!(resolve(Auto, "windows", "", "").is_ok());
     for key in [

@@ -33,20 +33,14 @@ pub(super) fn drain_engine_events(
   let mut package_events = Vec::new();
   let mut export_events = Vec::new();
 
-  let diagnostics = services
-    .input_capture
-    .drain_errors()
-    .into_iter()
-    .map(|error| EngineEvent::Log {
+  for error in services.input_capture.drain_errors() {
+    services.frame_events.push_background_now(EngineEvent::Log {
       source: LogSource::Input,
       message: error.0,
     });
-  for event in services
-    .engine_events
-    .drain()
-    .into_iter()
-    .chain(diagnostics)
-  {
+  }
+  for sequenced in services.frame_events.drain_background() {
+    let event = sequenced.event;
     let routed = event
       .lua_routable()
       .map(|routable| lua_events.route_service_event(frame, routable));

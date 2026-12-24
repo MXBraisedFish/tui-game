@@ -36,11 +36,13 @@ fn main() {
   let runtime = AsyncRuntime::<Event>::with_worker_count(1);
   let id = runtime.submit(Answer);
   let deadline = Instant::now() + Duration::from_secs(5);
-  let mut events = Vec::new();
-  while events.len() < 2 && Instant::now() < deadline {
+  let mut sequenced = Vec::new();
+  while sequenced.len() < 2 && Instant::now() < deadline {
     runtime.wait_until(deadline);
-    events.extend(runtime.poll_events());
+    sequenced.extend(runtime.poll_sequenced_events());
   }
+  assert!(sequenced.windows(2).all(|pair| pair[0].0 < pair[1].0));
+  let events: Vec<_> = sequenced.into_iter().map(|(_, event)| event).collect();
   assert_eq!(
     events,
     [

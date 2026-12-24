@@ -7,6 +7,7 @@ pub use preview_cache::{PackagePreviewCache, package_image_convert_mode};
 pub(crate) use crate::host_engine::app::host_object::{HostAreaKind, HostObjectPool};
 use tg_core_random as random;
 use tg_core_version as version;
+use tg_service_action as action;
 pub(crate) use tg_service_animation as animation;
 use tg_service_canvas as canvas;
 use tg_service_compositor as compositor;
@@ -27,6 +28,9 @@ pub use tg_service_text_layout as text_layout;
 use tg_service_time as time;
 pub(crate) use tg_service_widget as widget;
 
+pub use action::{
+  ActionBinding, ActionEvent, ActionMapEntry, ActionScope, ActionService, translate_action_bindings,
+};
 pub use animation::{
   AnimationBinding, AnimationClock, AnimationEasing, AnimationHandle, AnimationInterpolation,
   AnimationOwner, AnimationPlaybackOptions, AnimationProperty, AnimationRepeatCount,
@@ -39,13 +43,61 @@ pub use export::{ExportAsyncEvent, ExportService, ExportTask};
 pub use file::FileEvent;
 pub use i18n::{I18nService, LanguageRegistryEntry};
 pub use image::{ImageConvertParams, ImageEvent, ImageService};
-#[cfg(test)]
-pub use input::KeyEvent;
 pub use input::{
-  ActionMapEntry, InputActionEvent, InputNotification, InputService, Key, KeyEventKind, KeyState,
-  MouseButton, MouseEvent, MouseEventKind, SystemEvent, TerminalKeyCode, format_key_display,
-  key_token, translate_action_map,
+  EditCommand, EventSeq, InputBackendKind, InputFrameEvent, InputService, InputTrigger, Key,
+  KeyState, KeyTransitionKind, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
+  Sequenced, TextInputEvent as FunnelTextInputEvent, WindowEvent, format_key_display, key_token,
 };
+// Legacy UI bridge; remove when pages are rebuilt.
+pub use tg_core_input::{
+  InputActionEvent, InputEventType, MouseEvent, TerminalKeyCode, TerminalKeyEvent,
+};
+
+// Legacy UI bridge; remove when pages are rebuilt.
+/// Convert a scoped action event into the legacy UI action payload.
+pub fn action_event_to_legacy(event: &ActionEvent) -> InputActionEvent {
+  InputActionEvent {
+    event_type: event.event_type,
+    action: event.action.clone(),
+    state: event.state,
+  }
+}
+
+// Legacy UI bridge; remove when pages are rebuilt.
+/// Project a normalized pointer event with cell coordinates into the legacy UI mouse payload.
+pub fn pointer_event_to_legacy_mouse(pointer: PointerEvent) -> Option<MouseEvent> {
+  let (x, y) = pointer.position?;
+  Some(MouseEvent {
+    kind: pointer.kind,
+    button: pointer.button,
+    scroll: pointer.scroll,
+    x,
+    y,
+  })
+}
+
+// Legacy UI bridge; remove when pages are rebuilt.
+/// Convert a normalized text editing command into the legacy terminal editing key payload.
+pub fn edit_command_to_legacy_terminal_key(command: EditCommand) -> Option<TerminalKeyEvent> {
+  let (code, ctrl, shift) = match command {
+    EditCommand::Backspace => (TerminalKeyCode::Backspace, false, false),
+    EditCommand::Delete => (TerminalKeyCode::Delete, false, false),
+    EditCommand::Enter => (TerminalKeyCode::Enter, false, false),
+    EditCommand::Escape => (TerminalKeyCode::Esc, false, false),
+    EditCommand::MoveLeft { select, word } => (TerminalKeyCode::Left, word, select),
+    EditCommand::MoveRight { select, word } => (TerminalKeyCode::Right, word, select),
+    EditCommand::MoveUp { select } => (TerminalKeyCode::Up, false, select),
+    EditCommand::MoveDown { select } => (TerminalKeyCode::Down, false, select),
+    EditCommand::Home { select } => (TerminalKeyCode::Home, false, select),
+    EditCommand::End { select } => (TerminalKeyCode::End, false, select),
+    EditCommand::SelectAll => (TerminalKeyCode::Char('a'), true, false),
+    EditCommand::Copy => (TerminalKeyCode::Char('c'), true, false),
+    EditCommand::Cut => (TerminalKeyCode::Char('x'), true, false),
+    EditCommand::Paste => (TerminalKeyCode::Char('v'), true, false),
+    EditCommand::Tab => return None,
+  };
+  Some(TerminalKeyEvent { code, ctrl, shift })
+}
 pub use layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
 pub use layout::{LayoutService, Rect, Size};
 pub use log::{
@@ -70,7 +122,7 @@ pub use storage::{
   KeyBindingsProfile, PackageDefaultState, PackageStateProfile, ScreensaverPackageState,
   StorageScan, StorageService, USAGE_PATHS,
 };
-pub use tg_service_async::TaskId;
+pub use tg_service_async::{TaskId, next_event_seq};
 pub use tg_service_clipboard::ClipboardService;
 pub use tg_service_copy_mode::{CopyModeService, CopyRect};
 
@@ -123,9 +175,11 @@ pub use widget::{
 pub use widget::{UiEvent, UiObjectPool, UiObjectPoolOwner};
 
 #[cfg(test)]
+pub use action::TriggerPattern;
+#[cfg(test)]
 pub use file::FileTask;
 #[cfg(test)]
-pub use input::InputEventType;
+pub use input::{FunnelInputEvent, KeyTransition};
 #[cfg(test)]
 pub use lua::LuaExecutionStats;
 #[cfg(test)]

@@ -78,11 +78,13 @@ pub(super) fn toggle_screensaver(
       .remove_overlay_kind(OverlayKind::WindowSizeWarning);
     let _ = world.state.remove_overlay_kind(OverlayKind::Screensaver);
     services.input.clear();
+    services.actions.clear_pending();
     return;
   }
 
   let Some(entry) = select_screensaver(services, random_id) else {
     services.input.clear();
+    services.actions.clear_pending();
     return;
   };
   start_screensaver_session(services, world, screensaver_ui, lua_events, entry, None);
@@ -103,6 +105,7 @@ pub(super) fn start_screensaver_session(
       "screensaver package was not found".to_string(),
     );
     services.input.clear();
+    services.actions.clear_pending();
     return false;
   };
   let entry_path = match services.package.validate_for_launch(&package) {
@@ -114,6 +117,7 @@ pub(super) fn start_screensaver_session(
         format!("screensaver launch validation failed: {error}"),
       );
       services.input.clear();
+      services.actions.clear_pending();
       return false;
     }
   };
@@ -176,6 +180,7 @@ pub(super) fn start_screensaver_session(
         commands::log_package_start_error(services, &package.id, message);
       }
       services.input.clear();
+      services.actions.clear_pending();
       return false;
     }
   };
@@ -206,6 +211,7 @@ pub(super) fn start_screensaver_session(
     .state
     .push_screensaver_overlay(entry.min_width, entry.min_height);
   services.input.clear();
+  services.actions.clear_pending();
   true
 }
 
@@ -245,32 +251,14 @@ pub(super) fn handle_host_chord_input(
   false
 }
 
-/// Group host matches by physical key or focus change without altering the input journal.
-pub(super) fn host_action_batches(
-  notifications: &[InputNotification],
-) -> Vec<Vec<InputActionEvent>> {
-  let mut batches = Vec::new();
-  let mut actions = Vec::new();
-  for notification in notifications {
-    match notification {
-      InputNotification::Key { .. } | InputNotification::Focus { .. } => {
-        if !actions.is_empty() {
-          batches.push(std::mem::take(&mut actions));
-        }
-      }
-      InputNotification::Action {
-        event,
-        system: true,
-      } => actions.push(event.clone()),
-      InputNotification::Action { system: false, .. }
-      | InputNotification::Text { .. }
-      | InputNotification::TerminalKey(_) => {}
-    }
-  }
-  if !actions.is_empty() {
-    batches.push(actions);
-  }
-  batches
+/// Collect system-scoped actions emitted during the current frame as legacy UI action events.
+// Legacy UI bridge; remove when pages are rebuilt.
+pub(super) fn system_action_events(actions: &[ActionEvent]) -> Vec<InputActionEvent> {
+  actions
+    .iter()
+    .filter(|event| event.scope == ActionScope::System)
+    .map(action_event_to_legacy)
+    .collect()
 }
 
 pub(super) fn has_pressed_action(events: &[InputActionEvent], action: &str) -> bool {
@@ -398,6 +386,7 @@ pub(super) fn toggle_copy_mode(
     services.popup.enqueue(guide);
     services.popup.suspend_source(CONTINUE_POPUP_SOURCE);
     services.input.clear();
+    services.actions.clear_pending();
     services.layers.request_render();
   }
 }
@@ -412,7 +401,8 @@ pub(super) fn finish_copy_mode(
   services.popup.clear_source(COPY_MODE_GUIDE_SOURCE);
   services.layers.request_render();
   // Keys observed while copy mode owns input must not leak into restored game action bindings.
+  services.actions.clear_scope(ActionScope::Overlay);
+  services.actions.clear_pending();
   services.input.clear();
   let _ = services.input.take_raw_key_events();
-  while services.input.next_action_event().is_some() {}
 }

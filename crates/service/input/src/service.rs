@@ -1,112 +1,111 @@
-//! Apply ordered input to frame state, capture buffers and action bindings.
+//! Single-queue pure input state machine for keyboard, pointer, window, and text tracks.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use tg_core_input::{
-  CapturedInputEvent, FocusEvent, InputActionEvent, InputBackendStatus, InputEventType, Key,
-  KeyBinding, KeyEvent, KeyEventKind, KeyPattern, KeyState, MouseButton, MouseEvent,
-  MouseEventKind, RawKeyEvent, SystemEvent, TerminalKeyEvent, display_key_token,
+  EventSeq, FunnelInputEvent, InputBackendKind, InputBackendStatus, InputTrigger, Key, KeyState,
+  KeyTransition, KeyTransitionKind, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
+  Sequenced, TextInputEvent, TriggerTransition, WindowEvent, key_token,
 };
 
-/// Text committed by the terminal, without input-method preedit information.
-///
-/// # Fields
-///
-/// * `text` - Submitted characters or pasted text.
+/// An ordered, device-independent input event retained for the current frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CommittedTextEvent {
-  /// Submitted characters or pasted text.
-  pub text: String,
-}
-
-/// An ordered keyboard state change or focus boundary observed during one input frame.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InputNotification {
-  /// A physical key transition, independent of shortcut capture.
-  Key { key: Key, state: KeyState },
-  /// A logical action transition and its host ownership.
-  Action {
-    event: InputActionEvent,
-    system: bool,
+pub enum InputFrameEvent {
+  /// A window focus, resize, or backend profile transition.
+  Window(WindowEvent),
+  /// A physical or synthetic keyboard state transition.
+  Key {
+    /// The device-independent key identity.
+    key: Key,
+    /// The pressed, held, or released state for this frame.
+    state: KeyState,
+    /// The modifier snapshot associated with this transition.
+    modifiers: ModifiersState,
+    /// The backend that produced this transition.
+    source: InputBackendKind,
+    /// Whether the transition was synthesized by a fallback or closing guard.
+    synthetic: bool,
   },
-  /// Committed text observed independently of shortcut and widget capture.
-  Text { text: String },
-  /// A terminal editing key in the same order as committed text and focus boundaries.
-  TerminalKey(TerminalKeyEvent),
-  /// A terminal focus boundary following any closing releases.
-  Focus { gained: bool },
+  /// A pointer move, press, release, drag, hold, or scroll event.
+  Pointer(PointerEvent),
+  /// Committed text or a device-independent text editing command.
+  Text(TextInputEvent),
 }
 
 #[derive(Clone, Copy)]
-struct ActiveAction {
+struct HeldKeyInfo {
   state: KeyState,
   frame: u64,
-  priority: u64,
-  combination: bool,
-  registration: usize,
+  source: InputBackendKind,
 }
 
-/// Single-threaded input state, action bindings and per-frame notifications.
-/// Queue input before [polling](Self::poll) and dispatch actions after polling.
-pub struct InputService {
-  input_events: VecDeque<CapturedInputEvent>,
-  system_events: VecDeque<SystemEvent>,
-  action_events: VecDeque<InputActionEvent>,
-  pending_system_events: VecDeque<SystemEvent>,
-  observed_system_events: VecDeque<SystemEvent>,
-  backend_status: InputBackendStatus,
-  held_keys: HashSet<Key>,
-  blocked_keys: HashSet<Key>,
-  blocked_page_keys: HashSet<Key>,
-  blocked_system_keys: HashSet<Key>,
-  key_transitions: HashMap<Key, (KeyState, u64)>,
-  active_actions: HashMap<(bool, String), ActiveAction>,
-  notifications: Vec<InputNotification>,
+#[derive(Clone, Copy)]
+struct HeldMouseInfo {
   frame: u64,
-  dispatch_cursor: usize,
-  pressed_keys: HashSet<Key>,
-  released_keys: HashSet<Key>,
-  mouse_held_buttons: HashSet<MouseButton>,
-  mouse_position: Option<(u16, u16)>,
+  active_in_frame: bool,
+}
+
+/// Pure single-threaded input state machine without device ownership or action mapping.
+///
+/// Feed [`Sequenced<FunnelInputEvent>`] via [`Self::ingest_funnel_events`] or
+/// [`Self::push_funnel_event`], call [`Self::begin_frame`] at frame boundaries, and call
+/// [`Self::poll`] to advance state and populate [`Self::frame_events`] and
+/// [`Self::trigger_transitions`].
+pub struct InputService {
+  queue: VecDeque<Sequenced<FunnelInputEvent>>,
+  frame: u64,
+  last_seq: EventSeq,
+  backend_status: InputBackendStatus,
   focused: bool,
   focus_confirmed: bool,
-  system_bindings: Vec<KeyBinding>,
-  bindings: Vec<KeyBinding>,
-  action_map_dispatch_enabled: bool,
+  window_size: Option<(u16, u16)>,
+  modifiers: ModifiersState,
+  held_keys: HashMap<Key, HeldKeyInfo>,
+  blocked_keys: HashSet<Key>,
+  pressed_keys: HashSet<Key>,
+  released_keys: HashSet<Key>,
+  mouse_position: Option<(u16, u16)>,
+  mouse_held_buttons: HashMap<MouseButton, HeldMouseInfo>,
+  blocked_mouse_buttons: HashSet<MouseButton>,
+  text_input_active: bool,
+  suppress_text_this_frame: bool,
+  frame_events: Vec<Sequenced<InputFrameEvent>>,
+  trigger_transitions: Vec<TriggerTransition>,
+  unfocused_trigger_releases: Vec<InputTrigger>,
+  focus_lost_in_frame: bool,
+  backend_generation_changed_in_frame: bool,
   raw_key_capture_enabled: bool,
-  raw_key_events: VecDeque<RawKeyEvent>,
+  raw_key_events: VecDeque<KeyTransition>,
   raw_mouse_capture_enabled: bool,
-  raw_mouse_events: VecDeque<MouseEvent>,
+  raw_mouse_events: VecDeque<PointerEvent>,
 }
 
 impl InputService {
-  /// Create an input service with its initial state.
+  /// Create an input service with optimistic initial focus and empty queues.
   pub fn new() -> Self {
     Self {
-      input_events: VecDeque::new(),
-      system_events: VecDeque::new(),
-      action_events: VecDeque::new(),
-      pending_system_events: VecDeque::new(),
-      observed_system_events: VecDeque::new(),
-      backend_status: InputBackendStatus::default(),
-      held_keys: HashSet::new(),
-      blocked_keys: HashSet::new(),
-      blocked_page_keys: HashSet::new(),
-      blocked_system_keys: HashSet::new(),
-      key_transitions: HashMap::new(),
-      active_actions: HashMap::new(),
-      notifications: Vec::new(),
+      queue: VecDeque::new(),
       frame: 0,
-      dispatch_cursor: 0,
-      pressed_keys: HashSet::new(),
-      released_keys: HashSet::new(),
-      mouse_held_buttons: HashSet::new(),
-      mouse_position: None,
+      last_seq: EventSeq(0),
+      backend_status: InputBackendStatus::default(),
       focused: true,
       focus_confirmed: false,
-      system_bindings: Vec::new(),
-      bindings: Vec::new(),
-      action_map_dispatch_enabled: true,
+      window_size: None,
+      modifiers: ModifiersState::default(),
+      held_keys: HashMap::new(),
+      blocked_keys: HashSet::new(),
+      pressed_keys: HashSet::new(),
+      released_keys: HashSet::new(),
+      mouse_position: None,
+      mouse_held_buttons: HashMap::new(),
+      blocked_mouse_buttons: HashSet::new(),
+      text_input_active: false,
+      suppress_text_this_frame: false,
+      frame_events: Vec::new(),
+      trigger_transitions: Vec::new(),
+      unfocused_trigger_releases: Vec::new(),
+      focus_lost_in_frame: false,
+      backend_generation_changed_in_frame: false,
       raw_key_capture_enabled: false,
       raw_key_events: VecDeque::new(),
       raw_mouse_capture_enabled: false,
@@ -114,297 +113,211 @@ impl InputService {
     }
   }
 
-  /// Queue a physical key transition for the next [`poll`](Self::poll).
-  pub fn queue_key_event(&mut self, event: KeyEvent) {
-    self.input_events.push_back(CapturedInputEvent::Key(event));
+  /// Append one sequenced funnel event to the input queue.
+  pub fn push_funnel_event(&mut self, event: Sequenced<FunnelInputEvent>) {
+    self.queue.push_back(event);
   }
 
-  /// Queue committed text in the same ordered journal as keys and focus boundaries.
+  /// Append a batch of sequenced funnel events in arrival order.
   ///
   /// # Examples
   ///
   /// ```rust
-  /// use tg_service_input::{CommittedTextEvent, FocusEvent, InputNotification, InputService, SystemEvent};
+  /// use tg_service_input::{
+  ///   EventSeq, FunnelInputEvent, InputBackendKind, InputService, Key, KeyTransition,
+  ///   KeyTransitionKind, ModifiersState, Sequenced,
+  /// };
+  ///
   /// let mut input = InputService::new();
-  /// input.queue_committed_text(CommittedTextEvent { text: "a".into() });
-  /// input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-  /// input.queue_committed_text(CommittedTextEvent { text: "b".into() });
-  /// input.poll();
-  /// assert_eq!(input.notifications(), [
-  ///   InputNotification::Text { text: "a".into() },
-  ///   InputNotification::Focus { gained: false },
+  /// input.begin_frame();
+  /// input.ingest_funnel_events([
+  ///   Sequenced {
+  ///     seq: EventSeq(1),
+  ///     event: FunnelInputEvent::Key(KeyTransition {
+  ///       key: Key::A,
+  ///       kind: KeyTransitionKind::Press,
+  ///       modifiers: ModifiersState::default(),
+  ///       source: InputBackendKind::Mock,
+  ///       synthetic: false,
+  ///     }),
+  ///   },
+  ///   Sequenced {
+  ///     seq: EventSeq(2),
+  ///     event: FunnelInputEvent::Key(KeyTransition {
+  ///       key: Key::A,
+  ///       kind: KeyTransitionKind::Release,
+  ///       modifiers: ModifiersState::default(),
+  ///       source: InputBackendKind::Mock,
+  ///       synthetic: false,
+  ///     }),
+  ///   },
   /// ]);
-  /// ```
-  pub fn queue_committed_text(&mut self, event: CommittedTextEvent) {
-    self
-      .input_events
-      .push_back(CapturedInputEvent::Text(event.text));
-  }
-
-  /// Queue a terminal event while retaining its UI-consumption order.
-  pub fn queue_system_event(&mut self, event: SystemEvent) {
-    match event {
-      SystemEvent::Focus(_) | SystemEvent::TerminalKey(_) => {
-        self
-          .input_events
-          .push_back(CapturedInputEvent::System(event));
-      }
-      SystemEvent::Mouse(mouse)
-        if matches!(mouse.kind, MouseEventKind::Press | MouseEventKind::Scroll) =>
-      {
-        self
-          .input_events
-          .push_back(CapturedInputEvent::TerminalActivity);
-      }
-      _ => {}
-    }
-    self.system_events.push_back(event);
-  }
-
-  /// Queue a captured batch in arrival order for [`poll`](Self::poll).
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// use tg_core_input::{CapturedInputEvent, Key, KeyEvent, KeyEventKind};
-  /// use tg_service_input::InputService;
-  /// let mut input = InputService::new();
-  /// input.ingest_events([KeyEventKind::Press, KeyEventKind::Release].map(|kind|
-  ///   CapturedInputEvent::Key(KeyEvent { key: Key::A, kind })));
   /// input.poll();
   /// assert!(input.was_pressed(Key::A) && input.was_released(Key::A));
+  /// assert!(!input.is_down(Key::A));
   /// ```
-  pub fn ingest_events(&mut self, events: impl IntoIterator<Item = CapturedInputEvent>) {
-    for event in events {
-      match event {
-        CapturedInputEvent::System(event) => self.queue_system_event(event),
-        other => self.input_events.push_back(other),
-      }
-    }
+  pub fn ingest_funnel_events(
+    &mut self,
+    events: impl IntoIterator<Item = Sequenced<FunnelInputEvent>>,
+  ) {
+    self.queue.extend(events);
   }
 
-  /// Return the last backend snapshot applied during polling.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// use tg_service_input::InputService;
-  /// assert_eq!(InputService::new().backend_status().generation, 0);
-  /// ```
-  pub fn backend_status(&self) -> &InputBackendStatus {
-    &self.backend_status
-  }
-
-  fn apply_backend_transition(&mut self, status: InputBackendStatus) {
-    if status.generation != self.backend_status.generation {
-      self.released_keys.extend(&self.held_keys);
-      self.close_input();
-      // The previous source can no longer deliver releases to unblock these keys.
-      self.blocked_keys.clear();
-      self.blocked_page_keys.clear();
-      self.blocked_system_keys.clear();
-    }
-    self.backend_status = status;
-  }
-
-  /// Apply queued system events to the current input state.
-  pub fn poll_system_events(&mut self) {
-    while let Some(event) = self.pop_system_event() {
-      self.apply_queued_system_event(&event);
-    }
-  }
-
-  /// Apply pending terminal size changes before other frame input is routed.
-  pub fn poll_resize_events(&mut self, mut on_resize: impl FnMut(u16, u16)) {
-    let mut others = VecDeque::new();
-    while let Some(event) = self.pop_system_event() {
-      match &event {
-        SystemEvent::Resize(re) => {
-          self.apply_queued_system_event(&event);
-          on_resize(re.width, re.height);
-        }
-        _ => others.push_back(event),
-      }
-    }
-    self.pending_system_events = others;
-  }
-
-  /// Drain unobserved system events without consuming the UI's delivery queue.
-  pub fn drain_system_event_observations(&mut self, limit: usize) -> Vec<SystemEvent> {
-    while self.pending_system_events.len() < limit {
-      let Some(event) = self.system_events.pop_front() else {
-        break;
-      };
-      self.pending_system_events.push_back(event);
-      self.observed_system_events.push_back(event);
-    }
-    let count = self.observed_system_events.len().min(limit);
-    self.observed_system_events.drain(..count).collect()
-  }
-
-  /// Drain system events in order and synthesize pointer hold events for the frame.
-  pub fn drain_system_events(&mut self) -> Vec<SystemEvent> {
-    self.drain_system_events_limited(128)
-  }
-
-  /// Drain at most the frame event budget, leaving excess input queued for later frames.
-  pub fn drain_system_events_limited(&mut self, limit: usize) -> Vec<SystemEvent> {
-    let mut events = Vec::new();
-    let mut active_buttons: HashSet<MouseButton> = HashSet::new();
-
-    while events.len() < limit {
-      let Some(event) = self.pop_system_event() else {
-        break;
-      };
-      if let SystemEvent::Mouse(me) = &event
-        && let Some(button) = me.button
-      {
-        match me.kind {
-          MouseEventKind::Press | MouseEventKind::Drag => {
-            active_buttons.insert(button);
-          }
-          _ => {}
-        }
-      }
-      if self.focused
-        && self.raw_mouse_capture_enabled
-        && let SystemEvent::Mouse(mouse) = &event
-      {
-        self.raw_mouse_events.push_back(*mouse);
-      }
-      self.apply_queued_system_event(&event);
-      events.push(event);
-    }
-
-    for button in &self.mouse_held_buttons {
-      if events.len() >= limit {
-        break;
-      }
-      if !active_buttons.contains(button)
-        && let Some((x, y)) = self.mouse_position
-      {
-        let hold = MouseEvent {
-          kind: MouseEventKind::Hold,
-          button: Some(*button),
-          scroll: None,
-          x,
-          y,
-        };
-        if self.focused && self.raw_mouse_capture_enabled {
-          self.raw_mouse_events.push_back(hold);
-        }
-        events.push(SystemEvent::Mouse(hold));
-      }
-    }
-
-    events
-  }
-
-  fn pop_system_event(&mut self) -> Option<SystemEvent> {
-    if let Some(event) = self.pending_system_events.pop_front() {
-      return Some(event);
-    }
-    if let Some(event) = self.system_events.pop_front() {
-      self.observed_system_events.push_back(event);
-      return Some(event);
-    }
-    None
-  }
-
-  // Keyboard focus is already applied by the ordered journal. Retain pointer cleanup in the
-  // system queue without replaying an old loss/gain pair over fresh keyboard input.
-  fn apply_queued_system_event(&mut self, event: &SystemEvent) {
-    match event {
-      SystemEvent::Focus(focus) if !focus.gained => {
-        self.mouse_held_buttons.clear();
-        self.raw_mouse_events.clear();
-      }
-      SystemEvent::Focus(_) => {}
-      _ => self.apply_system_event(event),
-    }
-  }
-
-  fn apply_system_event(&mut self, event: &SystemEvent) {
-    match event {
-      SystemEvent::Focus(focus) => self.apply_focus(*focus),
-      SystemEvent::Mouse(me) => {
-        self.mouse_position = Some((me.x, me.y));
-
-        if let Some(button) = me.button {
-          match me.kind {
-            MouseEventKind::Press => {
-              self.mouse_held_buttons.insert(button);
-            }
-            MouseEventKind::Release => {
-              self.mouse_held_buttons.remove(&button);
-            }
-            _ => {}
-          }
-        }
-      }
-      _ => {}
-    }
-  }
-
-  /// Prepare per-frame state and discard submissions or observations belonging to the previous
-  /// frame.
+  /// Start a new frame, clearing prior frame-local outputs while retaining physical held state.
   pub fn begin_frame(&mut self) {
+    self.frame = self.frame.wrapping_add(1);
     self.pressed_keys.clear();
     self.released_keys.clear();
-    self.notifications.clear();
-    self.dispatch_cursor = 0;
-    self.frame = self.frame.wrapping_add(1);
+    self.frame_events.clear();
+    self.trigger_transitions.clear();
+    self.unfocused_trigger_releases.clear();
+    self.focus_lost_in_frame = false;
+    self.backend_generation_changed_in_frame = false;
+    self.suppress_text_this_frame = false;
+    for info in self.mouse_held_buttons.values_mut() {
+      info.active_in_frame = false;
+    }
   }
 
-  /// Apply queued input in arrival order, then advance held keys and actions once per frame.
+  /// Drain queued funnel events in sequence, then synthesize cross-frame held key and pointer
+  /// hold events.
   pub fn poll(&mut self) {
-    while let Some(event) = self.input_events.pop_front() {
-      self.apply_queued_input(event);
+    while let Some(sequenced) = self.queue.pop_front() {
+      self.apply_funnel_event(sequenced);
     }
     self.advance_held_transitions();
   }
 
-  fn apply_queued_input(&mut self, event: CapturedInputEvent) {
-    match event {
-      CapturedInputEvent::BackendChanged(status) => self.apply_backend_transition(status),
-      CapturedInputEvent::System(SystemEvent::Focus(focus)) => self.apply_focus(focus),
-      CapturedInputEvent::Text(text) => {
-        if self.focused && !text.is_empty() {
-          self.focus_confirmed = true;
-          self.notifications.push(InputNotification::Text { text });
-        }
-      }
-      CapturedInputEvent::System(SystemEvent::TerminalKey(key)) => {
-        if self.focused {
-          self.focus_confirmed = true;
-          self.notifications.push(InputNotification::TerminalKey(key));
-        }
-      }
-      CapturedInputEvent::System(SystemEvent::Resize(_) | SystemEvent::Mouse(_)) => {}
-      CapturedInputEvent::TerminalActivity => {
-        if self.focused {
-          self.focus_confirmed = true;
-        }
-      }
-      CapturedInputEvent::Key(event) => {
-        if self.focused && self.raw_key_capture_enabled {
-          self.raw_key_events.push_back(RawKeyEvent {
-            key: event.key,
-            display: display_key_token(event.key),
-            kind: event.kind,
-          });
-        }
-        self.apply_key_event(event);
-      }
+  /// Discard unconsumed queued events and current-frame outputs without breaking physical held
+  /// key or pointer state consistency.
+  pub fn clear(&mut self) {
+    self.queue.clear();
+    self.frame_events.clear();
+    self.trigger_transitions.clear();
+    self.unfocused_trigger_releases.clear();
+    self.pressed_keys.clear();
+    self.released_keys.clear();
+    self.raw_key_events.clear();
+    self.raw_mouse_events.clear();
+    self.focus_lost_in_frame = false;
+    self.backend_generation_changed_in_frame = false;
+  }
+
+  /// Return whether `key` is currently physically held down.
+  pub fn is_down(&self, key: Key) -> bool {
+    self.held_keys.contains_key(&key)
+  }
+
+  /// Return whether `key` transitioned to pressed during the current frame.
+  pub fn was_pressed(&self, key: Key) -> bool {
+    self.pressed_keys.contains(&key)
+  }
+
+  /// Return whether `key` transitioned to released during the current frame.
+  pub fn was_released(&self, key: Key) -> bool {
+    self.released_keys.contains(&key)
+  }
+
+  /// Return the frame-local state of `key` when it transitioned or remains held.
+  pub fn key_state(&self, key: Key) -> Option<KeyState> {
+    if self.pressed_keys.contains(&key) {
+      return Some(KeyState::Pressed);
     }
+    if self.released_keys.contains(&key) {
+      return Some(KeyState::Released);
+    }
+    if self.held_keys.contains_key(&key) {
+      return Some(KeyState::Held);
+    }
+    None
   }
 
-  /// Return the ordered transitions retained for this frame without consuming capture events.
-  pub fn notifications(&self) -> &[InputNotification] {
-    &self.notifications
+  /// Return the latest modifier snapshot.
+  pub fn modifiers(&self) -> ModifiersState {
+    self.modifiers
   }
 
-  /// Enable raw key capture, clear stale captured events, and return whether the mode changed.
+  /// Return the last known terminal-cell pointer position.
+  pub fn mouse_position(&self) -> Option<(u16, u16)> {
+    self.mouse_position
+  }
+
+  /// Return whether `button` is currently held down.
+  pub fn is_mouse_down(&self, button: MouseButton) -> bool {
+    self.mouse_held_buttons.contains_key(&button)
+  }
+
+  /// Return the latest input backend profile applied during polling.
+  pub fn backend_status(&self) -> &InputBackendStatus {
+    &self.backend_status
+  }
+
+  /// Return whether the application window is currently considered focused.
+  pub fn is_focused(&self) -> bool {
+    self.focused
+  }
+
+  /// Return whether terminal focus or terminal input has confirmed foreground ownership.
+  ///
+  /// Starts unconfirmed because terminals may omit an initial focus-gained report. Global hook
+  /// transitions and resize events do not establish ownership on their own.
+  pub fn has_confirmed_focus(&self) -> bool {
+    self.focused && self.focus_confirmed
+  }
+
+  /// Return the last terminal dimensions reported by [`WindowEvent::Resized`].
+  pub fn window_size(&self) -> Option<(u16, u16)> {
+    self.window_size
+  }
+
+  /// Set whether a text or IME input consumer is currently active.
+  pub fn set_text_input_active(&mut self, active: bool) {
+    self.text_input_active = active;
+  }
+
+  /// Return whether a text or IME input consumer is currently active.
+  pub fn is_text_input_active(&self) -> bool {
+    self.text_input_active
+  }
+
+  /// Suppress text and editing events for the remainder of the current frame.
+  ///
+  /// Call when transitioning into text-input mode so the activating key does not leak into the
+  /// newly focused text field, whether invoked before or after [`Self::poll`].
+  pub fn suppress_text_for_current_frame(&mut self) {
+    self.suppress_text_this_frame = true;
+    self
+      .frame_events
+      .retain(|event| !matches!(event.event, InputFrameEvent::Text(_)));
+  }
+
+  /// Return the ordered frame events produced during the current frame.
+  pub fn frame_events(&self) -> &[Sequenced<InputFrameEvent>] {
+    &self.frame_events
+  }
+
+  /// Return keyboard and pointer trigger edges produced during the current frame for action
+  /// resolution.
+  pub fn trigger_transitions(&self) -> &[TriggerTransition] {
+    &self.trigger_transitions
+  }
+
+  /// Return physical triggers released while unfocused during the current frame.
+  pub fn unfocused_trigger_releases(&self) -> &[InputTrigger] {
+    &self.unfocused_trigger_releases
+  }
+
+  /// Return whether focus transitioned to unfocused during the current frame.
+  pub fn focus_lost_in_frame(&self) -> bool {
+    self.focus_lost_in_frame
+  }
+
+  /// Return whether an input backend generation boundary occurred during the current frame.
+  pub fn backend_generation_changed_in_frame(&self) -> bool {
+    self.backend_generation_changed_in_frame
+  }
+
+  /// Enable raw key recording, clearing any stale buffer, and return whether the mode changed.
   pub fn enable_raw_key_capture(&mut self) -> bool {
     if self.raw_key_capture_enabled {
       return false;
@@ -414,7 +327,8 @@ impl InputService {
     true
   }
 
-  /// Disable raw key capture and return whether the mode changed.
+  /// Disable raw key recording while retaining already captured events, returning whether the mode
+  /// changed.
   pub fn disable_raw_key_capture(&mut self) -> bool {
     if !self.raw_key_capture_enabled {
       return false;
@@ -423,32 +337,17 @@ impl InputService {
     true
   }
 
-  /// Report whether this input service is raw key capture enabled.
+  /// Report whether raw key recording is enabled.
   pub fn is_raw_key_capture_enabled(&self) -> bool {
     self.raw_key_capture_enabled
   }
 
-  /// Report whether this input service is focused.
-  pub fn is_focused(&self) -> bool {
-    self.focused
-  }
-
-  /// Return whether terminal focus or terminal input has confirmed foreground ownership.
-  ///
-  /// Start unconfirmed because focus reporting may not emit an initial event. Global keyboard
-  /// events and resize events do not establish ownership. Use this check before restricting
-  /// resources such as the system input method; [`Self::is_focused`] retains its optimistic
-  /// initial state for keyboard dispatch compatibility.
-  pub fn has_confirmed_focus(&self) -> bool {
-    self.focused && self.focus_confirmed
-  }
-
-  /// Drain the raw keyboard events collected while key capture was enabled.
-  pub fn take_raw_key_events(&mut self) -> Vec<RawKeyEvent> {
+  /// Drain recorded raw key transitions.
+  pub fn take_raw_key_events(&mut self) -> Vec<KeyTransition> {
     self.raw_key_events.drain(..).collect()
   }
 
-  /// Enable raw pointer capture, clear stale captured events, and return whether the mode changed.
+  /// Enable raw pointer recording, clearing any stale buffer, and return whether the mode changed.
   pub fn enable_raw_mouse_capture(&mut self) -> bool {
     if self.raw_mouse_capture_enabled {
       return false;
@@ -458,7 +357,8 @@ impl InputService {
     true
   }
 
-  /// Disable raw pointer capture and return whether the mode changed.
+  /// Disable raw pointer recording while retaining already captured events, returning whether the
+  /// mode changed.
   pub fn disable_raw_mouse_capture(&mut self) -> bool {
     if !self.raw_mouse_capture_enabled {
       return false;
@@ -467,409 +367,420 @@ impl InputService {
     true
   }
 
-  /// Report whether this input service is raw mouse capture enabled.
+  /// Report whether raw pointer recording is enabled.
   pub fn is_raw_mouse_capture_enabled(&self) -> bool {
     self.raw_mouse_capture_enabled
   }
 
-  /// Drain the raw pointer events collected while mouse capture was enabled.
-  pub fn take_raw_mouse_events(&mut self) -> Vec<MouseEvent> {
+  /// Drain recorded raw pointer events.
+  pub fn take_raw_mouse_events(&mut self) -> Vec<PointerEvent> {
     self.raw_mouse_events.drain(..).collect()
   }
 
-  /// Report whether the key is currently held down.
-  pub fn is_down(&self, key: Key) -> bool {
-    self.held_keys.contains(&key)
-  }
-
-  /// Report whether the key transitioned to pressed during the current frame.
-  pub fn was_pressed(&self, key: Key) -> bool {
-    self.pressed_keys.contains(&key)
-  }
-
-  /// Report whether the key transitioned to released during the current frame.
-  pub fn was_released(&self, key: Key) -> bool {
-    self.released_keys.contains(&key)
-  }
-
-  /// Return the key state for the addressed object when it is available.
-  pub fn key_state(&self, key: Key) -> Option<KeyState> {
-    if self.pressed_keys.contains(&key) {
-      return Some(KeyState::Pressed);
+  fn apply_funnel_event(&mut self, sequenced: Sequenced<FunnelInputEvent>) {
+    let seq = sequenced.seq;
+    if seq > self.last_seq {
+      self.last_seq = seq;
     }
-
-    if self.released_keys.contains(&key) {
-      return Some(KeyState::Released);
-    }
-
-    if self.held_keys.contains(&key) {
-      return Some(KeyState::Held);
-    }
-
-    None
-  }
-
-  /// Return the current mouse position.
-  pub fn mouse_position(&self) -> Option<(u16, u16)> {
-    self.mouse_position
-  }
-
-  /// Report whether the addressed object is mouse down.
-  pub fn is_mouse_down(&self, button: MouseButton) -> bool {
-    self.mouse_held_buttons.contains(&button)
-  }
-
-  /// Reset key states, captured events, and queued actions so stale input cannot cross ownership
-  /// changes.
-  pub fn clear(&mut self) {
-    self.notifications.retain(|event| {
-      matches!(
-        event,
-        InputNotification::Key {
-          state: KeyState::Released,
-          ..
-        } | InputNotification::Action {
-          event: InputActionEvent {
-            state: KeyState::Released,
-            ..
-          },
-          ..
-        } | InputNotification::Focus { .. }
-      )
-    });
-    // Keep closing notifications visible to observers without requeuing
-    // discarded actions when a new owner dispatches in the same frame.
-    self.dispatch_cursor = self.notifications.len();
-    self.action_events.clear();
-    self.raw_key_events.clear();
-    let mut retained = VecDeque::new();
-    while let Some(event) = self.pop_system_event() {
-      if !matches!(event, SystemEvent::TerminalKey(_)) {
-        retained.push_back(event);
-      }
-    }
-    self.pending_system_events = retained;
-    self.close_input();
-    self.pressed_keys.clear();
-    self.released_keys.clear();
-  }
-
-  /// Replace the page action bindings used by ordered input dispatch.
-  pub fn load_key_bindings(&mut self, mut bindings: Vec<KeyBinding>) {
-    for binding in &mut bindings {
-      binding.pattern = binding.pattern.normalized();
-    }
-    if self.bindings == bindings {
-      return;
-    }
-    self.release_actions(Some(false));
-    self
-      .blocked_page_keys
-      .extend(self.held_keys.iter().copied());
-    self.bindings = bindings;
-  }
-
-  /// Replace host bindings that run before page bindings and remain active when page dispatch is
-  /// disabled.
-  pub fn load_system_key_bindings(&mut self, mut bindings: Vec<KeyBinding>) {
-    for binding in &mut bindings {
-      binding.pattern = binding.pattern.normalized();
-    }
-    if self.system_bindings == bindings {
-      return;
-    }
-    self.release_actions(Some(true));
-    self
-      .blocked_system_keys
-      .extend(self.held_keys.iter().copied());
-    self.system_bindings = bindings;
-  }
-
-  /// Return the current key bindings.
-  pub fn key_bindings(&self) -> &[KeyBinding] {
-    &self.bindings
-  }
-
-  /// Enable shortcut dispatch and return whether the mode changed.
-  pub fn enable_action_map_dispatch(&mut self) -> bool {
-    if self.action_map_dispatch_enabled {
-      return false;
-    }
-    self.action_map_dispatch_enabled = true;
-    true
-  }
-
-  /// Disable shortcut dispatch and return whether the mode changed.
-  pub fn disable_action_map_dispatch(&mut self) -> bool {
-    if !self.action_map_dispatch_enabled {
-      return false;
-    }
-    self.release_actions(Some(false));
-    self
-      .blocked_page_keys
-      .extend(self.held_keys.iter().copied());
-    self.action_map_dispatch_enabled = false;
-    true
-  }
-
-  /// Report whether this input service is action map dispatch enabled.
-  pub fn is_action_map_dispatch_enabled(&self) -> bool {
-    self.action_map_dispatch_enabled
-  }
-
-  /// Return this frame's ordered, deduplicated action transitions.
-  pub fn collect_action_events(&self) -> Vec<InputActionEvent> {
-    self
-      .notifications
-      .iter()
-      .filter_map(|notification| match notification {
-        InputNotification::Action { event, .. } => Some(event.clone()),
-        _ => None,
-      })
-      .collect()
-  }
-
-  fn update_action_states(&mut self) {
-    let mut candidates = Vec::new();
-    for (system, bindings) in [(true, &self.system_bindings), (false, &self.bindings)] {
-      if !system && !self.action_map_dispatch_enabled {
-        continue;
-      }
-      for (registration, binding) in bindings.iter().enumerate() {
-        let blocked = if system {
-          &self.blocked_system_keys
-        } else {
-          &self.blocked_page_keys
-        };
-        let active = |key| self.held_keys.contains(&key) && !blocked.contains(&key);
-        let matches = match binding.pattern {
-          KeyPattern::Single(key) => active(key),
-          KeyPattern::Combo(first, second) => active(first) && active(second),
-        };
-        if matches {
-          candidates.push((
-            (system, binding.action.clone()),
-            ActiveAction {
-              state: KeyState::Pressed,
-              frame: self.frame,
-              priority: binding.priority,
-              combination: matches!(binding.pattern, KeyPattern::Combo(..)),
-              registration,
-            },
-          ));
+    match sequenced.event {
+      FunnelInputEvent::Window(window_event) => self.apply_window_event(seq, window_event),
+      FunnelInputEvent::Key(transition) => self.apply_key_transition(seq, transition),
+      FunnelInputEvent::Pointer(pointer) => self.apply_pointer_event(seq, pointer),
+      FunnelInputEvent::Text(text_event) => self.apply_text_event(seq, text_event),
+      FunnelInputEvent::TerminalActivity => {
+        if self.focused {
+          self.focus_confirmed = true;
         }
       }
     }
-    candidates.sort_by(|(left, a), (right, b)| Self::action_order(left.0, a, right.0, b));
-    let mut matching = HashMap::new();
-    for (id, rank) in candidates {
-      matching.entry(id).or_insert(rank);
-    }
-    let mut events = Vec::new();
-    for (id, previous) in &self.active_actions {
-      if !matching.contains_key(id) {
-        events.push((id.clone(), *previous, KeyState::Released));
+  }
+
+  fn apply_window_event(&mut self, seq: EventSeq, event: WindowEvent) {
+    match event {
+      WindowEvent::FocusChanged { focused } => {
+        self.focus_confirmed = true;
+        if self.focused == focused {
+          return;
+        }
+        if !focused {
+          self.close_held_inputs(seq, true);
+          self.raw_key_events.clear();
+          self.raw_mouse_events.clear();
+          self.focused = false;
+          self.focus_lost_in_frame = true;
+        } else {
+          self.focused = true;
+        }
+        self.frame_events.push(Sequenced {
+          seq,
+          event: InputFrameEvent::Window(WindowEvent::FocusChanged { focused }),
+        });
+      }
+      WindowEvent::Resized { width, height } => {
+        self.window_size = Some((width, height));
+        self.frame_events.push(Sequenced {
+          seq,
+          event: InputFrameEvent::Window(WindowEvent::Resized { width, height }),
+        });
+      }
+      WindowEvent::BackendChanged(status) => {
+        if status.generation != self.backend_status.generation {
+          self.close_held_inputs(seq, false);
+          // The previous backend can no longer deliver releases to unblock old triggers.
+          self.blocked_keys.clear();
+          self.blocked_mouse_buttons.clear();
+          self.backend_generation_changed_in_frame = true;
+        }
+        self.backend_status = status.clone();
+        self.frame_events.push(Sequenced {
+          seq,
+          event: InputFrameEvent::Window(WindowEvent::BackendChanged(status)),
+        });
       }
     }
-    for (id, rank) in &mut matching {
-      if let Some(previous) = self.active_actions.get(id) {
-        rank.state = previous.state;
-        rank.frame = previous.frame;
-      } else {
-        events.push((id.clone(), *rank, KeyState::Pressed));
-      }
-    }
-    self.active_actions = matching;
-    events.sort_by(|(a, ar, _), (b, br, _)| Self::action_order(a.0, ar, b.0, br));
-    for ((system, action), _, state) in events {
-      self.push_action(system, action, state);
-    }
   }
 
-  fn action_order(
-    system_a: bool,
-    a: &ActiveAction,
-    system_b: bool,
-    b: &ActiveAction,
-  ) -> std::cmp::Ordering {
-    system_b
-      .cmp(&system_a)
-      .then(b.priority.cmp(&a.priority))
-      .then(b.combination.cmp(&a.combination))
-      .then(a.registration.cmp(&b.registration))
-  }
-
-  fn push_action(&mut self, system: bool, action: String, state: KeyState) {
-    self.notifications.push(InputNotification::Action {
-      event: InputActionEvent {
-        event_type: InputEventType::Keyboard,
-        action,
-        state,
-      },
-      system,
-    });
-  }
-
-  fn release_actions(&mut self, system: Option<bool>) {
-    let mut closing = self
-      .active_actions
+  fn close_held_inputs(&mut self, seq: EventSeq, block_until_release: bool) {
+    let mut keys = self
+      .held_keys
       .iter()
-      .filter(|(id, _)| system.is_none_or(|scope| id.0 == scope))
-      .map(|(id, rank)| (id.clone(), *rank))
+      .map(|(&key, &info)| (key, info))
       .collect::<Vec<_>>();
-    closing.sort_by(|(a, ar), (b, br)| Self::action_order(a.0, ar, b.0, br));
-    for ((scope, action), _) in closing {
-      self.active_actions.remove(&(scope, action.clone()));
-      self.push_action(scope, action, KeyState::Released);
-    }
-  }
-
-  fn close_input(&mut self) {
-    self.blocked_keys.extend(self.held_keys.iter().copied());
-    let mut keys = self.key_transitions.keys().copied().collect::<Vec<_>>();
-    keys.sort_by_key(|key| tg_core_input::key_token(*key));
-    for key in keys {
-      self.notifications.push(InputNotification::Key {
-        key,
-        state: KeyState::Released,
+    keys.sort_by_key(|(key, _)| key_token(*key));
+    for (key, info) in keys {
+      if block_until_release {
+        self.blocked_keys.insert(key);
+      }
+      self.released_keys.insert(key);
+      self.frame_events.push(Sequenced {
+        seq,
+        event: InputFrameEvent::Key {
+          key,
+          state: KeyState::Released,
+          modifiers: ModifiersState::default(),
+          source: info.source,
+          synthetic: true,
+        },
+      });
+      self.trigger_transitions.push(TriggerTransition {
+        trigger: InputTrigger::Key(key),
+        pressed: false,
       });
     }
-    self.key_transitions.clear();
-    self.release_actions(None);
     self.held_keys.clear();
+
+    let mut buttons = self.mouse_held_buttons.keys().copied().collect::<Vec<_>>();
+    buttons.sort_unstable();
+    for button in buttons {
+      if block_until_release {
+        self.blocked_mouse_buttons.insert(button);
+      }
+      self.frame_events.push(Sequenced {
+        seq,
+        event: InputFrameEvent::Pointer(PointerEvent {
+          kind: MouseEventKind::Release,
+          button: Some(button),
+          scroll: None,
+          position: self.mouse_position,
+          modifiers: ModifiersState::default(),
+        }),
+      });
+      self.trigger_transitions.push(TriggerTransition {
+        trigger: InputTrigger::Mouse(button),
+        pressed: false,
+      });
+    }
+    self.mouse_held_buttons.clear();
+    self.modifiers = ModifiersState::default();
   }
 
-  fn apply_focus(&mut self, focus: FocusEvent) {
-    self.focus_confirmed = true;
-    if self.focused == focus.gained {
+  fn apply_key_transition(&mut self, seq: EventSeq, transition: KeyTransition) {
+    if !self.focused {
+      match transition.kind {
+        KeyTransitionKind::Release => {
+          self.blocked_keys.remove(&transition.key);
+          self
+            .unfocused_trigger_releases
+            .push(InputTrigger::Key(transition.key));
+        }
+        KeyTransitionKind::Press | KeyTransitionKind::Repeat => {
+          self.blocked_keys.insert(transition.key);
+        }
+      }
       return;
     }
-    self.focused = focus.gained;
-    if !focus.gained {
-      self.close_input();
-      self.raw_key_events.clear();
-      self.raw_mouse_events.clear();
-      self.pressed_keys.clear();
-      self.released_keys.clear();
-      self.mouse_held_buttons.clear();
+
+    if transition.kind == KeyTransitionKind::Release {
+      self.blocked_keys.remove(&transition.key);
     }
-    self.notifications.push(InputNotification::Focus {
-      gained: focus.gained,
+
+    if self.blocked_keys.contains(&transition.key) {
+      return;
+    }
+
+    if self.raw_key_capture_enabled {
+      self.raw_key_events.push_back(transition);
+    }
+
+    match transition.kind {
+      KeyTransitionKind::Press => {
+        if self.held_keys.contains_key(&transition.key) {
+          self.modifiers = self.effective_modifiers(transition.modifiers);
+          return;
+        }
+        self.held_keys.insert(
+          transition.key,
+          HeldKeyInfo {
+            state: KeyState::Pressed,
+            frame: self.frame,
+            source: transition.source,
+          },
+        );
+        self.pressed_keys.insert(transition.key);
+        self.modifiers = self.effective_modifiers(transition.modifiers);
+        self.frame_events.push(Sequenced {
+          seq,
+          event: InputFrameEvent::Key {
+            key: transition.key,
+            state: KeyState::Pressed,
+            modifiers: self.modifiers,
+            source: transition.source,
+            synthetic: transition.synthetic,
+          },
+        });
+        self.trigger_transitions.push(TriggerTransition {
+          trigger: InputTrigger::Key(transition.key),
+          pressed: true,
+        });
+      }
+      KeyTransitionKind::Repeat => {
+        self.modifiers = self.effective_modifiers(transition.modifiers);
+      }
+      KeyTransitionKind::Release => {
+        if self.held_keys.remove(&transition.key).is_some() {
+          self.released_keys.insert(transition.key);
+          self.modifiers = self.effective_modifiers(transition.modifiers);
+          self.frame_events.push(Sequenced {
+            seq,
+            event: InputFrameEvent::Key {
+              key: transition.key,
+              state: KeyState::Released,
+              modifiers: self.modifiers,
+              source: transition.source,
+              synthetic: transition.synthetic,
+            },
+          });
+          self.trigger_transitions.push(TriggerTransition {
+            trigger: InputTrigger::Key(transition.key),
+            pressed: false,
+          });
+        } else {
+          self.modifiers = self.effective_modifiers(transition.modifiers);
+        }
+      }
+    }
+  }
+
+  fn apply_pointer_event(&mut self, seq: EventSeq, pointer: PointerEvent) {
+    if !self.focused {
+      if let Some(button) = pointer.button {
+        match pointer.kind {
+          MouseEventKind::Release => {
+            self.blocked_mouse_buttons.remove(&button);
+            self
+              .unfocused_trigger_releases
+              .push(InputTrigger::Mouse(button));
+          }
+          MouseEventKind::Press => {
+            self.blocked_mouse_buttons.insert(button);
+          }
+          _ => {}
+        }
+      }
+      return;
+    }
+
+    if matches!(pointer.kind, MouseEventKind::Press | MouseEventKind::Scroll)
+      && pointer.position.is_some()
+    {
+      self.focus_confirmed = true;
+    }
+    if let Some(position) = pointer.position {
+      self.mouse_position = Some(position);
+    }
+    self.modifiers = self.effective_modifiers(pointer.modifiers);
+
+    if let Some(button) = pointer.button {
+      match pointer.kind {
+        MouseEventKind::Press => {
+          if self.blocked_mouse_buttons.contains(&button) {
+            return;
+          }
+          if self.raw_mouse_capture_enabled {
+            self.raw_mouse_events.push_back(pointer);
+          }
+          let newly_pressed = !self.mouse_held_buttons.contains_key(&button);
+          self.mouse_held_buttons.insert(
+            button,
+            HeldMouseInfo {
+              frame: self.frame,
+              active_in_frame: true,
+            },
+          );
+          self.frame_events.push(Sequenced {
+            seq,
+            event: InputFrameEvent::Pointer(pointer),
+          });
+          if newly_pressed {
+            self.trigger_transitions.push(TriggerTransition {
+              trigger: InputTrigger::Mouse(button),
+              pressed: true,
+            });
+          }
+        }
+        MouseEventKind::Release => {
+          let was_blocked = self.blocked_mouse_buttons.remove(&button);
+          let was_held = self.mouse_held_buttons.remove(&button).is_some();
+          if was_blocked && !was_held {
+            return;
+          }
+          if self.raw_mouse_capture_enabled {
+            self.raw_mouse_events.push_back(pointer);
+          }
+          self.frame_events.push(Sequenced {
+            seq,
+            event: InputFrameEvent::Pointer(pointer),
+          });
+          if was_held {
+            self.trigger_transitions.push(TriggerTransition {
+              trigger: InputTrigger::Mouse(button),
+              pressed: false,
+            });
+          }
+        }
+        MouseEventKind::Drag => {
+          if self.blocked_mouse_buttons.contains(&button) {
+            return;
+          }
+          if let Some(info) = self.mouse_held_buttons.get_mut(&button) {
+            info.active_in_frame = true;
+          }
+          if self.raw_mouse_capture_enabled {
+            self.raw_mouse_events.push_back(pointer);
+          }
+          self.frame_events.push(Sequenced {
+            seq,
+            event: InputFrameEvent::Pointer(pointer),
+          });
+        }
+        MouseEventKind::Move | MouseEventKind::Hold | MouseEventKind::Scroll => {
+          if self.raw_mouse_capture_enabled {
+            self.raw_mouse_events.push_back(pointer);
+          }
+          self.frame_events.push(Sequenced {
+            seq,
+            event: InputFrameEvent::Pointer(pointer),
+          });
+        }
+      }
+    } else {
+      if self.raw_mouse_capture_enabled {
+        self.raw_mouse_events.push_back(pointer);
+      }
+      self.frame_events.push(Sequenced {
+        seq,
+        event: InputFrameEvent::Pointer(pointer),
+      });
+    }
+  }
+
+  fn apply_text_event(&mut self, seq: EventSeq, text_event: TextInputEvent) {
+    if !self.focused {
+      return;
+    }
+    if matches!(&text_event, TextInputEvent::Commit { text, .. } if text.is_empty()) {
+      return;
+    }
+    self.focus_confirmed = true;
+    if self.suppress_text_this_frame {
+      return;
+    }
+    self.frame_events.push(Sequenced {
+      seq,
+      event: InputFrameEvent::Text(text_event),
     });
   }
 
   fn advance_held_transitions(&mut self) {
     let mut keys = self
-      .key_transitions
+      .held_keys
       .iter()
-      .filter(|(_, (state, frame))| *state == KeyState::Pressed && *frame != self.frame)
-      .map(|(key, _)| *key)
+      .filter(|(_, info)| info.state == KeyState::Pressed && info.frame != self.frame)
+      .map(|(&key, &info)| (key, info))
       .collect::<Vec<_>>();
-    keys.sort_by_key(|key| tg_core_input::key_token(*key));
-    for key in keys {
-      self.key_transitions.get_mut(&key).unwrap().0 = KeyState::Held;
-      self.notifications.push(InputNotification::Key {
-        key,
-        state: KeyState::Held,
+    keys.sort_by_key(|(key, _)| key_token(*key));
+    for (key, info) in keys {
+      if let Some(entry) = self.held_keys.get_mut(&key) {
+        entry.state = KeyState::Held;
+      }
+      self.frame_events.push(Sequenced {
+        seq: self.last_seq,
+        event: InputFrameEvent::Key {
+          key,
+          state: KeyState::Held,
+          modifiers: self.modifiers,
+          source: info.source,
+          synthetic: true,
+        },
       });
     }
-    let mut actions = self
-      .active_actions
-      .iter()
-      .filter(|(_, rank)| rank.state == KeyState::Pressed && rank.frame != self.frame)
-      .map(|(id, rank)| (id.clone(), *rank))
-      .collect::<Vec<_>>();
-    actions.sort_by(|(a, ar), (b, br)| Self::action_order(a.0, ar, b.0, br));
-    for ((system, action), _) in actions {
-      self
-        .active_actions
-        .get_mut(&(system, action.clone()))
-        .unwrap()
-        .state = KeyState::Held;
-      self.push_action(system, action, KeyState::Held);
-    }
-  }
 
-  /// Queue all matching host and page action transitions without consuming shared keys.
-  ///
-  /// # Examples
-  ///
-  /// ```rust
-  /// use tg_service_input::{InputService, Key, KeyBinding, KeyEvent, KeyEventKind, KeyPattern};
-  /// let mut input = InputService::new();
-  /// input.load_key_bindings(vec![KeyBinding {
-  ///   pattern: KeyPattern::Single(Key::A), action: "jump".into(), priority: 0,
-  /// }]);
-  /// input.queue_key_event(KeyEvent { key: Key::A, kind: KeyEventKind::Press });
-  /// input.poll();
-  /// input.dispatch_action_events();
-  /// assert_eq!(input.next_action_event().unwrap().action, "jump");
-  /// input.dispatch_action_events();
-  /// assert!(input.next_action_event().is_none());
-  /// ```
-  pub fn dispatch_action_events(&mut self) {
-    self.dispatch_actions(false);
-  }
-
-  /// Queue only host actions while page-level dispatch is suspended.
-  pub fn dispatch_system_action_events(&mut self) {
-    self.dispatch_actions(true);
-  }
-
-  fn dispatch_actions(&mut self, system_only: bool) {
-    let start = self.dispatch_cursor.min(self.notifications.len());
-    self.dispatch_cursor = self.notifications.len();
-    for notification in &self.notifications[start..] {
-      if let InputNotification::Action { event, system } = notification
-        && (!system_only || *system)
-      {
-        self.action_events.push_back(event.clone());
-      }
-    }
-  }
-
-  /// Pop the next queued action event, or return `None` when the queue is empty.
-  pub fn next_action_event(&mut self) -> Option<InputActionEvent> {
-    self.action_events.pop_front()
-  }
-
-  fn apply_key_event(&mut self, event: KeyEvent) {
-    if matches!(event.kind, KeyEventKind::Release) {
-      self.blocked_keys.remove(&event.key);
-      self.blocked_page_keys.remove(&event.key);
-      self.blocked_system_keys.remove(&event.key);
-    }
     if !self.focused {
-      if event.kind == KeyEventKind::Press {
-        self.blocked_keys.insert(event.key);
-      }
       return;
     }
-    if self.blocked_keys.contains(&event.key) {
-      return;
+
+    let mut buttons = self
+      .mouse_held_buttons
+      .iter()
+      .filter(|(_, info)| info.frame != self.frame && !info.active_in_frame)
+      .map(|(&button, _)| button)
+      .collect::<Vec<_>>();
+    buttons.sort_unstable();
+    for button in buttons {
+      if let Some(info) = self.mouse_held_buttons.get_mut(&button) {
+        info.active_in_frame = true;
+      }
+      let hold = PointerEvent {
+        kind: MouseEventKind::Hold,
+        button: Some(button),
+        scroll: None,
+        position: self.mouse_position,
+        modifiers: self.modifiers,
+      };
+      if self.raw_mouse_capture_enabled {
+        self.raw_mouse_events.push_back(hold);
+      }
+      self.frame_events.push(Sequenced {
+        seq: self.last_seq,
+        event: InputFrameEvent::Pointer(hold),
+      });
     }
-    match event.kind {
-      KeyEventKind::Press if self.held_keys.insert(event.key) => {
-        self.pressed_keys.insert(event.key);
-        self
-          .key_transitions
-          .insert(event.key, (KeyState::Pressed, self.frame));
-        self.notifications.push(InputNotification::Key {
-          key: event.key,
-          state: KeyState::Pressed,
-        });
-        self.update_action_states();
-      }
-      KeyEventKind::Release if self.held_keys.remove(&event.key) => {
-        self.released_keys.insert(event.key);
-        self.key_transitions.remove(&event.key);
-        self.notifications.push(InputNotification::Key {
-          key: event.key,
-          state: KeyState::Released,
-        });
-        self.update_action_states();
-      }
-      _ => {}
+  }
+
+  fn effective_modifiers(&self, reported: ModifiersState) -> ModifiersState {
+    ModifiersState {
+      shift: reported.shift
+        || self.held_keys.contains_key(&Key::LeftShift)
+        || self.held_keys.contains_key(&Key::RightShift),
+      ctrl: reported.ctrl
+        || self.held_keys.contains_key(&Key::LeftCtrl)
+        || self.held_keys.contains_key(&Key::RightCtrl),
+      alt: reported.alt
+        || self.held_keys.contains_key(&Key::LeftAlt)
+        || self.held_keys.contains_key(&Key::RightAlt),
+      meta: reported.meta
+        || self.held_keys.contains_key(&Key::LeftMeta)
+        || self.held_keys.contains_key(&Key::RightMeta),
     }
   }
 }
@@ -883,1101 +794,489 @@ impl Default for InputService {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use tg_core_input::{
-    ActionMapEntry, ResizeEvent, ScrollDirection, TerminalKeyCode, translate_action_map,
-  };
+  use tg_core_input::{EditCommand, ScrollDirection};
+
+  fn seq(n: u64, event: FunnelInputEvent) -> Sequenced<FunnelInputEvent> {
+    Sequenced {
+      seq: EventSeq(n),
+      event,
+    }
+  }
+
+  fn key_evt(n: u64, key: Key, kind: KeyTransitionKind) -> Sequenced<FunnelInputEvent> {
+    seq(
+      n,
+      FunnelInputEvent::Key(KeyTransition {
+        key,
+        kind,
+        modifiers: ModifiersState::default(),
+        source: InputBackendKind::Mock,
+        synthetic: false,
+      }),
+    )
+  }
+
+  fn pointer_evt(
+    n: u64,
+    kind: MouseEventKind,
+    button: Option<MouseButton>,
+    position: Option<(u16, u16)>,
+  ) -> Sequenced<FunnelInputEvent> {
+    seq(
+      n,
+      FunnelInputEvent::Pointer(PointerEvent {
+        kind,
+        button,
+        scroll: None,
+        position,
+        modifiers: ModifiersState::default(),
+      }),
+    )
+  }
 
   #[test]
-  fn backend_change_closes_old_actions_in_order_and_accepts_new_keys() {
+  fn single_queue_preserves_order_and_updates_window_size_and_modifiers() {
     let mut input = InputService::new();
-    input.load_key_bindings(vec![KeyBinding {
-      action: "jump".into(),
-      pattern: KeyPattern::Single(Key::A),
-      priority: 0,
-    }]);
-    let press = CapturedInputEvent::Key(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    let status = InputBackendStatus {
-      generation: 1,
-      active_backend: tg_core_input::InputBackendKind::GlobalHook,
-      ..Default::default()
-    };
-    input.ingest_events([
-      press.clone(),
-      CapturedInputEvent::BackendChanged(status.clone()),
-      press,
-    ]);
-    assert_eq!(input.backend_status().generation, 0);
-    input.poll();
-    assert_eq!(input.backend_status(), &status);
-    assert!(input.is_down(Key::A) && input.was_released(Key::A));
-    assert_eq!(
-      input
-        .collect_action_events()
-        .iter()
-        .map(|e| e.state)
-        .collect::<Vec<_>>(),
-      [KeyState::Pressed, KeyState::Released, KeyState::Pressed]
-    );
     input.begin_frame();
-    input.ingest_events([CapturedInputEvent::BackendChanged(status)]);
+    input.ingest_funnel_events([
+      seq(
+        1,
+        FunnelInputEvent::Window(WindowEvent::Resized {
+          width: 120,
+          height: 40,
+        }),
+      ),
+      key_evt(2, Key::LeftCtrl, KeyTransitionKind::Press),
+      seq(
+        3,
+        FunnelInputEvent::Text(TextInputEvent::Commit {
+          text: "hi".into(),
+          is_paste: false,
+        }),
+      ),
+      seq(
+        4,
+        FunnelInputEvent::Text(TextInputEvent::Edit(EditCommand::Backspace)),
+      ),
+    ]);
     input.poll();
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Held);
-    input.ingest_events([CapturedInputEvent::BackendChanged(InputBackendStatus {
-      generation: 2,
-      ..Default::default()
-    })]);
-    input.poll();
-    assert!(!input.is_down(Key::A));
-    assert_eq!(input.collect_action_events()[1].state, KeyState::Released);
+
+    assert_eq!(input.window_size(), Some((120, 40)));
+    assert!(input.modifiers().ctrl);
+    assert!(input.has_confirmed_focus());
+    let seqs: Vec<_> = input.frame_events().iter().map(|e| e.seq.0).collect();
+    assert_eq!(seqs, vec![1, 2, 3, 4]);
+    assert!(matches!(
+      &input.frame_events()[0].event,
+      InputFrameEvent::Window(WindowEvent::Resized {
+        width: 120,
+        height: 40
+      })
+    ));
+    assert!(matches!(
+      &input.frame_events()[1].event,
+      InputFrameEvent::Key {
+        key: Key::LeftCtrl,
+        state: KeyState::Pressed,
+        ..
+      }
+    ));
+    assert!(matches!(
+      &input.frame_events()[2].event,
+      InputFrameEvent::Text(TextInputEvent::Commit { text, is_paste: false }) if text == "hi"
+    ));
+    assert!(matches!(
+      &input.frame_events()[3].event,
+      InputFrameEvent::Text(TextInputEvent::Edit(EditCommand::Backspace))
+    ));
   }
 
   #[test]
-  fn long_action_stream_stays_ordered_and_clear_discards_all_pending_releases() {
-    let mut input = InputService::new();
-    for _ in 0..4097 {
-      input.push_action(false, "a".into(), KeyState::Pressed);
-      input.push_action(false, "a".into(), KeyState::Released);
-    }
-    input.dispatch_action_events();
-    assert_eq!(input.next_action_event().unwrap().state, KeyState::Pressed);
-    input.push_action(true, "next".into(), KeyState::Pressed);
-    input.dispatch_system_action_events();
-    for i in 1..8194 {
-      assert_eq!(
-        input.next_action_event().unwrap().state,
-        if i % 2 == 1 {
-          KeyState::Released
-        } else {
-          KeyState::Pressed
-        }
-      );
-    }
-    assert_eq!(input.next_action_event().unwrap().action, "next");
-    for _ in 0..8193 {
-      input.push_action(true, "host".into(), KeyState::Released);
-    }
-    input.dispatch_action_events();
-    input.clear();
-    assert!(input.next_action_event().is_none());
-    input.dispatch_action_events();
-    assert!(input.next_action_event().is_none());
-  }
-
-  #[test]
-  fn focus_cleanup_releases_unblock_fresh_input_without_raw_or_action_leaks() {
-    use CapturedInputEvent::{Key as Edge, System};
+  fn focus_loss_closes_keys_and_pointer_before_emitting_focus_lost_and_tracks_unfocused_releases() {
     let mut input = InputService::new();
     input.enable_raw_key_capture();
-    let pressed = KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    };
-    let released = KeyEvent {
-      kind: KeyEventKind::Release,
-      ..pressed
-    };
-    input.ingest_events([
-      Edge(pressed),
-      System(SystemEvent::Focus(FocusEvent { gained: false })),
-      Edge(released),
-      System(SystemEvent::Focus(FocusEvent { gained: true })),
-      Edge(pressed),
+    input.enable_raw_mouse_capture();
+
+    input.begin_frame();
+    input.ingest_funnel_events([
+      key_evt(1, Key::A, KeyTransitionKind::Press),
+      pointer_evt(
+        2,
+        MouseEventKind::Press,
+        Some(MouseButton::Left),
+        Some((4, 6)),
+      ),
     ]);
     input.poll();
     assert!(input.is_down(Key::A));
-    assert_eq!(
-      input
-        .notifications()
-        .iter()
-        .filter(|event| matches!(
-          event,
-          InputNotification::Key {
-            state: KeyState::Released,
-            ..
-          }
-        ))
-        .count(),
-      1
-    );
-    let raw = input.take_raw_key_events();
-    assert_eq!(raw.len(), 1);
-    assert_eq!(raw[0].kind, KeyEventKind::Press);
-  }
+    assert!(input.is_mouse_down(MouseButton::Left));
+    assert_eq!(input.mouse_position(), Some((4, 6)));
 
-  #[test]
-  fn capture_activity_confirms_focus_only_while_focused() {
-    let mut input = InputService::new();
-    input.ingest_events([CapturedInputEvent::TerminalActivity]);
-    input.poll();
-    assert!(input.has_confirmed_focus());
-    input.ingest_events([
-      CapturedInputEvent::System(SystemEvent::Focus(FocusEvent { gained: false })),
-      CapturedInputEvent::TerminalActivity,
-    ]);
-    input.poll();
-    assert!(!input.has_confirmed_focus());
-  }
-
-  #[test]
-  fn long_input_queue_preserves_release_after_nine_thousand_presses() {
-    let mut input = InputService::new();
-    for _ in 0..9000 {
-      input.queue_key_event(KeyEvent {
-        key: Key::A,
-        kind: KeyEventKind::Press,
-      });
-    }
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Release,
-    });
-    input.poll();
-    assert!(!input.is_down(Key::A));
-    assert!(input.was_released(Key::A));
-  }
-
-  #[test]
-  fn foreground_ownership_requires_terminal_evidence_and_survives_frame_cleanup() {
-    let mut input = InputService::new();
-    assert!(input.is_focused());
-    assert!(!input.has_confirmed_focus());
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.queue_system_event(SystemEvent::Resize(ResizeEvent {
-      width: 80,
-      height: 24,
-    }));
-    input.queue_committed_text(CommittedTextEvent {
-      text: String::new(),
-    });
-    input.poll();
-    input.poll_resize_events(|_, _| {});
-    assert!(!input.has_confirmed_focus());
-    // A terminal may report only changes, so its first gained event can match the optimistic state.
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-    input.poll();
-    assert!(input.has_confirmed_focus());
+    // Focus loss must close held keys and mouse buttons BEFORE emitting FocusChanged(false)
+    // and clear raw capture buffers.
     input.begin_frame();
-    input.clear();
-    assert!(input.has_confirmed_focus());
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-    input.queue_committed_text(CommittedTextEvent {
-      text: "stale".into(),
-    });
-    input.queue_system_event(SystemEvent::Mouse(MouseEvent {
-      kind: MouseEventKind::Press,
-      button: Some(MouseButton::Left),
-      scroll: None,
-      x: 0,
-      y: 0,
-    }));
+    input.push_funnel_event(seq(
+      3,
+      FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+    ));
     input.poll();
-    input.drain_system_events();
-    input.begin_frame();
-    input.clear();
+
     assert!(!input.is_focused());
     assert!(!input.has_confirmed_focus());
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
+    assert!(input.focus_lost_in_frame());
+    assert!(!input.is_down(Key::A));
+    assert!(!input.is_mouse_down(MouseButton::Left));
+    assert!(input.take_raw_key_events().is_empty());
+    assert!(input.take_raw_mouse_events().is_empty());
+    assert_eq!(input.frame_events().len(), 3);
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Key {
+        key: Key::A,
+        state: KeyState::Released,
+        synthetic: true,
+        ..
+      }
+    ));
+    assert!(matches!(
+      input.frame_events()[1].event,
+      InputFrameEvent::Pointer(PointerEvent {
+        kind: MouseEventKind::Release,
+        button: Some(MouseButton::Left),
+        position: Some((4, 6)),
+        ..
+      })
+    ));
+    assert!(matches!(
+      input.frame_events()[2].event,
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false })
+    ));
+    assert_eq!(
+      input.trigger_transitions(),
+      &[
+        TriggerTransition {
+          trigger: InputTrigger::Key(Key::A),
+          pressed: false,
+        },
+        TriggerTransition {
+          trigger: InputTrigger::Mouse(MouseButton::Left),
+          pressed: false,
+        },
+      ]
+    );
+
+    // While unfocused, presses are ignored and releases are recorded for ActionService unblocking.
+    input.begin_frame();
+    input.ingest_funnel_events([
+      key_evt(4, Key::B, KeyTransitionKind::Press),
+      key_evt(5, Key::A, KeyTransitionKind::Release),
+      pointer_evt(
+        6,
+        MouseEventKind::Release,
+        Some(MouseButton::Left),
+        Some((4, 6)),
+      ),
+    ]);
     input.poll();
+    assert!(input.frame_events().is_empty());
+    assert!(!input.is_down(Key::B));
+    assert_eq!(
+      input.unfocused_trigger_releases(),
+      &[
+        InputTrigger::Key(Key::A),
+        InputTrigger::Mouse(MouseButton::Left),
+      ]
+    );
+
+    // After regaining focus, A (released while unfocused) works, while B (pressed while unfocused)
+    // remains blocked until released.
+    input.begin_frame();
+    input.ingest_funnel_events([
+      seq(
+        7,
+        FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
+      ),
+      key_evt(8, Key::A, KeyTransitionKind::Press),
+      key_evt(9, Key::B, KeyTransitionKind::Press),
+    ]);
+    input.poll();
+    assert!(input.is_down(Key::A));
+    assert!(!input.is_down(Key::B));
     assert!(input.has_confirmed_focus());
   }
 
   #[test]
-  fn terminal_input_confirms_initial_focus_when_no_gained_event_is_sent() {
-    for activity in 0..3 {
-      let mut input = InputService::new();
-      match activity {
-        0 => input.queue_committed_text(CommittedTextEvent { text: "中".into() }),
-        1 => input.queue_system_event(SystemEvent::TerminalKey(TerminalKeyEvent {
-          code: TerminalKeyCode::Up,
-          ctrl: false,
-          shift: false,
-        })),
-        _ => input.queue_system_event(SystemEvent::Mouse(MouseEvent {
-          kind: MouseEventKind::Press,
-          button: Some(MouseButton::Left),
-          scroll: None,
-          x: 0,
-          y: 0,
-        })),
-      }
-      input.poll();
-      assert!(input.has_confirmed_focus());
-    }
-  }
-
-  #[test]
-  fn committed_text_keeps_focus_order_and_does_not_consume_widget_events() {
+  fn backend_generation_change_closes_previous_stream_and_accepts_new_inputs() {
     let mut input = InputService::new();
     input.begin_frame();
-    input.queue_committed_text(CommittedTextEvent {
-      text: "first".into(),
-    });
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-    input.queue_committed_text(CommittedTextEvent {
-      text: "unfocused".into(),
-    });
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-    input.queue_committed_text(CommittedTextEvent {
-      text: "paste\n中".into(),
-    });
-    input.queue_committed_text(CommittedTextEvent {
-      text: String::new(),
-    });
+    input.ingest_funnel_events([
+      key_evt(1, Key::A, KeyTransitionKind::Press),
+      pointer_evt(2, MouseEventKind::Press, Some(MouseButton::Back), None),
+    ]);
     input.poll();
+
+    let next_status = InputBackendStatus {
+      active_backend: InputBackendKind::GlobalHook,
+      generation: 1,
+      ..Default::default()
+    };
+    input.begin_frame();
+    input.ingest_funnel_events([
+      seq(
+        3,
+        FunnelInputEvent::Window(WindowEvent::BackendChanged(next_status.clone())),
+      ),
+      key_evt(4, Key::A, KeyTransitionKind::Press),
+    ]);
+    input.poll();
+
+    assert!(input.backend_generation_changed_in_frame());
+    assert_eq!(input.backend_status(), &next_status);
+    assert!(input.is_down(Key::A));
+    assert!(!input.is_mouse_down(MouseButton::Back));
     assert_eq!(
-      input.notifications(),
-      [
-        InputNotification::Text {
-          text: "first".into()
+      input.trigger_transitions(),
+      &[
+        TriggerTransition {
+          trigger: InputTrigger::Key(Key::A),
+          pressed: false,
         },
-        InputNotification::Focus { gained: false },
-        InputNotification::Focus { gained: true },
-        InputNotification::Text {
-          text: "paste\n中".into()
+        TriggerTransition {
+          trigger: InputTrigger::Mouse(MouseButton::Back),
+          pressed: false,
+        },
+        TriggerTransition {
+          trigger: InputTrigger::Key(Key::A),
+          pressed: true,
         },
       ]
     );
-    input.clear();
-    assert!(
-      input
-        .notifications()
-        .iter()
-        .all(|event| matches!(event, InputNotification::Focus { .. }))
-    );
+
+    // Same-generation backend status update does not close held inputs.
+    input.begin_frame();
+    input.push_funnel_event(seq(
+      5,
+      FunnelInputEvent::Window(WindowEvent::BackendChanged(next_status)),
+    ));
+    input.poll();
+    assert!(!input.backend_generation_changed_in_frame());
+    assert!(input.is_down(Key::A));
   }
 
   #[test]
-  fn raw_key_capture_runs_alongside_action_map() {
+  fn cross_frame_key_held_and_mouse_hold_are_synthesized_cleanly() {
     let mut input = InputService::new();
-    input.load_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::A),
-      action: "test.a".to_string(),
-      priority: 0,
-    }]);
+    input.begin_frame();
+    input.ingest_funnel_events([
+      key_evt(1, Key::Space, KeyTransitionKind::Press),
+      pointer_evt(
+        2,
+        MouseEventKind::Press,
+        Some(MouseButton::Left),
+        Some((3, 5)),
+      ),
+    ]);
+    input.poll();
+    // Same frame as Press: no Held or Hold synthesized yet.
+    assert_eq!(input.frame_events().len(), 2);
+
+    // Frame 2: keyboard emits Held once; mouse emits Hold.
+    input.begin_frame();
+    input.poll();
+    assert_eq!(input.frame_events().len(), 2);
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Key {
+        key: Key::Space,
+        state: KeyState::Held,
+        synthetic: true,
+        ..
+      }
+    ));
+    assert!(matches!(
+      input.frame_events()[1].event,
+      InputFrameEvent::Pointer(PointerEvent {
+        kind: MouseEventKind::Hold,
+        button: Some(MouseButton::Left),
+        position: Some((3, 5)),
+        ..
+      })
+    ));
+
+    // Frame 3: keyboard Held is not repeated; mouse Hold continues while held without Drag.
+    input.begin_frame();
+    input.poll();
+    assert_eq!(input.frame_events().len(), 1);
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Pointer(PointerEvent {
+        kind: MouseEventKind::Hold,
+        button: Some(MouseButton::Left),
+        ..
+      })
+    ));
+
+    // Frame 4: Drag suppresses redundant Hold for that frame.
+    input.begin_frame();
+    input.push_funnel_event(pointer_evt(
+      3,
+      MouseEventKind::Drag,
+      Some(MouseButton::Left),
+      Some((4, 5)),
+    ));
+    input.poll();
+    assert_eq!(input.frame_events().len(), 1);
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Pointer(PointerEvent {
+        kind: MouseEventKind::Drag,
+        position: Some((4, 5)),
+        ..
+      })
+    ));
+  }
+
+  #[test]
+  fn entering_text_mode_suppresses_same_frame_character_leak_both_before_and_after_poll() {
+    let mut input = InputService::new();
+    assert!(!input.is_text_input_active());
+
+    // Suppress before poll:
+    input.begin_frame();
+    input.set_text_input_active(true);
+    assert!(input.is_text_input_active());
+    input.suppress_text_for_current_frame();
+    input.ingest_funnel_events([
+      key_evt(1, Key::T, KeyTransitionKind::Press),
+      seq(
+        2,
+        FunnelInputEvent::Text(TextInputEvent::Commit {
+          text: "t".into(),
+          is_paste: false,
+        }),
+      ),
+    ]);
+    input.poll();
+    assert_eq!(input.frame_events().len(), 1);
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Key { key: Key::T, .. }
+    ));
+
+    // Next frame resets suppression and admits text normally.
+    input.begin_frame();
+    input.push_funnel_event(seq(
+      3,
+      FunnelInputEvent::Text(TextInputEvent::Commit {
+        text: "ok".into(),
+        is_paste: false,
+      }),
+    ));
+    input.poll();
+    assert!(matches!(
+      &input.frame_events()[0].event,
+      InputFrameEvent::Text(TextInputEvent::Commit { text, .. }) if text == "ok"
+    ));
+
+    // Suppress after poll strips already-emitted Text events from frame_events.
+    input.begin_frame();
+    input.ingest_funnel_events([
+      key_evt(4, Key::C, KeyTransitionKind::Press),
+      seq(
+        5,
+        FunnelInputEvent::Text(TextInputEvent::Commit {
+          text: "c".into(),
+          is_paste: false,
+        }),
+      ),
+    ]);
+    input.poll();
+    assert_eq!(input.frame_events().len(), 2);
+    input.suppress_text_for_current_frame();
+    assert_eq!(input.frame_events().len(), 1);
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Key { key: Key::C, .. }
+    ));
+  }
+
+  #[test]
+  fn raw_key_and_mouse_capture_toggle_cleanly() {
+    let mut input = InputService::new();
     assert!(input.enable_raw_key_capture());
     assert!(!input.enable_raw_key_capture());
-
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-
-    assert_eq!(
-      input.take_raw_key_events(),
-      vec![RawKeyEvent {
-        key: Key::A,
-        display: "A".to_string(),
-        kind: KeyEventKind::Press,
-      }]
-    );
-    assert_eq!(input.collect_action_events()[0].action, "test.a");
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Pressed);
-  }
-
-  #[test]
-  fn raw_key_capture_uses_the_shared_modifier_display() {
-    let mut input = InputService::new();
-    input.enable_raw_key_capture();
-    for key in [Key::LeftCtrl, Key::RightCtrl] {
-      input.queue_key_event(KeyEvent {
-        key,
-        kind: KeyEventKind::Press,
-      });
-    }
-    input.poll();
-
-    let events = input.take_raw_key_events();
-    assert_eq!(events.len(), 2);
-    assert_eq!(events[0].key, Key::LeftCtrl);
-    assert_eq!(events[0].display, display_key_token(Key::LeftCtrl));
-    assert_eq!(events[1].key, Key::RightCtrl);
-    assert_eq!(events[1].display, display_key_token(Key::RightCtrl));
-    assert_ne!(events[0].display, events[1].display);
-  }
-
-  #[test]
-  fn raw_key_capture_disable_preserves_events_and_enable_starts_clean() {
-    let mut input = InputService::new();
-    input.enable_raw_key_capture();
-    input.queue_key_event(KeyEvent {
-      key: Key::Left,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    assert!(input.disable_raw_key_capture());
-    assert!(!input.disable_raw_key_capture());
-    assert_eq!(input.take_raw_key_events()[0].display, "←");
-
-    input.enable_raw_key_capture();
-    input.queue_key_event(KeyEvent {
-      key: Key::Left,
-      kind: KeyEventKind::Release,
-    });
-    input.poll();
-    assert_eq!(input.take_raw_key_events()[0].kind, KeyEventKind::Release);
-
-    input.queue_key_event(KeyEvent {
-      key: Key::B,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    input.disable_raw_key_capture();
-    input.enable_raw_key_capture();
-    assert!(input.take_raw_key_events().is_empty());
-  }
-
-  #[test]
-  fn all_matching_actions_use_scope_priority_pattern_and_registration_order() {
-    let mut input = InputService::new();
-    input.load_system_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::A),
-      action: "host".into(),
-      priority: 0,
-    }]);
-    input.load_key_bindings(vec![
-      KeyBinding {
-        pattern: KeyPattern::Single(Key::A),
-        action: "early".into(),
-        priority: 0,
-      },
-      KeyBinding {
-        pattern: KeyPattern::Combo(Key::LeftCtrl, Key::A),
-        action: "combo".into(),
-        priority: 0,
-      },
-      KeyBinding {
-        pattern: KeyPattern::Single(Key::A),
-        action: "high".into(),
-        priority: 10,
-      },
-      KeyBinding {
-        pattern: KeyPattern::Single(Key::A),
-        action: "late".into(),
-        priority: 0,
-      },
-    ]);
-    input.apply_key_event(KeyEvent {
-      key: Key::LeftCtrl,
-      kind: KeyEventKind::Press,
-    });
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    assert_eq!(
-      input
-        .collect_action_events()
-        .iter()
-        .map(|event| event.action.as_str())
-        .collect::<Vec<_>>(),
-      ["host", "high", "combo", "early", "late"]
-    );
-    input.begin_frame();
-    input.poll();
-    assert_eq!(input.collect_action_events().len(), 5);
-    assert!(
-      input
-        .collect_action_events()
-        .iter()
-        .all(|event| event.state == KeyState::Held)
-    );
-    input.begin_frame();
-    input.poll();
-    assert!(input.collect_action_events().is_empty());
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Release,
-    });
-    assert_eq!(input.collect_action_events().len(), 5);
-    assert!(
-      input
-        .collect_action_events()
-        .iter()
-        .all(|event| event.state == KeyState::Released)
-    );
-  }
-
-  #[test]
-  fn alternative_bindings_release_only_when_the_last_binding_ends() {
-    let mut input = InputService::new();
-    input.load_key_bindings(vec![
-      KeyBinding {
-        pattern: KeyPattern::Single(Key::A),
-        action: "move".into(),
-        priority: 0,
-      },
-      KeyBinding {
-        pattern: KeyPattern::Single(Key::B),
-        action: "move".into(),
-        priority: 0,
-      },
-    ]);
-    for key in [Key::A, Key::B] {
-      input.apply_key_event(KeyEvent {
-        key,
-        kind: KeyEventKind::Press,
-      });
-    }
-    assert_eq!(input.collect_action_events().len(), 1);
-    input.begin_frame();
-    input.poll();
-    input.begin_frame();
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Release,
-    });
-    assert!(input.collect_action_events().is_empty());
-    input.apply_key_event(KeyEvent {
-      key: Key::B,
-      kind: KeyEventKind::Release,
-    });
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Released);
-  }
-
-  #[test]
-  fn fast_taps_and_autorepeat_preserve_edges_and_capture_is_independent() {
-    let mut input = InputService::new();
-    input.enable_raw_key_capture();
-    input.load_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::A),
-      action: "a".into(),
-      priority: 0,
-    }]);
-    for kind in [
-      KeyEventKind::Press,
-      KeyEventKind::Press,
-      KeyEventKind::Release,
-      KeyEventKind::Press,
-      KeyEventKind::Release,
-    ] {
-      input.queue_key_event(KeyEvent { key: Key::A, kind });
-    }
-    input.poll();
-    let events = input.collect_action_events();
-    assert_eq!(
-      events.iter().map(|event| event.state).collect::<Vec<_>>(),
-      [
-        KeyState::Pressed,
-        KeyState::Released,
-        KeyState::Pressed,
-        KeyState::Released
-      ]
-    );
-    assert_eq!(
-      input
-        .notifications()
-        .iter()
-        .filter(|event| matches!(event, InputNotification::Key { .. }))
-        .count(),
-      4
-    );
-    assert_eq!(input.take_raw_key_events().len(), 5);
-  }
-
-  #[test]
-  fn focus_and_binding_changes_close_input_without_inheriting_held_keys() {
-    let mut input = InputService::new();
-    input.load_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::A),
-      action: "old".into(),
-      priority: 0,
-    }]);
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    assert_eq!(
-      input
-        .collect_action_events()
-        .iter()
-        .map(|event| event.state)
-        .collect::<Vec<_>>(),
-      [KeyState::Pressed, KeyState::Released]
-    );
-    input.begin_frame();
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Release,
-    });
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Pressed);
-    input.begin_frame();
-    input.load_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::A),
-      action: "new".into(),
-      priority: 0,
-    }]);
-    input.poll();
-    assert_eq!(input.collect_action_events()[0].action, "old");
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Released);
-    assert_eq!(input.collect_action_events().len(), 1);
-  }
-
-  #[test]
-  fn unchanged_noncanonical_combinations_do_not_reset_active_input() {
-    let mut input = InputService::new();
-    let bindings = vec![KeyBinding {
-      action: "combo".into(),
-      pattern: KeyPattern::Combo(Key::Z, Key::A),
-      priority: 0,
-    }];
-    input.load_key_bindings(bindings.clone());
-    for key in [Key::A, Key::Z] {
-      input.apply_key_event(KeyEvent {
-        key,
-        kind: KeyEventKind::Press,
-      });
-    }
-    input.begin_frame();
-    input.load_key_bindings(bindings);
-    input.poll();
-    assert_eq!(input.collect_action_events().len(), 1);
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Held);
-  }
-
-  #[test]
-  fn actual_single_match_is_not_ranked_as_an_inactive_alternative_combo() {
-    let mut input = InputService::new();
-    input.load_key_bindings(vec![
-      KeyBinding {
-        action: "first".into(),
-        pattern: KeyPattern::Single(Key::A),
-        priority: 0,
-      },
-      KeyBinding {
-        action: "mixed".into(),
-        pattern: KeyPattern::Single(Key::A),
-        priority: 0,
-      },
-      KeyBinding {
-        action: "mixed".into(),
-        pattern: KeyPattern::Combo(Key::B, Key::C),
-        priority: 0,
-      },
-    ]);
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    assert_eq!(
-      input
-        .collect_action_events()
-        .iter()
-        .map(|event| event.action.as_str())
-        .collect::<Vec<_>>(),
-      ["first", "mixed"]
-    );
-  }
-
-  #[test]
-  fn system_queue_observation_does_not_replay_focus_or_close_fresh_input() {
-    let mut input = InputService::new();
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    let notifications = input.notifications().to_vec();
-    assert_eq!(input.drain_system_events().len(), 2);
-    assert!(input.is_down(Key::A));
-    assert_eq!(input.notifications(), notifications);
-  }
-
-  #[test]
-  fn changed_host_mapping_waits_for_fresh_press_and_clear_discards_ui_queue() {
-    let mut input = InputService::new();
-    let binding = |name: &str| KeyBinding {
-      action: name.into(),
-      pattern: KeyPattern::Single(Key::A),
-      priority: 0,
-    };
-    input.load_system_key_bindings(vec![binding("old")]);
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.dispatch_action_events();
-    input.clear();
-    assert!(input.next_action_event().is_none());
-    input.begin_frame();
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Release,
-    });
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.begin_frame();
-    input.load_system_key_bindings(vec![binding("new")]);
-    input.apply_key_event(KeyEvent {
-      key: Key::B,
-      kind: KeyEventKind::Press,
-    });
-    assert_eq!(
-      input
-        .collect_action_events()
-        .iter()
-        .map(|event| (event.action.as_str(), event.state))
-        .collect::<Vec<_>>(),
-      [("old", KeyState::Released)]
-    );
-  }
-
-  #[test]
-  fn action_map_still_reports_pressed_held_and_released() {
-    let mut input = InputService::new();
-    input.load_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::A),
-      action: "test.a".to_string(),
-      priority: 0,
-    }]);
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Pressed);
-    input.begin_frame();
-    input.poll();
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Held);
-    input.begin_frame();
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Release,
-    });
-    assert_eq!(input.collect_action_events()[0].state, KeyState::Released);
-  }
-
-  #[test]
-  fn left_and_right_modifier_bindings_route_independently() {
-    let bindings = translate_action_map(&[
-      ActionMapEntry {
-        action: "left_modifier".into(),
-        description: String::new(),
-        keys: vec![vec!["left_ctrl".into()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: "right_modifier".into(),
-        description: String::new(),
-        keys: vec![vec!["right_ctrl".into()]],
-        priority: 0,
-      },
-    ])
-    .unwrap();
-    let mut input = InputService::new();
-    input.load_key_bindings(bindings);
-
-    input.queue_key_event(KeyEvent {
-      key: Key::LeftCtrl,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    assert_eq!(
-      input.collect_action_events(),
-      vec![InputActionEvent {
-        event_type: InputEventType::Keyboard,
-        action: "left_modifier".into(),
-        state: KeyState::Pressed,
-      }]
-    );
-
-    input.begin_frame();
-    input.queue_key_event(KeyEvent {
-      key: Key::RightCtrl,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    assert_eq!(
-      input.collect_action_events(),
-      vec![
-        InputActionEvent {
-          event_type: InputEventType::Keyboard,
-          action: "right_modifier".into(),
-          state: KeyState::Pressed,
-        },
-        InputActionEvent {
-          event_type: InputEventType::Keyboard,
-          action: "left_modifier".into(),
-          state: KeyState::Held,
-        },
-      ]
-    );
-
-    input.begin_frame();
-    input.queue_key_event(KeyEvent {
-      key: Key::LeftCtrl,
-      kind: KeyEventKind::Release,
-    });
-    input.poll();
-    assert_eq!(
-      input.collect_action_events(),
-      vec![
-        InputActionEvent {
-          event_type: InputEventType::Keyboard,
-          action: "left_modifier".into(),
-          state: KeyState::Released,
-        },
-        InputActionEvent {
-          event_type: InputEventType::Keyboard,
-          action: "right_modifier".into(),
-          state: KeyState::Held,
-        },
-      ]
-    );
-  }
-
-  #[test]
-  fn left_and_right_modifier_combinations_route_to_distinct_actions() {
-    fn send(input: &mut InputService, key: Key, kind: KeyEventKind) {
-      input.queue_key_event(KeyEvent { key, kind });
-      input.poll();
-    }
-
-    let bindings = translate_action_map(&[
-      ActionMapEntry {
-        action: "left_combo".into(),
-        description: String::new(),
-        keys: vec![vec!["left_ctrl".into(), "x".into()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: "right_combo".into(),
-        description: String::new(),
-        keys: vec![vec!["right_ctrl".into(), "x".into()]],
-        priority: 0,
-      },
-    ])
-    .unwrap();
-    let mut input = InputService::new();
-    input.load_key_bindings(bindings);
-
-    send(&mut input, Key::LeftCtrl, KeyEventKind::Press);
-    assert!(input.collect_action_events().is_empty());
-    input.begin_frame();
-    send(&mut input, Key::X, KeyEventKind::Press);
-    let events = input.collect_action_events();
-    assert_eq!(events[0].action, "left_combo");
-    assert_eq!(events[0].state, KeyState::Pressed);
-    input.begin_frame();
-    send(&mut input, Key::X, KeyEventKind::Release);
-    let events = input.collect_action_events();
-    assert_eq!(events[0].action, "left_combo");
-    assert_eq!(events[0].state, KeyState::Released);
-    input.begin_frame();
-    send(&mut input, Key::LeftCtrl, KeyEventKind::Release);
-    assert!(input.collect_action_events().is_empty());
-
-    input.begin_frame();
-    send(&mut input, Key::RightCtrl, KeyEventKind::Press);
-    assert!(input.collect_action_events().is_empty());
-    input.begin_frame();
-    send(&mut input, Key::X, KeyEventKind::Press);
-    let events = input.collect_action_events();
-    assert_eq!(events[0].action, "right_combo");
-    assert_eq!(events[0].state, KeyState::Pressed);
-  }
-
-  #[test]
-  fn action_map_dispatch_can_be_disabled_without_affecting_raw_capture() {
-    let mut input = InputService::new();
-    input.load_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::A),
-      action: "test.a".to_string(),
-      priority: 0,
-    }]);
-    assert!(input.is_action_map_dispatch_enabled());
-    assert!(input.disable_action_map_dispatch());
-    assert!(!input.disable_action_map_dispatch());
-    assert!(input.enable_raw_key_capture());
-
-    input.queue_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.poll();
-    input.dispatch_action_events();
-
-    assert!(input.next_action_event().is_none());
-    assert_eq!(input.take_raw_key_events()[0].display, "A");
-    assert!(input.collect_action_events().is_empty());
-
-    input.load_system_key_bindings(vec![KeyBinding {
-      pattern: KeyPattern::Single(Key::Fn(4)),
-      action: "host_key.force_stop".to_string(),
-      priority: 0,
-    }]);
-    input.apply_key_event(KeyEvent {
-      key: Key::Fn(4),
-      kind: KeyEventKind::Press,
-    });
-    input.dispatch_action_events();
-    assert_eq!(
-      input.next_action_event().unwrap().action,
-      "host_key.force_stop"
-    );
-    input.apply_key_event(KeyEvent {
-      key: Key::Fn(4),
-      kind: KeyEventKind::Release,
-    });
-    input.dispatch_action_events();
-    assert_eq!(
-      input.next_action_event().unwrap().action,
-      "host_key.force_stop"
-    );
-    input.begin_frame();
-
-    assert!(input.enable_action_map_dispatch());
-    assert!(!input.enable_action_map_dispatch());
-    input.dispatch_action_events();
-    assert!(input.next_action_event().is_none());
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Release,
-    });
-    input.apply_key_event(KeyEvent {
-      key: Key::A,
-      kind: KeyEventKind::Press,
-    });
-    input.dispatch_action_events();
-    assert_eq!(input.next_action_event().unwrap().action, "test.a");
-  }
-
-  #[test]
-  fn mouse_queries_track_position_buttons_and_focus_loss() {
-    let mut input = InputService::new();
-    assert_eq!(input.mouse_position(), None);
-    assert!(!input.is_mouse_down(MouseButton::Middle));
-    input.apply_system_event(&SystemEvent::Mouse(MouseEvent {
-      kind: MouseEventKind::Press,
-      button: Some(MouseButton::Middle),
-      scroll: None,
-      x: 7,
-      y: 9,
-    }));
-    assert_eq!(input.mouse_position(), Some((7, 9)));
-    assert!(input.is_mouse_down(MouseButton::Middle));
-    input.apply_system_event(&SystemEvent::Focus(FocusEvent { gained: false }));
-    assert!(!input.is_mouse_down(MouseButton::Middle));
-    assert_eq!(input.mouse_position(), Some((7, 9)));
-  }
-
-  #[test]
-  fn terminal_key_survives_resize_poll() {
-    let mut input = InputService::new();
-    let a = SystemEvent::TerminalKey(TerminalKeyEvent {
-      code: TerminalKeyCode::Char('a'),
-      ctrl: false,
-      shift: false,
-    });
-    let b = SystemEvent::TerminalKey(TerminalKeyEvent {
-      code: TerminalKeyCode::Char('b'),
-      ctrl: false,
-      shift: false,
-    });
-    input.queue_system_event(a);
-    input.queue_system_event(SystemEvent::Resize(ResizeEvent {
-      width: 100,
-      height: 30,
-    }));
-    input.queue_system_event(b);
-
-    let mut resize = None;
-    input.poll_resize_events(|width, height| resize = Some((width, height)));
-
-    assert_eq!(resize, Some((100, 30)));
-    assert_eq!(input.drain_system_events(), vec![a, b]);
-  }
-
-  #[test]
-  fn ownership_cleanup_drops_terminal_keys_but_keeps_resize_and_focus_observations() {
-    let mut input = InputService::new();
-    input.queue_system_event(SystemEvent::TerminalKey(TerminalKeyEvent {
-      code: TerminalKeyCode::Enter,
-      ctrl: false,
-      shift: false,
-    }));
-    let resize = SystemEvent::Resize(ResizeEvent {
-      width: 100,
-      height: 30,
-    });
-    input.queue_system_event(resize);
-    let focus = SystemEvent::Focus(FocusEvent { gained: false });
-    input.queue_system_event(focus);
-    input.poll();
-    input.clear();
-    assert_eq!(input.drain_system_events(), [resize, focus]);
-    assert!(
-      input
-        .notifications()
-        .iter()
-        .any(|event| matches!(event, InputNotification::Focus { gained: false }))
-    );
-  }
-
-  #[test]
-  fn system_event_drain_keeps_input_beyond_the_frame_limit() {
-    let mut input = InputService::new();
-    for _ in 0..130 {
-      input.queue_system_event(SystemEvent::TerminalKey(TerminalKeyEvent {
-        code: TerminalKeyCode::Char('a'),
-        ctrl: false,
-        shift: false,
-      }));
-    }
-
-    assert_eq!(input.drain_system_events().len(), 128);
-    assert_eq!(input.drain_system_events().len(), 2);
-  }
-
-  #[test]
-  fn system_event_observation_preserves_events_for_the_normal_consumer() {
-    let mut input = InputService::new();
-    let focus = SystemEvent::Focus(FocusEvent { gained: false });
-    let key = SystemEvent::TerminalKey(TerminalKeyEvent {
-      code: TerminalKeyCode::Char('a'),
-      ctrl: false,
-      shift: false,
-    });
-    input.queue_system_event(focus);
-    input.queue_system_event(key);
-
-    assert_eq!(input.drain_system_event_observations(128), vec![focus, key]);
-    assert!(input.drain_system_event_observations(128).is_empty());
-    assert_eq!(input.drain_system_events(), vec![focus, key]);
-  }
-
-  #[test]
-  fn raw_mouse_capture_runs_alongside_system_events() {
-    let mut input = InputService::new();
-    assert!(!input.is_raw_mouse_capture_enabled());
     assert!(input.enable_raw_mouse_capture());
     assert!(!input.enable_raw_mouse_capture());
 
-    let move_evt = SystemEvent::Mouse(MouseEvent {
-      kind: MouseEventKind::Move,
-      button: None,
-      scroll: None,
-      x: 10,
-      y: 5,
-    });
-    let scroll_evt = SystemEvent::Mouse(MouseEvent {
-      kind: MouseEventKind::Scroll,
-      button: None,
-      scroll: Some(ScrollDirection::Down),
-      x: 20,
-      y: 10,
-    });
-    input.queue_system_event(move_evt);
-    input.queue_system_event(scroll_evt);
+    input.begin_frame();
+    input.ingest_funnel_events([
+      key_evt(1, Key::LeftCtrl, KeyTransitionKind::Press),
+      seq(
+        2,
+        FunnelInputEvent::Pointer(PointerEvent {
+          kind: MouseEventKind::Scroll,
+          button: None,
+          scroll: Some(ScrollDirection::Down),
+          position: Some((9, 2)),
+          modifiers: ModifiersState::default(),
+        }),
+      ),
+    ]);
+    input.poll();
 
-    let system_events = input.drain_system_events();
-    assert_eq!(system_events, vec![move_evt, scroll_evt]);
-
-    let raw_mouse = input.take_raw_mouse_events();
-    assert_eq!(raw_mouse.len(), 2);
-    assert!(matches!(raw_mouse[0].kind, MouseEventKind::Move));
-    assert!(matches!(raw_mouse[1].kind, MouseEventKind::Scroll));
-
-    assert!(input.take_raw_mouse_events().is_empty());
-  }
-
-  #[test]
-  fn raw_mouse_capture_respects_focus() {
-    let mut input = InputService::new();
-    input.enable_raw_mouse_capture();
-
-    input.focused = false;
-    input.queue_system_event(SystemEvent::Mouse(MouseEvent {
-      kind: MouseEventKind::Move,
-      button: None,
-      scroll: None,
-      x: 1,
-      y: 1,
-    }));
-    input.drain_system_events();
-    assert!(input.take_raw_mouse_events().is_empty());
-
-    input.focused = true;
-    input.queue_system_event(SystemEvent::Mouse(MouseEvent {
-      kind: MouseEventKind::Move,
-      button: None,
-      scroll: None,
-      x: 2,
-      y: 2,
-    }));
-    input.drain_system_events();
-    assert_eq!(input.take_raw_mouse_events().len(), 1);
-  }
-
-  #[test]
-  fn raw_mouse_disable_preserves_events_and_enable_starts_clean() {
-    let mut input = InputService::new();
-    input.enable_raw_mouse_capture();
-    input.queue_system_event(SystemEvent::Mouse(MouseEvent {
-      kind: MouseEventKind::Move,
-      button: None,
-      scroll: None,
-      x: 3,
-      y: 3,
-    }));
-    input.drain_system_events();
+    assert!(input.disable_raw_key_capture());
+    assert!(!input.disable_raw_key_capture());
     assert!(input.disable_raw_mouse_capture());
     assert!(!input.disable_raw_mouse_capture());
-    assert_eq!(input.take_raw_mouse_events().len(), 1);
 
-    input.enable_raw_mouse_capture();
-    assert!(input.take_raw_mouse_events().is_empty());
+    let raw_keys = input.take_raw_key_events();
+    let raw_mouse = input.take_raw_mouse_events();
+    assert_eq!(raw_keys.len(), 1);
+    assert_eq!(raw_keys[0].key, Key::LeftCtrl);
+    assert_eq!(raw_mouse.len(), 1);
+    assert_eq!(raw_mouse[0].scroll, Some(ScrollDirection::Down));
   }
+
   #[test]
-  fn committed_text_and_editing_keys_keep_journal_order_across_focus_boundaries() {
+  fn clear_drops_pending_queue_and_frame_output_while_preserving_held_physical_state() {
     let mut input = InputService::new();
-    let backspace = TerminalKeyEvent {
-      code: TerminalKeyCode::Backspace,
-      ctrl: false,
-      shift: false,
-    };
-    input.queue_committed_text(CommittedTextEvent { text: "a".into() });
-    input.queue_system_event(SystemEvent::TerminalKey(backspace));
-    input.queue_committed_text(CommittedTextEvent { text: "b".into() });
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: false }));
-    input.queue_committed_text(CommittedTextEvent {
-      text: "ignored".into(),
-    });
-    input.queue_system_event(SystemEvent::TerminalKey(backspace));
-    input.queue_system_event(SystemEvent::Focus(FocusEvent { gained: true }));
-    input.queue_committed_text(CommittedTextEvent { text: "c".into() });
+    input.begin_frame();
+    input.ingest_funnel_events([
+      key_evt(1, Key::A, KeyTransitionKind::Press),
+      pointer_evt(
+        2,
+        MouseEventKind::Press,
+        Some(MouseButton::Left),
+        Some((2, 3)),
+      ),
+    ]);
     input.poll();
+
+    // Queue another event that has not been polled yet, then clear.
+    input.push_funnel_event(key_evt(3, Key::B, KeyTransitionKind::Press));
+    input.clear();
+
+    assert!(input.frame_events().is_empty());
+    assert!(input.trigger_transitions().is_empty());
+    assert!(!input.was_pressed(Key::A));
+    // Physical held state stays consistent.
+    assert!(input.is_down(Key::A));
+    assert!(input.is_mouse_down(MouseButton::Left));
+    assert_eq!(input.key_state(Key::A), Some(KeyState::Held));
+
+    // Queued B press was discarded by clear(); subsequent release of A still emits cleanly.
+    input.begin_frame();
+    input.push_funnel_event(key_evt(4, Key::A, KeyTransitionKind::Release));
+    input.poll();
+    assert!(!input.is_down(Key::B));
+    assert!(!input.is_down(Key::A));
+    assert!(input.was_released(Key::A));
     assert_eq!(
-      input.notifications(),
-      &[
-        InputNotification::Text { text: "a".into() },
-        InputNotification::TerminalKey(backspace),
-        InputNotification::Text { text: "b".into() },
-        InputNotification::Focus { gained: false },
-        InputNotification::Focus { gained: true },
-        InputNotification::Text { text: "c".into() },
-      ]
+      input.trigger_transitions(),
+      &[TriggerTransition {
+        trigger: InputTrigger::Key(Key::A),
+        pressed: false,
+      }]
     );
   }
 }

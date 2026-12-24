@@ -239,13 +239,13 @@ fn exit_binding(value: &str) -> Option<Vec<String>> {
     .split('+')
     .map(|key| key.trim().to_ascii_lowercase())
     .collect::<Vec<_>>();
-  let action = tg_service_input::ActionMapEntry {
+  let action = tg_service_action::ActionMapEntry {
     action: "exit".into(),
     description: "Exit".into(),
     keys: vec![combination.clone()],
     priority: 0,
   };
-  tg_service_input::translate_action_map(&[action]).ok()?;
+  tg_service_action::translate_action_bindings(&[action]).ok()?;
   (!combination.is_empty() && !combination.iter().any(String::is_empty)).then_some(combination)
 }
 
