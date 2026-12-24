@@ -1,17 +1,20 @@
 //! Service support for the animation service.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+
+use super::playback_time::{duration_from_nanos, scaled_nanos};
 
 use super::AnimationObjects;
 
 use super::easing;
 use super::pool::{AnimatedValue, AnimationPlayback};
 use super::{
-  AnimationBinding, AnimationCallbackRequest, AnimationClock, AnimationEndMode, AnimationError,
-  AnimationEvent, AnimationEventKind, AnimationHandle, AnimationId, AnimationInterpolation,
-  AnimationOwner, AnimationProperty, AnimationRepeatCount, AnimationRepeatMode, AnimationSource,
-  AnimationTarget, AnimationUpdate, AnimationValue, AnimationValueId, AnimationValueKind,
-  AnimationWrite, AnimationWriteOperation, EffectParameterId, PlaybackDirection, PlaybackState,
+  AnimationBinding, AnimationCallbackRequest, AnimationClock, AnimationColor, AnimationEndMode,
+  AnimationError, AnimationEvent, AnimationEventKind, AnimationFillMode, AnimationHandle,
+  AnimationId, AnimationInterpolation, AnimationOwner, AnimationProperty, AnimationRepeatCount,
+  AnimationRepeatMode, AnimationSource, AnimationTarget, AnimationUpdate, AnimationValue,
+  AnimationValueId, AnimationValueKind, AnimationWrite, AnimationWriteOperation, EffectParameterId,
+  PlaybackDirection, PlaybackState,
 };
 
 /// The contract for writing sampled properties to application-owned targets.
@@ -84,7 +87,157 @@ impl AnimationService {
     Ok(AnimationHandle::new(id))
   }
 
+  /// Report whether an animation on the specified clock is playing.
+  pub fn has_active(&self, pool: &AnimationObjects, clock: AnimationClock) -> bool {
+    pool.animations.any_playing(Some(clock))
+  }
+
+  /// Report whether any animation is playing, including delayed playback.
+  pub fn has_any_active(&self, pool: &AnimationObjects) -> bool {
+    pool.animations.any_playing(None)
+  }
+
+  /// Start a linear floating-point tween targeting a stored value.
+  ///
+  /// # Arguments
+  ///
+  /// * `pool` - The pool holding the value and new playback.
+  /// * `owner` - The owner of the playback.
+  /// * `id` - The target value.
+  /// * `endpoints` - The start and end values.
+  /// * `duration` - The duration of one cycle.
+  /// * `options` - The playback options.
+  ///
+  /// # Errors
+  ///
+  /// Return an error for a stale target, incompatible value type, or invalid playback settings.
+  pub fn play_scalar_tween(
+    &self,
+    pool: &mut AnimationObjects,
+    owner: AnimationOwner,
+    id: AnimationValueId,
+    endpoints: [f64; 2],
+    duration: Duration,
+    options: super::AnimationPlaybackOptions,
+  ) -> Result<AnimationHandle, AnimationError> {
+    self.play_value_tween(
+      pool,
+      owner,
+      id,
+      endpoints.map(AnimationValue::Float),
+      duration,
+      options,
+    )
+  }
+
+  /// Start a linear color tween targeting a stored value.
+  ///
+  /// # Arguments
+  ///
+  /// * `pool` - The pool holding the value and new playback.
+  /// * `owner` - The owner of the playback.
+  /// * `id` - The target value.
+  /// * `endpoints` - The start and end colors.
+  /// * `duration` - The duration of one cycle.
+  /// * `options` - The playback options.
+  ///
+  /// # Errors
+  ///
+  /// Return an error for a stale target, incompatible value type, or invalid playback settings.
+  pub fn play_color_tween(
+    &self,
+    pool: &mut AnimationObjects,
+    owner: AnimationOwner,
+    id: AnimationValueId,
+    endpoints: [AnimationColor; 2],
+    duration: Duration,
+    options: super::AnimationPlaybackOptions,
+  ) -> Result<AnimationHandle, AnimationError> {
+    self.play_value_tween(
+      pool,
+      owner,
+      id,
+      endpoints.map(AnimationValue::Color),
+      duration,
+      options,
+    )
+  }
+
+  /// Start an infinitely repeating linear phase tween from zero to one.
+  ///
+  /// # Arguments
+  ///
+  /// * `pool` - The pool holding the value and new playback.
+  /// * `owner` - The owner of the playback.
+  /// * `id` - The floating-point target.
+  /// * `period` - The duration of one cycle.
+  /// * `options` - Playback options whose repeat setting is replaced.
+  ///
+  /// # Errors
+  ///
+  /// Return an error for a stale target, incompatible value type, or invalid playback settings.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use std::time::Duration;
+  /// use tg_service_animation::{AnimationClock, AnimationObjects, AnimationOwner, AnimationService, AnimationValue};
+  ///
+  /// let service = AnimationService::new();
+  /// let mut pool = AnimationObjects::new();
+  /// let id = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  /// service.play_looping_phase(&mut pool, AnimationOwner::Host, id, Duration::from_secs(1), Default::default()).unwrap();
+  /// service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(1250));
+  /// assert_eq!(service.value_f64(&pool, id), Some(0.25));
+  /// ```
+  pub fn play_looping_phase(
+    &self,
+    pool: &mut AnimationObjects,
+    owner: AnimationOwner,
+    id: AnimationValueId,
+    period: Duration,
+    mut options: super::AnimationPlaybackOptions,
+  ) -> Result<AnimationHandle, AnimationError> {
+    options.repeat = super::AnimationRepeatOptions {
+      mode: AnimationRepeatMode::Restart,
+      count: AnimationRepeatCount::Infinite,
+    };
+    self.play_scalar_tween(pool, owner, id, [0.0, 1.0], period, options)
+  }
+
+  fn play_value_tween(
+    &self,
+    pool: &mut AnimationObjects,
+    owner: AnimationOwner,
+    id: AnimationValueId,
+    [from, to]: [AnimationValue; 2],
+    duration: Duration,
+    options: super::AnimationPlaybackOptions,
+  ) -> Result<AnimationHandle, AnimationError> {
+    let initial_value = self
+      .value(pool, id)
+      .ok_or(AnimationError::StaleValue)?
+      .clone();
+    let source = AnimationSource::Tween(Arc::new(super::TweenDefinition {
+      from,
+      to,
+      duration,
+      easing: super::AnimationEasing::Linear,
+      interpolation: AnimationInterpolation::Linear,
+    }));
+    let bindings = vec![AnimationBinding {
+      track: 0,
+      target: AnimationTarget::Value(id),
+      property: AnimationProperty::Value,
+      initial_value,
+    }];
+    self.play(pool, owner, source, bindings, options)
+  }
+
   /// Advance animation state using the supplied frame timing.
+  ///
+  /// For an update crossing more than 64 cycles, advance the earlier cycles without emitting
+  /// their intermediate samples, markers, or loop events.
   ///
   /// # Arguments
   ///
@@ -108,14 +261,24 @@ impl AnimationService {
 
       let remaining = self.consume_delay(&mut playback, dt);
       if playback.delay_elapsed < playback_options_delay(&playback) {
+        if matches!(
+          playback.fill_mode,
+          AnimationFillMode::Backwards | AnimationFillMode::Both
+        ) {
+          self.sample_playback(id, &mut playback, &mut output.writes);
+        }
         if let Some(stored) = pool.animations.get_mut(id) {
           *stored = playback;
         }
         continue;
       }
 
-      let scaled = scale_duration(remaining, playback.speed);
-      if scaled.is_zero() {
+      let scaled = scaled_nanos(
+        remaining,
+        playback.speed,
+        playback.source.duration().as_nanos(),
+      );
+      if scaled == 0 {
         self.sample_playback(id, &mut playback, &mut output.writes);
       } else {
         self.advance(pool, id, &mut playback, scaled, &mut output);
@@ -491,6 +654,34 @@ impl AnimationService {
     Some(pool.animation_values.get(id)?.resolved())
   }
 
+  /// Return a live floating-point value, if the value has that type.
+  pub fn value_f64(&self, pool: &AnimationObjects, id: AnimationValueId) -> Option<f64> {
+    match self.value(pool, id)? {
+      AnimationValue::Float(value) => Some(*value),
+      _ => None,
+    }
+  }
+
+  /// Return a live signed integer value, if the value has that type.
+  pub fn value_i64(&self, pool: &AnimationObjects, id: AnimationValueId) -> Option<i64> {
+    match self.value(pool, id)? {
+      AnimationValue::Integer(value) => Some(*value),
+      _ => None,
+    }
+  }
+
+  /// Return a live color value, if the value has that type.
+  pub fn value_color(
+    &self,
+    pool: &AnimationObjects,
+    id: AnimationValueId,
+  ) -> Option<AnimationColor> {
+    match self.value(pool, id)? {
+      AnimationValue::Color(value) => Some(*value),
+      _ => None,
+    }
+  }
+
   /// Update the value used by this animation service.
   ///
   /// # Arguments
@@ -539,19 +730,37 @@ impl AnimationService {
     pool: &mut AnimationObjects,
     id: AnimationId,
     playback: &mut AnimationPlayback,
-    mut remaining: Duration,
+    mut remaining: u128,
     output: &mut AnimationUpdate,
   ) {
     let duration = playback.source.duration();
-    while !remaining.is_zero() && playback.state == PlaybackState::Playing {
+    let cycle = duration.as_nanos();
+    let crossings = remaining / cycle + (remaining % cycle + playback.elapsed.as_nanos()) / cycle;
+    let crossings = match playback.repeat.count {
+      AnimationRepeatCount::Finite(count) => {
+        crossings.min(u128::from(count - playback.completed_cycles))
+      }
+      AnimationRepeatCount::Infinite => crossings,
+    };
+    // Bound per-update marker and loop output. Process the latest cycles individually.
+    const MAX_REPLAYED_CYCLES: u128 = 64;
+    let skipped = crossings.saturating_sub(MAX_REPLAYED_CYCLES);
+    if skipped > 0 {
+      remaining -= skipped * cycle;
+      playback.completed_cycles = playback
+        .completed_cycles
+        .saturating_add(u32::try_from(skipped).unwrap_or(u32::MAX));
+      advance_direction(playback, skipped);
+    }
+    while remaining != 0 && playback.state == PlaybackState::Playing {
       let segment = duration.saturating_sub(playback.elapsed);
-      let step = remaining.min(segment);
+      let step = duration_from_nanos(remaining.min(segment.as_nanos()));
       let previous = sample_time(playback, playback.elapsed);
       playback.elapsed = playback.elapsed.saturating_add(step);
       let current = sample_time(playback, playback.elapsed);
       self.emit_markers(pool, id, playback, previous, current, &mut output.events);
       self.sample_playback(id, playback, &mut output.writes);
-      remaining = remaining.saturating_sub(step);
+      remaining -= step.as_nanos();
 
       if playback.elapsed < duration {
         break;
@@ -572,12 +781,7 @@ impl AnimationService {
         Some(&mut output.events),
       );
       playback.elapsed = Duration::ZERO;
-      if playback.repeat.mode == AnimationRepeatMode::PingPong {
-        playback.direction = match playback.direction {
-          PlaybackDirection::Forward => PlaybackDirection::Reverse,
-          PlaybackDirection::Reverse => PlaybackDirection::Forward,
-        };
-      }
+      advance_direction(playback, 1);
       self.sample_playback(id, playback, &mut output.writes);
     }
   }
@@ -828,8 +1032,13 @@ fn reset_playback_time(playback: &mut AnimationPlayback) {
   playback.direction = PlaybackDirection::Forward;
 }
 
-fn scale_duration(duration: Duration, speed: f64) -> Duration {
-  Duration::from_secs_f64((duration.as_secs_f64() * speed).max(0.0))
+fn advance_direction(playback: &mut AnimationPlayback, cycles: u128) {
+  if playback.repeat.mode == AnimationRepeatMode::PingPong && !cycles.is_multiple_of(2) {
+    playback.direction = match playback.direction {
+      PlaybackDirection::Forward => PlaybackDirection::Reverse,
+      PlaybackDirection::Reverse => PlaybackDirection::Forward,
+    };
+  }
 }
 
 fn repeat_finished(playback: &AnimationPlayback) -> bool {

@@ -1463,3 +1463,276 @@ fn owner_cleanup_removes_all_owned_playbacks_and_reuses_released_slots() {
     Some(PlaybackState::Playing)
   );
 }
+
+#[test]
+fn strict_tracks_validate_frames_and_clamp_to_explicit_parameter_bounds() {
+  use ParameterTrackValidationError::{DuplicateTimestamp, EmptyTrack, TimestampExceedsDuration};
+  let at = Duration::from_millis;
+  let frame = |millis, values: &[(&str, i32)]| ParameterKeyframe {
+    timestamp: at(millis),
+    values: values
+      .iter()
+      .map(|&(key, value)| (key.into(), value))
+      .collect(),
+  };
+  assert!(matches!(
+    ParameterTrack::<i32>::new_strict(at(100), vec![]),
+    Err(EmptyTrack)
+  ));
+  assert!(matches!(
+    ParameterTrack::new_strict(at(100), vec![frame(20, &[])]),
+    Err(EmptyTrack)
+  ));
+  assert!(matches!(
+    ParameterTrack::new_strict(at(100), vec![frame(101, &[("x", 1)])]),
+    Err(TimestampExceedsDuration)
+  ));
+  assert!(matches!(
+    ParameterTrack::new_strict(at(100), vec![frame(20, &[("x", 1)]), frame(20, &[("x", 2)])]),
+    Err(DuplicateTimestamp(timestamp)) if timestamp == at(20)
+  ));
+
+  let track = ParameterTrack::new_strict(
+    at(100),
+    vec![
+      frame(100, &[("padding", 0)]),
+      frame(25, &[("x", 2), ("constant", 9)]),
+      frame(75, &[("x", 8)]),
+      frame(0, &[("padding", 0)]),
+    ],
+  )
+  .unwrap();
+  let before = track.sample_segment("x", at(10)).unwrap();
+  assert_eq!((*before.start_value, before.progress), (2, 0.0));
+  assert_eq!(track.sample_segment("x", at(50)).unwrap().progress, 0.5);
+  let after = track.sample_segment("x", at(200)).unwrap();
+  assert_eq!((*after.end_value, after.progress), (8, 1.0));
+  let constant = track.sample_segment("constant", at(200)).unwrap();
+  assert_eq!(
+    (
+      *constant.start_value,
+      *constant.end_value,
+      constant.progress
+    ),
+    (9, 9, 0.0)
+  );
+  assert!(track.sample_segment("absent", at(0)).is_none());
+  assert!(
+    ParameterTrack::<i32>::new(at(100), vec![])
+      .unwrap()
+      .sample_segment("x", at(0))
+      .is_none()
+  );
+}
+
+#[test]
+fn fill_modes_sample_delay_and_keep_explicit_restore() {
+  let service = AnimationService::new();
+  for (fill_mode, end_mode, delayed, finished) in [
+    (AnimationFillMode::None, AnimationEndMode::Commit, 3.0, 10.0),
+    (
+      AnimationFillMode::Backwards,
+      AnimationEndMode::Commit,
+      0.0,
+      10.0,
+    ),
+    (
+      AnimationFillMode::Forwards,
+      AnimationEndMode::Commit,
+      3.0,
+      10.0,
+    ),
+    (AnimationFillMode::Both, AnimationEndMode::Restore, 0.0, 3.0),
+  ] {
+    let mut pool = AnimationObjects::new();
+    let id = service.create_value(&mut pool, AnimationValue::Float(3.0));
+    let options = AnimationPlaybackOptions {
+      delay: Duration::from_millis(100),
+      end_mode,
+      ..Default::default()
+    }
+    .with_fill_mode(fill_mode);
+    service
+      .play_scalar_tween(
+        &mut pool,
+        AnimationOwner::Host,
+        id,
+        [0.0, 10.0],
+        Duration::from_millis(100),
+        options,
+      )
+      .unwrap();
+    service.update(&mut pool, AnimationClock::Ui, Duration::ZERO);
+    assert_eq!(service.value_f64(&pool, id), Some(delayed));
+    service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(200));
+    assert_eq!(service.value_f64(&pool, id), Some(finished));
+  }
+
+  let mut pool = AnimationObjects::new();
+  let id = service.create_value(&mut pool, AnimationValue::Float(3.0));
+  let handle = service
+    .play_scalar_tween(
+      &mut pool,
+      AnimationOwner::Host,
+      id,
+      [0.0, 10.0],
+      Duration::from_millis(100),
+      AnimationPlaybackOptions {
+        delay: Duration::from_millis(100),
+        ..Default::default()
+      }
+      .with_fill_mode(AnimationFillMode::Both),
+    )
+    .unwrap();
+  pool.animations.get_mut(handle.id()).unwrap().direction = PlaybackDirection::Reverse;
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(1));
+  assert_eq!(service.value_f64(&pool, id), Some(10.0));
+}
+
+#[test]
+fn large_updates_bound_output_and_preserve_repeat_position() {
+  let service = AnimationService::new();
+  for (mode, count, speed, dt, duration, cycles, elapsed, value, state) in [
+    (
+      AnimationRepeatMode::Restart,
+      AnimationRepeatCount::Infinite,
+      1.0,
+      100_325,
+      100,
+      1003,
+      25,
+      0.25,
+      PlaybackState::Playing,
+    ),
+    (
+      AnimationRepeatMode::PingPong,
+      AnimationRepeatCount::Infinite,
+      1.0,
+      100_325,
+      100,
+      1003,
+      25,
+      0.75,
+      PlaybackState::Playing,
+    ),
+    (
+      AnimationRepeatMode::PingPong,
+      AnimationRepeatCount::Finite(101),
+      f64::MAX,
+      1,
+      10,
+      101,
+      10,
+      1.0,
+      PlaybackState::Finished,
+    ),
+    (
+      AnimationRepeatMode::PingPong,
+      AnimationRepeatCount::Infinite,
+      2.0_f64.powi(800),
+      1,
+      10,
+      u32::MAX,
+      6,
+      0.4,
+      PlaybackState::Playing,
+    ),
+  ] {
+    let mut pool = AnimationObjects::new();
+    let id = service.create_value(&mut pool, AnimationValue::Float(0.0));
+    let handle = service
+      .play_scalar_tween(
+        &mut pool,
+        AnimationOwner::Host,
+        id,
+        [0.0, 1.0],
+        Duration::from_nanos(duration),
+        AnimationPlaybackOptions {
+          speed,
+          emit_events: true,
+          repeat: AnimationRepeatOptions { mode, count },
+          ..Default::default()
+        },
+      )
+      .unwrap();
+    let output = service.update(&mut pool, AnimationClock::Ui, Duration::from_nanos(dt));
+    assert!(output.events.len() <= 64);
+    assert!(output.writes.len() <= 131);
+    assert_eq!(service.completed_cycles(&pool, handle), Some(cycles));
+    assert_eq!(
+      service.elapsed(&pool, handle),
+      Some(Duration::from_nanos(elapsed))
+    );
+    assert_eq!(service.state(&pool, handle), Some(state));
+    assert_close(service.value_f64(&pool, id).unwrap(), value);
+  }
+}
+
+#[test]
+fn active_queries_track_playing_paused_finished_and_cancelled() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let value = service.create_value(&mut pool, AnimationValue::Float(0.0));
+  let handle = service
+    .play_scalar_tween(
+      &mut pool,
+      AnimationOwner::Host,
+      value,
+      [0.0, 1.0],
+      Duration::from_millis(100),
+      Default::default(),
+    )
+    .unwrap();
+  assert!(service.has_active(&pool, AnimationClock::Ui));
+  assert!(!service.has_active(&pool, AnimationClock::Game));
+  service.pause(&mut pool, handle).unwrap();
+  assert!(!service.has_any_active(&pool));
+  service.resume(&mut pool, handle).unwrap();
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(100));
+  assert_eq!(service.state(&pool, handle), Some(PlaybackState::Finished));
+  assert!(!service.has_any_active(&pool));
+
+  let phase = service
+    .play_looping_phase(
+      &mut pool,
+      AnimationOwner::Host,
+      value,
+      Duration::from_millis(100),
+      Default::default(),
+    )
+    .unwrap();
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(225));
+  assert_eq!(service.value_f64(&pool, value), Some(0.25));
+  assert!(service.has_any_active(&pool));
+  service.cancel(&mut pool, phase).unwrap();
+  assert_eq!(service.state(&pool, phase), Some(PlaybackState::Cancelled));
+  assert!(!service.has_any_active(&pool));
+}
+
+#[test]
+fn typed_values_and_color_tweens_keep_their_value_kinds() {
+  let service = AnimationService::new();
+  let mut pool = AnimationObjects::new();
+  let integer = service.create_value(&mut pool, AnimationValue::Integer(42));
+  assert_eq!(service.value_i64(&pool, integer), Some(42));
+  assert_eq!(service.value_f64(&pool, integer), None);
+  let start = AnimationColor::rgb(0, 10, 20);
+  let end = AnimationColor::rgb(100, 30, 40);
+  let color = service.create_value(&mut pool, AnimationValue::Color(start));
+  service
+    .play_color_tween(
+      &mut pool,
+      AnimationOwner::Host,
+      color,
+      [start, end],
+      Duration::from_millis(100),
+      Default::default(),
+    )
+    .unwrap();
+  service.update(&mut pool, AnimationClock::Ui, Duration::from_millis(50));
+  assert_eq!(
+    service.value_color(&pool, color),
+    Some(AnimationColor::rgb(50, 20, 30))
+  );
+  assert_eq!(service.value_i64(&pool, color), None);
+}

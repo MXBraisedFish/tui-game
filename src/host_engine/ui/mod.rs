@@ -1,7 +1,11 @@
-//! Application units and shared logo animations.
+//! Application units.
 
 pub mod units;
 
-#[allow(dead_code, reason = "Logo animations are available for the home unit")]
+#[cfg(test)]
+#[allow(
+  dead_code,
+  reason = "The logo regression tests use the original renderer as a reference"
+)]
 #[path = "home/logo/mod.rs"]
-pub(crate) mod home_logo;
+mod home_logo;

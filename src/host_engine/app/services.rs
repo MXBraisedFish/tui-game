@@ -1,12 +1,19 @@
 //! Assembly of application service instances from a deployment root.
 
 use super::{AsyncRuntime, host::HostEnv};
+use crate::host_engine::services::app_shell::TargetFps;
 use crate::host_engine::services::*;
 use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
+
+pub(super) fn default_terminal_fps_cap() -> Option<u16> {
+  TargetFps::limited(60)
+    .expect("60 Hz terminal refresh cap")
+    .effective_limit(None)
+}
 
 /// Application service instances assembled under one deployment root.
 ///
@@ -109,10 +116,12 @@ impl EngineServices {
     let image_cache_dir = storage.path("data/cache/images");
     let async_runtime = AsyncRuntime::new();
     let input_capture = InputCaptureService::new(async_runtime.wake_handle());
+    let mut frames = FrameService::new(Instant::now());
+    frames.set_global_fps_cap(default_terminal_fps_cap());
 
     Ok(Self {
       env: HostEnv::new(storage, log),
-      frames: FrameService::new(Instant::now()),
+      frames,
       async_runtime,
       copy_mode: CopyModeService::new(),
       terminal: TerminalService::new(),

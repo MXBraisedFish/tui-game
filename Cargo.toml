@@ -44,7 +44,10 @@ tg-service-input-capture = { path = "crates/service/input_capture" }
 tg-service-action = { path = "crates/service/action" }
 tg-service-package = { path = "crates/service/package" }
 tg-service-copy-mode = { path = "crates/service/copy_mode" }
+tg-service-effect = { path = "crates/service/effect" }
 tg-service-export = { path = "crates/service/export" }
+tg-service-hit-area = { path = "crates/service/hit_area" }
+tg-service-ui = { path = "crates/service/ui" }
 tg-service-layer = { path = "crates/service/layer" }
 tg-service-compositor = { path = "crates/service/compositor" }
 tg-service-presenter = { path = "crates/service/presenter" }

@@ -13,8 +13,10 @@ use tg_service_action as action;
 pub(crate) use tg_service_animation as animation;
 use tg_service_canvas as canvas;
 use tg_service_compositor as compositor;
+pub(crate) use tg_service_effect as effect;
 pub(crate) use tg_service_export as export;
 use tg_service_file as file;
+pub(crate) use tg_service_hit_area as hit_area;
 use tg_service_i18n as i18n;
 use tg_service_image as image;
 use tg_service_input as input;
@@ -28,6 +30,7 @@ use tg_service_render as render;
 use tg_service_storage as storage;
 pub use tg_service_text_layout as text_layout;
 use tg_service_time as time;
+pub(crate) use tg_service_ui as ui;
 pub(crate) use tg_service_widget as widget;
 
 pub use action::{
@@ -42,6 +45,7 @@ pub use animation::{
 pub use app_shell::{ActionTransitionReason, EventEnvelope, InputSubscription, UnitKeyEvent};
 pub use canvas::CanvasCell;
 pub use compositor::{ComposedCell, ComposedFrame, FrameCompositor};
+pub use effect::EffectService;
 pub use export::{ExportAsyncEvent, ExportService, ExportTask};
 pub use file::FileEvent;
 pub use i18n::{I18nService, LanguageRegistryEntry};

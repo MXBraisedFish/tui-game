@@ -1,0 +1,19 @@
+[package]
+name = "tg-service-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tg-core-geometry = { path = "../../core/geometry" }
+tg-core-input = { path = "../../core/input" }
+tg-core-style = { path = "../../core/style" }
+tg-core-ui-nav = { path = "../../core/ui_nav" }
+tg-core-unicode = { path = "../../core/unicode" }
+tg-service-animation = { path = "../animation" }
+tg-service-effect = { path = "../effect" }
+tg-service-hit-area = { path = "../hit_area" }
+tg-service-layer = { path = "../layer" }
+tg-service-layout = { path = "../layout" }
+tg-service-render = { path = "../render" }
+tg-service-rich-text = { path = "../rich_text" }
+tg-service-text-layout = { path = "../text_layout" }

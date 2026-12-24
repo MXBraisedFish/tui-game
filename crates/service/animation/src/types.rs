@@ -805,6 +805,23 @@ pub enum AnimationEndMode {
   Restore,
 }
 
+/// The sampling policy before playback begins and after it ends.
+///
+/// Forward fill retains the terminal sample through the existing commit behavior.
+/// An explicit [`AnimationEndMode::Restore`] takes precedence over forward fill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnimationFillMode {
+  /// Leave the target untouched during delay and use the configured end mode.
+  #[default]
+  None,
+  /// Sample the first endpoint during delay and use the configured end mode.
+  Backwards,
+  /// Leave the target untouched during delay and retain the terminal sample unless restored.
+  Forwards,
+  /// Sample the first endpoint during delay and retain the terminal sample unless restored.
+  Both,
+}
+
 /// The idle, playing, paused, finished, or cancelled animation playback state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackState {
@@ -849,6 +866,7 @@ pub struct AnimationCallbackId(
 /// * `clock` - The clock.
 /// * `repeat` - The repeat.
 /// * `end_mode` - The end mode.
+/// * `fill_mode` - The endpoint sampling policy.
 /// * `auto_play` - Whether the animation begins immediately after allocation.
 /// * `emit_events` - Whether playback transitions enter the event queue.
 /// * `callback` - The callback.
@@ -864,12 +882,30 @@ pub struct AnimationPlaybackOptions {
   pub repeat: AnimationRepeatOptions,
   /// The end mode.
   pub end_mode: AnimationEndMode,
+  /// The endpoint sampling policy. An explicit restore takes precedence after playback.
+  pub fill_mode: AnimationFillMode,
   /// Whether the animation begins immediately after allocation.
   pub auto_play: bool,
   /// Whether playback transitions enter the event queue.
   pub emit_events: bool,
   /// The callback.
   pub callback: Option<AnimationCallbackId>,
+}
+
+impl AnimationPlaybackOptions {
+  /// Set the endpoint fill mode and return the updated options.
+  ///
+  /// # Examples
+  ///
+  /// ```
+  /// use tg_service_animation::{AnimationFillMode, AnimationPlaybackOptions};
+  /// let options = AnimationPlaybackOptions::default().with_fill_mode(AnimationFillMode::Both);
+  /// assert_eq!(options.fill_mode, AnimationFillMode::Both);
+  /// ```
+  pub fn with_fill_mode(mut self, fill_mode: AnimationFillMode) -> Self {
+    self.fill_mode = fill_mode;
+    self
+  }
 }
 
 impl Default for AnimationPlaybackOptions {
@@ -880,6 +916,7 @@ impl Default for AnimationPlaybackOptions {
       clock: AnimationClock::Ui,
       repeat: AnimationRepeatOptions::default(),
       end_mode: AnimationEndMode::Commit,
+      fill_mode: AnimationFillMode::None,
       auto_play: true,
       emit_events: false,
       callback: None,

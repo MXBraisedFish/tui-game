@@ -1,0 +1,12 @@
+[package]
+name = "tg-service-effect"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tg-core-geometry = { path = "../../core/geometry" }
+tg-core-random = { path = "../../core/random" }
+tg-core-style = { path = "../../core/style" }
+tg-core-unicode = { path = "../../core/unicode" }
+tg-service-canvas = { path = "../canvas" }
+tg-service-layer = { path = "../layer" }

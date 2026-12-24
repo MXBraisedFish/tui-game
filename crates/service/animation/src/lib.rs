@@ -50,6 +50,7 @@
 mod easing;
 mod effect;
 mod parameter_track;
+mod playback_time;
 mod pool;
 mod service;
 mod types;
@@ -58,8 +59,8 @@ pub use service::AnimationService;
 pub use types::{
   AnimationBinding, AnimationCallbackId, AnimationCallbackRequest, AnimationClip, AnimationClock,
   AnimationColor, AnimationEasing, AnimationEndMode, AnimationError, AnimationEvent,
-  AnimationEventKind, AnimationHandle, AnimationId, AnimationInterpolation, AnimationKeyframe,
-  AnimationMarker, AnimationOwner, AnimationPlaybackOptions, AnimationProperty,
+  AnimationEventKind, AnimationFillMode, AnimationHandle, AnimationId, AnimationInterpolation,
+  AnimationKeyframe, AnimationMarker, AnimationOwner, AnimationPlaybackOptions, AnimationProperty,
   AnimationRepeatCount, AnimationRepeatMode, AnimationRepeatOptions, AnimationSource,
   AnimationTarget, AnimationTrack, AnimationUpdate, AnimationValue, AnimationValueId,
   AnimationValueKind, AnimationWrite, AnimationWriteOperation, CellEffectId, CharacterFrame,
@@ -67,7 +68,9 @@ pub use types::{
   TweenDefinition, UiObjectKind, UiObjectRef, UiPoolId,
 };
 
-pub use parameter_track::{ParameterKeyframe, ParameterTrack};
+pub use parameter_track::{
+  ParameterKeyframe, ParameterTrack, ParameterTrackValidationError, SampledParameterSegment,
+};
 pub use pool::AnimationObjects;
 
 #[cfg(test)]

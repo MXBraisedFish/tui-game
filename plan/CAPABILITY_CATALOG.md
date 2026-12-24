@@ -1,6 +1,6 @@
 # TUI GAME 核与服务能力记忆目录
 
-> 人与 AI 共用的唯一权威能力记忆目录。覆盖当前 48 个底层模块（16 核 + 32 服务），供开发、评审与 AI 代理在新建模块、引入依赖或修改公开能力前先查复用。
+> 人与 AI 共用的唯一权威能力记忆目录。覆盖当前 51 个底层模块（16 核 + 35 服务），供开发、评审与 AI 代理在新建模块、引入依赖或修改公开能力前先查复用。
 >
 > 维护校验：修改本目录或任何 crate 的公开能力/依赖后，必须运行 `python tools/check_capability_catalog.py`，通过 5 项防漂移硬校验。
 
@@ -35,16 +35,16 @@
 
 ## 1. 六大功能域一屏速查总表
 
-| 功能域 | 模块（48 个，互不重复） | 何时先查 |
+| 功能域 | 模块（51 个，互不重复） | 何时先查 |
 | --- | --- | --- |
 | 基础原语（13） | `tg-core-arena`、`tg-core-cache`、`tg-core-date`、`tg-core-frame`、`tg-core-geometry`、`tg-core-input`、`tg-core-log`、`tg-core-package-id`、`tg-core-random`、`tg-core-style`、`tg-core-ui-nav`、`tg-core-unicode`、`tg-core-version` | 需要纯数据结构、有界运行时缓存、双时钟帧率节拍、动态优先级遮蔽与导航数学、颜色样式、文本宽度、按键令牌、版本匹配、确定性随机等无资源算法时 |
 | 系统与硬件（10） | `tg-core-fault`、`tg-service-action`、`tg-service-async`、`tg-service-clipboard`、`tg-service-input`、`tg-service-input-capture`、`tg-service-input-method`、`tg-service-log`、`tg-service-system-open`、`tg-service-terminal` | 需要线程池、终端 raw mode/事件读/尺寸、硬件输入采集与降级、纯逻辑输入状态机、作用域动作映射、剪贴板、输入法限制、系统默认程序打开链接、日志输出或故障记录时 |
 | 文件与数据（7） | `tg-core-atomic-fs`、`tg-core-sandbox-path`、`tg-service-file`、`tg-service-storage`、`tg-service-export`、`tg-service-package`、`tg-service-i18n` | 需要安全路径、原子替换、异步文件操作、存档/档案、导出归档、包扫描或语言资源时 |
-| 视觉与渲染（10） | `tg-service-canvas`、`tg-service-layer`、`tg-service-layout`、`tg-service-render`、`tg-service-compositor`、`tg-service-presenter`、`tg-service-rich-text`、`tg-service-text-layout`、`tg-service-code-highlight`、`tg-service-image` | 需要基础画布网格、图层切片树、视口坐标、文本排版/富文本、绘制原语、帧合成、终端呈现或图片终端化时 |
-| 界面控件（4） | `tg-service-widget`、`tg-service-popup`、`tg-service-animation`、`tg-service-copy-mode` | 需要可交互控件、弹窗队列、关键帧动画或帧选区复制时 |
+| 视觉与渲染（11） | `tg-service-canvas`、`tg-service-layer`、`tg-service-layout`、`tg-service-render`、`tg-service-effect`、`tg-service-compositor`、`tg-service-presenter`、`tg-service-rich-text`、`tg-service-text-layout`、`tg-service-code-highlight`、`tg-service-image` | 需要基础画布网格、图层切片树、视口坐标、文本排版/富文本、绘制原语、线性字符后处理/着色器、帧合成、终端呈现或图片终端化时 |
+| 界面控件（6） | `tg-service-hit-area`、`tg-service-ui`、`tg-service-widget`、`tg-service-popup`、`tg-service-animation`、`tg-service-copy-mode` | 需要轻量图层鼠标热区、统一组件宿主与新复合控件、旧版 Lua 兼容控件、弹窗队列、关键帧数值动画或帧选区复制时 |
 | 脚本运行时（4） | `tg-service-app-shell`、`tg-service-frame`、`tg-service-lua`、`tg-service-time` | 需要平等应用单元生命周期与多区域动态调度、多会话固定/动态双时钟帧调度、Lua VM/脚本 API/绘制回放，或计时器/延迟/计划定时器时 |
 
-合计：16 核 + 32 服务 = 48 个模块。
+合计：16 核 + 35 服务 = 51 个模块。
 
 ### 1.1 功能域边界与跨域协作
 
@@ -94,11 +94,14 @@
 | 文本排版/换行/溢出标记 | `tg-service-text-layout` | `DrawTextParams`、`layout_text_lines` |
 | 富文本标签/参数替换 | `tg-service-rich-text` | `RichTextService`、`TextMode` |
 | 统一绘制原语/边框/填充/擦除 | `tg-service-render` | `RenderService` 面向 `LayerService` 与 `CanvasBuffer` |
+| 线性字符后处理/空间快照特效/Cell Shader | `tg-service-effect` | `EffectService`、`EffectPipeline`、唯一本地坐标 L1/L2/L3 三层引擎 |
 | 多 band 帧合成/子树合成/展平/脏行 | `tg-service-compositor` | `FrameCompositor`、`ComposedFrame`、`ComposedCell` |
 | 差分终端 ANSI 呈现/色域量化 | `tg-service-presenter` | `FramePresenter`、`present`、`present_to_writer` |
 | 代码语法高亮 | `tg-service-code-highlight` | `CodeHighlightService`、tree-sitter |
 | 图片转终端字符/缓存 | `tg-service-image` | `ImageService`、`ImageTask` |
-| 控件/hitbox/输入框/表格/Markdown | `tg-service-widget` | 8 类控件与 `UiObjectPool` |
+| 轻量图层鼠标热区与指针状态机 | `tg-service-hit-area` | `HitAreaRegistry`、`HitAreaEvent`、`HitAreaOptions`（直读 `LayerService` 裁剪与 Z 序） |
+| 统一组件出入口/宿主容器/菜单列表 | `tg-service-ui` | `UiHost`、`UiRenderContext`、`MenuList`（聚合切片/绘制/特效/动画/热区与导航） |
+| 控件/hitbox/输入框/表格/Markdown（旧 Lua 兼容） | `tg-service-widget` | 8 类控件与 `UiObjectPool` |
 | 弹窗队列/分页/防重叠 | `tg-service-popup` | `PopupService`、`PopupSpec` |
 | 关键帧动画/缓动/回调 | `tg-service-animation` | `AnimationService`、`AnimationClip` |
 | 帧选区复制/富文本提取 | `tg-service-copy-mode` | `CopyModeService`、`CopyRect` |
@@ -107,7 +110,7 @@
 | Lua VM/脚本 API/绘制回放 | `tg-service-lua` | `LuaService`、`LuaSession`、Lua 库与对象池 |
 | 计时器/延迟/循环/计划任务 | `tg-service-time` | `TimeService`、各类 Timer ID |
 
-## 2.1 重复实现避坑速查（48 条）
+## 2.1 重复实现避坑速查（51 条）
 
 - `tg-core-arena`：需要世代句柄/槽位复用查它；不要在服务内重复写世代索引回收表。
 - `tg-core-cache`：需要有界内存缓存/SLRU/按归属回收/命中率统计查它；不要在解析或布局服务各自复制缓存账本与淘汰器。
@@ -143,13 +146,16 @@
 - `tg-service-layer`：需要视觉图层切片树、分组视口、父子裁剪与来源回写投影查它；不要把鼠标命中或文本解析塞进图层服务。
 - `tg-service-layout`：需要物理终端尺寸、视口注册与对齐坐标解析查它；不要在 UI 重复实现居中/边距与视口状态，也不要把文本测量挂到布局层。
 - `tg-service-render`：需要文本/字面量单行/排版行/填充/边框/擦除绘制原语查它；不要在控件、图层或画布直接重复实现落格与边框填充。
+- `tg-service-effect`：需要唯一本地坐标的线性 `O(W×H)` 字符后处理（L1 原位流光/染色/矩阵、L2 快照行移/RGB 色散/两趟距离波浪/选框显影/错误扰动、L3 编译型 Cell Shader DSL/VM）查它；不要每帧拼接富文本或手写 `O(n²)` 回调与双坐标优先级。
 - `tg-service-compositor`：需要多 band 帧合成、弹窗无弹窗单次捕获、分组/子树合成、子层展平与脏行位图查它；不要在宿主或服务内重复逐格合成。
 - `tg-service-presenter`：需要差分 ANSI 编码、样式增量、CIEDE2000 色域量化、脏行过滤与终端 writer 呈现查它；不要在其他服务直接拼装终端控制序列。
 - `tg-service-rich-text`：需要 Plain/Rich/Auto 解析/样式标签/参数替换查它；不要在 canvas/measurement 重复判定 `f%`/`\f` 或解析标签。
 - `tg-service-text-layout`：需要换行/对齐/截断/溢出标记/测量查它；不要在表格/控件/Markdown 另写断行算法。
 - `tg-service-code-highlight`：需要语法高亮/语言识别查它；不要在 Markdown 或 UI 新接 tree-sitter。
 - `tg-service-image`：需要图片转终端富文本与版本缓存查它；不要在 Lua/UI 自写图片解码与缓存。
-- `tg-service-widget`：需要 hitbox/输入框/链接/Markdown/滚动框/切片/进度条/表格控件查它；不要在宿主页面重复实现控件状态机。
+- `tg-service-hit-area`：需要基于 `LayerService` 真实裁剪与权威 Z 序、原生消费 `EventEnvelope<PointerEvent>` 的轻量鼠标热区状态机查它；不要在页面手写矩形碰撞或维护影子 `LayerPointerMeta`。
+- `tg-service-ui`：需要在新 `AppShell` 体系下以统一入口组合图层切片、绘制/特效、数值动画、鼠标热区与焦点导航（如 `UiHost`、`UiRenderContext`、`MenuList`）查它；不要在宿主页面重复拼装三底座胶水代码。
+- `tg-service-widget`：需要旧版兼容的 hitbox/输入框/链接/Markdown/滚动框/切片/进度条/表格控件查它；新正式 UI 优先走 `tg-service-hit-area` + `tg-service-ui`。
 - `tg-service-popup`：需要弹窗队列/优先级/分页/来源挂起/防重叠定位查它；不要在宿主各模块自建提示队列。
 - `tg-service-animation`：需要关键帧/缓动/循环/回调/属性写入查它；不要在 UI/控件自写补间定时器。
 - `tg-service-copy-mode`：需要已呈现帧冻结/选区文本与富文本提取查它；不要在宿主或 Lua 重新遍历帧提取选区。
@@ -158,7 +164,7 @@
 - `tg-service-lua`：需要 Lua VM/脚本 API/事件 broker/对象池/绘制回放查它；不要在宿主重建 Lua API 或脚本对象模型。
 - `tg-service-time`：需要计时器/延迟/循环/计划定时器/睡眠任务查它；不要在组件或宿主另建计时器状态机。
 
-## 3. 模块标准卡片（48/48）
+## 3. 模块标准卡片（51/51）
 
 ## 3.1 基础原语（13）
 
@@ -436,7 +442,7 @@
 - **核心公开能力**：`I18nService`、`LanguageRegistryEntry`、`LanguageInfo`、命名空间加载/查询/翻译与回退接口。
 - **明确不负责**：保存语言设置、UI 语言选择页、翻译文本内容创作。
 
-## 3.4 视觉与渲染（10）
+## 3.4 视觉与渲染（11）
 
 ### `tg-service-canvas`
 - **类型**：service
@@ -473,6 +479,15 @@
 - **定位**：全引擎唯一权威绘制原语服务，面向 `LayerService` 与 `CanvasBuffer` 提供文本、排版行、字面量单行、填充矩形、边框与擦除落格。
 - **核心公开能力**：`RenderService`、`BorderStyle`、`BorderCharacter`、`CustomBorder`、`BoxGridStyle`、`BoxGridGlyphs`、`BoxGridEdge`、`draw_text`、`draw_text_at`、`draw_styled_text`、`draw_layout_lines`、`draw_filled_rect`、`draw_filled_rect_styled`、`draw_border_rect`、`erase_rect` 及对称 `*_to_buffer` 入口。
 - **明确不负责**：图层所有权、富文本语法解析本体、文本排版算法、宿主专属格式后门、帧合成与终端输出。
+
+### `tg-service-effect`
+- **类型**：service
+- **路径**：crates/service/effect
+- **内部依赖**：`tg-core-geometry`、`tg-core-random`、`tg-core-style`、`tg-core-unicode`、`tg-service-canvas`、`tg-service-layer`
+- **独立冒烟**：effect_smoke
+- **定位**：独立零 Lua 依赖的线性 `O(W×H)` 终端字符后处理与着色器引擎，统一采用裁切后区域本地坐标 `(lx, ly)/(u, v)` 与相对位移 `(dx, dy)`，提供 L1 零分配原位 Pass、L2 单快照空间 Pass 与 L3 编译型无循环 Cell Shader DSL/VM，供宿主 UI 与未来 Lua 共用。
+- **核心公开能力**：`EffectService`（`apply_pass_to_buffer`/`apply_pipeline_to_buffer`/`apply_pass_to_layer`/`apply_pipeline_to_layer`/`compile_shader`/`run_shader_on_buffer`/`run_shader_on_layer`）、`EffectPipeline`、`EffectPass`（`Native`/`DiagonalNeon`/`CharMatrix`/`RowShift`/`ChromaticEdge`/`DistanceWave`/`SelectionReveal`/`ErrorCorruption`/`Shader`）、`EffectError`、`ShaderWorkBudget`、`NativeEffectPass`、`NativePattern`、`ShaderCellFilter`、`DiagonalNeonPass`、`CharMatrixPass`（含 `cell_refresh_range`）、`RowShiftPass`、`ChromaticEdgePass`（含 `run_overrides`）、`ChromaticPalette`、`DistanceWavePass`（两趟线性曼哈顿距离变换）、`SelectionBox`、`SelectionRevealPass`（含 `grid_color`/`template_grid`/`top_left_corner`/`bottom_right_corner`/`reveal_opacity_threshold`）、`CorruptionCommand`（含 `WindowBlock`/`BlueBlock`/`CellGlyph`/`SpanTint`/`RowFlicker`/`SegmentTint`/`Noise`/`Cross`/`Fragment`）、`ErrorCorruptionPass`、`CompiledCellShader`、`ShaderPass`、`ShaderUniforms`。
+- **明确不负责**：时间轴插值与动画时钟（归 `tg-service-animation`）、Lua 脚本回调、图层树与布局管理、终端呈现。
 
 ### `tg-service-compositor`
 - **类型**：service
@@ -528,7 +543,25 @@
 - **核心公开能力**：`ImageService`、`ImageConvertParams`、`ImageConvertMode`、`ImageEvent`、`ImageTask`、`ImageErrorCode`。
 - **明确不负责**：图片 UI 展示、缓存目录布局规则、终端绘制合成。
 
-## 3.5 界面控件（4）
+## 3.5 界面控件（6）
+
+### `tg-service-hit-area`
+- **类型**：service
+- **路径**：crates/service/hit_area
+- **内部依赖**：`tg-core-geometry`、`tg-core-input`、`tg-service-layer`
+- **独立冒烟**：hit_area_smoke
+- **定位**：三大组件底座之三——极简轻量的图层指针热区与交互状态机，直接读取 `LayerService` 裁剪矩形与权威 Z 序，原生消费 `EventEnvelope<PointerEvent>`，零对象池与影子元数据。
+- **核心公开能力**：`HitAreaId`、`HitAreaOptions`（`hover_move`/`drag`/`passthrough`）、`HitAreaEvent`（`HoverEnter`/`HoverMove`/`HoverLeave`/`Press`/`Hold`/`Drag`/`Release`/`Click`/`Scroll`）、`HitAreaRegistry`（`new`/`create`/`remove`/`exists`/`set_options`/`options`/`begin_frame`/`register_rect`/`register_at`/`register_blocker`/`sync_layer_blockers`/`sync_all_layer_blockers`/`end_frame`/`handle_pointer`/`cancel_interactions`/`is_hovered`/`is_pressed`/`hovered_ids`/`pointer_position`/`local_pointer_position`/`registered_rect`）及几何/输入/图层类型便捷重导出。
+- **明确不负责**：组件绘制与特效、键盘焦点导航、全局硬件输入采集、应用单元生命周期调度。
+
+### `tg-service-ui`
+- **类型**：service
+- **路径**：crates/service/ui
+- **内部依赖**：`tg-core-geometry`、`tg-core-input`、`tg-core-style`、`tg-core-ui-nav`、`tg-core-unicode`、`tg-service-animation`、`tg-service-effect`、`tg-service-hit-area`、`tg-service-layer`、`tg-service-layout`、`tg-service-render`、`tg-service-rich-text`、`tg-service-text-layout`
+- **独立冒烟**：ui_smoke
+- **定位**：新 `AppShell` 体系下的统一 UI 组件出入口与复合控件库，将图层切片、绘制与字符特效、时间域数值动画、图层鼠标热区与导航数学收口为统一每单元宿主与渲染上下文协议。
+- **核心公开能力**：`UiHost`（`new`/`animations`/`hit_areas`/`update_animations`/`has_active_animations`/`begin_render`/`end_render`/`handle_pointer`/`cancel_interactions`）、`UiRenderContext`（`ensure_primary_layer`/`clear_primary_layer`/`create_slice`/`apply_effect_pass`/`apply_effect_pipeline`/`center_x`/`middle_y`）、`MenuList`、`MenuListItem`、`MenuListStyle`、`MenuListAlign`、`MenuListEvent` 及三大基础支柱类型重导出。
+- **明确不负责**：应用路由与覆盖屏生命周期调度（归 `tg-service-app-shell`）、具体页面业务逻辑与文案存储、旧 `UiObjectPool` 与 Lua VM。
 
 ### `tg-service-widget`
 - **类型**：service
@@ -553,9 +586,9 @@
 - **路径**：crates/service/animation
 - **内部依赖**：`tg-core-arena`、`tg-core-style`
 - **独立冒烟**：animation_smoke
-- **定位**：解析关键帧、轨道、缓动、循环、方向、回调与对象属性写入的动画运行时。
-- **核心公开能力**：`AnimationService`、`AnimationClip`、`AnimationHandle`、`AnimationId`、`AnimationBinding`、`AnimationEasing`、`AnimationClock`、`AnimationEvent`、`AnimationCallbackRequest`、`AnimationTargetRouter`。
-- **明确不负责**：UI 对象池、Lua 语法解析、文本/控件具体绘制。
+- **定位**：零画布/零线程的时间域数值插值与关键帧动画运行时，仅消费调用方推进的 `Duration`，提供严格轨道边界、显式填充模式、大步长有界多周期结算与活跃态查询。
+- **核心公开能力**：`AnimationService`（含 `play`/`update`/`has_active`/`has_any_active`/`value_f64`/`value_i64`/`value_color`/`play_scalar_tween`/`play_color_tween`/`play_looping_phase`）、`AnimationObjects`、`AnimationFillMode`、`AnimationPlaybackOptions`（含 `fill_mode`/`with_fill_mode`）、`AnimationClip`、`AnimationHandle`、`AnimationId`、`AnimationBinding`、`AnimationEasing`、`AnimationClock`、`AnimationEvent`、`AnimationCallbackRequest`、`ParameterTrack`（含 `new_strict`/`sample_segment`）、`ParameterKeyframe`、`ParameterTrackValidationError`、`SampledParameterSegment`。
+- **明确不负责**：UI 对象池、画布单元格后处理（归 `tg-service-effect`）、定时/异步线程（归 `tg-service-time`）、Lua 语法解析与控件绘制。
 
 ### `tg-service-copy-mode`
 - **类型**：service
@@ -574,7 +607,7 @@
 - **内部依赖**：`tg-core-arena`、`tg-core-frame`、`tg-core-geometry`、`tg-core-input`、`tg-core-ui-nav`、`tg-service-action`、`tg-service-async`、`tg-service-frame`、`tg-service-input`、`tg-service-layer`、`tg-service-layout`
 - **独立冒烟**：app_shell_smoke
 - **定位**：全应用层一等公民统一生命周期与多区域动态调度服务，联动动态优先级遮蔽堆叠、动态动作作用域、绑定视口图层组、独立双时钟与异步任务自动回收，确保被覆盖屏遮住的活跃单元仍正常运行非阻断 `HandleEvent`/`Update`/`UpdateFrame` 且仅跳过不透明遮蔽下的 `Render`。
-- **核心公开能力**：`AppShell`、`AppUnit`（`handle_event` 接收 `EventEnvelope<UnitEvent<E>>`）、`UnitId`、`UnitSpec`、`InputSubscription`、`UnitContext`（含只读 `layout()` 及四组输入订阅与 `ime_lock` 接口）、`UnitEvent`（含 `FocusChanged` 与 `UnitKeyEvent`）、`UnitKeyEvent`、`UnitPointerEvent`、`UnitTarget`、`CursorAnchor`、`RenderSurface`（含 `layers()`/`layers_mut()`）、`ShellServices`、`StepOutcome`（含 `ime_locked`）、`NavRepeater`、`TriggerRecorder`，支持 `sync_input_actions`（逐边沿坐标/序号/修饰键同步与主三键区域门控）、`focus_unit`、`focus_region`、`focused_region`、`cycle_focus_region`、`spawn_unit`、`despawn_unit`、`despawn_all`、`set_unit_priority`、`set_unit_occlusion`、`set_unit_region`、`push_route`、`pop_route`、`pop_route_keeping_root`、`replace_route`、`step_tick` 及 `EventEnvelope`/`ActionTransitionReason`/`ModifiersState`/`KeyState`/`InputBackendKind`/`EventSeq`/`InputService` 等核心类型重导出。
+- **核心公开能力**：`AppShell`、`AppUnit`（`handle_event` 接收 `EventEnvelope<UnitEvent<E>>`）、`UnitId`、`UnitSpec`、`InputSubscription`、`UnitContext`（含只读 `layout()`、`layout_and_env_mut()` 及四组输入订阅与 `ime_lock` 接口）、`UnitEvent`（含 `FocusChanged` 与 `UnitKeyEvent`）、`UnitKeyEvent`、`UnitPointerEvent`、`UnitTarget`、`CursorAnchor`、`RenderSurface`（含 `layers()`/`layers_mut()`）、`ShellServices`、`StepOutcome`（含 `ime_locked`）、`NavRepeater`、`TriggerRecorder`，支持 `sync_input_actions`（逐边沿坐标/序号/修饰键同步与主三键区域门控）、`focus_unit`、`focus_region`、`focused_region`、`cycle_focus_region`、`spawn_unit`、`despawn_unit`、`despawn_all`、`set_unit_priority`、`set_unit_occlusion`、`set_unit_region`、`push_route`、`pop_route`、`pop_route_keeping_root`、`replace_route`、`step_tick` 及 `EventEnvelope`/`ActionTransitionReason`/`ModifiersState`/`KeyState`/`InputBackendKind`/`EventSeq`/`InputService` 等核心类型重导出。
 - **明确不负责**：声明式布局/数据绑定框架、具体页面业务逻辑与文案存储、控件绘制、Lua VM 与终端设备读写。
 
 ### `tg-service-frame`

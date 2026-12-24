@@ -1,50 +1,80 @@
-//! Production home screen unit with dynamic logo effects, 60Hz repeat navigation, and local pointers.
+//! Formal home screen with a shared menu, keyboard navigation, and a cell-rendered logo.
 
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use tg_core_unicode::{display_width, graphemes};
 
 use crate::host_engine::app::host::{HostCommand, HostContext, HostEnv, HostEvent, on_demand};
 use crate::host_engine::core::{HostFaultDomain, with_fault_domain};
-use crate::host_engine::services::EventEnvelope;
 use crate::host_engine::services::app_shell::{
   AppUnit, CursorAnchor, FixedRate, NavRepeater, OcclusionPolicy, OcclusionScope, RenderSurface,
   TargetFps, UnitEvent, UnitSpec,
 };
-use crate::host_engine::services::ui_nav::FocusRing;
-use crate::host_engine::services::{
-  ActionMapEntry, DisplayLogoMode, DrawTextParams, HOST_VERSION, KeyState, LayerBand,
-  LayoutService, LogSource, MouseButton, MouseEventKind, Rect, RichTextParams, RichTextSegment,
-  RichTextService, RuntimeObjectPool, Size, TerminalColor, TextColor, TextStyle, ViewportId,
-  measure_text_size, measure_text_width, text_layout, translate_action_bindings,
+use crate::host_engine::services::ui::{
+  MenuList, MenuListEvent, MenuListItem, MenuListStyle, UiHost, UiRenderContext,
 };
-use crate::host_engine::ui::home_logo::{HomeLogo, dynamic_mode_for_cursor};
+use crate::host_engine::services::{
+  ActionMapEntry, DisplayLogoMode, DrawTextParams, EventEnvelope, EventSeq, HOST_VERSION, KeyState,
+  LayerBand, LayerId, LogSource, RichTextParams, TerminalColor, TextColor, TextMode, ViewportId,
+  WindowEvent, measure_draw_text_width, next_event_seq,
+};
 
-const HOME_MENU_LEN: usize = 5;
-const CONTINUE_MENU_INDEX: usize = 1;
-const EXIT_MENU_INDEX: usize = 4;
+use super::home_logo::{HomeLogoRenderer, dynamic_mode_for_cursor};
+use super::page::{host_render_context, register_action_map};
 
+const MENU_LABELS: [&str; 5] = [
+  "home.game_list",
+  "home.countinue",
+  "home.settings",
+  "home.about",
+  "home.exit",
+];
+const START_GAME: usize = 0;
+const CONTINUE_GAME: usize = 1;
+const SETTINGS: usize = 2;
+const ABOUT: usize = 3;
+const EXIT: usize = 4;
+
+const HOME_RATE: u16 = 60;
 const REPEAT_INITIAL_DELAY: Duration = Duration::from_millis(350);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(70);
+const VERSION_COLOR: TextColor = TextColor::Rgb {
+  r: 85,
+  g: 87,
+  b: 83,
+};
 
-const ACTION_UP: &str = "home.up";
-const ACTION_DOWN: &str = "home.down";
+const ACTION_UP: &str = "home.focus_up";
+const ACTION_DOWN: &str = "home.focus_down";
 const ACTION_CONFIRM: &str = "home.confirm";
-const ACTION_EXIT: &str = "home.exit";
+const ACTION_FOCUS_EXIT: &str = "home.focus_exit";
 const ACTION_FOCUS_START: &str = "home.focus_start_game";
 const ACTION_FOCUS_CONTINUE: &str = "home.focus_continue_game";
 const ACTION_FOCUS_SETTINGS: &str = "home.focus_settings";
 const ACTION_FOCUS_ABOUT: &str = "home.focus_about";
 
-const LOGO_LINES: &[&str] = &[
-  "████████╗██╗   ██╗██╗     ██████╗  █████╗ ███╗   ███╗███████╗",
-  "╚══██╔══╝██║   ██║██║    ██╔════╝ ██╔══██╗████╗ ████║██╔════╝",
-  "   ██║   ██║   ██║██║    ██║  ███╗███████║██╔████╔██║█████╗  ",
-  "   ██║   ██║   ██║██║    ██║   ██║██╔══██║██║╚██╔╝██║██╔══╝  ",
-  "   ██║   ╚██████╔╝██║    ╚██████╔╝██║  ██║██║ ╚═╝ ██║███████╗",
-  "   ╚═╝    ╚═════╝ ╚═╝     ╚═════╝ ╚═╝  ╚═╝╚═╝     ╚═╝╚══════╝",
-];
+impl HomeUnit {
+  fn action_map() -> [ActionMapEntry; 8] {
+    [
+      (ACTION_FOCUS_START, "Focus start game", &["1"][..]),
+      (ACTION_FOCUS_CONTINUE, "Focus continue game", &["2"][..]),
+      (ACTION_FOCUS_SETTINGS, "Focus settings", &["3"][..]),
+      (ACTION_FOCUS_ABOUT, "Focus about", &["4"][..]),
+      (ACTION_FOCUS_EXIT, "Focus exit", &["esc"][..]),
+      (ACTION_UP, "Focus previous menu item", &["up", "w"][..]),
+      (ACTION_DOWN, "Focus next menu item", &["down", "s"][..]),
+      (
+        ACTION_CONFIRM,
+        "Confirm selected menu item",
+        &["enter", "space"][..],
+      ),
+    ]
+    .map(|(action, description, keys)| ActionMapEntry {
+      action: action.into(),
+      description: description.into(),
+      keys: keys.iter().map(|&key| vec![key.into()]).collect(),
+      priority: 0,
+    })
+  }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NavDirection {
@@ -52,298 +82,72 @@ enum NavDirection {
   Down,
 }
 
-/// Main-slot landing page unit with dynamic logo animations, focus navigation, and local hit rects.
+/// The full-screen landing page and its private UI state.
 pub(crate) struct HomeUnit {
-  focus: FocusRing,
+  ui: UiHost,
+  menu: MenuList,
+  logo: Option<HomeLogoRenderer>,
   repeater: NavRepeater<NavDirection>,
-  continue_game_name: Option<String>,
-  continue_segments: Vec<RichTextSegment>,
-  logo: Option<HomeLogo>,
-  logo_objects: RuntimeObjectPool,
-  menu_rects: [Rect; HOME_MENU_LEN],
-}
-
-impl Default for HomeUnit {
-  fn default() -> Self {
-    Self::new()
-  }
+  repeat_armed: bool,
+  continue_game_placeholder: Option<String>,
+  version: DrawTextParams,
+  action_hint: DrawTextParams,
 }
 
 impl HomeUnit {
-  /// Create a home unit ready to be initialized inside an `AppShell`.
+  /// Create a home unit ready to mount in the shell.
   pub(crate) fn new() -> Self {
+    let mut ui = UiHost::new();
+    let menu = MenuList::new(&mut ui, Vec::new(), MenuListStyle::default());
+    let mut version = DrawTextParams::new(0, 0, format!("v{HOST_VERSION}"));
+    version.fg = Some(VERSION_COLOR);
     Self {
-      focus: FocusRing::new(HOME_MENU_LEN, true),
-      repeater: NavRepeater::new(REPEAT_INITIAL_DELAY, REPEAT_INTERVAL),
-      continue_game_name: None,
-      continue_segments: Vec::new(),
+      ui,
+      menu,
       logo: None,
-      logo_objects: RuntimeObjectPool::new(),
-      menu_rects: [Rect::default(); HOME_MENU_LEN],
+      repeater: NavRepeater::new(REPEAT_INITIAL_DELAY, REPEAT_INTERVAL),
+      repeat_armed: false,
+      continue_game_placeholder: None,
+      version,
+      action_hint: DrawTextParams::default(),
     }
   }
 
-  /// Configure the main-slot home unit specification.
+  /// Configure the main-slot home unit.
   pub(crate) fn spec(region: ViewportId) -> UnitSpec {
     UnitSpec::new("home", region, LayerBand::Session, 100)
       .with_occlusion(OcclusionPolicy::Transparent)
       .with_occlusion_scope(OcclusionScope::Region(region))
       .with_timing(on_demand())
   }
-
-  fn action_entries() -> Vec<ActionMapEntry> {
-    vec![
-      ActionMapEntry {
-        action: ACTION_UP.to_string(),
-        description: "Focus previous menu item".to_string(),
-        keys: vec![vec!["up".to_string()], vec!["w".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: ACTION_DOWN.to_string(),
-        description: "Focus next menu item".to_string(),
-        keys: vec![vec!["down".to_string()], vec!["s".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: ACTION_CONFIRM.to_string(),
-        description: "Confirm selected menu item".to_string(),
-        keys: vec![vec!["enter".to_string()], vec!["space".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: ACTION_EXIT.to_string(),
-        description: "Quit application".to_string(),
-        keys: vec![vec!["esc".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: ACTION_FOCUS_START.to_string(),
-        description: "Focus start game".to_string(),
-        keys: vec![vec!["1".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: ACTION_FOCUS_CONTINUE.to_string(),
-        description: "Focus continue game".to_string(),
-        keys: vec![vec!["2".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: ACTION_FOCUS_SETTINGS.to_string(),
-        description: "Focus settings".to_string(),
-        keys: vec![vec!["3".to_string()]],
-        priority: 0,
-      },
-      ActionMapEntry {
-        action: ACTION_FOCUS_ABOUT.to_string(),
-        description: "Focus about".to_string(),
-        keys: vec![vec!["4".to_string()]],
-        priority: 0,
-      },
-    ]
-  }
-
-  fn hint_params() -> RichTextParams {
-    let mut keys = HashMap::new();
-    keys.insert("home.focus_start_game".into(), vec![vec!["1".into()]]);
-    keys.insert("home.focus_continue_game".into(), vec![vec!["2".into()]]);
-    keys.insert("home.focus_settings".into(), vec![vec!["3".into()]]);
-    keys.insert("home.focus_about".into(), vec![vec!["4".into()]]);
-    keys.insert("home.focus_exit".into(), vec![vec!["esc".into()]]);
-    keys.insert(
-      "home.focus_up".into(),
-      vec![vec!["up".into()], vec!["w".into()]],
-    );
-    keys.insert(
-      "home.focus_down".into(),
-      vec![vec!["down".into()], vec!["s".into()]],
-    );
-    keys.insert(
-      "home.confirm".into(),
-      vec![vec!["enter".into()], vec!["space".into()]],
-    );
-    RichTextParams::from_key_actions(&keys)
-  }
-
-  fn is_item_enabled(&self, index: usize) -> bool {
-    index < HOME_MENU_LEN && (index != CONTINUE_MENU_INDEX || self.continue_game_name.is_some())
-  }
-
-  fn selected_index(&self) -> usize {
-    self.focus.current().unwrap_or(0)
-  }
-
-  fn move_focus(&mut self, direction: NavDirection) {
-    let can_continue = self.continue_game_name.is_some();
-    let predicate = |idx: usize| idx != CONTINUE_MENU_INDEX || can_continue;
-    match direction {
-      NavDirection::Up => {
-        self.focus.prev_matching(predicate);
-      }
-      NavDirection::Down => {
-        self.focus.next_matching(predicate);
-      }
-    }
-  }
-
-  fn focus_item(&mut self, index: usize, ctx: &mut HostContext<'_>) {
-    if self.is_item_enabled(index) && self.focus.current() != Some(index) {
-      self.focus.focus(index);
-      ctx.request_render();
-    }
-  }
-
-  fn activate_selected(&self, ctx: &mut HostContext<'_>) {
-    let selected = self.selected_index();
-    if !self.is_item_enabled(selected) {
-      return;
-    }
-    let i18n = &ctx.env().i18n;
-    match selected {
-      0 => {
-        let label = i18n.get_runtime_text("home", "home.game_list");
-        ctx.emit_command(HostCommand::ShowNotice {
-          text: format!("{label}: rebuilding in the new UI architecture."),
-        });
-      }
-      CONTINUE_MENU_INDEX => {
-        let label = i18n.get_runtime_text("home", "home.countinue");
-        ctx.emit_command(HostCommand::ShowNotice {
-          text: format!("{label}: rebuilding in the new UI architecture."),
-        });
-      }
-      2 => {
-        let label = i18n.get_runtime_text("home", "home.settings");
-        ctx.emit_command(HostCommand::ShowNotice {
-          text: format!("{label}: rebuilding in the new UI architecture."),
-        });
-      }
-      3 => {
-        let label = i18n.get_runtime_text("home", "home.about");
-        ctx.emit_command(HostCommand::ShowNotice {
-          text: format!("{label}: rebuilding in the new UI architecture."),
-        });
-      }
-      _ => ctx.emit_command(HostCommand::Quit),
-    }
-  }
-
-  fn refresh_continue_save(&mut self, env: &HostEnv) {
-    let resolved = env.storage.continue_game_save().and_then(|slot| {
-      let entry = env.package.entry_by_id(&slot.package)?;
-      if !entry.enabled {
-        return None;
-      }
-      let title_source = if entry.game_name.is_empty() {
-        entry.title
-      } else {
-        entry.game_name
-      };
-      let params =
-        RichTextParams::from_key_action_maps(&entry.key_actions, &entry.key_default_actions);
-      let segments = RichTextService::new()
-        .parse(&title_source, Some(&params))
-        .segments;
-      Some((title_source, segments))
-    });
-
-    match resolved {
-      Some((name, segments)) => {
-        self.continue_game_name = Some(name);
-        self.continue_segments = segments;
-      }
-      None => {
-        self.continue_game_name = None;
-        self.continue_segments.clear();
-        if self.focus.current() == Some(CONTINUE_MENU_INDEX) {
-          self.focus.focus(0);
-        }
-      }
-    }
-  }
-
-  fn menu_items(&self, env: &HostEnv) -> [String; HOME_MENU_LEN] {
-    let i18n = &env.i18n;
-    let labels = [
-      i18n.get_runtime_text("home", "home.game_list"),
-      i18n.get_runtime_text("home", "home.countinue"),
-      i18n.get_runtime_text("home", "home.settings"),
-      i18n.get_runtime_text("home", "home.about"),
-      i18n.get_runtime_text("home", "home.exit"),
-    ];
-    let selected = self.selected_index();
-    std::array::from_fn(|index| {
-      if index == CONTINUE_MENU_INDEX && self.continue_game_name.is_none() {
-        format!("f%<fg:rgb(85,87,83)>{}</fg>", labels[index])
-      } else if index == selected {
-        let fg = if index >= EXIT_MENU_INDEX {
-          "bright_red"
-        } else {
-          "bright_cyan"
-        };
-        format!("f%<fg:{fg}>❯ {} ❮</fg>", labels[index])
-      } else {
-        labels[index].clone()
-      }
-    })
-  }
 }
 
 impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
   fn init(&mut self, ctx: &mut HostContext<'_>) {
-    let bindings =
-      translate_action_bindings(&Self::action_entries()).expect("valid home action bindings");
-    ctx.set_actions(bindings);
-
-    let configured_mode = {
-      let env = ctx.env_mut();
-      let mut profile = env.storage.display_settings_profile().clone();
-      if profile.logo_mode == DisplayLogoMode::Order {
-        let mode = dynamic_mode_for_cursor(profile.logo_sequence_cursor);
-        profile.logo_sequence_cursor = profile.logo_sequence_cursor.wrapping_add(1);
-        if let Err(error) = env
-          .storage
-          .write_display_settings_profile(&profile, &mut env.log)
-        {
-          env.log.warn_operation_failed(
-            LogSource::Storage,
-            "advance_logo_cursor",
-            "display_settings",
-            error.to_string(),
-          );
-        }
-        mode
-      } else {
-        profile.logo_mode
-      }
-    };
-
+    let actions = Self::action_map();
+    register_action_map(ctx, &actions);
+    let mode = configured_logo_mode(ctx.env_mut());
     let seed = SystemTime::now()
       .duration_since(UNIX_EPOCH)
-      .map(|duration| duration.as_nanos() as u64)
-      .unwrap_or(0);
-    let logo = {
-      let env = ctx.env();
-      HomeLogo::new(
-        configured_mode,
-        seed,
-        &env.animation,
-        &env.random,
-        &mut self.logo_objects,
-      )
+      .map_or(0, |duration| duration.as_nanos() as u64);
+    let env = ctx.env();
+    let logo = HomeLogoRenderer::new(mode, seed, &env.animation, self.ui.animations_mut());
+    let target = if logo.is_animated() {
+      TargetFps::limited(HOME_RATE).expect("60 Hz home logo refresh rate")
+    } else {
+      TargetFps::OnDemand
     };
-    let is_classic = logo.mode() == DisplayLogoMode::Classic;
     self.logo = Some(logo);
 
-    ctx.set_fixed_rate(Some(FixedRate::hz(60).expect("nonzero home repeat rate")));
-    if is_classic {
-      ctx.set_target_fps(TargetFps::OnDemand);
-    } else {
-      ctx.set_target_fps(TargetFps::limited(60).expect("nonzero home dynamic fps"));
-    }
+    self.continue_game_placeholder = continue_game_placeholder();
+    let mut items =
+      MENU_LABELS.map(|key| MenuListItem::new(env.i18n.get_runtime_text("home", key)));
+    items[CONTINUE_GAME].enabled = self.continue_game_placeholder.is_some();
+    items[EXIT].selected_fg = Some(TextColor::Terminal(TerminalColor::BrightRed));
+    self.menu.set_items(&mut self.ui, Vec::from(items));
+    self.action_hint = action_hint(env, &actions);
 
-    self.refresh_continue_save(ctx.env());
+    ctx.set_target_fps(target);
     ctx.request_render();
   }
 
@@ -354,62 +158,47 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
   ) {
     match &event.payload {
       UnitEvent::Action(action) => match (action.action.as_str(), action.state) {
-        (ACTION_UP, KeyState::Pressed) => {
-          if self.repeater.press(NavDirection::Up) {
-            self.move_focus(NavDirection::Up);
-            ctx.request_render();
+        (ACTION_UP, state) => self.repeat_action(ctx, NavDirection::Up, state),
+        (ACTION_DOWN, state) => self.repeat_action(ctx, NavDirection::Down, state),
+        (ACTION_FOCUS_START, KeyState::Pressed) => self.focus_item(ctx, START_GAME),
+        (ACTION_FOCUS_CONTINUE, KeyState::Pressed) => self.focus_item(ctx, CONTINUE_GAME),
+        (ACTION_FOCUS_SETTINGS, KeyState::Pressed) => self.focus_item(ctx, SETTINGS),
+        (ACTION_FOCUS_ABOUT, KeyState::Pressed) => self.focus_item(ctx, ABOUT),
+        (ACTION_FOCUS_EXIT, KeyState::Pressed) => self.focus_item(ctx, EXIT),
+        (ACTION_CONFIRM, KeyState::Pressed) => {
+          if let Some(index) = self.menu.activate_selected() {
+            self.activate(ctx, index);
           }
         }
-        (ACTION_UP, KeyState::Released) => {
-          self.repeater.release(&NavDirection::Up);
-        }
-        (ACTION_DOWN, KeyState::Pressed) => {
-          if self.repeater.press(NavDirection::Down) {
-            self.move_focus(NavDirection::Down);
-            ctx.request_render();
-          }
-        }
-        (ACTION_DOWN, KeyState::Released) => {
-          self.repeater.release(&NavDirection::Down);
-        }
-        (ACTION_CONFIRM, KeyState::Pressed) => self.activate_selected(ctx),
-        (ACTION_EXIT, KeyState::Pressed) => ctx.emit_command(HostCommand::Quit),
-        (ACTION_FOCUS_START, KeyState::Pressed) => self.focus_item(0, ctx),
-        (ACTION_FOCUS_CONTINUE, KeyState::Pressed) => self.focus_item(CONTINUE_MENU_INDEX, ctx),
-        (ACTION_FOCUS_SETTINGS, KeyState::Pressed) => self.focus_item(2, ctx),
-        (ACTION_FOCUS_ABOUT, KeyState::Pressed) => self.focus_item(3, ctx),
         _ => {}
       },
       UnitEvent::Pointer(pointer) => {
-        let Some((local_x, local_y)) = pointer.local else {
-          return;
-        };
-        let Some(index) = self.menu_rects.iter().enumerate().find_map(|(idx, rect)| {
-          (self.is_item_enabled(idx) && rect.contains(local_x, local_y)).then_some(idx)
-        }) else {
-          return;
-        };
-        match pointer.event.kind {
-          MouseEventKind::Move => self.focus_item(index, ctx),
-          MouseEventKind::Press if pointer.event.button == Some(MouseButton::Left) => {
-            if self.focus.current() != Some(index) {
-              self.focus.focus(index);
-              ctx.request_render();
+        let envelope = EventEnvelope::new(event.sequence, event.frame, pointer.event);
+        let hits = self.ui.handle_pointer(&envelope);
+        let selection = self.menu.selected();
+        let mut redraw = false;
+        for result in self.menu.handle_hit_events(&hits) {
+          match result {
+            MenuListEvent::Hovered(_) => redraw = true,
+            MenuListEvent::Activated(index) => {
+              self.activate(ctx, index);
+              redraw |= self.menu.selected() != selection;
             }
-            self.activate_selected(ctx);
           }
-          _ => {}
+        }
+        if redraw {
+          ctx.request_render();
         }
       }
-      UnitEvent::OcclusionChanged { current, .. } => {
-        if current.input_blocked {
-          self.repeater.clear();
-        }
+      UnitEvent::OcclusionChanged { current, .. } if current.input_blocked => {
+        self.cancel_interactions(ctx, event.sequence, event.frame);
       }
-      UnitEvent::ViewportChanged { .. }
-      | UnitEvent::RouteActiveChanged { active: true }
-      | UnitEvent::Custom(HostEvent::PackageScanFinished) => {
-        self.refresh_continue_save(ctx.env());
+      UnitEvent::FocusChanged { focused: false }
+      | UnitEvent::RouteActiveChanged { active: false }
+      | UnitEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
+        self.cancel_interactions(ctx, event.sequence, event.frame);
+      }
+      UnitEvent::ViewportChanged { .. } | UnitEvent::RouteActiveChanged { active: true } => {
         ctx.request_render();
       }
       _ => {}
@@ -417,33 +206,28 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
   }
 
   fn update(&mut self, ctx: &mut HostContext<'_>, fixed_dt: Duration) {
-    let steps = self.repeater.advance(fixed_dt);
-    if steps > 0
-      && let Some(direction) = self.repeater.active().copied()
-    {
-      for _ in 0..steps {
+    if !self.repeat_armed {
+      return;
+    }
+    let count = self.repeater.advance(fixed_dt);
+    if let Some(direction) = self.repeater.active().copied().filter(|_| count > 0) {
+      let selected = self.menu.selected();
+      for _ in 0..count {
         self.move_focus(direction);
       }
-      ctx.request_render();
+      if self.menu.selected() != selected {
+        ctx.request_render();
+      }
     }
   }
 
   fn update_frame(&mut self, ctx: &mut HostContext<'_>, frame_dt: Duration, _alpha: f64) {
-    let Some(logo) = self.logo.as_mut() else {
-      return;
-    };
-    if logo.mode() == DisplayLogoMode::Classic {
-      return;
+    self.repeat_armed = self.repeater.active().is_some();
+    if let Some(logo) = &mut self.logo
+      && logo.update(frame_dt, &ctx.env().animation, self.ui.animations_mut())
+    {
+      ctx.request_render();
     }
-    let env = ctx.env();
-    // HomeLogo::update advances self.logo_objects.animation on AnimationClock::Ui internally.
-    logo.update(
-      frame_dt,
-      &env.animation,
-      &env.random,
-      &mut self.logo_objects,
-    );
-    ctx.request_render();
   }
 
   fn render(
@@ -451,274 +235,153 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
     ctx: &mut HostContext<'_>,
     surface: &mut RenderSurface<'_>,
   ) -> Option<CursorAnchor> {
-    let viewport = surface.viewport;
-    if viewport.width == 0 || viewport.height == 0 {
-      self.menu_rects = [Rect::default(); HOME_MENU_LEN];
-      return None;
-    }
-
-    let bounds = Size {
-      width: viewport.width,
-      height: viewport.height,
-    };
-    let env = ctx.env();
-    let logo_template = self
-      .logo
-      .as_ref()
-      .map(|logo| logo.template_text(LOGO_LINES))
-      .unwrap_or_else(|| LOGO_LINES.join("\n"));
-    let logo_size = measure_text_size(&logo_template, None);
-
-    let menu_items = self.menu_items(env);
-    let continue_prefix = env.i18n.get_runtime_text("home", "home.countinue");
-    let continue_segments = continue_row(
-      &continue_prefix,
-      &self.continue_segments,
-      usize::from(viewport.width),
-      self.selected_index() == CONTINUE_MENU_INDEX,
-    );
-
-    let mut menu_widths: [u16; HOME_MENU_LEN] =
-      std::array::from_fn(|idx| measure_text_width(&menu_items[idx], None));
-    if self.continue_game_name.is_some() {
-      menu_widths[CONTINUE_MENU_INDEX] = continue_segments
-        .iter()
-        .map(|segment| display_width(segment.text.as_str()).min(usize::from(u16::MAX)) as u16)
-        .sum();
-    }
-    let menu_xs: [u16; HOME_MENU_LEN] = std::array::from_fn(|idx| {
-      LayoutService::resolve_x_in(bounds, LayoutService::ALIGN_CENTER, menu_widths[idx], 0)
-    });
-
-    let version_text = format!("f%<fg:rgb(85,87,83)>TUI GAME v{HOST_VERSION}</fg>");
-    let version_width = measure_text_width(&version_text, None);
-    let hint_params = Self::hint_params();
-    let action_hint = format!(
-      "f%<fg:rgb(85,87,83)>{}  {}  {}</fg>",
-      env.i18n.get_runtime_text("home", "home.action.focus"),
-      env.i18n.get_runtime_text("home", "home.action.select"),
-      env.i18n.get_runtime_text("home", "home.action.confirm"),
-    );
-    let hint_width = measure_text_width(&action_hint, Some(&hint_params));
-
-    let menu_height = HOME_MENU_LEN as u16;
-    let total_height = logo_size
-      .height
-      .saturating_add(2)
-      .saturating_add(menu_height)
-      .saturating_add(2)
-      .saturating_add(1)
-      .saturating_add(2);
-    let start_y = LayoutService::resolve_y_in(bounds, LayoutService::ALIGN_MIDDLE, total_height, 0);
-    let logo_x =
-      LayoutService::resolve_x_in(bounds, LayoutService::ALIGN_CENTER, logo_size.width, 0);
-    let logo_y = self
-      .logo
-      .as_ref()
-      .map_or(start_y, |logo| logo.render_y(start_y));
-    let menu_y = start_y.saturating_add(logo_size.height).saturating_add(2);
-    let version_y = menu_y.saturating_add(menu_height).saturating_add(2);
-    let version_x =
-      LayoutService::resolve_x_in(bounds, LayoutService::ALIGN_CENTER, version_width, 0);
-    let hint_y = version_y.saturating_add(2);
-    let hint_x = LayoutService::resolve_x_in(bounds, LayoutService::ALIGN_CENTER, hint_width, 0);
-
-    self.menu_rects = std::array::from_fn(|idx| {
-      if idx == CONTINUE_MENU_INDEX && self.continue_game_name.is_none() {
-        Rect::default()
-      } else {
-        Rect {
-          x: menu_xs[idx],
-          y: menu_y.saturating_add(idx as u16),
-          width: menu_widths[idx],
-          height: 1,
-        }
-      }
-    });
-
-    let logo_text = self
-      .logo
-      .as_ref()
-      .map(|logo| logo.render_text(|| style_classic_logo(LOGO_LINES)))
-      .unwrap_or_else(|| style_classic_logo(LOGO_LINES));
-    let classic_logo = self
-      .logo
-      .as_ref()
-      .is_none_or(|logo| logo.mode() == DisplayLogoMode::Classic);
-    let has_continue = self.continue_game_name.is_some();
-
+    let logo = self.logo.as_ref()?;
     with_fault_domain(HostFaultDomain::TerminalRender, || {
-      let (group, band) = (surface.layer_group, surface.band);
-      let layers = surface.layers_mut();
-      let layer = layers.ensure_primary_layer(group, band, 0, true, None);
-      layers.clear_layer(layer);
+      let mut render = host_render_context(ctx, surface);
+      let layer = render.ensure_primary_layer(0, true, None);
+      render.clear_primary_layer();
 
-      let renderer = &mut ctx.env_mut().render;
-      renderer.draw_text(
-        layers,
-        layer,
-        &DrawTextParams {
-          x: logo_x,
-          y: logo_y,
-          text: logo_text,
-          fg: classic_logo.then_some(TextColor::Rgb {
-            r: 255,
-            g: 165,
-            b: 0,
-          }),
-          ..Default::default()
-        },
-      );
+      let logo_size = logo.template_size();
+      let menu_height = self.menu.height();
+      let total_height = logo_size.height + 2 + menu_height + 2 + 1 + 1;
+      let logo_y = render.middle_y(total_height);
+      let logo_x = render.center_x(logo_size.width);
+      let menu_y = logo_y + logo_size.height + 2;
+      let version_y = menu_y + menu_height + 2;
 
-      for (idx, item) in menu_items.into_iter().enumerate() {
-        let row_y = menu_y.saturating_add(idx as u16);
-        if row_y >= viewport.height {
-          continue;
-        }
-        if idx == CONTINUE_MENU_INDEX && has_continue {
-          let params = DrawTextParams {
-            x: menu_xs[idx],
-            y: row_y,
-            ..Default::default()
-          };
-          let lines = text_layout::layout_rich_text_segments(&continue_segments, &params);
-          renderer.draw_layout_lines(
-            layers,
-            layer,
-            i32::from(params.x),
-            i32::from(params.y),
-            params.line_align,
-            &lines,
-          );
-          continue;
-        }
-        renderer.draw_text(
-          layers,
+      self.ui.begin_render();
+      logo
+        .render(
+          render.layers,
           layer,
-          &DrawTextParams {
-            x: menu_xs[idx],
-            y: row_y,
-            text: item,
-            ..Default::default()
-          },
-        );
-      }
-
-      if version_y < viewport.height {
-        renderer.draw_text(
-          layers,
-          layer,
-          &DrawTextParams {
-            x: version_x,
-            y: version_y,
-            text: version_text,
-            ..Default::default()
-          },
-        );
-      }
-
-      if hint_y < viewport.height {
-        renderer.draw_text(
-          layers,
-          layer,
-          &DrawTextParams {
-            x: hint_x,
-            y: hint_y,
-            text: action_hint,
-            params: Some(hint_params),
-            ..Default::default()
-          },
-        );
-      }
+          (logo_x, logo.render_y(logo_y)),
+          render.effect,
+        )
+        .expect("apply home logo effects to its primary layer");
+      self
+        .menu
+        .render(&mut self.ui, &mut render, layer, 0, menu_y);
+      draw_centered(&mut render, layer, &mut self.version, version_y);
+      draw_centered(&mut render, layer, &mut self.action_hint, version_y + 2);
+      self
+        .ui
+        .end_render(EventSeq(next_event_seq()), render.frame_number);
     });
     None
   }
+
+  fn exit(&mut self, _ctx: &mut HostContext<'_>) {
+    self.menu.dispose(&mut self.ui);
+  }
 }
 
-fn style_classic_logo(lines: &[&str]) -> String {
-  let plain = lines.join("\n");
-  let mut result = String::from("f%");
-  let mut in_box = false;
+impl HomeUnit {
+  fn move_focus(&mut self, direction: NavDirection) {
+    match direction {
+      NavDirection::Up => self.menu.focus_prev(),
+      NavDirection::Down => self.menu.focus_next(),
+    };
+  }
 
-  for ch in plain.chars() {
-    let is_box = ch != '█' && ch != ' ' && ch != '\n';
-    if is_box && !in_box {
-      result.push_str("<fg:white>");
-      in_box = true;
-    } else if !is_box && in_box {
-      result.push_str("</fg>");
-      in_box = false;
+  fn focus_item(&mut self, ctx: &mut HostContext<'_>, index: usize) {
+    if self.menu.selected() != Some(index) && self.menu.focus_index(index) {
+      ctx.request_render();
     }
-    result.push(ch);
   }
-  if in_box {
-    result.push_str("</fg>");
+
+  fn repeat_action(&mut self, ctx: &mut HostContext<'_>, direction: NavDirection, state: KeyState) {
+    match state {
+      KeyState::Pressed if self.repeater.press(direction) => {
+        // The first fixed batch can include time elapsed before the press reached the shell.
+        self.repeat_armed = false;
+        ctx.reset_fixed_accumulator();
+        ctx.set_fixed_rate(Some(
+          FixedRate::hz(HOME_RATE).expect("60 Hz home navigation rate"),
+        ));
+        self.move_focus(direction);
+        ctx.request_render();
+      }
+      KeyState::Released => {
+        if self.repeater.release(&direction) {
+          self.stop_repeat(ctx);
+        }
+      }
+      _ => {}
+    }
   }
-  result
+
+  fn activate(&self, ctx: &mut HostContext<'_>, index: usize) {
+    if index == EXIT {
+      ctx.emit_command(HostCommand::Quit);
+    } else {
+      let label = &self.menu.items()[index].label;
+      ctx.emit_command(HostCommand::ShowNotice {
+        text: format!("{label}: rebuilding in the new UI architecture."),
+      });
+    }
+  }
+
+  fn stop_repeat(&mut self, ctx: &mut HostContext<'_>) {
+    self.repeater.clear();
+    self.repeat_armed = false;
+    ctx.set_fixed_rate(None);
+  }
+
+  fn cancel_interactions(&mut self, ctx: &mut HostContext<'_>, seq: EventSeq, frame: u64) {
+    self.stop_repeat(ctx);
+    self.ui.cancel_interactions(seq, frame);
+  }
 }
 
-fn continue_row(
-  prefix: &str,
-  title: &[RichTextSegment],
-  width: usize,
-  selected: bool,
-) -> Vec<RichTextSegment> {
-  let color = TextColor::Terminal(if selected {
-    TerminalColor::BrightCyan
-  } else {
-    TerminalColor::White
-  });
-  let host = |text: String| RichTextSegment {
-    text,
-    style: TextStyle {
-      foreground: Some(color),
-      ..Default::default()
-    },
-  };
-  let prefix_width = display_width(prefix);
-  let markers = selected && width >= prefix_width + 4;
-  let mut row = vec![host(if markers {
-    format!("❯ {prefix}")
-  } else {
-    prefix.to_owned()
-  })];
-  // Reserve marker columns even when unselected so the truncated title width stays stable.
-  let budget = width.saturating_sub(prefix_width + 7).min(12);
-  let plain = title
-    .iter()
-    .map(|segment| segment.text.as_str())
-    .collect::<String>();
-  let line = plain.split(['\r', '\n']).next().unwrap_or_default();
-  if budget >= 3 && !line.is_empty() {
-    row.push(host(" - ".into()));
-    let clipped = display_width(line) > budget;
-    let mut remaining = budget - if clipped { 3 } else { 0 };
-    let mut end = 0;
-    for cluster in graphemes(line) {
-      if cluster.display_width > remaining {
-        break;
-      }
-      remaining -= cluster.display_width;
-      end += cluster.text.len();
-    }
-    for segment in title {
-      if end == 0 {
-        break;
-      }
-      let mut part = segment.clone();
-      part.text.truncate(end.min(part.text.len()));
-      end -= part.text.len();
-      part.style.foreground.get_or_insert(color);
-      row.push(part);
-    }
-    if clipped {
-      row.push(host("...".into()));
-    }
+fn continue_game_placeholder() -> Option<String> {
+  // TODO(file-read): wire save-file lookup for Continue Game once file-read integration begins.
+  None
+}
+
+fn configured_logo_mode(env: &mut HostEnv) -> DisplayLogoMode {
+  let mut profile = env.storage.display_settings_profile().clone();
+  if profile.logo_mode != DisplayLogoMode::Order {
+    return profile.logo_mode;
   }
-  if markers {
-    row.push(host(" ❮".into()));
+  let mode = dynamic_mode_for_cursor(profile.logo_sequence_cursor);
+  profile.logo_sequence_cursor = profile.logo_sequence_cursor.wrapping_add(1);
+  if let Err(error) = env
+    .storage
+    .write_display_settings_profile(&profile, &mut env.log)
+  {
+    env.log.warn_operation_failed(
+      LogSource::Storage,
+      "advance_logo_cursor",
+      "display_settings",
+      error.to_string(),
+    );
   }
-  row
+  mode
+}
+
+fn action_hint(env: &HostEnv, actions: &[ActionMapEntry]) -> DrawTextParams {
+  let [focus, select, confirm] = [
+    "home.action.focus",
+    "home.action.select",
+    "home.action.confirm",
+  ]
+  .map(|key| env.i18n.get_runtime_text("home", key));
+  let mut hint = DrawTextParams::new(0, 0, format!("{focus}  {select}  {confirm}"));
+  hint.text_mode = TextMode::Rich;
+  hint.fg = Some(TextColor::Terminal(TerminalColor::BrightBlack));
+  hint.params = Some(RichTextParams::from_action_map(actions, "home."));
+  hint
+}
+
+fn draw_centered(
+  render: &mut UiRenderContext<'_>,
+  layer: LayerId,
+  params: &mut DrawTextParams,
+  y: u16,
+) {
+  params.x = render.center_x(measure_draw_text_width(params));
+  params.y = y;
+  render.render.draw_text(render.layers, layer, params);
 }
 
 #[cfg(test)]
@@ -731,8 +394,8 @@ mod tests {
   use crate::host_engine::services::app_shell::{ShellServices, UnitId};
   use crate::host_engine::services::{
     EventSeq, FrameService, FunnelInputEvent, InputBackendKind, InputFrameEvent, Key,
-    KeyTransition, KeyTransitionKind, ModifiersState, PackageId, PackageSource, PackageType,
-    PointerEvent, Sequenced, next_event_seq,
+    KeyTransition, KeyTransitionKind, ModifiersState, MouseButton, MouseEventKind, PackageId,
+    PackageSource, PackageType, PointerEvent, Sequenced, next_event_seq,
   };
   use crate::host_engine::ui::units::WindowSizeWarningUnit;
 
@@ -748,6 +411,7 @@ mod tests {
     ));
     std::fs::create_dir_all(root.join("data/profiles")).unwrap();
     let mut services = EngineServices::for_test(root.clone());
+    services.env.i18n.load_embedded_fallback();
     let mut profile = services.env.storage.display_settings_profile().clone();
     profile.logo_mode = logo_mode;
     services
@@ -825,19 +489,18 @@ mod tests {
   }
 
   fn rendered_rows(services: &EngineServices, shell: &HostShell, id: UnitId) -> Vec<String> {
-    let group = shell.unit_layer_group(id).unwrap();
-    let layer = services
-      .layers
-      .layer(services.layers.primary_layer(group).unwrap())
-      .unwrap();
-    (0..layer.buffer.height())
-      .map(|y| {
-        (0..layer.buffer.width())
-          .filter_map(|x| services.layers.layer_cell(layer.id, x, y))
-          .map(|cell| cell.text.as_str())
-          .collect::<String>()
-      })
+    let layer = services.layers.layer(primary(services, shell, id)).unwrap();
+    layer
+      .buffer
+      .cells_slice()
+      .chunks_exact(usize::from(layer.buffer.width()))
+      .map(|row| row.iter().map(|cell| cell.text.as_str()).collect())
       .collect()
+  }
+
+  fn primary(services: &EngineServices, shell: &HostShell, id: UnitId) -> LayerId {
+    let group = shell.unit_layer_group(id).unwrap();
+    services.layers.primary_layer(group).unwrap()
   }
 
   fn selected_marker_row(services: &EngineServices, shell: &HostShell, id: UnitId) -> usize {
@@ -848,7 +511,7 @@ mod tests {
   }
 
   #[test]
-  fn skips_unavailable_continue_item_and_selects_it_when_save_exists() {
+  fn skips_continue_placeholder_with_or_without_a_saved_game() {
     // Without a continue save, Down from StartGame (row 0) skips Continue (row 1) to Settings (row 2).
     with_home(
       DisplayLogoMode::Classic,
@@ -867,7 +530,7 @@ mod tests {
       },
     );
 
-    // With a valid scanned package and continue save, Down moves directly to Continue (row 1).
+    // A stored save remains intact and does not make the placeholder selectable.
     with_home(
       DisplayLogoMode::Classic,
       |services, root| {
@@ -910,8 +573,12 @@ mod tests {
         step(services, shell, now + Duration::from_millis(20), &[]);
 
         let after_down = selected_marker_row(services, shell, home);
-        assert_eq!(after_down, start_row + 1);
-        assert!(rendered_rows(services, shell, home)[after_down].contains("Probe"));
+        assert_eq!(after_down, start_row + 2);
+        assert_eq!(
+          rendered_rows(services, shell, home)[start_row + 1].trim(),
+          "Continue"
+        );
+        assert!(services.env.storage.continue_game_save().is_some());
       },
     );
   }
@@ -929,6 +596,11 @@ mod tests {
         push_key(services, shell, Key::Down, KeyTransitionKind::Press);
         step(services, shell, now + Duration::from_millis(16), &[]);
         assert_eq!(selected_marker_row(services, shell, home), start_row + 2);
+        let clock = shell.unit_clock(home).unwrap();
+        assert_eq!(
+          services.frames.policy(clock).unwrap().fixed_rate,
+          Some(FixedRate::hz(60).unwrap())
+        );
 
         // Advance in 16ms ticks past the 350ms initial delay so one repeat moves to About (+3).
         let mut cursor = now + Duration::from_millis(16);
@@ -947,6 +619,7 @@ mod tests {
         );
         cursor += Duration::from_millis(16);
         step(services, shell, cursor, &[]);
+        assert_eq!(services.frames.policy(clock).unwrap().fixed_rate, None);
         // Advance well past multiple repeat intervals while occluded.
         for _ in 0..10 {
           cursor += Duration::from_millis(16);
@@ -973,77 +646,201 @@ mod tests {
     );
   }
 
+  fn pointer(
+    kind: MouseEventKind,
+    button: Option<MouseButton>,
+    y: u16,
+  ) -> Sequenced<InputFrameEvent> {
+    Sequenced {
+      seq: EventSeq(next_event_seq()),
+      event: InputFrameEvent::Pointer(PointerEvent {
+        kind,
+        button,
+        position: Some((60, y)),
+        scroll: None,
+        modifiers: ModifiersState::default(),
+      }),
+    }
+  }
+
   #[test]
-  fn local_pointer_hover_and_click_emit_notice_and_quit() {
+  fn pointer_hover_and_left_click_activate_only_enabled_rows() {
     with_home(
       DisplayLogoMode::Classic,
       |_, _| {},
       |services, _, shell, home, now| {
         step(services, shell, now, &[]);
-        let start_row = selected_marker_row(services, shell, home) as u16;
-        let settings_y = start_row + 2;
-        let exit_y = start_row + 4;
-
-        // Hover over Settings row (centered at x = 60 in 120-column viewport).
-        let hover = Sequenced {
-          seq: EventSeq(next_event_seq()),
-          event: InputFrameEvent::Pointer(PointerEvent {
-            kind: MouseEventKind::Move,
-            button: None,
-            position: Some((60, settings_y)),
-            scroll: None,
-            modifiers: ModifiersState::default(),
-          }),
-        };
-        let outcome = step(services, shell, now + Duration::from_millis(16), &[hover]);
+        let start = selected_marker_row(services, shell, home) as u16;
+        let left = Some(MouseButton::Left);
+        let disabled = [
+          pointer(MouseEventKind::Move, None, start + 1),
+          pointer(MouseEventKind::Press, left, start + 1),
+          pointer(MouseEventKind::Release, left, start + 1),
+        ];
+        let outcome = step(services, shell, now + Duration::from_millis(10), &disabled);
         assert!(outcome.commands.is_empty());
         assert_eq!(
           selected_marker_row(services, shell, home),
-          usize::from(settings_y)
+          usize::from(start)
+        );
+        let layer = primary(services, shell, home);
+        assert_eq!(
+          services
+            .layers
+            .layer_cell(layer, 60, start + 1)
+            .unwrap()
+            .style
+            .foreground,
+          Some(VERSION_COLOR)
         );
 
-        // Left-click Settings emits ShowNotice.
-        let click_settings = Sequenced {
-          seq: EventSeq(next_event_seq()),
-          event: InputFrameEvent::Pointer(PointerEvent {
-            kind: MouseEventKind::Press,
-            button: Some(MouseButton::Left),
-            position: Some((60, settings_y)),
-            scroll: None,
-            modifiers: ModifiersState::default(),
-          }),
-        };
+        let hover = pointer(MouseEventKind::Move, None, start + 2);
+        let outcome = step(services, shell, now + Duration::from_millis(20), &[hover]);
+        assert!(outcome.commands.is_empty());
+        assert_eq!(
+          selected_marker_row(services, shell, home),
+          usize::from(start + 2)
+        );
+
+        let press = pointer(MouseEventKind::Press, left, start + 2);
+        assert!(
+          step(services, shell, now + Duration::from_millis(30), &[press])
+            .commands
+            .is_empty()
+        );
+        let release = pointer(MouseEventKind::Release, left, start + 2);
+        let commands = step(services, shell, now + Duration::from_millis(40), &[release]).commands;
+        assert!(
+          matches!(commands.as_slice(), [(id, HostCommand::ShowNotice { text })]
+          if *id == home && text.starts_with("Settings"))
+        );
+
+        let click_exit = [
+          pointer(MouseEventKind::Press, left, start + 4),
+          pointer(MouseEventKind::Release, left, start + 4),
+        ];
         let outcome = step(
           services,
           shell,
-          now + Duration::from_millis(32),
-          &[click_settings],
-        );
-        assert!(matches!(
-          outcome.commands.as_slice(),
-          [(id, HostCommand::ShowNotice { .. })] if *id == home
-        ));
-
-        // Left-click Exit row emits Quit.
-        let click_exit = Sequenced {
-          seq: EventSeq(next_event_seq()),
-          event: InputFrameEvent::Pointer(PointerEvent {
-            kind: MouseEventKind::Press,
-            button: Some(MouseButton::Left),
-            position: Some((60, exit_y)),
-            scroll: None,
-            modifiers: ModifiersState::default(),
-          }),
-        };
-        let outcome = step(
-          services,
-          shell,
-          now + Duration::from_millis(48),
-          &[click_exit],
+          now + Duration::from_millis(50),
+          &click_exit,
         );
         assert_eq!(outcome.commands, vec![(home, HostCommand::Quit)]);
+        let selected = services.layers.layer_cell(layer, 60, start + 4).unwrap();
+        assert_eq!(
+          selected.style.foreground,
+          Some(TextColor::Terminal(TerminalColor::BrightRed))
+        );
       },
     );
+  }
+
+  #[test]
+  fn key_bindings_focus_and_confirm_through_the_home_action_layer() {
+    with_home(
+      DisplayLogoMode::Classic,
+      |_, _| {},
+      |services, _, shell, home, now| {
+        step(services, shell, now, &[]);
+        let start = selected_marker_row(services, shell, home);
+        let mut time = now;
+        for (key, row) in [
+          (Key::Num(3), 2),
+          (Key::Num(4), 3),
+          (Key::Num(1), 0),
+          (Key::Num(2), 0),
+          (Key::Up, 4),
+          (Key::Down, 0),
+          (Key::W, 4),
+          (Key::S, 0),
+          (Key::Esc, 4),
+        ] {
+          push_key(services, shell, key, KeyTransitionKind::Press);
+          time += Duration::from_millis(20);
+          assert!(
+            step(services, shell, time, &[]).commands.is_empty(),
+            "{key:?}"
+          );
+          assert_eq!(
+            selected_marker_row(services, shell, home),
+            start + row,
+            "{key:?}"
+          );
+          push_key(services, shell, key, KeyTransitionKind::Release);
+          time += Duration::from_millis(1);
+          step(services, shell, time, &[]);
+        }
+        push_key(services, shell, Key::Enter, KeyTransitionKind::Press);
+        assert_eq!(
+          step(services, shell, time + Duration::from_millis(20), &[]).commands,
+          [(home, HostCommand::Quit)]
+        );
+      },
+    );
+  }
+
+  #[test]
+  fn focus_loss_cancels_captured_click_and_held_navigation() {
+    struct Peer;
+    impl AppUnit<HostEnv, HostEvent, HostCommand> for Peer {}
+
+    for host_window in [false, true] {
+      with_home(
+        DisplayLogoMode::Classic,
+        |_, _| {},
+        |services, regions, shell, home, now| {
+          step(services, shell, now, &[]);
+          let start = selected_marker_row(services, shell, home) as u16;
+          let left = Some(MouseButton::Left);
+          push_key(services, shell, Key::Down, KeyTransitionKind::Press);
+          let press = pointer(MouseEventKind::Press, left, start + 2);
+          assert!(
+            step(services, shell, now + Duration::from_millis(20), &[press])
+              .commands
+              .is_empty()
+          );
+
+          let boundary = if host_window {
+            vec![Sequenced {
+              seq: EventSeq(next_event_seq()),
+              event: InputFrameEvent::Window(WindowEvent::FocusChanged { focused: false }),
+            }]
+          } else {
+            let peer = spawn(
+              shell,
+              services,
+              UnitSpec::new("peer", regions.main_slot, LayerBand::Session, 50)
+                .with_timing(on_demand()),
+              Peer,
+            );
+            assert!(shell.focus_unit(
+              peer,
+              &mut ShellServices {
+                layout: &mut services.layout,
+                layers: &mut services.layers,
+                actions: &mut services.actions,
+                frames: &mut services.frames,
+              },
+              &mut services.env
+            ));
+            assert_eq!(shell.focused_unit(), Some(peer));
+            Vec::new()
+          };
+          step(services, shell, now + Duration::from_millis(40), &boundary);
+          let clock = shell.unit_clock(home).unwrap();
+          assert_eq!(services.frames.policy(clock).unwrap().fixed_rate, None);
+
+          let release = pointer(MouseEventKind::Release, left, start + 2);
+          let outcome = step(services, shell, now + Duration::from_millis(60), &[release]);
+          assert!(outcome.commands.is_empty());
+          step(services, shell, now + Duration::from_secs(1), &[]);
+          assert_eq!(
+            selected_marker_row(services, shell, home),
+            usize::from(start + 2)
+          );
+        },
+      );
+    }
   }
 
   #[test]
@@ -1052,7 +849,9 @@ mod tests {
       DisplayLogoMode::Classic,
       |_, _| {},
       |services, _, shell, home, now| {
-        assert!(step(services, shell, now, &[]).should_present);
+        let first = step(services, shell, now, &[]);
+        assert!(first.should_present);
+        assert_eq!(first.next_wakeup_deadline, None);
         let clock = shell.unit_clock(home).unwrap();
         assert_eq!(
           services.frames.policy(clock).unwrap().target_fps,
@@ -1060,6 +859,12 @@ mod tests {
         );
         // Idle Classic home does not redraw when no events occur.
         assert!(!step(services, shell, now + Duration::from_millis(50), &[]).should_present);
+        let rows = rendered_rows(services, shell, home);
+        let version = format!("v{HOST_VERSION}");
+        assert_eq!(rows[26].trim(), version);
+        assert_eq!(rows[26].find(&version), Some((120 - version.len()) / 2));
+        assert!(rows[28].contains("Focus") && rows[28].contains("Confirm"));
+        assert!(!rows[28].contains("{key:"));
       },
     );
 
@@ -1073,8 +878,60 @@ mod tests {
           services.frames.policy(clock).unwrap().target_fps,
           TargetFps::limited(60).unwrap()
         );
-        // Dynamic logo advances and requests presentation at 60 FPS cadence.
+        let layer = primary(services, shell, home);
+        let first = services
+          .layers
+          .layer(layer)
+          .unwrap()
+          .buffer
+          .cells_slice()
+          .to_vec();
+        assert!(!step(services, shell, now + Duration::from_millis(8), &[]).should_present);
         assert!(step(services, shell, now + Duration::from_millis(20), &[]).should_present);
+        assert!(step(services, shell, now + Duration::from_millis(60), &[]).should_present);
+        assert_ne!(
+          first.as_slice(),
+          services.layers.layer(layer).unwrap().buffer.cells_slice()
+        );
+      },
+    );
+  }
+
+  #[test]
+  fn ordered_logo_resolves_the_saved_mode_and_advances_the_cursor() {
+    with_home(
+      DisplayLogoMode::Order,
+      |services, _| {
+        let mut profile = services.env.storage.display_settings_profile().clone();
+        profile.logo_sequence_cursor = u64::MAX;
+        services
+          .env
+          .storage
+          .write_display_settings_profile(&profile, &mut services.env.log)
+          .unwrap();
+      },
+      |services, _, shell, home, now| {
+        assert_eq!(
+          services.env.storage.display_settings_profile().logo_mode,
+          DisplayLogoMode::Order
+        );
+        assert_eq!(
+          services
+            .env
+            .storage
+            .display_settings_profile()
+            .logo_sequence_cursor,
+          0
+        );
+        assert!(step(services, shell, now, &[]).should_present);
+        assert_eq!(
+          services
+            .frames
+            .policy(shell.unit_clock(home).unwrap())
+            .unwrap()
+            .target_fps,
+          TargetFps::limited(60).unwrap()
+        );
       },
     );
   }

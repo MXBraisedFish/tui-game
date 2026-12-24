@@ -6,13 +6,14 @@
 use std::{sync::Arc, time::Duration};
 
 use tg_service_animation::{
-  AnimationBinding, AnimationClock, AnimationEasing, AnimationInterpolation, AnimationObjects,
-  AnimationOwner, AnimationPlaybackOptions, AnimationProperty, AnimationService, AnimationSource,
-  AnimationTarget, AnimationValue, ParameterKeyframe, ParameterTrack, TweenDefinition,
+  AnimationBinding, AnimationClock, AnimationEasing, AnimationFillMode, AnimationInterpolation,
+  AnimationObjects, AnimationOwner, AnimationPlaybackOptions, AnimationProperty, AnimationService,
+  AnimationSource, AnimationTarget, AnimationValue, ParameterKeyframe, ParameterTrack,
+  TweenDefinition,
 };
 
 fn main() {
-  let track = ParameterTrack::new(
+  let track = ParameterTrack::new_strict(
     Duration::from_secs(3),
     vec![
       ParameterKeyframe {
@@ -36,6 +37,13 @@ fn main() {
     (1, 0.0, 6.0)
   );
   assert_eq!(track.frames()[0].values["y"], 2.0);
+  assert_eq!(
+    track
+      .sample_segment("x", Duration::from_secs(4))
+      .unwrap()
+      .progress,
+    1.0
+  );
   assert_eq!(AnimationEasing::OutInCubic.sample(0.25), 0.4375);
   let service = AnimationService::new();
   let mut objects = AnimationObjects::new();
@@ -65,8 +73,35 @@ fn main() {
   service.update(&mut objects, AnimationClock::Ui, Duration::from_millis(500));
   let sampled = service.value(&objects, value).cloned();
   assert_eq!(sampled, Some(AnimationValue::Float(5.0)));
+  let phase = service.create_value(&mut objects, AnimationValue::Float(0.75));
+  let handle = service
+    .play_looping_phase(
+      &mut objects,
+      AnimationOwner::Host,
+      phase,
+      Duration::from_secs(1),
+      AnimationPlaybackOptions {
+        delay: Duration::from_millis(200),
+        clock: AnimationClock::Game,
+        ..Default::default()
+      }
+      .with_fill_mode(AnimationFillMode::Backwards),
+    )
+    .expect("valid phase");
+  assert!(service.has_active(&objects, AnimationClock::Game));
+  service.update(&mut objects, AnimationClock::Game, Duration::ZERO);
+  assert_eq!(service.value_f64(&objects, phase), Some(0.0));
+  service.update(
+    &mut objects,
+    AnimationClock::Game,
+    Duration::from_millis(100_450),
+  );
+  assert_eq!(service.value_f64(&objects, phase), Some(0.25));
+  assert_eq!(service.completed_cycles(&objects, handle), Some(100));
+  service.cancel(&mut objects, handle).unwrap();
+  assert!(!service.has_active(&objects, AnimationClock::Game));
   println!(
-    "animation ok: {sampled:?}, playbacks {}",
+    "animation ok: {sampled:?}, strict sampling, delayed fill, bounded phase and active queries, playbacks {}",
     objects.animation_count()
   );
 }

@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use super::{
   AnimationBinding, AnimationCallbackRequest, AnimationClock, AnimationEndMode, AnimationEvent,
-  AnimationId, AnimationOwner, AnimationPlaybackOptions, AnimationRepeatOptions, AnimationSource,
-  AnimationTarget, AnimationValue, AnimationValueId, CellEffectId, EffectParameterId,
-  PlaybackDirection, PlaybackState,
+  AnimationFillMode, AnimationId, AnimationOwner, AnimationPlaybackOptions, AnimationRepeatOptions,
+  AnimationSource, AnimationTarget, AnimationValue, AnimationValueId, CellEffectId,
+  EffectParameterId, PlaybackDirection, PlaybackState,
 };
 
 pub(crate) use tg_core_arena::Arena;
@@ -27,6 +27,7 @@ pub(crate) use tg_core_arena::Arena;
 /// * `clock` - The clock.
 /// * `repeat` - The repeat.
 /// * `end_mode` - The end mode.
+/// * `fill_mode` - The endpoint sampling policy.
 /// * `direction` - The direction.
 /// * `completed_cycles` - The completed cycles.
 /// * `emit_events` - Whether playback transitions enter the event queue.
@@ -57,6 +58,8 @@ pub(crate) struct AnimationPlayback {
   pub(crate) repeat: AnimationRepeatOptions,
   /// The end mode.
   pub(crate) end_mode: AnimationEndMode,
+  /// The endpoint sampling policy.
+  pub(crate) fill_mode: AnimationFillMode,
   /// The direction.
   pub(crate) direction: PlaybackDirection,
   /// The completed cycles.
@@ -104,6 +107,7 @@ impl AnimationPlayback {
       clock: options.clock,
       repeat: options.repeat,
       end_mode: options.end_mode,
+      fill_mode: options.fill_mode,
       direction: PlaybackDirection::Forward,
       completed_cycles: 0,
       emit_events: options.emit_events,
@@ -167,6 +171,22 @@ impl AnimationPool {
       .into_iter()
       .map(|(index, generation)| AnimationId::new(index, generation))
       .collect()
+  }
+
+  pub(crate) fn any_playing(&self, clock: Option<AnimationClock>) -> bool {
+    self
+      .playbacks
+      .keys()
+      .into_iter()
+      .any(|(index, generation)| {
+        self
+          .playbacks
+          .get(index, generation)
+          .is_some_and(|playback| {
+            playback.state == PlaybackState::Playing
+              && clock.is_none_or(|clock| playback.clock == clock)
+          })
+      })
   }
 
   /// Collect the live animation identifiers associated with the requested owner.

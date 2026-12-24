@@ -2365,6 +2365,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tg-service-effect"
+version = "2.0.0"
+dependencies = [
+ "tg-core-geometry",
+ "tg-core-random",
+ "tg-core-style",
+ "tg-core-unicode",
+ "tg-service-canvas",
+ "tg-service-layer",
+]
+
+[[package]]
 name = "tg-service-export"
 version = "2.0.0"
 dependencies = [
@@ -2400,6 +2412,15 @@ version = "2.0.0"
 dependencies = [
  "tg-core-arena",
  "tg-core-frame",
+]
+
+[[package]]
+name = "tg-service-hit-area"
+version = "2.0.0"
+dependencies = [
+ "tg-core-geometry",
+ "tg-core-input",
+ "tg-service-layer",
 ]
 
 [[package]]
@@ -2633,6 +2654,25 @@ version = "2.0.0"
 dependencies = [
  "crossbeam-channel",
  "tg-service-async",
+]
+
+[[package]]
+name = "tg-service-ui"
+version = "2.0.0"
+dependencies = [
+ "tg-core-geometry",
+ "tg-core-input",
+ "tg-core-style",
+ "tg-core-ui-nav",
+ "tg-core-unicode",
+ "tg-service-animation",
+ "tg-service-effect",
+ "tg-service-hit-area",
+ "tg-service-layer",
+ "tg-service-layout",
+ "tg-service-render",
+ "tg-service-rich-text",
+ "tg-service-text-layout",
 ]
 
 [[package]]
@@ -2909,9 +2949,11 @@ dependencies = [
  "tg-service-clipboard",
  "tg-service-compositor",
  "tg-service-copy-mode",
+ "tg-service-effect",
  "tg-service-export",
  "tg-service-file",
  "tg-service-frame",
+ "tg-service-hit-area",
  "tg-service-i18n",
  "tg-service-image",
  "tg-service-input",
@@ -2931,6 +2973,7 @@ dependencies = [
  "tg-service-terminal",
  "tg-service-text-layout",
  "tg-service-time",
+ "tg-service-ui",
  "tg-service-widget",
  "unicode-segmentation",
  "unicode-width",

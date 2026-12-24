@@ -603,6 +603,42 @@ impl<Ctx, Cmd> UnitContext<'_, Ctx, Cmd> {
     self.env
   }
 
+  /// Borrow the layout and mutable application environment together.
+  ///
+  /// Use the disjoint borrows to construct a rendering context with the authoritative
+  /// layout and services stored in the application environment.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use std::time::Instant;
+  /// use tg_service_app_shell::*;
+  ///
+  /// struct StoreWidth;
+  /// impl AppUnit<u16, (), ()> for StoreWidth {
+  ///   fn init(&mut self, ctx: &mut UnitContext<'_, u16, ()>) {
+  ///     let (layout, width) = ctx.layout_and_env_mut();
+  ///     *width = layout.physical_size().width;
+  ///   }
+  /// }
+  ///
+  /// let mut layout = LayoutService::new();
+  /// layout.resize_physical(120, 36);
+  /// let region = layout.allocate_viewport();
+  /// let mut services = ShellServices {
+  ///   layout: &mut layout, layers: &mut LayerService::new(),
+  ///   actions: &mut ActionService::new(), frames: &mut FrameService::new(Instant::now()),
+  /// };
+  /// let mut width = 0;
+  /// AppShell::new().spawn_unit(
+  ///   UnitSpec::new("width", region, LayerBand::Session, 0), StoreWidth, &mut services, &mut width,
+  /// );
+  /// assert_eq!(width, 120);
+  /// ```
+  pub fn layout_and_env_mut(&mut self) -> (&LayoutService, &mut Ctx) {
+    (self.layout, self.env)
+  }
+
   /// Replace the bindings in this unit's action layer.
   pub fn set_actions(&mut self, bindings: Vec<ActionBinding>) {
     self.edits.actions = Some(bindings);

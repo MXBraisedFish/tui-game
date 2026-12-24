@@ -2,6 +2,7 @@
 
 use std::time::Instant;
 
+use super::services::default_terminal_fps_cap;
 use super::{EngineEvent, EngineServices, RuntimeWorld};
 use crate::host_engine::core::{ExitState, HostFault, HostFaultDomain, catch_host_fault};
 use crate::host_engine::runtime::{RuntimeDriver, run_loop};
@@ -10,8 +11,10 @@ use crate::host_engine::services::app_shell::{
 };
 use crate::host_engine::services::*;
 use crate::host_engine::ui::units::{
-  BootLoadingUnit, ExitWarningUnit, HomeUnit, SystemHotkeyUnit, TopBarUnit, WindowSizeWarningUnit,
+  BootLoadingUnit, ExitWarningUnit, HomeUnit, SystemHotkeyUnit, WindowSizeWarningUnit,
 };
+
+const HOME_MIN_SIZE: (u64, u64) = (95, 24);
 
 /// The domain services available to application callbacks.
 ///
@@ -19,6 +22,7 @@ use crate::host_engine::ui::units::{
 #[allow(dead_code, reason = "Shared domain services for application units")]
 pub(crate) struct HostEnv {
   pub render: RenderService,
+  pub effect: EffectService,
   pub i18n: I18nService,
   pub storage: StorageService,
   pub package: PackageService,
@@ -35,6 +39,7 @@ impl HostEnv {
   pub(super) fn new(storage: StorageService, log: LogService) -> Self {
     Self {
       render: RenderService::new(),
+      effect: EffectService::new(),
       i18n: I18nService::new(),
       storage,
       package: PackageService::new(),
@@ -265,6 +270,29 @@ impl HostDriver {
     self.scan_finished = false;
   }
 
+  fn mount_home(
+    &mut self,
+    services: &mut EngineServices,
+    world: &RuntimeWorld,
+    shell: &mut HostShell,
+  ) {
+    services
+      .frames
+      .set_global_fps_cap(default_terminal_fps_cap());
+    services
+      .layout
+      .set_region_visible(world.regions.top_chrome, false);
+    self.toolbar = Some(false);
+    let (mut parts, env) = shell_services(services);
+    shell.push_route(
+      world.regions.main_slot,
+      HomeUnit::spec(world.regions.main_slot),
+      HomeUnit::new(),
+      &mut parts,
+      env,
+    );
+  }
+
   fn reconcile_window(
     &mut self,
     services: &mut EngineServices,
@@ -274,17 +302,7 @@ impl HostDriver {
     if self.scene != Scene::Home {
       return;
     }
-    let required = (
-      95,
-      24 + if self
-        .toolbar
-        .unwrap_or(services.env.storage.display_settings_profile().top_toolbar)
-      {
-        2
-      } else {
-        0
-      },
-    );
+    let required = HOME_MIN_SIZE;
     let size = services.layout.physical_size();
     let too_small = u64::from(size.width) < required.0 || u64::from(size.height) < required.1;
     match (too_small, self.warning) {
@@ -394,6 +412,7 @@ impl RuntimeDriver for HostDriver {
         HostCommand::Quit | HostCommand::CancelBoot | HostCommand::ExitExceptionNow => {
           world.shutdown_requested = true
         }
+        HostCommand::ToggleTopBar | HostCommand::CycleTopBar if self.scene == Scene::Home => {}
         HostCommand::ToggleTopBar => {
           let mut profile = services.env.storage.display_settings_profile().clone();
           profile.top_toolbar = !self.toolbar.unwrap_or(profile.top_toolbar);
@@ -497,30 +516,7 @@ fn drive_scene(
       SystemHotkeyUnit,
     );
     match scene {
-      Scene::Home => {
-        services.frames.set_global_fps_cap(
-          services
-            .env
-            .storage
-            .display_settings_profile()
-            .game_list_fps
-            .target_fps(),
-        );
-        let (mut parts, env) = shell_services(services);
-        shell.push_route(
-          world.regions.main_slot,
-          HomeUnit::spec(world.regions.main_slot),
-          HomeUnit::new(),
-          &mut parts,
-          env,
-        );
-        spawn(
-          &mut shell,
-          services,
-          TopBarUnit::spec(world.regions.top_chrome),
-          TopBarUnit::default(),
-        );
-      }
+      Scene::Home => driver.mount_home(services, world, &mut shell),
       Scene::Exception => {
         spawn(
           &mut shell,
@@ -559,6 +555,7 @@ mod tests {
     ));
     std::fs::create_dir_all(root.join("data/profiles")).unwrap();
     let mut services = EngineServices::for_test(root.clone());
+    assert_eq!(services.frames.global_fps_cap(), Some(60));
     let now = Instant::now();
     services.frames = FrameService::new(now);
     services.layout.resize_physical(120, 40);
@@ -701,36 +698,42 @@ mod tests {
   }
 
   #[test]
-  fn toolbar_toggle_and_resize_reconcile_the_main_region_and_warning() {
+  fn home_uses_sixty_hz_and_the_full_viewport_with_a_95_by_24_minimum() {
     with_host(|services, world, now| {
       let mut shell = HostShell::new();
       let mut driver = HostDriver::new(Scene::Home);
       let mut previous = now;
+      let mut profile = services.env.storage.display_settings_profile().clone();
+      profile.logo_mode = DisplayLogoMode::Classic;
+      profile.top_toolbar = true;
+      profile.game_list_fps = DisplayFpsLimit::Fps30;
+      services
+        .env
+        .storage
+        .write_display_settings_profile(&profile, &mut services.env.log)
+        .unwrap();
+      services.frames.set_global_fps_cap(Some(30));
       spawn(
         &mut shell,
         services,
         SystemHotkeyUnit::spec(world.regions.global_overlay),
         SystemHotkeyUnit,
       );
-      let home = spawn(
-        &mut shell,
-        services,
-        HomeUnit::spec(world.regions.main_slot),
-        HomeUnit::new(),
-      );
-      let top = spawn(
-        &mut shell,
-        services,
-        TopBarUnit::spec(world.regions.top_chrome),
-        TopBarUnit::default(),
-      );
+      driver.mount_home(services, world, &mut shell);
+      let home = shell.active_route(world.regions.main_slot).unwrap();
+      assert_eq!(services.frames.global_fps_cap(), Some(60));
+      assert_eq!(driver.toolbar, Some(false));
+      assert_eq!(shell.unit_count(), 2);
+      assert!(!services.layout.is_region_visible(world.regions.top_chrome));
       step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
       assert_eq!(
-        services
-          .layout
-          .group_viewport_rect(world.regions.main_slot)
-          .y,
-        2
+        services.layout.group_viewport_rect(world.regions.main_slot),
+        Rect {
+          x: 0,
+          y: 0,
+          width: 120,
+          height: 40
+        }
       );
       press(services, Key::Fn(2));
       step_once(
@@ -751,12 +754,13 @@ mod tests {
           height: 40
         }
       );
+      assert_eq!(shell.unit_count(), 2);
 
       input(
         services,
         FunnelInputEvent::Window(WindowEvent::Resized {
-          width: 80,
-          height: 15,
+          width: 94,
+          height: 24,
         }),
       );
       step_once(
@@ -771,12 +775,6 @@ mod tests {
       let warning = driver.warning.unwrap();
       assert!(rendered_text(services, &shell, warning).contains("95 x 24"));
       assert!(!services.layout.is_region_visible(world.regions.top_chrome));
-      assert!(
-        !services
-          .frames
-          .is_render_eligible(shell.unit_clock(top).unwrap())
-          .unwrap()
-      );
       assert!(shell.unit_occlusion(home).unwrap().render_occluded);
       assert_eq!(
         services
@@ -787,8 +785,8 @@ mod tests {
       input(
         services,
         FunnelInputEvent::Window(WindowEvent::Resized {
-          width: 120,
-          height: 40,
+          width: 95,
+          height: 24,
         }),
       );
       step_once(
@@ -808,7 +806,7 @@ mod tests {
           .is_render_eligible(shell.unit_clock(home).unwrap()),
         Some(true)
       );
-      assert!(rendered_text(services, &shell, home).contains("TUI GAME"));
+      assert!(rendered_text(services, &shell, home).contains(&format!("v{HOST_VERSION}")));
       close_scene(&mut shell, services);
     });
   }
