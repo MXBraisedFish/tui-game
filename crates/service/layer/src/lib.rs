@@ -20,6 +20,7 @@ mod layer;
 mod service;
 
 pub use layer::{
-  BackgroundBase, LayerBand, LayerGeometry, LayerGroupId, LayerId, LayerSlice, LayerSpec,
+  BackgroundBase, LayerBand, LayerGeometry, LayerGroupId, LayerId, LayerPointerPolicy, LayerSlice,
+  LayerSpec,
 };
 pub use service::LayerService;

@@ -1,20 +1,33 @@
 //! Render a full-screen localized warning until the terminal meets the required size.
 
+use super::page::{host_render_context, register_action_map};
 use crate::host_engine::app::host::{HostCommand, HostContext, HostEnv, HostEvent, on_demand};
 use crate::host_engine::core::{HostFaultDomain, with_fault_domain};
-use crate::host_engine::services::EventEnvelope;
 use crate::host_engine::services::app_shell::{
   AppUnit, CursorAnchor, OcclusionPolicy, OcclusionScope, RenderSurface, UnitEvent, UnitSpec,
 };
+use crate::host_engine::services::ui::{UiHost, UiRenderContext};
 use crate::host_engine::services::{
-  ActionMapEntry, DrawTextParams, KeyState, LayerBand, LayoutService, MouseButton, MouseEventKind,
-  RichTextParams, Size, ViewportId, measure_text_width, translate_action_bindings,
+  ActionMapEntry, DrawTextParams, EventEnvelope, EventSeq, KeyState, LayerBand, LayerId,
+  MouseButton, MouseEventKind, RichTextParams, ViewportId, measure_text_width, next_event_seq,
 };
 
 const EXIT_ACTION: &str = "window_size.exit";
 
+impl WindowSizeWarningUnit {
+  fn action_map() -> [ActionMapEntry; 1] {
+    [ActionMapEntry {
+      action: EXIT_ACTION.to_string(),
+      description: "Exit / Back".to_string(),
+      keys: vec![vec!["esc".to_string()]],
+      priority: 0,
+    }]
+  }
+}
+
 /// Full-screen opaque overlay warning the player when the terminal is below minimum dimensions.
 pub(crate) struct WindowSizeWarningUnit {
+  ui: UiHost,
   width: u64,
   height: u64,
 }
@@ -22,7 +35,11 @@ pub(crate) struct WindowSizeWarningUnit {
 impl WindowSizeWarningUnit {
   /// Store the required terminal geometry in columns and rows.
   pub(crate) fn new(width: u64, height: u64) -> Self {
-    Self { width, height }
+    Self {
+      ui: UiHost::new(),
+      width,
+      height,
+    }
   }
 
   /// Configure a global opaque warning above the ordinary runtime scene.
@@ -32,26 +49,12 @@ impl WindowSizeWarningUnit {
       .with_occlusion_scope(OcclusionScope::Global)
       .with_timing(on_demand())
   }
-
-  fn action_map() -> [ActionMapEntry; 1] {
-    [ActionMapEntry {
-      action: EXIT_ACTION.to_string(),
-      description: "Exit / Back".to_string(),
-      keys: vec![vec!["esc".to_string()]],
-      priority: 0,
-    }]
-  }
-
-  fn key_params() -> RichTextParams {
-    RichTextParams::from_action_map(&Self::action_map(), "window_size.")
-  }
 }
 
 impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
   fn init(&mut self, ctx: &mut HostContext<'_>) {
-    let bindings =
-      translate_action_bindings(&Self::action_map()).expect("valid window size warning actions");
-    ctx.set_actions(bindings);
+    register_action_map(ctx, &Self::action_map());
+    ctx.request_render();
   }
 
   fn handle_event(
@@ -63,6 +66,7 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
       UnitEvent::Action(action)
         if action.state == KeyState::Pressed && action.action == EXIT_ACTION =>
       {
+        // TODO(overlay-exit): route Esc to return-to-list vs exit-program based on active session mode once game/screensaver sessions are mounted.
         ctx.emit_command(HostCommand::Quit);
       }
       UnitEvent::Pointer(pointer)
@@ -70,6 +74,7 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
           && pointer.event.kind == MouseEventKind::Press
           && pointer.event.button == Some(MouseButton::Right) =>
       {
+        // TODO(overlay-exit): Follow the same session-dependent exit route as Esc for right clicks.
         ctx.emit_command(HostCommand::Quit);
       }
       UnitEvent::Custom(HostEvent::WindowSizeRequirement {
@@ -97,10 +102,6 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
       return None;
     }
 
-    let bounds = Size {
-      width: viewport.width,
-      height: viewport.height,
-    };
     let i18n = &ctx.env().i18n;
     let title = i18n.get_runtime_text("window_size", "window_size.title");
     let tip = i18n.get_runtime_text("window_size", "window_size.tip");
@@ -114,7 +115,7 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
       u64::from(viewport.width),
       u64::from(viewport.height),
     );
-    let key_params = Self::key_params();
+    let key_params = RichTextParams::from_action_map(&Self::action_map(), "window_size.");
 
     let title_y: u16 = if viewport.height > 1 { 1 } else { 0 };
     let hint_y = viewport.height.saturating_sub(1);
@@ -134,49 +135,23 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
     let hint_rich = format!("f%<fg:rgb(85,87,83)>{hint}</fg>");
 
     with_fault_domain(HostFaultDomain::TerminalRender, || {
-      let (group, band) = (surface.layer_group, surface.band);
-      let layers = surface.layers_mut();
-      let layer = layers.ensure_primary_layer(group, band, 0, true, None);
-      layers.clear_layer(layer);
-
-      let renderer = &mut ctx.env_mut().render;
-      draw_centered_line(renderer, layers, layer, bounds, title_y, title_rich, None);
-      if content_start_y < viewport.height {
-        draw_centered_line(renderer, layers, layer, bounds, content_start_y, tip, None);
+      let mut render = host_render_context(ctx, surface);
+      let layer = render.ensure_primary_layer(0, true, None);
+      render.clear_primary_layer();
+      self.ui.begin_render();
+      draw_centered_line(&mut render, layer, title_y, title_rich, None);
+      for (offset, line) in [tip, required_rich, current_rich].into_iter().enumerate() {
+        let y = content_start_y.saturating_add(offset as u16);
+        if y < viewport.height {
+          draw_centered_line(&mut render, layer, y, line, None);
+        }
       }
-      if content_start_y.saturating_add(1) < viewport.height {
-        draw_centered_line(
-          renderer,
-          layers,
-          layer,
-          bounds,
-          content_start_y.saturating_add(1),
-          required_rich,
-          None,
-        );
+      if hint_y != title_y {
+        draw_centered_line(&mut render, layer, hint_y, hint_rich, Some(key_params));
       }
-      if content_start_y.saturating_add(2) < viewport.height {
-        draw_centered_line(
-          renderer,
-          layers,
-          layer,
-          bounds,
-          content_start_y.saturating_add(2),
-          current_rich,
-          None,
-        );
-      }
-      if hint_y < viewport.height && hint_y != title_y {
-        draw_centered_line(
-          renderer,
-          layers,
-          layer,
-          bounds,
-          hint_y,
-          hint_rich,
-          Some(key_params),
-        );
-      }
+      self
+        .ui
+        .end_render(EventSeq(next_event_seq()), render.frame_number);
     });
     None
   }
@@ -192,25 +167,23 @@ fn format_dimension_line(prefix: &str, width: u64, height: u64) -> String {
 }
 
 fn draw_centered_line(
-  renderer: &mut crate::host_engine::services::RenderService,
-  layers: &mut crate::host_engine::services::LayerService,
-  layer: crate::host_engine::services::LayerId,
-  bounds: Size,
+  render: &mut UiRenderContext<'_>,
+  layer: LayerId,
   y: u16,
   text: String,
   params: Option<RichTextParams>,
 ) {
-  let width = measure_text_width(&text, params.as_ref()).min(bounds.width);
-  let x = LayoutService::resolve_x_in(bounds, LayoutService::ALIGN_CENTER, width, 0);
-  renderer.draw_text(
-    layers,
+  let width = measure_text_width(&text, params.as_ref()).min(render.viewport.width);
+  let x = render.center_x(width);
+  render.render.draw_text(
+    render.layers,
     layer,
     &DrawTextParams {
       x,
       y,
       text,
       params,
-      max_width: Some(bounds.width),
+      max_width: Some(render.viewport.width),
       ..Default::default()
     },
   );
@@ -225,8 +198,8 @@ mod tests {
   use crate::host_engine::app::host::{HostRegions, HostShell, close_scene, spawn};
   use crate::host_engine::services::app_shell::ShellServices;
   use crate::host_engine::services::{
-    EventSeq, FrameService, FunnelInputEvent, InputBackendKind, InputFrameEvent, Key,
-    KeyTransition, KeyTransitionKind, ModifiersState, PointerEvent, Sequenced, next_event_seq,
+    FrameService, FunnelInputEvent, InputBackendKind, InputFrameEvent, Key, KeyTransition,
+    KeyTransitionKind, ModifiersState, PointerEvent, Sequenced,
   };
 
   fn with_warning(
@@ -259,6 +232,56 @@ mod tests {
     close_scene(&mut shell, &mut services);
     drop(services);
     std::fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
+  fn centers_the_localized_total_requirement_and_current_terminal_size() {
+    use crate::host_engine::app::host::required_terminal_size;
+    use crate::host_engine::services::app_shell::UnitTarget;
+    use crate::host_engine::services::{TerminalColor, TextColor};
+
+    with_warning(|services, shell, unit, now| {
+      services.env.i18n.load_embedded_fallback();
+      let (required_width, required_height) = required_terminal_size(true);
+      shell.step_tick(
+        now,
+        &mut ShellServices {
+          layout: &mut services.layout,
+          layers: &mut services.layers,
+          actions: &mut services.actions,
+          frames: &mut services.frames,
+        },
+        &mut services.env,
+        &[],
+        vec![(
+          UnitTarget::Unit(unit),
+          HostEvent::WindowSizeRequirement {
+            required_width,
+            required_height,
+          },
+        )],
+        &[],
+      );
+      let group = shell.unit_layer_group(unit).unwrap();
+      let layer = services.layers.primary_layer(group).unwrap();
+      let rows = services.layers.layer(layer).unwrap().buffer.cells_slice();
+      for (y, text, color) in [
+        (1, "Terminal Too Small", TerminalColor::BrightYellow),
+        (
+          7,
+          "Terminal needs at least: 95 x 26",
+          TerminalColor::BrightYellow,
+        ),
+        (8, "Current terminal: 60 x 14", TerminalColor::BrightRed),
+      ] {
+        let row = &rows[y * 60..(y + 1) * 60];
+        let line: String = row.iter().map(|cell| cell.text.as_str()).collect();
+        let x = (60 - text.len()) / 2;
+        assert_eq!(line.trim(), text);
+        assert_eq!(line.find(text), Some(x));
+        assert_eq!(row[x].style.foreground, Some(TextColor::Terminal(color)));
+      }
+    });
   }
 
   #[test]

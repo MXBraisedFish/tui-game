@@ -5,6 +5,7 @@ mod exit_warning;
 mod home;
 pub(crate) mod home_logo;
 mod page;
+mod popup;
 mod system_hotkeys;
 #[allow(dead_code, reason = "The toolbar is reserved for settings integration")]
 mod top_bar;
@@ -13,6 +14,7 @@ mod window_size_warning;
 pub(crate) use boot_loading::BootLoadingUnit;
 pub(crate) use exit_warning::ExitWarningUnit;
 pub(crate) use home::HomeUnit;
+pub(crate) use popup::PopupUnit;
 pub(crate) use system_hotkeys::SystemHotkeyUnit;
 pub(crate) use window_size_warning::WindowSizeWarningUnit;
 

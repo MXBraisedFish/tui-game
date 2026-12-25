@@ -6,7 +6,7 @@ use tg_core_input::{
   EventEnvelope, EventSeq, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
   ScrollDirection,
 };
-use tg_service_hit_area::{HitAreaEvent, HitAreaOptions, HitAreaRegistry};
+use tg_service_hit_area::{HitAreaEvent, HitAreaOptions, HitAreaRegistry, LayerPointerPolicy};
 use tg_service_layer::{LayerBand, LayerGroupId, LayerService, LayerSpec};
 
 fn main() {
@@ -234,6 +234,94 @@ fn main() {
       .iter()
       .all(|ev| !matches!(ev.payload, HitAreaEvent::Click { .. }))
   );
+
+  // LayerPointerPolicy::Passthrough lets an opaque toast pass blank clicks through, while
+  // LayerPointerPolicy::Block absorbs clicks even on a visually transparent slice.
+  let mut toast_spec = LayerSpec::new(
+    LayerGroupId::SYSTEM_POPUP,
+    LayerBand::SystemPopup,
+    Rect {
+      x: 40,
+      y: 0,
+      width: 15,
+      height: 4,
+    },
+  );
+  toast_spec.opaque = true;
+  toast_spec.pointer_policy = LayerPointerPolicy::Passthrough;
+  let toast_layer = layers.create_layer(toast_spec);
+
+  let mut shield_spec = LayerSpec::new(
+    LayerGroupId::SYSTEM_POPUP,
+    LayerBand::SystemPopup,
+    Rect {
+      x: 40,
+      y: 10,
+      width: 15,
+      height: 4,
+    },
+  );
+  shield_spec.opaque = false;
+  shield_spec.pointer_policy = LayerPointerPolicy::Block;
+  let _shield_layer = layers.create_layer(shield_spec);
+
+  let toast_dismiss = registry.create(HitAreaOptions::new());
+  registry.begin_frame();
+  assert!(registry.register_rect(
+    toast_dismiss,
+    toast_layer,
+    Rect {
+      x: 12,
+      y: 0,
+      width: 3,
+      height: 1,
+    },
+    &layers,
+  ));
+  assert!(!registry.point_is_absorbed((42, 2)));
+  assert!(registry.point_is_absorbed((53, 0)));
+  assert!(registry.point_is_absorbed((45, 12)));
+  let blank_outcome = registry.dispatch_pointer(&EventEnvelope::new(
+    EventSeq(8),
+    4,
+    PointerEvent {
+      kind: MouseEventKind::Press,
+      button: Some(MouseButton::Left),
+      scroll: None,
+      position: Some((42, 2)),
+      modifiers: ModifiersState::default(),
+    },
+  ));
+  assert!(!blank_outcome.consumed);
+  let dismiss_outcome = registry.dispatch_pointer(&EventEnvelope::new(
+    EventSeq(9),
+    4,
+    PointerEvent {
+      kind: MouseEventKind::Press,
+      button: Some(MouseButton::Left),
+      scroll: None,
+      position: Some((53, 0)),
+      modifiers: ModifiersState::default(),
+    },
+  ));
+  assert!(dismiss_outcome.consumed);
+  let shield_outcome = registry.dispatch_pointer(&EventEnvelope::new(
+    EventSeq(10),
+    4,
+    PointerEvent {
+      kind: MouseEventKind::Press,
+      button: Some(MouseButton::Left),
+      scroll: None,
+      position: Some((45, 12)),
+      modifiers: ModifiersState::default(),
+    },
+  ));
+  assert!(shield_outcome.consumed);
+  assert_eq!(shield_outcome.events.len(), 1);
+  assert!(matches!(
+    shield_outcome.events[0].payload,
+    HitAreaEvent::HoverLeave { id, .. } if id == toast_dismiss
+  ));
 
   println!(
     "hit_area ok: areas={} scroll_hits={} cancelled={}",

@@ -407,7 +407,7 @@ fn main() {
   );
   check_input_routing(now);
   println!(
-    "app shell ok: scoped modal input, covered clocks, routes, cleanup, trigger debounce and sequenced split input"
+    "app shell ok: scoped modal input, covered clocks, routes, cleanup, trigger debounce, sequenced split input and pointer passthrough"
   );
 }
 
@@ -437,6 +437,11 @@ impl AppUnit<RoutingLog, (), ()> for RoutedUnit {
   ) {
     let tag = ctx.tag();
     ctx.env_mut().push((tag, event.clone()));
+    if tag == "popup"
+      && matches!(event.payload, UnitEvent::Pointer(pointer) if pointer.inside_viewport && pointer.event.kind == MouseEventKind::Press)
+    {
+      ctx.consume_pointer();
+    }
     if matches!(event.payload, UnitEvent::Custom(())) {
       ctx.set_input_subscription(
         InputSubscription::default()
@@ -472,7 +477,7 @@ fn check_input_routing(now: Instant) {
     frames: &mut FrameService::new(now),
   };
   let (mut shell, mut log, mut input) = (AppShell::new(), RoutingLog::new(), InputService::new());
-  let click = InputTrigger::Mouse(MouseButton::Left);
+  let left_click = InputTrigger::Mouse(MouseButton::Left);
   let alternate = InputTrigger::Mouse(MouseButton::Right);
   let back = InputTrigger::Mouse(MouseButton::Back);
   let key = InputTrigger::Key(Key::Space);
@@ -489,13 +494,13 @@ fn check_input_routing(now: Instant) {
   };
   let left_id = shell.spawn_unit(
     panel("left", left),
-    RoutedUnit(vec![click, alternate, back, key]),
+    RoutedUnit(vec![left_click, alternate, back, key]),
     &mut services,
     &mut log,
   );
   let right_id = shell.spawn_unit(
     panel("right", right).with_ime_lock(true),
-    RoutedUnit(vec![click, alternate, back, key]),
+    RoutedUnit(vec![left_click, alternate, back, key]),
     &mut services,
     &mut log,
   );
@@ -546,7 +551,7 @@ fn check_input_routing(now: Instant) {
   assert!(log.iter().any(|(tag, event)| *tag == "right"
     && matches!(event.payload, UnitEvent::FocusChanged { focused: true })));
   assert!(log.iter().any(|(tag, event)| *tag == "right" && event.frame == 1 && event.sequence == right_seq
-    && matches!(&event.payload, UnitEvent::Action(action) if action.pattern.contains(click) && action.state == KeyState::Pressed)));
+    && matches!(&event.payload, UnitEvent::Action(action) if action.pattern.contains(left_click) && action.state == KeyState::Pressed)));
   assert!(
     !log
       .iter()
@@ -582,8 +587,8 @@ fn check_input_routing(now: Instant) {
     &[],
   );
   for (owner, seq, trigger, state) in [
-    ("right", drag_release, click, KeyState::Released),
-    ("right", right_seq, click, KeyState::Pressed),
+    ("right", drag_release, left_click, KeyState::Released),
+    ("right", right_seq, left_click, KeyState::Pressed),
     ("left", left_seq, alternate, KeyState::Pressed),
     ("left", side_seq, back, KeyState::Pressed),
   ] {
@@ -626,7 +631,7 @@ fn check_input_routing(now: Instant) {
         ..
       })
     )));
-  shell.spawn_unit(
+  let cover = shell.spawn_unit(
     UnitSpec::new("cover", left, LayerBand::Overlay, 20)
       .with_occlusion(OcclusionPolicy::Opaque)
       .with_occlusion_scope(OcclusionScope::Region(left)),
@@ -653,4 +658,37 @@ fn check_input_routing(now: Instant) {
     assert!(log.iter().any(|(tag, event)| *tag == owner
       && matches!(&event.payload, UnitEvent::Action(action) if action.state == KeyState::Released && action.reason == reason)));
   }
+  shell.despawn_unit(cover, &mut services, &mut log).unwrap();
+  let popup = shell.spawn_unit(
+    UnitSpec::new("popup", right, LayerBand::Overlay, 25).with_pointer_passthrough(true),
+    RoutedUnit(vec![]),
+    &mut services,
+    &mut log,
+  );
+  log.clear();
+  shell.step_tick(
+    now,
+    &mut services,
+    &mut log,
+    &[click(100, 70, 1), click(101, 2, 1)],
+    vec![],
+    &[],
+  );
+  let pointers: Vec<_> = log
+    .iter()
+    .filter_map(|(tag, event)| match event.payload {
+      UnitEvent::Pointer(pointer) => Some((*tag, event.sequence, pointer.inside_viewport)),
+      _ => None,
+    })
+    .collect();
+  assert_eq!(
+    pointers,
+    [
+      ("popup", EventSeq(100), true),
+      ("popup", EventSeq(101), false),
+      ("left", EventSeq(101), true),
+    ]
+  );
+  assert_eq!(shell.focused_unit(), Some(right_id));
+  shell.despawn_unit(popup, &mut services, &mut log).unwrap();
 }

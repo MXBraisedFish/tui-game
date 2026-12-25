@@ -6,7 +6,7 @@ use std::time::Duration;
 use tg_core_style::{TerminalColor, TextColor};
 use tg_service_popup::{
   PopupAnchor, PopupDismissEvent, PopupEnqueueResult, PopupMargin, PopupPadding, PopupPriority,
-  PopupRequest, PopupService, PopupSpec, RichTextParams, Size, TextAlign,
+  PopupRequest, PopupService, PopupSpec, PopupTone, RichTextParams, Size, TextAlign,
 };
 
 fn main() {
@@ -159,4 +159,49 @@ fn main() {
     wide.items.len(),
     narrow.items.len()
   );
+
+  smoke_semantic_popup();
+}
+
+fn smoke_semantic_popup() {
+  let mut popups = PopupService::new();
+  let viewport = Size {
+    width: 30,
+    height: 10,
+  };
+  let click = PopupDismissEvent::ClickSelf;
+  let active = popups
+    .enqueue(
+      PopupSpec::warning("Read before continuing\nOK")
+        .with_allow_preempted(false)
+        .with_dismiss_event(click),
+    )
+    .id()
+    .expect("warning is active");
+  let error = popups.enqueue(PopupSpec::error("Next").with_preempt_current(true));
+  assert!(matches!(error, PopupEnqueueResult::Queued(_)));
+  let frame = popups.layout(viewport);
+  let warning = &frame.items[0];
+  assert_eq!(warning.id, active);
+  assert_eq!(warning.lines.len(), 2);
+  assert!(warning.lines[1].x > warning.lines[0].x);
+  assert_eq!(
+    warning.border_color,
+    Some(PopupTone::Warning.border_color())
+  );
+  assert!(!warning.click_passthrough);
+
+  assert!(!popups.dismiss_id_on(error.id().unwrap(), click));
+  assert!(popups.dismiss_id_on(active, click));
+  let frame = popups.layout(viewport);
+  assert_eq!(
+    frame.items[0].border_color,
+    Some(PopupTone::Error.border_color())
+  );
+  assert_eq!(popups.next_deadline_in(), Some(Duration::from_secs(3)));
+  popups.update(Duration::from_secs(3));
+  assert_eq!(popups.next_deadline_in(), None);
+  assert!(popups.layout(viewport).items.is_empty());
+
+  println!("semantic popup ok: centered lines, protected warning, targeted click, timed expiry");
 }

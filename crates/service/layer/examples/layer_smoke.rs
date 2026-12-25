@@ -3,7 +3,7 @@
 use tg_core_geometry::{Rect, Size};
 use tg_core_style::CanvasCell;
 use tg_service_canvas::{CanvasBuffer, CellSurface};
-use tg_service_layer::{LayerBand, LayerGroupId, LayerService, LayerSpec};
+use tg_service_layer::{LayerBand, LayerGroupId, LayerPointerPolicy, LayerService, LayerSpec};
 use tg_service_layout::{DockNode, LayoutService, RegionSize, SplitAxis};
 
 fn main() {
@@ -73,7 +73,7 @@ fn main() {
       height: 1,
     },
   ));
-  let overlay = layers.create_layer(LayerSpec::new(
+  let mut overlay_spec = LayerSpec::new(
     LayerGroupId::OVERLAY,
     LayerBand::Overlay,
     Rect {
@@ -82,7 +82,18 @@ fn main() {
       width: 3,
       height: 2,
     },
-  ));
+  );
+  assert_eq!(overlay_spec.pointer_policy, LayerPointerPolicy::Auto);
+  assert!(!overlay_spec.blocks_pointer());
+  overlay_spec.opaque = true;
+  assert!(overlay_spec.blocks_pointer());
+  overlay_spec.pointer_policy = LayerPointerPolicy::Passthrough;
+  assert!(!overlay_spec.blocks_pointer());
+  overlay_spec.opaque = false;
+  overlay_spec.pointer_policy = LayerPointerPolicy::Block;
+  assert!(overlay_spec.blocks_pointer());
+  overlay_spec.pointer_policy = LayerPointerPolicy::Auto;
+  let overlay = layers.create_layer(overlay_spec);
   let ordered = layers.ordered_layers();
   assert!(
     ordered

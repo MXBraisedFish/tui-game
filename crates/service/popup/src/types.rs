@@ -26,11 +26,45 @@ pub struct PopupId(
   pub u64,
 );
 
-/// A popup dismiss event payload queued for its owning consumer.
+/// An input event that can dismiss a popup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PopupDismissEvent {
   /// A UI input notification delivered to the owning consumer.
   UiInput,
+  /// A mouse click inside the popup frame.
+  ClickSelf,
+  /// A mouse click outside the popup frame.
+  ClickOutside,
+  /// A mouse movement.
+  MouseMove,
+  /// A keyboard key press.
+  KeyPress,
+}
+
+/// Semantic preset for a popup border.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PopupTone {
+  /// A standard popup with a white border.
+  #[default]
+  Default,
+  /// An informational or success popup with a green border.
+  Info,
+  /// A warning popup with a yellow border.
+  Warning,
+  /// An error popup with a red border.
+  Error,
+}
+
+impl PopupTone {
+  /// Return the terminal border color for this preset.
+  pub const fn border_color(self) -> TextColor {
+    TextColor::Terminal(match self {
+      Self::Default => TerminalColor::White,
+      Self::Info => TerminalColor::Green,
+      Self::Warning => TerminalColor::Yellow,
+      Self::Error => TerminalColor::Red,
+    })
+  }
 }
 
 /// Screen anchor where a popup frame is positioned within the viewport.
@@ -204,7 +238,10 @@ pub struct PopupView {
 /// * `border_color` - Optional border color; defaults to `color` when `None` and bordered.
 /// * `duration` - Visible lifetime before automatic expiry (ignored when `persistent` is `true`).
 /// * `persistent` - Whether the popup stays visible until explicitly dismissed or cleared.
-/// * `replaceable` - Whether another same-anchor popup of equal or higher priority may replace it.
+/// * `replaceable` - Compatibility replacement gate.
+/// * `preempt_current` - Whether to request immediate replacement at the same anchor.
+/// * `allow_preempted` - Whether another popup may replace this one at the same anchor.
+/// * `click_passthrough` - Whether clicks inside the frame may reach underlying UI.
 /// * `dismiss_on` - Dismiss events permitted to close this popup once `dismiss_delay` elapses.
 /// * `dismiss_delay` - Minimum visible duration before `dismiss_on` events take effect.
 /// * `priority` - Scheduling and overlap precedence.
@@ -250,8 +287,14 @@ pub struct PopupSpec {
   pub duration: Duration,
   /// Whether the popup stays visible until explicitly dismissed or cleared.
   pub persistent: bool,
-  /// Whether another same-anchor popup of equal or higher priority may replace it.
+  /// Compatibility replacement gate. A false value blocks replacement.
   pub replaceable: bool,
+  /// Request replacement of an active popup that allows preemption.
+  pub preempt_current: bool,
+  /// Allow another popup at the same anchor to replace this popup.
+  pub allow_preempted: bool,
+  /// Allow clicks inside the frame to reach underlying UI.
+  pub click_passthrough: bool,
   /// Dismiss events permitted to close this popup once `dismiss_delay` elapses.
   pub dismiss_on: Vec<PopupDismissEvent>,
   /// Minimum visible duration before `dismiss_on` events take effect.
@@ -263,10 +306,50 @@ pub struct PopupSpec {
   /// Optional deduplication key for in-place progress or notice updates.
   pub dedup_key: Option<String>,
   pub(crate) legacy_request: bool,
+  pub(crate) priority_preemption: bool,
 }
 
 impl PopupSpec {
-  /// Create a plain-text top-centered toast specification with safe defaults.
+  /// Create a multi-line popup with centered lines, a white border, and a three-second lifetime.
+  ///
+  /// Queue behind the active popup at the same anchor. Clicks inside the frame are
+  /// consumed by default, and expiry is the only default dismissal condition.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use std::time::Duration;
+  /// use tg_service_popup::{PopupSpec, TextAlign};
+  ///
+  /// let spec = PopupSpec::new("Saved\nChanges are ready");
+  /// assert!(matches!(spec.line_align, TextAlign::Center));
+  /// assert_eq!(spec.duration, Duration::from_secs(3));
+  /// assert!(!spec.click_passthrough);
+  /// ```
+  pub fn new(text: impl Into<String>) -> Self {
+    let mut spec = Self::plain(text, PopupTone::Default.border_color());
+    spec.line_align = TextAlign::Center;
+    spec.dismiss_delay = Duration::ZERO;
+    spec.priority_preemption = false;
+    spec
+  }
+
+  /// Create an informational popup with a green border.
+  pub fn info(text: impl Into<String>) -> Self {
+    Self::new(text).with_tone(PopupTone::Info)
+  }
+
+  /// Create a warning popup with a yellow border.
+  pub fn warning(text: impl Into<String>) -> Self {
+    Self::new(text).with_tone(PopupTone::Warning)
+  }
+
+  /// Create an error popup with a red border.
+  pub fn error(text: impl Into<String>) -> Self {
+    Self::new(text).with_tone(PopupTone::Error)
+  }
+
+  /// Create a top-centered popup with left-aligned text and priority-based replacement.
   pub fn plain(text: impl Into<String>, color: TextColor) -> Self {
     Self {
       text: text.into(),
@@ -289,12 +372,16 @@ impl PopupSpec {
       duration: Duration::from_secs(3),
       persistent: false,
       replaceable: true,
+      preempt_current: false,
+      allow_preempted: true,
+      click_passthrough: false,
       dismiss_on: Vec::new(),
       dismiss_delay: CONDITIONAL_DISMISS_DELAY,
       priority: PopupPriority::Normal,
       source: None,
       dedup_key: None,
       legacy_request: false,
+      priority_preemption: true,
     }
   }
 
@@ -356,29 +443,84 @@ impl PopupSpec {
     self
   }
 
+  /// Apply a semantic preset to the border while preserving the text color.
+  pub fn with_tone(self, tone: PopupTone) -> Self {
+    self.with_border_color(tone.border_color())
+  }
+
+  /// Set an explicit border color while preserving the text color.
+  pub fn with_border_color(mut self, border_color: TextColor) -> Self {
+    self.border_color = Some(border_color);
+    self
+  }
+
+  /// Set the automatic expiry duration.
+  pub fn with_duration(mut self, duration: Duration) -> Self {
+    self.duration = duration;
+    self
+  }
+
   /// Set visible display duration and whether the popup is persistent.
   pub fn with_lifetime(mut self, duration: Duration, persistent: bool) -> Self {
-    self.duration = duration;
     self.persistent = persistent;
-    self
+    self.with_duration(duration)
   }
 
   /// Set replacement policy and priority level.
   pub fn with_policy(mut self, priority: PopupPriority, replaceable: bool) -> Self {
     self.priority = priority;
-    self.replaceable = replaceable;
+    self.with_allow_preempted(replaceable)
+  }
+
+  /// Enable immediate replacement, or explicitly opt out of priority-based replacement.
+  pub fn with_preempt_current(mut self, preempt_current: bool) -> Self {
+    self.preempt_current = preempt_current;
+    self.priority_preemption = false;
+    self
+  }
+
+  /// Set whether another popup may replace this one.
+  pub fn with_allow_preempted(mut self, allow_preempted: bool) -> Self {
+    self.allow_preempted = allow_preempted;
+    self.replaceable = allow_preempted;
+    self
+  }
+
+  /// Set whether clicks inside the popup may reach underlying UI.
+  pub fn with_click_passthrough(mut self, click_passthrough: bool) -> Self {
+    self.click_passthrough = click_passthrough;
     self
   }
 
   /// Set conditional dismiss events and delay before they become active.
-  pub fn with_dismiss(
-    mut self,
-    dismiss_on: Vec<PopupDismissEvent>,
-    dismiss_delay: Duration,
-  ) -> Self {
+  pub fn with_dismiss(self, dismiss_on: Vec<PopupDismissEvent>, dismiss_delay: Duration) -> Self {
+    self
+      .with_dismiss_on(dismiss_on)
+      .with_dismiss_delay(dismiss_delay)
+  }
+
+  /// Replace the list of permitted dismiss events.
+  pub fn with_dismiss_on(mut self, dismiss_on: Vec<PopupDismissEvent>) -> Self {
     self.dismiss_on = dismiss_on;
+    self
+  }
+
+  /// Add a permitted dismiss event if it is missing.
+  pub fn with_dismiss_event(mut self, event: PopupDismissEvent) -> Self {
+    if !self.dismiss_on.contains(&event) {
+      self.dismiss_on.push(event);
+    }
+    self
+  }
+
+  /// Set the minimum visible time before a configured event may dismiss the popup.
+  pub fn with_dismiss_delay(mut self, dismiss_delay: Duration) -> Self {
     self.dismiss_delay = dismiss_delay;
     self
+  }
+
+  pub(crate) fn can_be_preempted(&self) -> bool {
+    self.allow_preempted && self.replaceable
   }
 
   /// Tag this popup with a scene or subsystem source identifier.
@@ -402,10 +544,10 @@ impl PopupSpec {
 
 impl From<PopupRequest> for PopupSpec {
   fn from(request: PopupRequest) -> Self {
-    let mut spec = Self::plain(request.text, request.color);
+    let mut spec =
+      Self::plain(request.text, request.color).with_allow_preempted(request.replaceable);
     spec.duration = request.duration;
     spec.dismiss_on = request.dismiss_on;
-    spec.replaceable = request.replaceable;
     spec.persistent = request.persistent;
     spec.legacy_request = true;
     spec
@@ -472,6 +614,7 @@ pub struct PopupPlacedLine {
 /// * `frame_rect` - Outer bounding rectangle including border and padding.
 /// * `content_rect` - Inner rectangle containing the rendered text lines.
 /// * `bordered` - Whether the host should draw a 1-cell border around `frame_rect`.
+/// * `click_passthrough` - Whether clicks inside `frame_rect` may reach underlying UI.
 /// * `color` - Default text foreground color.
 /// * `background` - Optional background fill color for `frame_rect`.
 /// * `border_color` - Optional border stroke color when `bordered` is `true`.
@@ -500,6 +643,8 @@ pub struct PopupLayout {
   pub content_rect: Rect,
   /// Whether the host should draw a 1-cell border around `frame_rect`.
   pub bordered: bool,
+  /// Whether clicks inside the popup frame may reach underlying UI.
+  pub click_passthrough: bool,
   /// Default text foreground color.
   pub color: TextColor,
   /// Optional background fill color for `frame_rect`.

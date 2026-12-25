@@ -99,8 +99,8 @@
 | 差分终端 ANSI 呈现/色域量化 | `tg-service-presenter` | `FramePresenter`、`present`、`present_to_writer` |
 | 代码语法高亮 | `tg-service-code-highlight` | `CodeHighlightService`、tree-sitter |
 | 图片转终端字符/缓存 | `tg-service-image` | `ImageService`、`ImageTask` |
-| 轻量图层鼠标热区与指针状态机 | `tg-service-hit-area` | `HitAreaRegistry`、`HitAreaEvent`、`HitAreaOptions`（直读 `LayerService` 裁剪与 Z 序） |
-| 统一组件出入口/宿主容器/菜单列表 | `tg-service-ui` | `UiHost`、`UiRenderContext`、`MenuList`（聚合切片/绘制/特效/动画/热区与导航） |
+| 轻量图层鼠标热区与指针状态机 | `tg-service-hit-area` | `HitAreaRegistry`、`HitAreaEvent`、`HitAreaOptions`、`PointerDispatchOutcome`、`dispatch_pointer`/`point_is_absorbed` 与按组阻挡隔离（直读 `LayerService` 裁剪、`LayerPointerPolicy` 与 Z 序） |
+| 统一组件出入口/宿主容器/菜单列表/统一弹窗 | `tg-service-ui` | `UiHost`、`UiRenderContext`、`MenuList`、`PopupOverlay`、`PopupInteraction`（聚合切片/绘制/特效/动画/热区/弹窗与导航） |
 | 控件/hitbox/输入框/表格/Markdown（旧 Lua 兼容） | `tg-service-widget` | 8 类控件与 `UiObjectPool` |
 | 弹窗队列/分页/防重叠 | `tg-service-popup` | `PopupService`、`PopupSpec` |
 | 关键帧动画/缓动/回调 | `tg-service-animation` | `AnimationService`、`AnimationClip` |
@@ -154,7 +154,7 @@
 - `tg-service-code-highlight`：需要语法高亮/语言识别查它；不要在 Markdown 或 UI 新接 tree-sitter。
 - `tg-service-image`：需要图片转终端富文本与版本缓存查它；不要在 Lua/UI 自写图片解码与缓存。
 - `tg-service-hit-area`：需要基于 `LayerService` 真实裁剪与权威 Z 序、原生消费 `EventEnvelope<PointerEvent>` 的轻量鼠标热区状态机查它；不要在页面手写矩形碰撞或维护影子 `LayerPointerMeta`。
-- `tg-service-ui`：需要在新 `AppShell` 体系下以统一入口组合图层切片、绘制/特效、数值动画、鼠标热区与焦点导航（如 `UiHost`、`UiRenderContext`、`MenuList`）查它；不要在宿主页面重复拼装三底座胶水代码。
+- `tg-service-ui`：需要在新 `AppShell` 体系下以统一入口组合图层切片、绘制/特效、数值动画、鼠标热区、弹窗与焦点导航（如 `UiHost`、`UiRenderContext`、`MenuList`、`PopupOverlay`）查它；不要在宿主页面重复拼装三底座胶水代码。
 - `tg-service-widget`：需要旧版兼容的 hitbox/输入框/链接/Markdown/滚动框/切片/进度条/表格控件查它；新正式 UI 优先走 `tg-service-hit-area` + `tg-service-ui`。
 - `tg-service-popup`：需要弹窗队列/优先级/分页/来源挂起/防重叠定位查它；不要在宿主各模块自建提示队列。
 - `tg-service-animation`：需要关键帧/缓动/循环/回调/属性写入查它；不要在 UI/控件自写补间定时器。
@@ -458,9 +458,9 @@
 - **路径**：crates/service/layer
 - **内部依赖**：`tg-core-geometry`、`tg-core-style`、`tg-core-unicode`、`tg-service-canvas`、`tg-service-layout`
 - **独立冒烟**：layer_smoke
-- **定位**：纯视觉图层切片树，管理背景基底、分组视口、稳定层级排序、父子裁剪与有界判环、跨层来源镜像投影与脏状态。
-- **核心公开能力**：`LayerService`、`BackgroundBase`、`LayerGroupId`、`LayerBand`、`LayerId`、`LayerSpec`、`LayerSlice`、`LayerGeometry`、`create_group`、`remove_group`、`has_group`、`group_order_of`、`set_group_order`、`bind_group_viewport`、`group_viewport_binding`。
-- **明确不负责**：富文本解析、文本排版与绘制原语、帧合成、终端输出、鼠标穿透/命中排序等交互语义。
+- **定位**：纯视觉图层切片树，管理背景基底、分组视口、稳定层级排序、父子裁剪与有界判环、跨层来源镜像投影、脏状态及与视觉透明度解耦的图层指针策略声明。
+- **核心公开能力**：`LayerService`、`BackgroundBase`、`LayerGroupId`、`LayerBand`、`LayerId`、`LayerSpec`（含 `pointer_policy` 与 `blocks_pointer`）、`LayerPointerPolicy`（`Auto`/`Block`/`Passthrough`）、`LayerSlice`、`LayerGeometry`、`create_group`、`remove_group`、`has_group`、`group_order_of`、`set_group_order`、`bind_group_viewport`、`group_viewport_binding`。
+- **明确不负责**：富文本解析、文本排版与绘制原语、帧合成、终端输出、鼠标命中状态机与点击派发路由（交由 `tg-service-hit-area` 与 `tg-service-app-shell`）。
 
 ### `tg-service-layout`
 - **类型**：service
@@ -550,17 +550,17 @@
 - **路径**：crates/service/hit_area
 - **内部依赖**：`tg-core-geometry`、`tg-core-input`、`tg-service-layer`
 - **独立冒烟**：hit_area_smoke
-- **定位**：三大组件底座之三——极简轻量的图层指针热区与交互状态机，直接读取 `LayerService` 裁剪矩形与权威 Z 序，原生消费 `EventEnvelope<PointerEvent>`，零对象池与影子元数据。
-- **核心公开能力**：`HitAreaId`、`HitAreaOptions`（`hover_move`/`drag`/`passthrough`）、`HitAreaEvent`（`HoverEnter`/`HoverMove`/`HoverLeave`/`Press`/`Hold`/`Drag`/`Release`/`Click`/`Scroll`）、`HitAreaRegistry`（`new`/`create`/`remove`/`exists`/`set_options`/`options`/`begin_frame`/`register_rect`/`register_at`/`register_blocker`/`sync_layer_blockers`/`sync_all_layer_blockers`/`end_frame`/`handle_pointer`/`cancel_interactions`/`is_hovered`/`is_pressed`/`hovered_ids`/`pointer_position`/`local_pointer_position`/`registered_rect`）及几何/输入/图层类型便捷重导出。
+- **定位**：三大组件底座之三——极简轻量的图层指针热区与交互状态机，直接读取 `LayerService` 裁剪矩形、`LayerPointerPolicy` 与权威 Z 序，支持按组自动阻挡隔离与 `consumed` 穿透契约，原生消费 `EventEnvelope<PointerEvent>`，零对象池与影子元数据。
+- **核心公开能力**：`HitAreaId`、`HitAreaOptions`（`hover_move`/`drag`/`passthrough`）、`HitAreaEvent`（`HoverEnter`/`HoverMove`/`HoverLeave`/`Press`/`Hold`/`Drag`/`Release`/`Click`/`Scroll`）、`PointerDispatchOutcome`（`events`/`consumed`）、`HitAreaRegistry`（`new`/`create`/`remove`/`exists`/`set_options`/`options`/`set_blocker_group`/`blocker_group`/`begin_frame`/`register_rect`/`register_at`/`register_blocker`/`sync_layer_blockers`/`sync_all_layer_blockers`/`end_frame`/`dispatch_pointer`/`point_is_absorbed`/`handle_pointer`/`cancel_interactions`/`is_hovered`/`is_pressed`/`hovered_ids`/`pointer_position`/`local_pointer_position`/`registered_rect`）及几何/输入/图层（含 `LayerPointerPolicy`）类型便捷重导出。
 - **明确不负责**：组件绘制与特效、键盘焦点导航、全局硬件输入采集、应用单元生命周期调度。
 
 ### `tg-service-ui`
 - **类型**：service
 - **路径**：crates/service/ui
-- **内部依赖**：`tg-core-geometry`、`tg-core-input`、`tg-core-style`、`tg-core-ui-nav`、`tg-core-unicode`、`tg-service-animation`、`tg-service-effect`、`tg-service-hit-area`、`tg-service-layer`、`tg-service-layout`、`tg-service-render`、`tg-service-rich-text`、`tg-service-text-layout`
+- **内部依赖**：`tg-core-geometry`、`tg-core-input`、`tg-core-style`、`tg-core-ui-nav`、`tg-core-unicode`、`tg-service-animation`、`tg-service-effect`、`tg-service-hit-area`、`tg-service-layer`、`tg-service-layout`、`tg-service-popup`、`tg-service-render`、`tg-service-rich-text`、`tg-service-text-layout`
 - **独立冒烟**：ui_smoke
-- **定位**：新 `AppShell` 体系下的统一 UI 组件出入口与复合控件库，将图层切片、绘制与字符特效、时间域数值动画、图层鼠标热区与导航数学收口为统一每单元宿主与渲染上下文协议。
-- **核心公开能力**：`UiHost`（`new`/`animations`/`hit_areas`/`update_animations`/`has_active_animations`/`begin_render`/`end_render`/`handle_pointer`/`cancel_interactions`）、`UiRenderContext`（`ensure_primary_layer`/`clear_primary_layer`/`create_slice`/`apply_effect_pass`/`apply_effect_pipeline`/`center_x`/`middle_y`）、`MenuList`、`MenuListItem`、`MenuListStyle`、`MenuListAlign`、`MenuListEvent` 及三大基础支柱类型重导出。
+- **定位**：新 `AppShell` 体系下的统一 UI 组件出入口与复合控件库，将图层切片、绘制与字符特效、时间域数值动画、图层鼠标热区、弹窗浮层与导航数学收口为统一每单元宿主与渲染上下文协议。
+- **核心公开能力**：`UiHost`（`new`/`animations`/`hit_areas`/`update_animations`/`has_active_animations`/`begin_render`/`end_render`/`dispatch_pointer`/`point_is_absorbed`/`handle_pointer`/`cancel_interactions`）、`UiRenderContext`（`ensure_primary_layer`/`clear_primary_layer`/`create_slice`/`create_slice_with_policy`/`apply_effect_pass`/`apply_effect_pipeline`/`center_x`/`middle_y`）、`MenuList`、`MenuListItem`、`MenuListStyle`、`MenuListAlign`、`MenuListEvent`、`PopupOverlay`、`PopupInteraction` 及基础支柱与弹窗类型重导出（含 `LayerPointerPolicy`/`PointerDispatchOutcome`/`PopupDismissEvent`/`PopupId`/`PopupService`/`PopupSpec`/`PopupTone`/`TextAlign`）。
 - **明确不负责**：应用路由与覆盖屏生命周期调度（归 `tg-service-app-shell`）、具体页面业务逻辑与文案存储、旧 `UiObjectPool` 与 Lua VM。
 
 ### `tg-service-widget`
@@ -577,8 +577,8 @@
 - **路径**：crates/service/popup
 - **内部依赖**：`tg-core-geometry`、`tg-core-style`、`tg-service-rich-text`、`tg-service-text-layout`
 - **独立冒烟**：popup_smoke
-- **定位**：调度有优先级、分页、去重、来源挂起与防重叠定位的弹窗队列。
-- **核心公开能力**：`PopupService`、`PopupSpec`、`PopupRequest`、`PopupLayout`、`PopupFrameLayout`、`PopupAnchor`、`PopupPriority`、`PopupDismissEvent`、`PopupEnqueueResult`、`PopupView`。
+- **定位**：调度多行自动测量边框、语义边框色、双开关覆盖优先级（`allow_preempted > preempt_current`）、分页、去重、来源挂起、精准过期唤醒与防重叠定位的弹窗队列。
+- **核心公开能力**：`PopupService`（含 `enqueue`/`update`/`update_with_viewport`/`next_deadline_in`/`dismiss`/`dismiss_id`/`dismiss_id_on`/`dismiss_by_key`/`layout`）、`PopupId`、`PopupSpec`（含 `new`/`info`/`warning`/`error`/`with_tone`/`with_border_color`/`with_duration`/`with_preempt_current`/`with_allow_preempted`/`with_click_passthrough`/`with_dismiss_on`/`with_dismiss_event`/`with_dismiss_delay`）、`PopupTone`（`Default`/`Info`/`Warning`/`Error`）、`PopupRequest`、`PopupLayout`（含 `click_passthrough`）、`PopupFrameLayout`、`PopupAnchor`、`PopupPriority`、`PopupDismissEvent`（`UiInput`/`ClickSelf`/`ClickOutside`/`MouseMove`/`KeyPress`）、`PopupEnqueueResult`、`PopupView`。
 - **明确不负责**：直接绘制弹窗、弹窗图层提交、输入事件处理。
 
 ### `tg-service-animation`
@@ -607,7 +607,7 @@
 - **内部依赖**：`tg-core-arena`、`tg-core-frame`、`tg-core-geometry`、`tg-core-input`、`tg-core-ui-nav`、`tg-service-action`、`tg-service-async`、`tg-service-frame`、`tg-service-input`、`tg-service-layer`、`tg-service-layout`
 - **独立冒烟**：app_shell_smoke
 - **定位**：全应用层一等公民统一生命周期与多区域动态调度服务，联动动态优先级遮蔽堆叠、动态动作作用域、绑定视口图层组、独立双时钟与异步任务自动回收，确保被覆盖屏遮住的活跃单元仍正常运行非阻断 `HandleEvent`/`Update`/`UpdateFrame` 且仅跳过不透明遮蔽下的 `Render`。
-- **核心公开能力**：`AppShell`、`AppUnit`（`handle_event` 接收 `EventEnvelope<UnitEvent<E>>`）、`UnitId`、`UnitSpec`、`InputSubscription`、`UnitContext`（含只读 `layout()`、`layout_and_env_mut()` 及四组输入订阅与 `ime_lock` 接口）、`UnitEvent`（含 `FocusChanged` 与 `UnitKeyEvent`）、`UnitKeyEvent`、`UnitPointerEvent`、`UnitTarget`、`CursorAnchor`、`RenderSurface`（含 `layers()`/`layers_mut()`）、`ShellServices`、`StepOutcome`（含 `ime_locked`）、`NavRepeater`、`TriggerRecorder`，支持 `sync_input_actions`（逐边沿坐标/序号/修饰键同步与主三键区域门控）、`focus_unit`、`focus_region`、`focused_region`、`cycle_focus_region`、`spawn_unit`、`despawn_unit`、`despawn_all`、`set_unit_priority`、`set_unit_occlusion`、`set_unit_region`、`push_route`、`pop_route`、`pop_route_keeping_root`、`replace_route`、`step_tick` 及 `EventEnvelope`/`ActionTransitionReason`/`ModifiersState`/`KeyState`/`InputBackendKind`/`EventSeq`/`InputService` 等核心类型重导出。
+- **核心公开能力**：`AppShell`、`AppUnit`（`handle_event` 接收 `EventEnvelope<UnitEvent<E>>`）、`UnitId`、`UnitSpec`（含 `with_pointer_passthrough`/`with_observe_keys`）、`InputSubscription`（含 `pointer_passthrough`/`observe_keys`）、`UnitContext`（含只读 `layout()`、`layout_and_env_mut()`、`consume_pointer()` 及输入订阅与 `ime_lock` 接口）、`UnitEvent`（含 `FocusChanged` 与 `UnitKeyEvent`）、`UnitKeyEvent`、`UnitPointerEvent`、`UnitTarget`、`CursorAnchor`、`RenderSurface`（含 `layers()`/`layers_mut()`）、`ShellServices`、`StepOutcome`（含 `ime_locked`）、`NavRepeater`、`TriggerRecorder`，支持 `sync_input_actions`（逐边沿坐标/序号/修饰键同步与主三键区域门控）、透明浮层指针穿透/吞噬与非抢占式按键观察、`focus_unit`、`focus_region`、`focused_region`、`cycle_focus_region`、`spawn_unit`、`despawn_unit`、`despawn_all`、`set_unit_priority`、`set_unit_occlusion`、`set_unit_region`、`push_route`、`pop_route`、`pop_route_keeping_root`、`replace_route`、`step_tick` 及 `EventEnvelope`/`ActionTransitionReason`/`ModifiersState`/`KeyState`/`InputBackendKind`/`EventSeq`/`InputService` 等核心类型重导出。
 - **明确不负责**：声明式布局/数据绑定框架、具体页面业务逻辑与文案存储、控件绘制、Lua VM 与终端设备读写。
 
 ### `tg-service-frame`

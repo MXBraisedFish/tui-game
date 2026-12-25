@@ -76,18 +76,29 @@ struct BoxGeometry {
 impl BoxGeometry {
   fn resolve(spec: &PopupSpec, viewport: Size) -> Self {
     let base_border = if spec.bordered { 1u16 } else { 0u16 };
-    let eff_margin_h =
-      if viewport.width > spec.margin.horizontal.saturating_mul(2) + base_border * 2 + 1 {
-        spec.margin.horizontal
-      } else {
-        0
-      };
-    let eff_margin_v =
-      if viewport.height > spec.margin.vertical.saturating_mul(2) + base_border * 2 + 1 {
-        spec.margin.vertical
-      } else {
-        0
-      };
+    let min_frame = base_border * 2 + 1;
+    let eff_margin_h = if viewport.width
+      > spec
+        .margin
+        .horizontal
+        .saturating_mul(2)
+        .saturating_add(min_frame)
+    {
+      spec.margin.horizontal
+    } else {
+      0
+    };
+    let eff_margin_v = if viewport.height
+      > spec
+        .margin
+        .vertical
+        .saturating_mul(2)
+        .saturating_add(min_frame)
+    {
+      spec.margin.vertical
+    } else {
+      0
+    };
     let avail_box_w = viewport
       .width
       .saturating_sub(eff_margin_h.saturating_mul(2))
@@ -309,6 +320,7 @@ fn layout_single(
     frame_rect,
     content_rect,
     bordered: geom.eff_bordered,
+    click_passthrough: spec.click_passthrough,
     color: spec.color,
     background: spec.background,
     border_color: if geom.eff_bordered {

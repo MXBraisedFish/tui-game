@@ -4,7 +4,7 @@ use tg_service_layer::LayerSpec;
 
 use crate::{
   EffectError, EffectPass, EffectPipeline, EffectService, LayerBand, LayerGroupId, LayerId,
-  LayerService, LayoutService, Rect, RenderService, Size, TextColor,
+  LayerPointerPolicy, LayerService, LayoutService, Rect, RenderService, Size, TextColor,
 };
 
 /// The shared rendering services and the current unit's drawing destination.
@@ -108,6 +108,28 @@ impl UiRenderContext<'_> {
     self.layers.create_layer(spec)
   }
 
+  /// Create a slice with pointer blocking controlled independently of visual opacity.
+  ///
+  /// # Arguments
+  ///
+  /// * `rect` - The rectangle relative to the group viewport.
+  /// * `order` - The layer order within the group and band.
+  /// * `opaque` - Whether unwritten cells cover lower layers.
+  /// * `background` - The slice's fallback background.
+  /// * `pointer_policy` - How the slice affects pointer input to lower layers.
+  pub fn create_slice_with_policy(
+    &mut self,
+    rect: Rect,
+    order: i32,
+    opaque: bool,
+    background: Option<TextColor>,
+    pointer_policy: LayerPointerPolicy,
+  ) -> LayerId {
+    let mut spec = self.slice_spec(rect, order, opaque, background);
+    spec.pointer_policy = pointer_policy;
+    self.layers.create_layer(spec)
+  }
+
   /// Apply one effect to a slice or its optional backing-buffer rectangle.
   ///
   /// # Arguments
@@ -172,7 +194,7 @@ impl UiRenderContext<'_> {
     )
   }
 
-  fn viewport_size(&self) -> Size {
+  pub(crate) fn viewport_size(&self) -> Size {
     Size {
       width: self.viewport.width,
       height: self.viewport.height,

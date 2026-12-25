@@ -3,7 +3,9 @@ use tg_core_input::{
   EventEnvelope, EventSeq, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
   ScrollDirection,
 };
-use tg_service_layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
+use tg_service_layer::{
+  LayerBand, LayerGroupId, LayerId, LayerPointerPolicy, LayerService, LayerSpec,
+};
 
 use crate::{HitAreaEvent, HitAreaId, HitAreaOptions, HitAreaRegistry};
 
@@ -964,4 +966,457 @@ fn end_frame_and_cancel_interactions_clean_up_without_false_clicks() {
   assert!(!registry.is_hovered(b));
   assert!(!registry.is_pressed(b, MouseButton::Left));
   assert_eq!(registry.pointer_position(), None);
+}
+
+#[test]
+fn layer_pointer_policy_decouples_blocking_from_visual_opacity() {
+  let mut layers = LayerService::new();
+  layers.resize_physical(40, 20);
+
+  let base = layers.create_layer(LayerSpec::new(
+    LayerGroupId::DEFAULT_SESSION,
+    LayerBand::Session,
+    Rect {
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 20,
+    },
+  ));
+
+  // Visually opaque slice with Passthrough policy does not block hits beneath its blank area.
+  let mut opaque_pass_spec = LayerSpec::new(
+    LayerGroupId::OVERLAY,
+    LayerBand::Overlay,
+    Rect {
+      x: 2,
+      y: 2,
+      width: 12,
+      height: 6,
+    },
+  );
+  opaque_pass_spec.opaque = true;
+  opaque_pass_spec.pointer_policy = LayerPointerPolicy::Passthrough;
+  let opaque_pass_layer = layers.create_layer(opaque_pass_spec);
+
+  // Visually transparent slice with Block policy blocks hits beneath it.
+  let mut transparent_block_spec = LayerSpec::new(
+    LayerGroupId::OVERLAY,
+    LayerBand::Overlay,
+    Rect {
+      x: 20,
+      y: 2,
+      width: 12,
+      height: 6,
+    },
+  );
+  transparent_block_spec.opaque = false;
+  transparent_block_spec.pointer_policy = LayerPointerPolicy::Block;
+  let _transparent_block_layer = layers.create_layer(transparent_block_spec);
+
+  let mut registry = HitAreaRegistry::new();
+  let under_left = registry.create(HitAreaOptions::new());
+  let under_right = registry.create(HitAreaOptions::new());
+  let popup_close = registry.create(HitAreaOptions::new());
+
+  registry.begin_frame();
+  assert!(registry.register_rect(
+    under_left,
+    base,
+    Rect {
+      x: 2,
+      y: 2,
+      width: 12,
+      height: 6,
+    },
+    &layers,
+  ));
+  assert!(registry.register_rect(
+    under_right,
+    base,
+    Rect {
+      x: 20,
+      y: 2,
+      width: 12,
+      height: 6,
+    },
+    &layers,
+  ));
+  assert!(registry.register_rect(
+    popup_close,
+    opaque_pass_layer,
+    Rect {
+      x: 1,
+      y: 1,
+      width: 3,
+      height: 1,
+    },
+    &layers,
+  ));
+
+  // Explicit hit area on opaque+Passthrough slice intercepts and consumes.
+  let hit_close = registry.dispatch_pointer(&pointer_env(
+    1,
+    1,
+    MouseEventKind::Press,
+    Some(MouseButton::Left),
+    None,
+    Some((4, 3)),
+    ModifiersState::default(),
+  ));
+  assert!(hit_close.consumed);
+  assert!(hit_close.events.iter().any(|ev| matches!(
+    ev.payload,
+    HitAreaEvent::Press { id, .. } if id == popup_close
+  )));
+
+  // Uncovered part of opaque+Passthrough slice passes through to `under_left`.
+  let pass_through = registry.dispatch_pointer(&pointer_env(
+    2,
+    1,
+    MouseEventKind::Press,
+    Some(MouseButton::Right),
+    None,
+    Some((10, 5)),
+    ModifiersState::default(),
+  ));
+  assert!(pass_through.consumed);
+  assert!(pass_through.events.iter().any(|ev| matches!(
+    ev.payload,
+    HitAreaEvent::Press { id, .. } if id == under_left
+  )));
+
+  // Transparent+Block slice blocks `under_right`, absorbs the press, and leaves `under_left`.
+  assert!(registry.point_is_absorbed((24, 4)));
+  let blocked = registry.dispatch_pointer(&pointer_env(
+    3,
+    1,
+    MouseEventKind::Press,
+    Some(MouseButton::Left),
+    None,
+    Some((24, 4)),
+    ModifiersState::default(),
+  ));
+  assert!(blocked.consumed);
+  assert_eq!(blocked.events.len(), 1);
+  assert!(matches!(
+    blocked.events[0].payload,
+    HitAreaEvent::HoverLeave { id, .. } if id == under_left
+  ));
+  assert!(!registry.is_pressed(under_right, MouseButton::Left));
+}
+
+#[test]
+fn popup_group_ignores_the_session_blocker_and_keeps_its_own_z_order() {
+  let (mut layers, base) = make_layers(40, 20);
+  layers.layer_mut(base).unwrap().spec.opaque = true;
+  let group = LayerGroupId::SYSTEM_POPUP;
+  let mut observer_spec = LayerSpec::new(
+    group,
+    LayerBand::SystemPopup,
+    Rect {
+      x: 2,
+      y: 2,
+      width: 12,
+      height: 6,
+    },
+  );
+  observer_spec.pointer_policy = LayerPointerPolicy::Passthrough;
+  let observer_layer = layers.create_layer(observer_spec);
+
+  let mut blocker_spec = LayerSpec::new(
+    group,
+    LayerBand::SystemPopup,
+    Rect {
+      x: 8,
+      y: 2,
+      width: 10,
+      height: 6,
+    },
+  );
+  blocker_spec.layer_order = 1;
+  blocker_spec.pointer_policy = LayerPointerPolicy::Block;
+  layers.create_layer(blocker_spec);
+
+  let mut registry = HitAreaRegistry::new();
+  registry.set_blocker_group(Some(group));
+  registry.begin_frame();
+  let observer = registry.create(HitAreaOptions::new().with_passthrough(true));
+  assert!(registry.register_at(
+    observer,
+    observer_layer,
+    (0, 0),
+    Size {
+      width: 12,
+      height: 6
+    },
+    &layers
+  ));
+
+  for (seq, point, expected) in [
+    (1, (25, 2), false), // Outside the popup group.
+    (2, (16, 3), true),  // Inside the blocking popup only.
+    (3, (9, 3), true),   // Inside the blocker above the observer.
+  ] {
+    assert_eq!(registry.point_is_absorbed(point), expected);
+    let outcome = registry.dispatch_pointer(&pointer_env(
+      seq,
+      1,
+      MouseEventKind::Move,
+      None,
+      None,
+      Some(point),
+      ModifiersState::default(),
+    ));
+    assert_eq!(outcome.consumed, expected);
+    assert!(outcome.events.is_empty());
+  }
+
+  let point = (5, 3);
+  assert!(!registry.point_is_absorbed(point));
+  let outcome = registry.dispatch_pointer(&pointer_env(
+    4,
+    1,
+    MouseEventKind::Press,
+    Some(MouseButton::Left),
+    None,
+    Some(point),
+    ModifiersState::default(),
+  ));
+  assert!(!outcome.consumed);
+  assert!(outcome.events.iter().any(|event| matches!(
+    event.payload, HitAreaEvent::Press { id, local: (3, 1), .. } if id == observer
+  )));
+}
+
+#[test]
+fn blocker_scope_prunes_cached_groups_and_survives_frame_and_registry_clears() {
+  let (mut layers, base) = make_layers(40, 20);
+  layers.layer_mut(base).unwrap().spec.opaque = true;
+  let group = LayerGroupId::SYSTEM_POPUP;
+  let popup = layers.create_layer(LayerSpec::new(
+    group,
+    LayerBand::SystemPopup,
+    Rect {
+      x: 2,
+      y: 2,
+      width: 12,
+      height: 6,
+    },
+  ));
+  let blocker = Rect {
+    x: 1,
+    y: 1,
+    width: 2,
+    height: 2,
+  };
+  let outside = (25, 2);
+  let inside = (3, 3);
+
+  let mut registry = HitAreaRegistry::default();
+  assert_eq!(registry.blocker_group(), None);
+  assert!(registry.register_blocker(popup, blocker, &layers));
+  assert!(registry.point_is_absorbed(outside));
+  registry.set_blocker_group(Some(group));
+  assert!(!registry.point_is_absorbed(outside));
+  assert!(registry.point_is_absorbed(inside));
+
+  registry.begin_frame();
+  assert_eq!(registry.blocker_group(), Some(group));
+  assert!(!registry.point_is_absorbed(inside));
+  assert!(registry.register_blocker(popup, blocker, &layers));
+  assert!(!registry.point_is_absorbed(outside));
+  assert!(registry.point_is_absorbed(inside));
+
+  registry.clear();
+  assert_eq!(registry.blocker_group(), Some(group));
+  assert!(!registry.point_is_absorbed(inside));
+  assert!(registry.register_blocker(popup, blocker, &layers));
+  assert!(!registry.point_is_absorbed(outside));
+
+  registry.set_blocker_group(None);
+  assert!(registry.register_blocker(popup, blocker, &layers));
+  assert!(registry.point_is_absorbed(outside));
+}
+
+#[test]
+fn dispatch_pointer_reports_exact_consumed_contract_across_all_transitions() {
+  let mut layers = LayerService::new();
+  layers.resize_physical(40, 20);
+  let base = layers.create_layer(LayerSpec::new(
+    LayerGroupId::DEFAULT_SESSION,
+    LayerBand::Session,
+    Rect {
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 20,
+    },
+  ));
+  let mut block_spec = LayerSpec::new(
+    LayerGroupId::OVERLAY,
+    LayerBand::Overlay,
+    Rect {
+      x: 25,
+      y: 10,
+      width: 8,
+      height: 4,
+    },
+  );
+  block_spec.pointer_policy = LayerPointerPolicy::Block;
+  let _block = layers.create_layer(block_spec);
+
+  let mut registry = HitAreaRegistry::new();
+  let button = registry.create(HitAreaOptions::new());
+  let observer = registry.create(HitAreaOptions::new().with_passthrough(true));
+
+  registry.begin_frame();
+  registry.register_rect(
+    button,
+    base,
+    Rect {
+      x: 2,
+      y: 2,
+      width: 6,
+      height: 2,
+    },
+    &layers,
+  );
+  registry.register_rect(
+    observer,
+    base,
+    Rect {
+      x: 12,
+      y: 2,
+      width: 6,
+      height: 2,
+    },
+    &layers,
+  );
+
+  // Blank space is not absorbed or consumed.
+  assert!(!registry.point_is_absorbed((0, 0)));
+  let blank_move = registry.dispatch_pointer(&pointer_env(
+    1,
+    1,
+    MouseEventKind::Move,
+    None,
+    None,
+    Some((0, 0)),
+    ModifiersState::default(),
+  ));
+  assert!(!blank_move.consumed);
+  assert!(blank_move.events.is_empty());
+
+  // Passthrough observer area emits events without consuming.
+  assert!(!registry.point_is_absorbed((13, 2)));
+  let obs_press = registry.dispatch_pointer(&pointer_env(
+    2,
+    1,
+    MouseEventKind::Press,
+    Some(MouseButton::Left),
+    None,
+    Some((13, 2)),
+    ModifiersState::default(),
+  ));
+  assert!(!obs_press.consumed);
+  assert!(!obs_press.events.is_empty());
+  let obs_drag = registry.dispatch_pointer(&pointer_env(
+    3,
+    1,
+    MouseEventKind::Drag,
+    Some(MouseButton::Left),
+    None,
+    Some((0, 0)),
+    ModifiersState::default(),
+  ));
+  assert!(!obs_drag.consumed);
+  let obs_release = registry.dispatch_pointer(&pointer_env(
+    4,
+    1,
+    MouseEventKind::Release,
+    Some(MouseButton::Left),
+    None,
+    Some((0, 0)),
+    ModifiersState::default(),
+  ));
+  assert!(!obs_release.consumed);
+
+  // Blocking layer absorbs Scroll even without hit areas.
+  assert!(registry.point_is_absorbed((26, 11)));
+  let blocked_scroll = registry.dispatch_pointer(&pointer_env(
+    5,
+    1,
+    MouseEventKind::Scroll,
+    None,
+    Some(ScrollDirection::Down),
+    Some((26, 11)),
+    ModifiersState::default(),
+  ));
+  assert!(blocked_scroll.consumed);
+  assert!(blocked_scroll.events.is_empty());
+
+  // Non-passthrough capture consumes Drag, Hold, and Release even when moved over blank space.
+  assert!(registry.point_is_absorbed((3, 2)));
+  let btn_press = registry.dispatch_pointer(&pointer_env(
+    6,
+    2,
+    MouseEventKind::Press,
+    Some(MouseButton::Left),
+    None,
+    Some((3, 2)),
+    ModifiersState::default(),
+  ));
+  assert!(btn_press.consumed);
+
+  let btn_drag_outside = registry.dispatch_pointer(&pointer_env(
+    7,
+    2,
+    MouseEventKind::Drag,
+    Some(MouseButton::Left),
+    None,
+    Some((0, 0)),
+    ModifiersState::default(),
+  ));
+  assert!(btn_drag_outside.consumed);
+
+  let btn_hold_outside = registry.dispatch_pointer(&pointer_env(
+    8,
+    2,
+    MouseEventKind::Hold,
+    Some(MouseButton::Left),
+    None,
+    Some((0, 0)),
+    ModifiersState::default(),
+  ));
+  assert!(btn_hold_outside.consumed);
+
+  let btn_release_outside = registry.dispatch_pointer(&pointer_env(
+    9,
+    2,
+    MouseEventKind::Release,
+    Some(MouseButton::Left),
+    None,
+    Some((0, 0)),
+    ModifiersState::default(),
+  ));
+  assert!(btn_release_outside.consumed);
+  assert!(
+    btn_release_outside
+      .events
+      .iter()
+      .all(|ev| !matches!(ev.payload, HitAreaEvent::Click { .. }))
+  );
+
+  // After capture ends, a follow-up Release over blank space is not consumed.
+  let idle_release = registry.dispatch_pointer(&pointer_env(
+    10,
+    2,
+    MouseEventKind::Release,
+    Some(MouseButton::Left),
+    None,
+    Some((0, 0)),
+    ModifiersState::default(),
+  ));
+  assert!(!idle_release.consumed);
 }

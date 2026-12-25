@@ -6,10 +6,7 @@ use super::app::host::{HostCommand, HostEvent, HostShell};
 use super::app::{EngineEvent, EngineServices, RuntimeWorld};
 use super::core::{HostFault, HostFaultDomain, with_fault_domain};
 use super::services::app_shell::{ShellServices, UnitId, UnitTarget};
-use super::services::{
-  BorderStyle, ImPolicy, InputFrameEvent, LayerBand, LayerGroupId, LayerSpec, LogSource, TextAlign,
-  WindowEvent,
-};
+use super::services::{ImPolicy, InputFrameEvent, LayerBand, LogSource, WindowEvent};
 
 type BackgroundEvents = Vec<(u64, EngineEvent)>;
 type CustomEvents = Vec<(UnitTarget, HostEvent)>;
@@ -42,7 +39,7 @@ pub(crate) trait RuntimeDriver {
   }
 
   /// Return the next application-owned wakeup, if any.
-  fn deadline(&self) -> Option<Instant> {
+  fn deadline(&self, _services: &EngineServices, _now: Instant) -> Option<Instant> {
     None
   }
 }
@@ -104,19 +101,12 @@ pub(crate) fn step_once(
   let events = services.async_runtime.poll_sequenced_events();
   let custom_events = driver.on_background_events(now, services, world, shell, events)?;
 
-  let physical = services.layout.physical_size();
-  let had_popups = services.env.popup.active_count() != 0;
-  services.env.popup.update_with_viewport(dt, physical);
-  if had_popups {
-    services.frames.mark_global_dirty();
-  }
   services
     .env
     .time
     .update(&mut services.env.runtime_objects.time, dt);
   services.input_method.borrow_mut().update(dt);
   services.sample_global_fps();
-  let deadlines = external_deadlines(driver, services, now);
   let outcome = shell.step_tick(
     now,
     &mut ShellServices {
@@ -128,7 +118,7 @@ pub(crate) fn step_once(
     &mut services.env,
     services.input.frame_events(),
     custom_events,
-    &deadlines,
+    &[],
   );
 
   services
@@ -150,14 +140,12 @@ pub(crate) fn step_once(
       present(services, now, cursor)
     })?;
   }
-  // Commands can spawn a unit or request a redraw after the shell computed its deadline.
-  let deadlines = external_deadlines(driver, services, now);
+  // Callbacks and commands can both change clocks and retire application deadlines.
+  let deadline = driver.deadline(services, now);
   Ok(
-    outcome
-      .next_wakeup_deadline
-      .into_iter()
-      .chain(services.frames.next_wakeup_deadline(now, &deadlines))
-      .min(),
+    services
+      .frames
+      .next_wakeup_deadline(now, deadline.as_slice()),
   )
 }
 
@@ -194,64 +182,16 @@ pub(crate) fn run_loop(
   Ok(())
 }
 
-fn external_deadlines(
-  driver: &impl RuntimeDriver,
-  services: &EngineServices,
-  now: Instant,
-) -> Vec<Instant> {
-  driver
-    .deadline()
-    .into_iter()
-    .chain((services.env.popup.active_count() != 0).then(|| now + Duration::from_millis(50)))
-    .collect()
-}
-
 fn present(
   services: &mut EngineServices,
   now: Instant,
   cursor: Option<(u16, u16)>,
 ) -> Result<(), HostFault> {
-  let layout = services.env.popup.layout(services.layout.physical_size());
-  let capture_popup_free = !layout.items.is_empty();
-  services
+  let capture_popup_free = services
     .layers
-    .clear_group_layers(LayerGroupId::SYSTEM_POPUP);
-  for (index, popup) in layout.items.into_iter().enumerate() {
-    let rect = popup.frame_rect;
-    if rect.width == 0 || rect.height == 0 {
-      continue;
-    }
-    let mut spec = LayerSpec::new(LayerGroupId::SYSTEM_POPUP, LayerBand::SystemPopup, rect);
-    spec.layer_order = index as i32;
-    spec.opaque = true;
-    spec.background = popup.background;
-    let layer = services.layers.create_layer(spec);
-    if popup.bordered {
-      services.env.render.draw_border_rect(
-        &mut services.layers,
-        layer,
-        0,
-        0,
-        rect.width,
-        rect.height,
-        &BorderStyle::Circle,
-        popup.border_color,
-        popup.background,
-        popup.background,
-        None,
-      );
-    }
-    for line in popup.lines {
-      services.env.render.draw_layout_lines(
-        &mut services.layers,
-        layer,
-        i32::from(line.x.saturating_sub(rect.x)),
-        i32::from(line.y.saturating_sub(rect.y)),
-        TextAlign::Left,
-        &[line.line],
-      );
-    }
-  }
+    .ordered_layers()
+    .into_iter()
+    .any(|layer| layer.spec.visible && layer.spec.band == LayerBand::SystemPopup);
   let redraw = services.layers.take_render_requested();
   let (frame, without_popups, dirty_rows) = services
     .compositor

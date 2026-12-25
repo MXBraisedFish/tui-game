@@ -62,6 +62,18 @@ pub struct LayerId(
   pub u64,
 );
 
+/// How a visible layer slice participates in pointer occlusion beneath it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LayerPointerPolicy {
+  /// Follow visual opacity (`opaque == true` blocks lower layers; `false` passes through).
+  #[default]
+  Auto,
+  /// Block pointers beneath this layer's clipped region even when visually transparent.
+  Block,
+  /// Do not block lower layers as a whole surface even when visually opaque.
+  Passthrough,
+}
+
 /// Visual placement and clipping properties of one layer slice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerSpec {
@@ -91,6 +103,8 @@ pub struct LayerSpec {
   pub visible: bool,
   /// Whether unwritten cells cover lower layers.
   pub opaque: bool,
+  /// Policy controlling whether this slice blocks pointers to lower layers.
+  pub pointer_policy: LayerPointerPolicy,
   /// Fallback background color.
   pub background: Option<TextColor>,
 }
@@ -115,7 +129,34 @@ impl LayerSpec {
       scroll_y: 0,
       visible: true,
       opaque: false,
+      pointer_policy: LayerPointerPolicy::Auto,
       background: None,
+    }
+  }
+
+  /// Return whether this layer slice blocks pointer events from reaching lower layers.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_geometry::Rect;
+  /// use tg_service_layer::{LayerBand, LayerGroupId, LayerPointerPolicy, LayerSpec};
+  ///
+  /// let mut spec = LayerSpec::new(LayerGroupId::OVERLAY, LayerBand::Overlay, Rect::default());
+  /// assert!(!spec.blocks_pointer());
+  /// spec.opaque = true;
+  /// assert!(spec.blocks_pointer());
+  /// spec.pointer_policy = LayerPointerPolicy::Passthrough;
+  /// assert!(!spec.blocks_pointer());
+  /// spec.opaque = false;
+  /// spec.pointer_policy = LayerPointerPolicy::Block;
+  /// assert!(spec.blocks_pointer());
+  /// ```
+  pub const fn blocks_pointer(&self) -> bool {
+    match self.pointer_policy {
+      LayerPointerPolicy::Auto => self.opaque,
+      LayerPointerPolicy::Block => true,
+      LayerPointerPolicy::Passthrough => false,
     }
   }
 }
@@ -148,4 +189,40 @@ pub struct LayerGeometry {
   pub source_x: u16,
   /// Vertical source offset.
   pub source_y: u16,
+}
+
+#[cfg(test)]
+mod tests {
+  use tg_core_geometry::Rect;
+
+  use super::{LayerBand, LayerGroupId, LayerPointerPolicy, LayerSpec};
+
+  #[test]
+  fn pointer_policy_decouples_pointer_blocking_from_visual_opacity() {
+    let mut spec = LayerSpec::new(
+      LayerGroupId::OVERLAY,
+      LayerBand::Overlay,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 4,
+      },
+    );
+    assert_eq!(spec.pointer_policy, LayerPointerPolicy::Auto);
+    assert!(!spec.blocks_pointer());
+
+    spec.opaque = true;
+    assert!(spec.blocks_pointer());
+
+    spec.pointer_policy = LayerPointerPolicy::Passthrough;
+    assert!(!spec.blocks_pointer());
+    spec.opaque = false;
+    assert!(!spec.blocks_pointer());
+
+    spec.pointer_policy = LayerPointerPolicy::Block;
+    assert!(spec.blocks_pointer());
+    spec.opaque = true;
+    assert!(spec.blocks_pointer());
+  }
 }

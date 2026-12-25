@@ -4,17 +4,26 @@ use super::*;
 use tg_core_input::TriggerPattern;
 
 impl<Ctx, E, Cmd> Unit<Ctx, E, Cmd> {
-  fn is_pointer_surface(&self) -> bool {
-    let input = self.spec.input;
-    input.mouse
-      || self.spec.occlusion != OcclusionPolicy::Transparent
-      || matches!(self.spec.occlusion_scope, OcclusionScope::Region(_))
-        && (input.actions || input.raw_keys || input.text_input)
+  pub(super) fn passes_pointer(&self) -> bool {
+    self.spec.occlusion == OcclusionPolicy::Transparent && self.spec.input.pointer_passthrough
   }
 
-  fn viewport_hit(&self, layout: &LayoutService, point: (u16, u16)) -> bool {
+  pub(super) fn is_pointer_surface(&self) -> bool {
+    let input = self.spec.input;
+    !self.passes_pointer()
+      && (input.mouse
+        || self.spec.occlusion != OcclusionPolicy::Transparent
+        || matches!(self.spec.occlusion_scope, OcclusionScope::Region(_))
+          && (input.actions || input.raw_keys || input.text_input))
+  }
+
+  pub(super) fn pointer_local(
+    &self,
+    layout: &LayoutService,
+    point: (u16, u16),
+  ) -> Option<(u16, u16)> {
     let (rect, visible) = region_viewport(layout, self.spec.region);
-    visible && rect.contains(point.0, point.1)
+    (visible && rect.contains(point.0, point.1)).then(|| (point.0 - rect.x, point.1 - rect.y))
   }
 }
 
@@ -92,7 +101,9 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
   pub(super) fn pointer_target(&self, layout: &LayoutService, point: (u16, u16)) -> Option<UnitId> {
     self.ordered_units().into_iter().find(|&id| {
       self.get(id).is_some_and(|entry| {
-        entry.can_take_input() && entry.is_pointer_surface() && entry.viewport_hit(layout, point)
+        entry.can_take_input()
+          && entry.is_pointer_surface()
+          && entry.pointer_local(layout, point).is_some()
       })
     })
   }
@@ -105,7 +116,7 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
     let mut covered = false;
     for id in self.ordered_units() {
       let Some(entry) = self.get(id) else { continue };
-      let hit = position.is_some_and(|point| entry.viewport_hit(services.layout, point));
+      let hit = position.is_some_and(|point| entry.pointer_local(services.layout, point).is_some());
       let global = entry.spec.occlusion_scope == OcclusionScope::Global;
       let focused = position.is_none() && self.focused == Some(id);
       let eligible = entry.can_take_input() && !covered && (global || hit || focused);

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::{
   AnimationClock, AnimationObjects, AnimationService, AnimationUpdate, EventEnvelope, EventSeq,
-  HitAreaEvent, HitAreaRegistry, PointerEvent,
+  HitAreaEvent, HitAreaRegistry, PointerDispatchOutcome, PointerEvent,
 };
 
 /// A unit's animation objects and pointer hit areas.
@@ -80,6 +80,19 @@ impl UiHost {
     envelope: &EventEnvelope<PointerEvent>,
   ) -> Vec<EventEnvelope<HitAreaEvent>> {
     self.hit_areas.handle_pointer(envelope)
+  }
+
+  /// Route a pointer event and report both the hit events and whether input was consumed.
+  pub fn dispatch_pointer(
+    &mut self,
+    envelope: &EventEnvelope<PointerEvent>,
+  ) -> PointerDispatchOutcome {
+    self.hit_areas.dispatch_pointer(envelope)
+  }
+
+  /// Check whether a physical cell absorbs pointer input without changing interaction state.
+  pub fn point_is_absorbed(&self, point: (u16, u16)) -> bool {
+    self.hit_areas.point_is_absorbed(point)
   }
 
   /// Cancel active presses and hover when the unit loses interaction eligibility.

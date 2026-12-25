@@ -61,11 +61,11 @@ mod types;
 mod tests;
 
 pub use registry::HitAreaRegistry;
-pub use types::{HitAreaEvent, HitAreaId, HitAreaOptions};
+pub use types::{HitAreaEvent, HitAreaId, HitAreaOptions, PointerDispatchOutcome};
 
 pub use tg_core_geometry::{Rect, Size};
 pub use tg_core_input::{
   EventEnvelope, EventSeq, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
   ScrollDirection,
 };
-pub use tg_service_layer::{LayerGroupId, LayerId, LayerService};
+pub use tg_service_layer::{LayerGroupId, LayerId, LayerPointerPolicy, LayerService};

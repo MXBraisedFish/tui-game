@@ -309,44 +309,93 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
           source,
           synthetic,
         };
-        if let Some(id) = self.route_raw_key(key) {
-          self.notify(
-            id,
-            &EventEnvelope::new(sequence, frame, UnitEvent::Key(key)),
-            services,
-            env,
-          );
+        let event = EventEnvelope::new(sequence, frame, UnitEvent::Key(key));
+        let mut observers = self.ordered_units();
+        observers.retain(|&id| {
+          let observes = self
+            .get(id)
+            .is_some_and(|entry| entry.can_take_input() && entry.spec.input.observe_keys);
+          if observes {
+            self.notify(id, &event, services, env);
+          }
+          observes
+        });
+        if let Some(id) = self.route_raw_key(key)
+          && !observers.contains(&id)
+        {
+          self.notify(id, &event, services, env);
         }
       }
       &InputFrameEvent::Pointer(event) => {
-        let recipient = if let Some(point) = event.position {
-          self.pointer_target(services.layout, point).and_then(|id| {
-            let entry = self.get(id)?;
-            let (viewport, _) = region_viewport(services.layout, entry.spec.region);
-            Some((id, Some((point.0 - viewport.x, point.1 - viewport.y))))
-          })
-        } else {
-          self.focused.map(|id| (id, None))
-        };
-        if let Some((id, local)) = recipient
-          && self
-            .get(id)
-            .is_some_and(|entry| entry.can_take_input() && entry.spec.input.mouse)
-        {
-          let event = UnitEvent::Pointer(UnitPointerEvent {
-            event,
-            local,
-            inside_viewport: local.is_some(),
-          });
-          self.notify(
-            id,
-            &EventEnvelope::new(sequence, frame, event),
-            services,
-            env,
-          );
-        }
+        self.route_pointer(EventEnvelope::new(sequence, frame, event), services, env);
       }
     }
+  }
+
+  fn route_pointer(
+    &mut self,
+    source: EventEnvelope<PointerEvent>,
+    services: &mut ShellServices<'_>,
+    env: &mut Ctx,
+  ) {
+    let focused = self.focused;
+    let mut focused_received = false;
+    for id in self.ordered_units() {
+      let Some(entry) = self.get(id).filter(|entry| entry.can_take_input()) else {
+        continue;
+      };
+      let local = source
+        .payload
+        .position
+        .and_then(|point| entry.pointer_local(services.layout, point));
+      if entry.passes_pointer() {
+        if entry.spec.input.mouse {
+          focused_received |= focused == Some(id);
+          if self.deliver_pointer(id, source, local, services, env) {
+            return;
+          }
+        }
+      } else if local.is_some() && entry.is_pointer_surface() {
+        if entry.spec.input.mouse {
+          self.deliver_pointer(id, source, local, services, env);
+        }
+        return;
+      }
+    }
+
+    if source.payload.position.is_none()
+      && !focused_received
+      && let Some(id) = focused
+      && self
+        .get(id)
+        .is_some_and(|entry| entry.can_take_input() && entry.spec.input.mouse)
+    {
+      self.deliver_pointer(id, source, None, services, env);
+    }
+  }
+
+  fn deliver_pointer(
+    &mut self,
+    id: UnitId,
+    source: EventEnvelope<PointerEvent>,
+    local: Option<(u16, u16)>,
+    services: &mut ShellServices<'_>,
+    env: &mut Ctx,
+  ) -> bool {
+    let event = source.map(|event| {
+      UnitEvent::Pointer(UnitPointerEvent {
+        event,
+        local,
+        inside_viewport: local.is_some(),
+      })
+    });
+    let consumed = self.call(id, services, env, |unit, ctx| {
+      ctx.edits.pointer_consumed = Some(false);
+      unit.handle_event(ctx, &event);
+      ctx.edits.pointer_consumed == Some(true)
+    });
+    self.flush(services, env);
+    consumed.unwrap_or(false)
   }
 
   fn route_raw_key(&mut self, key: UnitKeyEvent) -> Option<UnitId> {

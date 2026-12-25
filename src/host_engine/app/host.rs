@@ -1,6 +1,6 @@
 //! Assemble application scenes and execute commands from the shared host loop.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::services::default_terminal_fps_cap;
 use super::{EngineEvent, EngineServices, RuntimeWorld};
@@ -11,10 +11,28 @@ use crate::host_engine::services::app_shell::{
 };
 use crate::host_engine::services::*;
 use crate::host_engine::ui::units::{
-  BootLoadingUnit, ExitWarningUnit, HomeUnit, SystemHotkeyUnit, WindowSizeWarningUnit,
+  BootLoadingUnit, ExitWarningUnit, HomeUnit, PopupUnit, SystemHotkeyUnit, WindowSizeWarningUnit,
 };
 
-const HOME_MIN_SIZE: (u64, u64) = (95, 24);
+/// Minimum space available to the main page after reserving any chrome.
+pub(crate) const MAIN_CONTENT_MIN_SIZE: Size = Size {
+  width: 95,
+  height: 24,
+};
+const TOP_CHROME_HEIGHT: u16 = 2;
+
+/// Return the total terminal size needed for the main content and visible chrome.
+pub(crate) fn required_terminal_size(toolbar_visible: bool) -> (u64, u64) {
+  let chrome = if toolbar_visible {
+    TOP_CHROME_HEIGHT
+  } else {
+    0
+  };
+  (
+    u64::from(MAIN_CONTENT_MIN_SIZE.width),
+    u64::from(MAIN_CONTENT_MIN_SIZE.height) + u64::from(chrome),
+  )
+}
 
 /// The domain services available to application callbacks.
 ///
@@ -27,6 +45,8 @@ pub(crate) struct HostEnv {
   pub storage: StorageService,
   pub package: PackageService,
   pub popup: PopupService,
+  /// Time that the popup unit can apply before input promotes a queued message.
+  pub popup_input_elapsed: Option<Duration>,
   pub animation: AnimationService,
   pub random: RandomService,
   pub time: TimeService,
@@ -44,6 +64,7 @@ impl HostEnv {
       storage,
       package: PackageService::new(),
       popup: PopupService::new(),
+      popup_input_elapsed: None,
       animation: AnimationService::new(),
       random: RandomService::new(),
       time: TimeService::new(),
@@ -103,7 +124,7 @@ impl HostRegions {
       children: vec![
         DockNode::Slot {
           id: regions.top_chrome,
-          size: RegionSize::Fixed(2),
+          size: RegionSize::Fixed(TOP_CHROME_HEIGHT),
           visible: toolbar,
         },
         DockNode::Slot {
@@ -156,6 +177,10 @@ impl BootProgress {
 pub(crate) enum HostEvent {
   BootProgress(BootProgress),
   PackageScanFinished,
+  /// Advance visible popup lifetimes by the elapsed host time.
+  PopupTick(Duration),
+  /// Refresh the popup slices after a queue submission.
+  PopupUpdated,
   TopBarCycleRequested,
   TopBarVisibilityChanged(bool),
   WindowSizeRequirement {
@@ -219,6 +244,8 @@ enum Scene {
 pub(crate) struct HostDriver {
   scene: Scene,
   warning: Option<UnitId>,
+  popup: Option<UnitId>,
+  last_tick: Option<Instant>,
   scan_deadline: Option<Instant>,
   scan_finished: bool,
   pending: Vec<(UnitTarget, HostEvent)>,
@@ -231,6 +258,8 @@ impl HostDriver {
     Self {
       scene,
       warning: None,
+      popup: None,
+      last_tick: None,
       scan_deadline: None,
       scan_finished: false,
       pending: Vec::new(),
@@ -291,6 +320,41 @@ impl HostDriver {
       &mut parts,
       env,
     );
+    self.popup = Some(shell.spawn_unit(
+      PopupUnit::spec(world.regions.main_slot),
+      PopupUnit::new(),
+      &mut parts,
+      env,
+    ));
+  }
+
+  /// Submit a styled popup and wake its on-demand unit for the next tick.
+  ///
+  /// # Arguments
+  ///
+  /// * `now` - The submission timestamp, excluding any preceding idle time.
+  /// * `services` - The host queue and frame clocks.
+  /// * `shell` - The registry that owns the popup unit.
+  /// * `spec` - The message, appearance and dismissal policy.
+  pub(crate) fn enqueue_popup(
+    &mut self,
+    now: Instant,
+    services: &mut EngineServices,
+    shell: &HostShell,
+    spec: PopupSpec,
+  ) {
+    if services.env.popup.active_count() == 0 {
+      self.last_tick = Some(now);
+    }
+    if services.env.popup.enqueue(spec).id().is_some()
+      && let Some(id) = self.popup
+      && let Some(clock) = shell.unit_clock(id)
+    {
+      self
+        .pending
+        .push((UnitTarget::Unit(id), HostEvent::PopupUpdated));
+      services.frames.mark_dirty(clock);
+    }
   }
 
   fn reconcile_window(
@@ -302,7 +366,7 @@ impl HostDriver {
     if self.scene != Scene::Home {
       return;
     }
-    let required = HOME_MIN_SIZE;
+    let required = required_terminal_size(self.toolbar.unwrap_or(false));
     let size = services.layout.physical_size();
     let too_small = u64::from(size.width) < required.0 || u64::from(size.height) < required.1;
     match (too_small, self.warning) {
@@ -396,12 +460,22 @@ impl RuntimeDriver for HostDriver {
       ));
     }
     self.reconcile_window(services, world, shell);
+    let dt = now.saturating_duration_since(self.last_tick.replace(now).unwrap_or(now));
+    if let Some(id) = self.popup
+      && services.env.popup.active_count() != 0
+    {
+      // AppShell delivers input before custom events. The unit spends this interval only once.
+      services.env.popup_input_elapsed = (!services.input.frame_events().is_empty()).then_some(dt);
+      self
+        .pending
+        .push((UnitTarget::Unit(id), HostEvent::PopupTick(dt)));
+    }
     Ok(std::mem::take(&mut self.pending))
   }
 
   fn handle_commands(
     &mut self,
-    _now: Instant,
+    now: Instant,
     services: &mut EngineServices,
     world: &mut RuntimeWorld,
     shell: &mut HostShell,
@@ -445,15 +519,7 @@ impl RuntimeDriver for HostDriver {
           services.frames.mark_global_dirty();
         }
         HostCommand::ShowNotice { text } => {
-          services.env.popup.enqueue(PopupSpec::plain(
-            text,
-            TextColor::Rgb {
-              r: 240,
-              g: 240,
-              b: 240,
-            },
-          ));
-          services.frames.mark_global_dirty();
+          self.enqueue_popup(now, services, shell, PopupSpec::new(text));
         }
         HostCommand::RequestGlobalRedraw => {
           services.frames.mark_global_dirty();
@@ -467,8 +533,18 @@ impl RuntimeDriver for HostDriver {
   fn is_finished(&self) -> bool {
     self.scan_finished
   }
-  fn deadline(&self) -> Option<Instant> {
-    self.scan_deadline
+
+  fn deadline(&self, services: &EngineServices, now: Instant) -> Option<Instant> {
+    let popup_deadline = self
+      .popup
+      .and_then(|_| services.env.popup.next_deadline_in())
+      .and_then(|remaining| now.checked_add(remaining));
+    self
+      .scan_deadline
+      .into_iter()
+      .chain(popup_deadline)
+      .chain((!self.pending.is_empty()).then_some(now))
+      .min()
   }
 }
 
@@ -542,10 +618,9 @@ pub(crate) fn on_demand() -> app_shell::SessionTimingPolicy {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
   use super::*;
   use crate::host_engine::runtime::step_once;
-  use std::time::Duration;
 
   fn with_host(test: impl FnOnce(&mut EngineServices, &mut RuntimeWorld, Instant)) {
     let root = std::env::temp_dir().join(format!(
@@ -566,14 +641,40 @@ mod tests {
     std::fs::remove_dir_all(root).unwrap();
   }
 
-  fn input(services: &mut EngineServices, event: FunnelInputEvent) {
+  pub(crate) fn with_home_scene(
+    test: impl FnOnce(&mut HostDriver, &mut EngineServices, &mut RuntimeWorld, &mut HostShell, Instant),
+  ) {
+    with_host(|services, world, now| {
+      services.env.i18n.load_embedded_fallback();
+      let mut profile = services.env.storage.display_settings_profile().clone();
+      profile.logo_mode = DisplayLogoMode::Classic;
+      services
+        .env
+        .storage
+        .write_display_settings_profile(&profile, &mut services.env.log)
+        .unwrap();
+      let mut shell = HostShell::new();
+      spawn(
+        &mut shell,
+        services,
+        SystemHotkeyUnit::spec(world.regions.global_overlay),
+        SystemHotkeyUnit,
+      );
+      let mut driver = HostDriver::new(Scene::Home);
+      driver.mount_home(services, world, &mut shell);
+      test(&mut driver, services, world, &mut shell, now);
+      close_scene(&mut shell, services);
+    });
+  }
+
+  pub(crate) fn input(services: &mut EngineServices, event: FunnelInputEvent) {
     services.input.push_funnel_event(Sequenced {
       seq: EventSeq(next_event_seq()),
       event,
     });
   }
 
-  fn press(services: &mut EngineServices, key: Key) {
+  pub(crate) fn press(services: &mut EngineServices, key: Key) {
     input(
       services,
       FunnelInputEvent::Key(KeyTransition {
@@ -586,7 +687,7 @@ mod tests {
     );
   }
 
-  fn rendered_text(services: &EngineServices, shell: &HostShell, id: UnitId) -> String {
+  pub(crate) fn rendered_text(services: &EngineServices, shell: &HostShell, id: UnitId) -> String {
     let group = shell.unit_layer_group(id).unwrap();
     let layer = services
       .layers
@@ -698,6 +799,39 @@ mod tests {
   }
 
   #[test]
+  fn terminal_minimum_adds_only_visible_chrome() {
+    assert_eq!(required_terminal_size(false), (95, 24));
+    assert_eq!(required_terminal_size(true), (95, 26));
+  }
+
+  #[test]
+  fn warning_tracks_toolbar_changes_until_the_whole_terminal_fits() {
+    with_home_scene(|driver, services, world, shell, now| {
+      let mut previous = now;
+      services.layout.resize_physical(95, 24);
+      services
+        .layout
+        .set_region_visible(world.regions.top_chrome, true);
+      driver.toolbar = Some(true);
+      step_once(driver, services, world, shell, now, &mut previous).unwrap();
+      let warning = driver.warning.unwrap();
+      let screen = rendered_text(services, shell, warning);
+      assert!(screen.contains("Terminal needs at least: 95 x 26"));
+      assert!(screen.contains("Current terminal: 95 x 24"));
+      services.layout.resize_physical(95, 26);
+      step_once(driver, services, world, shell, now, &mut previous).unwrap();
+      assert_eq!(driver.warning, None);
+      assert_eq!(
+        services
+          .layout
+          .group_viewport_rect(world.regions.main_slot)
+          .height,
+        24
+      );
+    });
+  }
+
+  #[test]
   fn home_uses_sixty_hz_and_the_full_viewport_with_a_95_by_24_minimum() {
     with_host(|services, world, now| {
       let mut shell = HostShell::new();
@@ -723,7 +857,7 @@ mod tests {
       let home = shell.active_route(world.regions.main_slot).unwrap();
       assert_eq!(services.frames.global_fps_cap(), Some(60));
       assert_eq!(driver.toolbar, Some(false));
-      assert_eq!(shell.unit_count(), 2);
+      assert_eq!(shell.unit_count(), 3);
       assert!(!services.layout.is_region_visible(world.regions.top_chrome));
       step_once(&mut driver, services, world, &mut shell, now, &mut previous).unwrap();
       assert_eq!(
@@ -754,7 +888,7 @@ mod tests {
           height: 40
         }
       );
-      assert_eq!(shell.unit_count(), 2);
+      assert_eq!(shell.unit_count(), 3);
 
       input(
         services,

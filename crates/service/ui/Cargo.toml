@@ -14,6 +14,7 @@ tg-service-effect = { path = "../effect" }
 tg-service-hit-area = { path = "../hit_area" }
 tg-service-layer = { path = "../layer" }
 tg-service-layout = { path = "../layout" }
+tg-service-popup = { path = "../popup" }
 tg-service-render = { path = "../render" }
 tg-service-rich-text = { path = "../rich_text" }
 tg-service-text-layout = { path = "../text_layout" }

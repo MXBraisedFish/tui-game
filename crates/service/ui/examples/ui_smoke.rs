@@ -1,4 +1,4 @@
-//! Exercise the menu lifecycle with real layout, layers, drawing, effects, and animation.
+//! Exercise menus and popup overlays with real layout, layers, drawing, effects, and animation.
 
 use std::time::Duration;
 
@@ -7,8 +7,9 @@ use tg_service_effect::NativeEffectPass;
 use tg_service_ui::{
   AnimationClock, AnimationService, EffectPass, EffectPipeline, EffectService, EventEnvelope,
   EventSeq, HitAreaEvent, LayerBand, LayerService, LayoutService, MenuList, MenuListEvent,
-  MenuListItem, MenuListStyle, ModifiersState, MouseButton, MouseEventKind, PointerEvent, Rect,
-  RenderService, TextColor, UiHost, UiRenderContext,
+  MenuListItem, MenuListStyle, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
+  PopupDismissEvent, PopupOverlay, PopupService, PopupSpec, PopupTone, Rect, RenderService,
+  TextColor, UiHost, UiRenderContext,
 };
 
 fn pointer(
@@ -173,7 +174,51 @@ fn main() {
   assert!(menu.handle_hit_events(&release).is_empty());
   menu.dispose(&mut host);
   assert!(host.hit_areas().is_empty());
+  smoke_popup(&mut ctx);
   println!(
-    "ui smoke passed: three rows, two hit areas, effect, animation, navigation, click and focus cancellation"
+    "ui smoke passed: menu navigation, effect, animation, focus cancellation, popup rendering, click capture and outside passthrough"
   );
+}
+
+fn smoke_popup(ctx: &mut UiRenderContext<'_>) {
+  let page = ctx.ensure_primary_layer(-1, true, None);
+  ctx.layer_group = ctx.layers.create_group(ctx.viewport, 1);
+  ctx.band = LayerBand::SystemPopup;
+  let mut host = UiHost::new();
+  let mut overlay = PopupOverlay::new();
+  let mut popups = PopupService::new();
+  popups
+    .enqueue(PopupSpec::warning("Done\nOK").with_dismiss_event(PopupDismissEvent::ClickOutside));
+  host.begin_render();
+  assert_eq!(overlay.render(&mut host, ctx, &popups), 1);
+  assert!(host.end_render(EventSeq(9), ctx.frame_number).is_empty());
+  let slice = ctx.layers.ordered_group_layers(ctx.layer_group)[0];
+  let corner = ctx.layers.layer_cell(slice.id, 0, 0).unwrap();
+  assert_eq!(corner.text, "╭");
+  assert_eq!(
+    corner.style.foreground,
+    Some(PopupTone::Warning.border_color())
+  );
+  assert_eq!(ctx.layers.layer_cell(slice.id, 3, 2).unwrap().text, "O");
+  let inside = (ctx.viewport.x + slice.spec.rect.x, ctx.viewport.y + 1);
+  let outside = (ctx.viewport.x, ctx.viewport.y);
+  assert!(host.point_is_absorbed(inside));
+  assert!(!host.point_is_absorbed(outside));
+  let button = Some(MouseButton::Left);
+  for (seq, kind) in [(10, MouseEventKind::Press), (11, MouseEventKind::Release)] {
+    let result =
+      overlay.handle_pointer(&mut host, &pointer(seq, kind, button, inside), &mut popups);
+    assert!(result.consumed && !result.changed);
+  }
+  let press = pointer(12, MouseEventKind::Press, button, outside);
+  let result = overlay.handle_pointer(&mut host, &press, &mut popups);
+  assert!(!result.consumed && result.changed);
+  assert_eq!(popups.active_count(), 0);
+  host.begin_render();
+  assert_eq!(overlay.render(&mut host, ctx, &popups), 0);
+  assert!(host.end_render(EventSeq(13), ctx.frame_number).is_empty());
+  assert!(host.hit_areas().is_empty());
+  assert!(ctx.layers.ordered_group_layers(ctx.layer_group).is_empty());
+  assert!(ctx.layers.layer(page).unwrap().spec.blocks_pointer());
+  overlay.dispose(&mut host);
 }

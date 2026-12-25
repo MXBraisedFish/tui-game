@@ -48,6 +48,14 @@ impl AppUnit<InputLog, u8, ()> for InputProbe {
         ctx.set_mouse_enabled(true);
       }
       UnitEvent::Custom(3) => ctx.set_ime_lock(false),
+      UnitEvent::Pointer(pointer)
+        if tag == "popup"
+          && pointer.inside_viewport
+          && pointer.event.kind == MouseEventKind::Press =>
+      {
+        ctx.consume_pointer()
+      }
+      UnitEvent::Key(_) => ctx.consume_pointer(),
       _ => {}
     }
   }
@@ -1192,4 +1200,209 @@ fn ime_lock_follows_focused_unit_under_transparent_system_hotkeys() {
   assert!(shell.focus_unit(right_unit, &mut services, &mut log));
   let outcome = shell.step_tick(now, &mut services, &mut log, &[], vec![], &[]);
   assert!(!outcome.ime_locked);
+}
+
+#[test]
+fn passthrough_observes_outside_and_consumes_only_the_hit_pointer_event() {
+  let now = Instant::now();
+  let mut layout = LayoutService::new();
+  let (left, right) = split(&mut layout);
+  let mut services = ShellServices {
+    layout: &mut layout,
+    layers: &mut LayerService::new(),
+    actions: &mut ActionService::new(),
+    frames: &mut FrameService::new(now),
+  };
+  let (mut shell, mut log, mut input) = (AppShell::new(), InputLog::new(), InputService::new());
+  let button = InputTrigger::Mouse(MouseButton::Left);
+  let mut spawn = |name, region, priority, pass, bindings| {
+    shell.spawn_unit(
+      UnitSpec::new(name, region, LayerBand::Session, priority)
+        .with_occlusion_scope(OcclusionScope::Region(region))
+        .with_pointer_passthrough(pass),
+      InputProbe(bindings),
+      &mut services,
+      &mut log,
+    )
+  };
+  spawn("bottom", left, -1, false, vec![]);
+  let page = spawn("left", left, 0, false, vec![button]);
+  let right_page = spawn("right", right, 1, false, vec![button]);
+  spawn("popup", left, 10, true, vec![]);
+  assert_eq!(shell.focused_unit(), Some(right_page));
+  log.clear();
+  let press = pointer_frame(MouseEventKind::Press, Some(MouseButton::Left), 5);
+  let movement = pointer_frame(MouseEventKind::Move, None, 6);
+  let outside = pointer_frame(MouseEventKind::Press, Some(MouseButton::Right), 80);
+  frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [press.clone(), movement.clone(), outside.clone()],
+    now,
+  );
+  assert_eq!(shell.focused_unit(), Some(right_page));
+  assert!(
+    action_log(&log)
+      .iter()
+      .any(|(tag, seq, action)| *tag == "left"
+        && *seq == press.seq
+        && action.state == KeyState::Pressed)
+  );
+  assert!(
+    services
+      .actions
+      .is_layer_pointer_eligible(shell.unit_action_layer(right_page).unwrap())
+  );
+  let delivered = |sequence| {
+    log
+      .iter()
+      .filter_map(|(tag, event)| match event.payload {
+        UnitEvent::Pointer(pointer) if event.sequence == sequence => {
+          Some((*tag, pointer.inside_viewport, pointer.local))
+        }
+        _ => None,
+      })
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(delivered(press.seq), [("popup", true, Some((5, 2)))]);
+  assert_eq!(
+    delivered(movement.seq),
+    [("popup", true, Some((6, 2))), ("left", true, Some((6, 2)))]
+  );
+  assert!(matches!(
+    delivered(outside.seq).as_slice(),
+    [("popup", false, None), ("right", true, Some(_))]
+  ));
+  assert!(shell.focus_unit(page, &mut services, &mut log));
+  log.clear();
+  shell.step_tick(
+    now,
+    &mut services,
+    &mut log,
+    &[pointer(1000, None)],
+    vec![],
+    &[],
+  );
+  assert_eq!(delivered_pointer_tags(&log), ["popup", "left"]);
+}
+
+fn delivered_pointer_tags(log: &InputLog) -> Vec<&'static str> {
+  log
+    .iter()
+    .filter_map(|(tag, event)| matches!(event.payload, UnitEvent::Pointer(_)).then_some(*tag))
+    .collect()
+}
+
+#[test]
+fn key_observers_keep_focus_text_and_release_ownership_with_modal_isolation() {
+  let now = Instant::now();
+  let mut layout = LayoutService::new();
+  let region = pane(&mut layout);
+  let mut services = ShellServices {
+    layout: &mut layout,
+    layers: &mut LayerService::new(),
+    actions: &mut ActionService::new(),
+    frames: &mut FrameService::new(now),
+  };
+  let (mut shell, mut log, mut input) = (AppShell::new(), InputLog::new(), InputService::new());
+  shell.spawn_unit(
+    UnitSpec::new("observer", region, LayerBand::Overlay, 20).with_input(
+      InputSubscription::default()
+        .with_pointer_passthrough(true)
+        .with_observe_keys(true),
+    ),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  let pressed = key_frame(Key::A, KeyTransitionKind::Press);
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [pressed.clone()],
+    now,
+  );
+  assert!(!outcome.raw_key_capture_active && !outcome.ime_locked);
+  assert!(
+    log
+      .iter()
+      .any(|(tag, event)| *tag == "observer" && event.sequence == pressed.seq)
+  );
+
+  let page = shell.spawn_unit(
+    UnitSpec::new("editor", region, LayerBand::Session, 0)
+      .with_raw_key_capture(true)
+      .with_text_input_focus(true)
+      .with_observe_keys(true)
+      .with_ime_lock(true),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  log.clear();
+  let pressed = key_frame(Key::B, KeyTransitionKind::Press);
+  let text = funnel(FunnelInputEvent::Text(TextInputEvent::Commit {
+    text: "b".into(),
+    is_paste: false,
+  }));
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [pressed.clone(), text.clone()],
+    now,
+  );
+  assert_eq!(shell.focused_unit(), Some(page));
+  assert!(outcome.raw_key_capture_active && outcome.text_input_active && !outcome.ime_locked);
+  let keys: Vec<_> = log
+    .iter()
+    .filter(|(_, event)| {
+      event.sequence == pressed.seq && matches!(event.payload, UnitEvent::Key(_))
+    })
+    .map(|(tag, _)| *tag)
+    .collect();
+  assert_eq!(keys, ["observer", "editor"]);
+  assert!(log.iter().any(|(tag, event)| *tag == "editor"
+    && event.sequence == text.seq
+    && matches!(event.payload, UnitEvent::Text(_))));
+  assert!(
+    !log
+      .iter()
+      .any(|(tag, event)| *tag == "observer" && matches!(event.payload, UnitEvent::Text(_)))
+  );
+
+  log.clear();
+  shell.spawn_unit(
+    UnitSpec::new("modal", region, LayerBand::Overlay, 30).with_occlusion(OcclusionPolicy::Opaque),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  assert!(log.iter().any(|(tag, event)| *tag == "editor"
+    && matches!(event.payload, UnitEvent::Key(key) if key.key == Key::B && key.synthetic && key.state == KeyState::Released)));
+  assert!(!log.iter().any(|(tag, event)| *tag == "observer"
+    && matches!(event.payload, UnitEvent::Key(key) if key.synthetic)));
+  log.clear();
+  frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [
+      key_frame(Key::C, KeyTransitionKind::Press),
+      pointer_frame(MouseEventKind::Move, None, 5),
+    ],
+    now,
+  );
+  assert_eq!(delivered_pointer_tags(&log), ["modal"]);
+  assert!(
+    !log
+      .iter()
+      .any(|(_, e)| matches!(e.payload, UnitEvent::Key(_)))
+  );
 }

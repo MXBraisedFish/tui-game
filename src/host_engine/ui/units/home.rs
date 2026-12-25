@@ -124,6 +124,11 @@ impl HomeUnit {
 
 impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
   fn init(&mut self, ctx: &mut HostContext<'_>) {
+    // AppShell routes other units. A popup may disappear without a home redraw.
+    self
+      .ui
+      .hit_areas_mut()
+      .set_blocker_group(Some(ctx.layer_group()));
     let actions = Self::action_map();
     register_action_map(ctx, &actions);
     let mode = configured_logo_mode(ctx.env_mut());
@@ -311,13 +316,21 @@ impl HomeUnit {
   }
 
   fn activate(&self, ctx: &mut HostContext<'_>, index: usize) {
-    if index == EXIT {
-      ctx.emit_command(HostCommand::Quit);
-    } else {
-      let label = &self.menu.items()[index].label;
-      ctx.emit_command(HostCommand::ShowNotice {
-        text: format!("{label}: rebuilding in the new UI architecture."),
-      });
+    match index {
+      START_GAME => {
+        // TODO(route): Open the game list when its page is available.
+      }
+      CONTINUE_GAME => {
+        // TODO(file-read): Load the saved game and route to its session.
+      }
+      SETTINGS => {
+        // TODO(route): Open the settings page once it is mounted.
+      }
+      ABOUT => {
+        // TODO(route): Open the About page once it is mounted.
+      }
+      EXIT => ctx.emit_command(HostCommand::Quit),
+      _ => unreachable!("the home menu exposes only its five registered items"),
     }
   }
 
@@ -368,7 +381,7 @@ fn action_hint(env: &HostEnv, actions: &[ActionMapEntry]) -> DrawTextParams {
   .map(|key| env.i18n.get_runtime_text("home", key));
   let mut hint = DrawTextParams::new(0, 0, format!("{focus}  {select}  {confirm}"));
   hint.text_mode = TextMode::Rich;
-  hint.fg = Some(TextColor::Terminal(TerminalColor::BrightBlack));
+  hint.fg = Some(VERSION_COLOR);
   hint.params = Some(RichTextParams::from_action_map(actions, "home."));
   hint
 }
@@ -710,9 +723,10 @@ mod tests {
         );
         let release = pointer(MouseEventKind::Release, left, start + 2);
         let commands = step(services, shell, now + Duration::from_millis(40), &[release]).commands;
-        assert!(
-          matches!(commands.as_slice(), [(id, HostCommand::ShowNotice { text })]
-          if *id == home && text.starts_with("Settings"))
+        assert!(commands.is_empty());
+        assert_eq!(
+          selected_marker_row(services, shell, home),
+          usize::from(start + 2)
         );
 
         let click_exit = [
@@ -769,6 +783,15 @@ mod tests {
           push_key(services, shell, key, KeyTransitionKind::Release);
           time += Duration::from_millis(1);
           step(services, shell, time, &[]);
+          if key == Key::Num(3) {
+            push_key(services, shell, Key::Enter, KeyTransitionKind::Press);
+            time += Duration::from_millis(20);
+            assert!(step(services, shell, time, &[]).commands.is_empty());
+            assert_eq!(selected_marker_row(services, shell, home), start + SETTINGS);
+            push_key(services, shell, Key::Enter, KeyTransitionKind::Release);
+            time += Duration::from_millis(1);
+            step(services, shell, time, &[]);
+          }
         }
         push_key(services, shell, Key::Enter, KeyTransitionKind::Press);
         assert_eq!(
@@ -865,6 +888,13 @@ mod tests {
         assert_eq!(rows[26].find(&version), Some((120 - version.len()) / 2));
         assert!(rows[28].contains("Focus") && rows[28].contains("Confirm"));
         assert!(!rows[28].contains("{key:"));
+        let layer = primary(services, shell, home);
+        for x in 0..120 {
+          let cell = services.layers.layer_cell(layer, x, 28).unwrap();
+          if !cell.text.as_str().trim().is_empty() {
+            assert_eq!(cell.style.foreground, Some(VERSION_COLOR));
+          }
+        }
       },
     );
 

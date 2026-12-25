@@ -1,17 +1,21 @@
-//! Shared setup for formal application pages.
+//! Shared template for application pages and overlay units.
 //!
-//! Keep each page in this order:
+//! Use the same six sections for both kinds of unit. An overlay declares its own
+//! region, occlusion and input policy in its specification, just like a page.
 //!
-//! 1. Constants and action map.
-//! 2. Page state, including its owned [`UiHost`](crate::host_engine::services::ui::UiHost).
+//! 1. Constants and action map, when applicable.
+//! 2. Unit state, including a private [`UiHost`](crate::host_engine::services::ui::UiHost).
 //! 3. Construction and the unit specification.
-//! 4. The six AppUnit phases: init, handle_event, update, update_frame, render, and exit.
+//! 4. The six phases of [`AppUnit`](crate::host_engine::services::app_shell::AppUnit)
+//!    in order (`init`, `handle_event`, `update`, `update_frame`, `render`, `exit`).
+//!    Use the trait defaults for unused phases.
 //! 5. Private helpers.
 //! 6. Tests.
 
 use crate::host_engine::app::host::HostContext;
 use crate::host_engine::services::{
-  ActionMapEntry, app_shell::RenderSurface, translate_action_bindings, ui::UiRenderContext,
+  ActionMapEntry, PopupService, app_shell::RenderSurface, translate_action_bindings,
+  ui::UiRenderContext,
 };
 
 /// Borrow the unit's drawing services and render metadata for one callback.
@@ -19,6 +23,14 @@ pub(super) fn host_render_context<'a>(
   ctx: &'a mut HostContext<'_>,
   surface: &'a mut RenderSurface<'_>,
 ) -> UiRenderContext<'a> {
+  host_render_context_with_popup(ctx, surface).0
+}
+
+/// Borrow the popup queue alongside the disjoint mutable rendering services.
+pub(super) fn host_render_context_with_popup<'a>(
+  ctx: &'a mut HostContext<'_>,
+  surface: &'a mut RenderSurface<'_>,
+) -> (UiRenderContext<'a>, &'a PopupService) {
   let (layout, env) = ctx.layout_and_env_mut();
   let (layer_group, band, viewport, frame_number) = (
     surface.layer_group,
@@ -26,7 +38,7 @@ pub(super) fn host_render_context<'a>(
     surface.viewport,
     surface.frame_number,
   );
-  UiRenderContext {
+  let render = UiRenderContext {
     layout,
     layers: surface.layers_mut(),
     render: &mut env.render,
@@ -35,10 +47,11 @@ pub(super) fn host_render_context<'a>(
     band,
     viewport,
     frame_number,
-  }
+  };
+  (render, &env.popup)
 }
 
-/// Translate a page's built-in action map and install it in the page's action layer.
+/// Translate a unit's built-in action map and install it in its action layer.
 ///
 /// # Panics
 ///

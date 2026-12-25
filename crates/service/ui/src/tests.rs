@@ -1,4 +1,6 @@
-//! Exercise menu behavior through the shared service APIs.
+//! Exercise UI components through the shared service APIs.
+
+mod popups;
 
 use std::time::Duration;
 

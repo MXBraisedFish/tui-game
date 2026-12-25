@@ -1,6 +1,6 @@
 //! Public identifiers, configuration options, and interaction events for hit areas.
 
-use tg_core_input::{ModifiersState, MouseButton, ScrollDirection};
+use tg_core_input::{EventEnvelope, ModifiersState, MouseButton, ScrollDirection};
 
 /// Stable identifier of a hit area allocated by a [`crate::HitAreaRegistry`].
 ///
@@ -174,4 +174,18 @@ impl HitAreaEvent {
       | Self::Scroll { id, .. } => id,
     }
   }
+}
+
+/// Result of dispatching one pointer event through [`crate::HitAreaRegistry::dispatch_pointer`].
+///
+/// # Fields
+///
+/// * `events` - Ordered hit-area events emitted for the pointer transition.
+/// * `consumed` - Whether a non-passthrough area, active capture, or blocking layer absorbed the event.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PointerDispatchOutcome {
+  /// Ordered hit-area events emitted for the pointer transition.
+  pub events: Vec<EventEnvelope<HitAreaEvent>>,
+  /// Whether a non-passthrough area, active capture, or blocking layer absorbed the event.
+  pub consumed: bool,
 }

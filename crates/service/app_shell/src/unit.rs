@@ -16,6 +16,8 @@ pub struct UnitId(pub(super) (u32, u32));
 /// * `mouse` - Receive routed pointer events.
 /// * `text_input` - Receive committed text and editing commands.
 /// * `ime_lock` - Request ASCII input when no text subscription is active.
+/// * `pointer_passthrough` - Let a transparent mouse subscriber pass unconsumed pointers through.
+/// * `observe_keys` - Receive key transitions without claiming raw key focus.
 ///
 /// # Examples
 ///
@@ -24,6 +26,9 @@ pub struct UnitId(pub(super) (u32, u32));
 /// let subscription = InputSubscription::default().with_mouse(false).with_text_input(true);
 /// assert!(subscription.actions && subscription.text_input);
 /// assert!(!subscription.mouse && !subscription.raw_keys && !subscription.ime_lock);
+/// assert!(!subscription.pointer_passthrough && !subscription.observe_keys);
+/// let observer = InputSubscription::default().with_pointer_passthrough(true).with_observe_keys(true);
+/// assert!(observer.pointer_passthrough && observer.observe_keys && !observer.raw_keys);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputSubscription {
@@ -37,6 +42,10 @@ pub struct InputSubscription {
   pub text_input: bool,
   /// Request ASCII input when no text subscription is active.
   pub ime_lock: bool,
+  /// Let a transparent unit with mouse delivery pass unconsumed pointer events through.
+  pub pointer_passthrough: bool,
+  /// Observe key transitions independently of raw key ownership.
+  pub observe_keys: bool,
 }
 
 impl Default for InputSubscription {
@@ -47,11 +56,25 @@ impl Default for InputSubscription {
       mouse: true,
       text_input: false,
       ime_lock: false,
+      pointer_passthrough: false,
+      observe_keys: false,
     }
   }
 }
 
 impl InputSubscription {
+  /// Set whether a transparent unit lets unconsumed pointer events pass through.
+  pub fn with_pointer_passthrough(mut self, enabled: bool) -> Self {
+    self.pointer_passthrough = enabled;
+    self
+  }
+
+  /// Set whether the unit observes key transitions independently of raw key ownership.
+  pub fn with_observe_keys(mut self, enabled: bool) -> Self {
+    self.observe_keys = enabled;
+    self
+  }
+
   /// Set action delivery.
   pub fn with_actions(mut self, enabled: bool) -> Self {
     self.actions = enabled;
@@ -187,6 +210,18 @@ impl UnitSpec {
   /// Set whether this unit receives routed pointer events.
   pub fn with_mouse_enabled(mut self, enabled: bool) -> Self {
     self.input.mouse = enabled;
+    self
+  }
+
+  /// Set whether this transparent unit lets unconsumed pointer events pass through.
+  pub fn with_pointer_passthrough(mut self, enabled: bool) -> Self {
+    self.input.pointer_passthrough = enabled;
+    self
+  }
+
+  /// Set whether this unit observes key transitions independently of raw key ownership.
+  pub fn with_observe_keys(mut self, enabled: bool) -> Self {
+    self.input.observe_keys = enabled;
     self
   }
 
@@ -475,6 +510,7 @@ pub trait AppUnit<Ctx, E, Cmd> {
 }
 
 pub(super) struct Edits<Cmd> {
+  pub pointer_consumed: Option<bool>,
   pub spec: UnitSpec,
   pub actions: Option<Vec<ActionBinding>>,
   pub reset_fixed: bool,
@@ -486,6 +522,7 @@ pub(super) struct Edits<Cmd> {
 impl<Cmd> Edits<Cmd> {
   pub(super) fn new(spec: UnitSpec) -> Self {
     Self {
+      pointer_consumed: None,
       spec,
       actions: None,
       reset_fixed: false,
@@ -687,6 +724,26 @@ impl<Ctx, Cmd> UnitContext<'_, Ctx, Cmd> {
   /// Buffer the preference for pointer delivery.
   pub fn set_mouse_enabled(&mut self, enabled: bool) {
     self.edits.spec.input.mouse = enabled;
+  }
+
+  /// Buffer whether this transparent unit lets unconsumed pointer events pass through.
+  pub fn set_pointer_passthrough(&mut self, enabled: bool) {
+    self.edits.spec.input.pointer_passthrough = enabled;
+  }
+
+  /// Buffer whether this unit observes key transitions independently of raw key ownership.
+  pub fn set_observe_keys(&mut self, enabled: bool) {
+    self.edits.spec.input.observe_keys = enabled;
+  }
+
+  /// Stop this pointer event from reaching any lower unit.
+  ///
+  /// This only affects the current pointer callback. Action-layer transitions have
+  /// already been routed by the time the callback runs.
+  pub fn consume_pointer(&mut self) {
+    if let Some(consumed) = &mut self.edits.pointer_consumed {
+      *consumed = true;
+    }
   }
 
   /// Buffer the request to restrict the input method when text input is inactive.

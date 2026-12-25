@@ -381,6 +381,8 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
       || old.action_mask != spec.action_mask
     {
       self.sync_stack(services);
+    } else if old.input.pointer_passthrough != spec.input.pointer_passthrough {
+      self.refresh_focus();
     }
     if let Some(bindings) = edits.actions {
       services.actions.set_layer_bindings(action, bindings);

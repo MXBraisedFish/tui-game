@@ -1,6 +1,6 @@
 //! Unified host notification queue, lifecycle, source scoping, and pure multi-line layout.
 //!
-//! Legacy callers may continue using [`PopupRequest`] and [`PopupService::show`]; new callers can
+//! Legacy callers may convert [`PopupRequest`] into [`PopupSpec`]; new callers can
 //! submit [`PopupSpec`] values through [`PopupService::enqueue`] and render the non-overlapping
 //! [`PopupFrameLayout`] returned by [`PopupService::layout`].
 //!
@@ -57,9 +57,9 @@ use crate::layout::{LayoutCandidate, layout_candidates, page_count_for_viewport}
 pub use crate::types::{
   CONDITIONAL_DISMISS_DELAY, DEFAULT_QUEUE_CAPACITY_PER_ANCHOR, DrawTextParams, LayoutLine,
   PopupAnchor, PopupDismissEvent, PopupEnqueueResult, PopupFrameLayout, PopupId, PopupLayout,
-  PopupMargin, PopupPadding, PopupPlacedLine, PopupPriority, PopupRequest, PopupSpec, PopupView,
-  Rect, RichTextParams, Size, StyledGrapheme, TerminalColor, TextAlign, TextColor, TextMode,
-  TextStyle, TextWrapMode,
+  PopupMargin, PopupPadding, PopupPlacedLine, PopupPriority, PopupRequest, PopupSpec, PopupTone,
+  PopupView, Rect, RichTextParams, Size, StyledGrapheme, TerminalColor, TextAlign, TextColor,
+  TextMode, TextStyle, TextWrapMode,
 };
 
 #[derive(Clone, Debug)]
@@ -70,6 +70,12 @@ struct PopupEntry {
   elapsed: Duration,
   page_index: usize,
   merged_count: usize,
+}
+
+impl PopupEntry {
+  fn accepts_dismiss(&self, event: PopupDismissEvent) -> bool {
+    self.elapsed >= self.spec.dismiss_delay && self.spec.dismiss_on.contains(&event)
+  }
 }
 
 #[derive(Default)]
@@ -104,6 +110,10 @@ impl PopupService {
 
   /// Submit a unified popup specification with priority ordering, deduplication, and bounded
   /// queuing.
+  ///
+  /// Replacement requires permission from the active popup and a preemption request from
+  /// the incoming popup. The plain and rich compatibility constructors also request
+  /// replacement when their priority meets or exceeds the active popup's priority.
   pub fn enqueue(&mut self, spec: PopupSpec) -> PopupEnqueueResult {
     let anchor = spec.anchor;
     let is_suspended = self.is_entry_source_suspended(spec.source.as_deref());
@@ -120,7 +130,7 @@ impl PopupService {
         .slots
         .get(&anchor)
         .and_then(|slot| slot.active.as_ref())
-        .is_some_and(|active| !active.spec.replaceable)
+        .is_some_and(|active| !active.spec.can_be_preempted())
     {
       return PopupEnqueueResult::Dropped;
     }
@@ -146,7 +156,9 @@ impl PopupService {
         PopupEnqueueResult::Shown(id)
       }
       Some(active) => {
-        if active.spec.replaceable && entry.spec.priority >= active.spec.priority {
+        let requests_preemption = entry.spec.preempt_current
+          || (entry.spec.priority_preemption && entry.spec.priority >= active.spec.priority);
+        if active.spec.can_be_preempted() && requests_preemption {
           slot.active = Some(entry);
           PopupEnqueueResult::Replaced(id)
         } else {
@@ -156,39 +168,85 @@ impl PopupService {
     }
   }
 
-  /// Advance active non-suspended, non-persistent popups using the supplied frame timing.
+  /// Advance the visible time of active, non-suspended popups using the supplied frame timing.
   pub fn update(&mut self, dt: Duration) {
     self.tick_visible(dt, None);
   }
 
   /// Advance only popups that are actually visible in `viewport` after non-overlapping layout.
   ///
-  /// Queued, source-suspended, persistent, and overlap-deferred popups do not consume their
-  /// lifetime until they become visible.
+  /// Queued, source-suspended, and overlap-deferred popups pause their visible time.
+  /// Persistent popups track visible time for dismiss events and have no expiry.
   pub fn update_with_viewport(&mut self, dt: Duration, viewport: Size) {
     let frame = self.layout(viewport);
     let visible: HashSet<PopupId> = frame.items.iter().map(|item| item.id).collect();
     self.tick_visible(dt, Some(&visible));
   }
 
+  /// Return the shortest remaining auto-expiry time across active, non-suspended popups.
+  ///
+  /// Return `None` if no active popup can expire automatically. Page changes are manual.
+  /// This query is independent of viewport overlap.
+  pub fn next_deadline_in(&self) -> Option<Duration> {
+    self
+      .slots
+      .values()
+      .filter_map(|slot| slot.active.as_ref())
+      .filter(|entry| {
+        !entry.spec.persistent && !self.is_entry_source_suspended(entry.spec.source.as_deref())
+      })
+      .map(|entry| entry.spec.duration.saturating_sub(entry.elapsed))
+      .min()
+  }
+
   /// Dismiss active popups whose configured dismiss event and minimum display delay permit it.
+  ///
+  /// Use [`Self::dismiss_id_on`] for clicks targeting a specific popup. Broadcast
+  /// `ClickOutside` only when the click is outside every active popup.
   pub fn dismiss(&mut self, event: PopupDismissEvent) -> bool {
+    if event == PopupDismissEvent::ClickSelf {
+      return false;
+    }
     let mut dismissed_any = false;
     for anchor in PopupAnchor::ALL {
-      let should_dismiss = self.slots.get(&anchor).and_then(|slot| {
-        slot.active.as_ref().map(|active| {
-          active.elapsed >= active.spec.dismiss_delay && active.spec.dismiss_on.contains(&event)
-        })
-      });
-      if should_dismiss == Some(true) {
-        if let Some(slot) = self.slots.get_mut(&anchor) {
-          slot.active = None;
-        }
-        self.promote_anchor(anchor);
-        dismissed_any = true;
-      }
+      dismissed_any |= self.dismiss_active_on(anchor, None, event);
     }
     dismissed_any
+  }
+
+  /// Dismiss an active popup when its ID, configured event, and visible delay match.
+  ///
+  /// Promote the next eligible popup at the same anchor. Queued and source-suspended
+  /// popups do not receive events.
+  pub fn dismiss_id_on(&mut self, id: PopupId, event: PopupDismissEvent) -> bool {
+    PopupAnchor::ALL
+      .into_iter()
+      .any(|anchor| self.dismiss_active_on(anchor, Some(id), event))
+  }
+
+  fn dismiss_active_on(
+    &mut self,
+    anchor: PopupAnchor,
+    id: Option<PopupId>,
+    event: PopupDismissEvent,
+  ) -> bool {
+    let Some(slot) = self.slots.get_mut(&anchor) else {
+      return false;
+    };
+    let matches = slot.active.as_ref().is_some_and(|entry| {
+      id.is_none_or(|id| entry.id == id)
+        && entry.accepts_dismiss(event)
+        && !entry
+          .spec
+          .source
+          .as_deref()
+          .is_some_and(|source| self.suspended_sources.contains(source))
+    });
+    if matches {
+      slot.active = None;
+      self.promote_anchor(anchor);
+    }
+    matches
   }
 
   /// Dismiss an active or queued popup matching `dedup_key` immediately.
@@ -540,9 +598,9 @@ impl PopupService {
           .as_deref()
           .is_some_and(|src| self.suspended_sources.contains(src));
         let visible = visible_filter.is_none_or(|ids| ids.contains(&active.id));
-        if !suspended && visible && !active.spec.persistent {
+        if !suspended && visible {
           active.elapsed = active.elapsed.saturating_add(dt);
-          if active.elapsed >= active.spec.duration {
+          if !active.spec.persistent && active.elapsed >= active.spec.duration {
             slot.active = None;
             expired = true;
           }
@@ -1188,5 +1246,268 @@ mod tests {
     // Explicit dismiss by dedup key closes persistent progress and promotes queued low info.
     assert!(service.dismiss_by_key("video.export"));
     assert_eq!(service.view().unwrap().text, "Low info");
+  }
+
+  #[test]
+  fn semantic_constructors_provide_the_expected_defaults_and_border_colors() {
+    let cases = [
+      (
+        PopupSpec::new("default"),
+        PopupTone::Default,
+        TerminalColor::White,
+      ),
+      (
+        PopupSpec::info("info"),
+        PopupTone::Info,
+        TerminalColor::Green,
+      ),
+      (
+        PopupSpec::warning("warning"),
+        PopupTone::Warning,
+        TerminalColor::Yellow,
+      ),
+      (
+        PopupSpec::error("error"),
+        PopupTone::Error,
+        TerminalColor::Red,
+      ),
+    ];
+    for (spec, tone, terminal) in cases {
+      let color = TextColor::Terminal(terminal);
+      assert_eq!(tone.border_color(), color);
+      assert_eq!(spec.border_color, Some(color));
+      assert_eq!(spec.color, PopupTone::Default.border_color());
+      assert!(matches!(spec.line_align, TextAlign::Center));
+      assert_eq!(spec.duration, Duration::from_secs(3));
+      assert!(spec.dismiss_on.is_empty());
+      assert_eq!(spec.dismiss_delay, Duration::ZERO);
+      assert!(!spec.preempt_current && spec.allow_preempted && !spec.click_passthrough);
+      assert!(spec.bordered && !spec.persistent);
+    }
+    let custom = TextColor::Rgb { r: 1, g: 2, b: 3 };
+    assert_eq!(
+      PopupSpec::info("custom")
+        .with_border_color(custom)
+        .border_color,
+      Some(custom)
+    );
+  }
+
+  #[test]
+  fn default_layout_centers_explicit_and_wrapped_lines_inside_an_auto_sized_border() {
+    let mut service = PopupService::new();
+    service.enqueue(PopupSpec::new("Longer\nx\nsoft wrap here").with_limits(Some(6), None));
+    let frame = service.layout(Size {
+      width: 24,
+      height: 15,
+    });
+    let popup = &frame.items[0];
+    assert!(popup.bordered && !popup.click_passthrough);
+    assert_eq!(popup.content_rect.width, 6);
+    assert_eq!(popup.frame_rect.width, popup.content_rect.width + 4);
+    assert_eq!(popup.frame_rect.height, popup.lines.len() as u16 + 2);
+    assert!(popup.lines.len() > 3);
+    assert_eq!(rendered_line_text(&popup.lines[0]), "Longer");
+    assert_eq!(rendered_line_text(&popup.lines[1]), "x");
+    assert_eq!(popup.lines[1].x, popup.content_rect.x + 2);
+
+    service.clear();
+    service.enqueue(PopupSpec::new("tiny viewport").with_box(
+      true,
+      PopupPadding::default(),
+      PopupMargin {
+        horizontal: u16::MAX,
+        vertical: u16::MAX,
+      },
+    ));
+    let tiny = service.layout(Size {
+      width: 1,
+      height: 1,
+    });
+    assert_eq!(
+      tiny.items[0].frame_rect,
+      Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1
+      }
+    );
+    assert!(!tiny.items[0].bordered);
+  }
+
+  #[test]
+  fn explicit_preemption_requires_both_switches_regardless_of_priority() {
+    for allow in [false, true] {
+      for request in [false, true] {
+        let mut service = PopupService::new();
+        service.enqueue(
+          PopupSpec::new("active")
+            .with_policy(PopupPriority::High, true)
+            .with_allow_preempted(allow),
+        );
+        let incoming = PopupSpec::warning("incoming").with_preempt_current(request);
+        let result = service.enqueue(incoming);
+        if allow && request {
+          assert!(matches!(result, PopupEnqueueResult::Replaced(_)));
+          assert_eq!(service.view().unwrap().text, "incoming");
+          assert_eq!(service.queued_count(), 0);
+        } else {
+          assert!(matches!(result, PopupEnqueueResult::Queued(_)));
+          assert_eq!(service.view().unwrap().text, "active");
+          service.update(Duration::from_secs(3));
+          assert_eq!(service.view().unwrap().text, "incoming");
+        }
+      }
+    }
+    let mut service = PopupService::new();
+    let color = PopupTone::Default.border_color();
+    service.enqueue(PopupSpec::plain("legacy-compatible", color));
+    assert!(matches!(
+      service.enqueue(PopupSpec::plain("legacy equal priority", color)),
+      PopupEnqueueResult::Replaced(_)
+    ));
+    assert!(matches!(
+      service
+        .enqueue(PopupSpec::plain("legacy explicit opt-out", color).with_preempt_current(false)),
+      PopupEnqueueResult::Queued(_)
+    ));
+    assert!(matches!(
+      service.enqueue(
+        PopupSpec::error("high priority alone").with_policy(PopupPriority::Critical, true)
+      ),
+      PopupEnqueueResult::Queued(_)
+    ));
+    let mut protected = PopupSpec::new("protected");
+    protected.replaceable = false;
+    service.clear();
+    service.enqueue(protected);
+    assert!(matches!(
+      service.enqueue(
+        PopupSpec::error("high priority and explicit")
+          .with_policy(PopupPriority::Critical, true)
+          .with_preempt_current(true)
+      ),
+      PopupEnqueueResult::Queued(_)
+    ));
+  }
+
+  #[test]
+  fn targeted_click_dismisses_only_the_matching_active_popup_and_promotes_its_queue() {
+    let mut service = PopupService::new();
+    let click = PopupDismissEvent::ClickSelf;
+    let delay = Duration::from_millis(100);
+    let make_clickable = |text| PopupSpec::new(text).with_dismiss_event(click);
+    let first = service
+      .enqueue(make_clickable("first").with_dismiss_delay(delay))
+      .id()
+      .unwrap();
+    let next = service.enqueue(make_clickable("queued")).id().unwrap();
+    let other = service
+      .enqueue(
+        make_clickable("other")
+          .with_anchor(PopupAnchor::BottomLeft)
+          .with_click_passthrough(true),
+      )
+      .id()
+      .unwrap();
+    assert!(!service.dismiss_id_on(first, click));
+    assert!(!service.dismiss_id_on(next, click));
+    assert!(!service.dismiss(click));
+
+    service.update(delay);
+    assert!(!service.dismiss_id_on(first, PopupDismissEvent::ClickOutside));
+    assert!(service.dismiss_id_on(first, click));
+    assert!(!service.dismiss_id_on(first, click));
+    let frame = service.layout(Size {
+      width: 40,
+      height: 12,
+    });
+    assert_eq!(frame.items.len(), 2);
+    assert!(
+      frame
+        .items
+        .iter()
+        .any(|popup| popup.id == next && !popup.click_passthrough)
+    );
+    assert!(
+      frame
+        .items
+        .iter()
+        .any(|popup| popup.id == other && popup.click_passthrough)
+    );
+    assert!(service.dismiss_id_on(next, click));
+    assert!(service.dismiss_id(other));
+  }
+
+  #[test]
+  fn explicit_input_events_only_dismiss_subscribed_popups() {
+    for event in [
+      PopupDismissEvent::ClickOutside,
+      PopupDismissEvent::MouseMove,
+      PopupDismissEvent::KeyPress,
+    ] {
+      let mut service = PopupService::new();
+      let spec = PopupSpec::new("persistent")
+        .with_lifetime(Duration::ZERO, true)
+        .with_dismiss_on(vec![event])
+        .with_dismiss_event(event)
+        .with_dismiss_delay(Duration::from_millis(20));
+      assert_eq!(spec.dismiss_on, vec![event]);
+      service.enqueue(spec);
+      service.enqueue(PopupSpec::new("unsubscribed").with_anchor(PopupAnchor::BottomRight));
+      assert!(!service.dismiss(event));
+      service.update(Duration::from_millis(20));
+      assert!(!service.dismiss(PopupDismissEvent::UiInput));
+      assert!(service.dismiss(event));
+      assert_eq!(service.view().unwrap().text, "unsubscribed");
+    }
+  }
+
+  #[test]
+  fn deadlines_track_only_active_finite_timers_and_preserve_suspended_remaining_time() {
+    let mut service = PopupService::new();
+    assert_eq!(service.next_deadline_in(), None);
+    service.enqueue(PopupSpec::new("default"));
+    assert_eq!(service.next_deadline_in(), Some(Duration::from_secs(3)));
+    service.update(Duration::from_millis(2999));
+    assert_eq!(service.next_deadline_in(), Some(Duration::from_millis(1)));
+    service.update(Duration::from_millis(1));
+    assert_eq!(service.next_deadline_in(), None);
+
+    let delay = Duration::from_millis(700);
+    let fast = service
+      .enqueue(
+        PopupSpec::info("fast")
+          .with_duration(delay)
+          .with_anchor(PopupAnchor::TopLeft)
+          .with_source("paused"),
+      )
+      .id()
+      .unwrap();
+    service.enqueue(PopupSpec::new("persistent").with_lifetime(Duration::ZERO, true));
+    service.enqueue(PopupSpec::new("queued").with_duration(Duration::ZERO));
+    let slow = service
+      .enqueue(
+        PopupSpec::new("slow")
+          .with_duration(Duration::from_secs(2))
+          .with_anchor(PopupAnchor::BottomRight),
+      )
+      .id()
+      .unwrap();
+    service.update(Duration::from_millis(100));
+    assert_eq!(service.next_deadline_in(), Some(Duration::from_millis(600)));
+    service.suspend_source("paused");
+    assert_eq!(
+      service.next_deadline_in(),
+      Some(Duration::from_millis(1900))
+    );
+    assert!(!service.dismiss_id_on(fast, PopupDismissEvent::ClickSelf));
+    service.update(Duration::from_secs(1));
+    service.resume_source("paused");
+    assert_eq!(service.next_deadline_in(), Some(Duration::from_millis(600)));
+    assert!(service.dismiss_id(slow));
+    service.update(Duration::from_millis(600));
+    assert_eq!(service.next_deadline_in(), None);
   }
 }
