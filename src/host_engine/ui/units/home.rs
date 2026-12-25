@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::host_engine::app::host::{
-  DomainMask, HostCommand, HostContext, HostEnv, HostEvent, on_demand,
+  DomainMask, HostCommand, HostContext, HostEnv, HostEvent, HostRoute, on_demand,
 };
 use crate::host_engine::core::{HostFaultDomain, with_fault_domain};
 use crate::host_engine::services::app_shell::{
@@ -15,13 +15,14 @@ use crate::host_engine::services::ui::{
 };
 use crate::host_engine::services::{
   ActionMapEntry, DisplayLogoMode, DrawTextParams, EventEnvelope, EventSeq, HOST_VERSION, KeyState,
-  LayerBand, LayerId, LogSource, RichTextParams, TerminalColor, TextColor, TextMode, ViewportId,
-  WindowEvent, measure_draw_text_width, next_event_seq,
+  LayerBand, LayerId, PopupSpec, RichTextParams, RichTextService, TerminalColor, TextColor,
+  TextMode, ViewportId, WindowEvent, measure_draw_text_width, next_event_seq,
 };
 
 use super::home_logo::{HomeLogoRenderer, dynamic_mode_for_cursor};
 use super::page::{host_render_context, join_rich_fragments, register_action_map};
 
+const CONTINUE_POPUP_SOURCE: &str = "continue";
 const MENU_LABELS: [&str; 5] = [
   "home.game_list",
   "home.continue",
@@ -91,8 +92,6 @@ pub(crate) struct HomeUnit {
   logo: Option<HomeLogoRenderer>,
   repeater: NavRepeater<NavDirection>,
   repeat_armed: bool,
-  continue_game_placeholder: Option<String>,
-  seen_i18n_rev: u64,
   version: DrawTextParams,
   action_hint: DrawTextParams,
 }
@@ -110,8 +109,6 @@ impl HomeUnit {
       logo: None,
       repeater: NavRepeater::new(REPEAT_INITIAL_DELAY, REPEAT_INTERVAL),
       repeat_armed: false,
-      continue_game_placeholder: None,
-      seen_i18n_rev: 0,
       version,
       action_hint: DrawTextParams::default(),
     }
@@ -149,7 +146,6 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
     };
     self.logo = Some(logo);
 
-    self.continue_game_placeholder = continue_game_placeholder();
     self.sync_localized_content(env);
 
     ctx.set_target_fps(target);
@@ -204,12 +200,21 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
       | UnitEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         self.cancel_interactions(ctx, event.sequence, event.frame);
       }
-      UnitEvent::Custom(HostEvent::DomainChanged(mask)) if mask.contains(DomainMask::I18N) => {
-        if self.sync_localized_content(ctx.env()) {
-          ctx.request_render();
-        }
+      UnitEvent::Custom(HostEvent::DomainChanged(mask))
+        if [
+          DomainMask::I18N,
+          DomainMask::SAVES,
+          DomainMask::PACKAGES,
+          DomainMask::PACKAGE_STATE,
+        ]
+        .iter()
+        .any(|domain| mask.contains(*domain)) =>
+      {
+        self.sync_localized_content(ctx.env());
+        ctx.request_render();
       }
       UnitEvent::RouteActiveChanged { active: true } => {
+        // A covered page receives no custom events, so resolve the current save on return.
         self.sync_localized_content(ctx.env());
         ctx.request_render();
       }
@@ -328,18 +333,13 @@ impl HomeUnit {
 
   fn activate(&self, ctx: &mut HostContext<'_>, index: usize) {
     match index {
-      START_GAME => {
-        // TODO(route): Open the game list when its page is available.
-      }
-      CONTINUE_GAME => {
-        // TODO(file-read): Load the saved game and route to its session.
-      }
-      SETTINGS => {
-        // TODO(route): Open the settings page once it is mounted.
-      }
-      ABOUT => {
-        // TODO(route): Open the About page once it is mounted.
-      }
+      START_GAME => ctx.emit_command(HostCommand::PushRoute(HostRoute::GameList)),
+      CONTINUE_GAME => ctx.emit_command(continue_command(ctx.env())),
+      SETTINGS => ctx.emit_command(HostCommand::PushRoute(HostRoute::Settings)),
+      ABOUT => ctx.emit_command(HostCommand::ShowStubToast {
+        todo_tag: "about",
+        detail: "About".into(),
+      }),
       EXIT => ctx.emit_command(HostCommand::Quit),
       _ => unreachable!("the home menu exposes only its five registered items"),
     }
@@ -356,46 +356,97 @@ impl HomeUnit {
     self.ui.cancel_interactions(seq, frame);
   }
 
-  fn sync_localized_content(&mut self, env: &HostEnv) -> bool {
-    let revision = env.i18n.revision();
-    if !self.menu.items().is_empty() && self.seen_i18n_rev == revision {
-      return false;
-    }
-    self.seen_i18n_rev = revision;
+  fn sync_localized_content(&mut self, env: &HostEnv) {
     let actions = Self::action_map();
     let mut items =
       MENU_LABELS.map(|key| MenuListItem::new(env.i18n.get_runtime_text("home", key)));
-    items[CONTINUE_GAME].enabled = self.continue_game_placeholder.is_some();
+    let saved = env.storage.continue_package_id();
+    let item = &mut items[CONTINUE_GAME];
+    item.enabled = saved.is_some();
+    if let Some(id) = saved {
+      let title = env
+        .package
+        .entry_by_id(&id)
+        .map(|entry| {
+          let params =
+            RichTextParams::from_key_action_maps(&entry.key_actions, &entry.key_default_actions);
+          RichTextService::new().visible_text(&entry.game_name, TextMode::Auto, Some(&params))
+        })
+        .unwrap_or(id.mod_id);
+      let name = continue_title(&title);
+      if !name.is_empty() {
+        // Substitution keeps a package name literal after its own markup has been resolved.
+        let mut params = RichTextParams::default();
+        params.values.insert("game".into(), name);
+        item.label = format!(
+          "f%{}",
+          join_rich_fragments([item.label.as_str(), "{value:game}"], " - ")
+        );
+        item.rich_params = Some(params);
+      }
+    }
     items[EXIT].selected_fg = Some(TextColor::Terminal(TerminalColor::BrightRed));
     self.menu.set_items(&mut self.ui, Vec::from(items));
     self.action_hint = action_hint(env, &actions);
-    true
   }
 }
 
-fn continue_game_placeholder() -> Option<String> {
-  // TODO(file-read): wire save-file lookup for Continue Game once file-read integration begins.
-  None
+fn continue_title(title: &str) -> String {
+  let line = title.split(['\r', '\n']).next().unwrap_or_default();
+  if tg_core_unicode::display_width(line) <= 12 {
+    return line.to_owned();
+  }
+  let mut remaining = 9;
+  let mut visible = String::new();
+  for (grapheme, columns) in tg_core_unicode::grapheme_columns(line) {
+    if columns > remaining {
+      break;
+    }
+    remaining -= columns;
+    visible.push_str(grapheme);
+  }
+  visible.push_str("...");
+  visible
+}
+
+fn continue_command(env: &HostEnv) -> HostCommand {
+  let saved = env.storage.continue_package_id();
+  let reason = match (&saved, env.storage.launch_profile()) {
+    (Some(id), Ok(profile)) => match env.package.find_by_id(id) {
+      None if env.package.invalid_package(id) => "home.continue_broken",
+      None => "home.continue_missing",
+      Some(_) if !profile.game_enabled(id) => "home.continue_disabled",
+      Some(info)
+        if !info.game.as_ref().is_some_and(|game| game.save)
+          || env.package.validate_for_launch(&info).is_err() =>
+      {
+        "home.continue_broken"
+      }
+      Some(_) => return HostCommand::LaunchContinueGame,
+    },
+    _ => "home.continue_unavailable",
+  };
+  let mut params = RichTextParams::default();
+  if let Some(id) = saved {
+    params.values.insert("mod_id".into(), id.mod_id);
+  }
+  let mut spec = PopupSpec::error(env.i18n.get_runtime_text("home", reason))
+    .with_source(CONTINUE_POPUP_SOURCE)
+    .with_duration(Duration::from_secs(5));
+  spec.text_mode = TextMode::Auto;
+  spec.rich_text_params = Some(params);
+  HostCommand::ShowPopup(spec)
 }
 
 fn configured_logo_mode(env: &mut HostEnv) -> DisplayLogoMode {
-  let mut profile = env.storage.display_settings_profile().clone();
+  let mut profile = env.effective_display_settings();
   if profile.logo_mode != DisplayLogoMode::Order {
     return profile.logo_mode;
   }
   let mode = dynamic_mode_for_cursor(profile.logo_sequence_cursor);
   profile.logo_sequence_cursor = profile.logo_sequence_cursor.wrapping_add(1);
-  if let Err(error) = env
-    .storage
-    .write_display_settings_profile(&profile, &mut env.log)
-  {
-    env.log.warn_operation_failed(
-      LogSource::Storage,
-      "advance_logo_cursor",
-      "display_settings",
-      error.to_string(),
-    );
-  }
+  // Keep the ordered logo cursor in this session along with other display previews.
+  env.session_display_override = Some(profile);
   mode
 }
 
@@ -552,8 +603,99 @@ mod tests {
       .expect("one selected menu row")
   }
 
+  fn install_probe(root: &std::path::Path, category: &str) {
+    let dir = root.join(category).join("probe");
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+          dir.join("package.json"),
+          r#"{"mod_id":"probe","manifest_version":[1],"type":"game","version":"1.0","version_code":1,"api_version":"1.0"}"#,
+        )
+        .unwrap();
+    std::fs::write(
+      dir.join("display.json"),
+      r#"{"title":"Probe","description":"Test","author":"Tester"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+          dir.join("game.json"),
+          r#"{"name":"Probe","detail":"Test","command":"probe","entry":"main","save_game":true,"language":["en_us"]}"#,
+        )
+        .unwrap();
+    std::fs::write(dir.join("scripts/main.lua"), "return {}").unwrap();
+  }
+
   #[test]
-  fn skips_continue_placeholder_with_or_without_a_saved_game() {
+  fn continue_title_clips_only_at_display_column_and_grapheme_boundaries() {
+    assert_eq!(continue_title("一二三四五六\r\nignored"), "一二三四五六");
+    assert_eq!(continue_title("一二三四五六七"), "一二三四...");
+    assert_eq!(
+      continue_title("12345678e\u{301}abcd"),
+      "12345678e\u{301}..."
+    );
+  }
+
+  #[test]
+  fn failed_continue_distinguishes_missing_disabled_and_broken_mods_and_keeps_the_save() {
+    fn check_failure(env: &HostEnv, reason: &str) {
+      let HostCommand::ShowPopup(popup) = continue_command(env) else {
+        panic!("invalid continue package must produce a popup");
+      };
+      assert_eq!(popup.source.as_deref(), Some(CONTINUE_POPUP_SOURCE));
+      assert_eq!(popup.duration, Duration::from_secs(5));
+      assert_eq!(
+        popup.border_color,
+        Some(crate::host_engine::services::PopupTone::Error.border_color())
+      );
+      assert_eq!(popup.text, env.i18n.get_runtime_text("home", reason));
+      assert_eq!(popup.rich_text_params.unwrap().values["mod_id"], "probe");
+    }
+    with_home(
+      DisplayLogoMode::Classic,
+      |services, root| {
+        let env = &mut services.env;
+        let id = PackageId::new(PackageSource::Mod, PackageType::Game, "probe").unwrap();
+        env
+          .storage
+          .write_continue_game_save(&id, serde_json::json!({"level": 3}), &mut env.log)
+          .unwrap();
+        let saved = env.storage.continue_game_save().unwrap();
+        check_failure(env, "home.continue_missing");
+        install_probe(root, "data/mod/game");
+        env
+          .package
+          .scan_all(root, &mut env.log, "en_us", "missing: {key}");
+        env
+          .storage
+          .set_game_package_enabled(&id, false, &mut env.log)
+          .unwrap();
+        check_failure(env, "home.continue_disabled");
+        env
+          .storage
+          .set_game_package_enabled(&id, true, &mut env.log)
+          .unwrap();
+        assert!(matches!(
+          continue_command(env),
+          HostCommand::LaunchContinueGame
+        ));
+        std::fs::write(root.join("data/mod/game/probe/game.json"), "invalid").unwrap();
+        check_failure(env, "home.continue_broken");
+        assert_eq!(env.storage.continue_game_save(), Some(saved));
+      },
+      |services, _, shell, home, now| {
+        step(services, shell, now, &[]);
+        push_key(services, shell, Key::Num(2), KeyTransitionKind::Press);
+        step(services, shell, now, &[]);
+        push_key(services, shell, Key::Enter, KeyTransitionKind::Press);
+        let outcome = step(services, shell, now, &[]);
+        assert!(
+          matches!(outcome.commands.as_slice(), [(id, HostCommand::ShowPopup(spec))] if *id == home && spec.source.as_deref() == Some(CONTINUE_POPUP_SOURCE))
+        );
+      },
+    );
+  }
+
+  #[test]
+  fn continue_requires_a_save_and_resolves_the_actual_package() {
     // Without a continue save, Down from StartGame (row 0) skips Continue (row 1) to Settings (row 2).
     with_home(
       DisplayLogoMode::Classic,
@@ -572,28 +714,11 @@ mod tests {
       },
     );
 
-    // A stored save remains intact and does not make the placeholder selectable.
+    // A valid save makes Continue selectable and keeps the original payload intact.
     with_home(
       DisplayLogoMode::Classic,
       |services, root| {
-        let dir = root.join("scripts/game/probe");
-        std::fs::create_dir_all(dir.join("scripts")).unwrap();
-        std::fs::write(
-          dir.join("package.json"),
-          r#"{"mod_id":"probe","manifest_version":[1],"type":"game","version":"1.0","version_code":1,"api_version":"1.0"}"#,
-        )
-        .unwrap();
-        std::fs::write(
-          dir.join("display.json"),
-          r#"{"title":"Probe","description":"Test","author":"Tester"}"#,
-        )
-        .unwrap();
-        std::fs::write(
-          dir.join("game.json"),
-          r#"{"name":"Probe","detail":"Test","command":"probe","entry":"main","save_game":true,"language":["en_us"]}"#,
-        )
-        .unwrap();
-        std::fs::write(dir.join("scripts/main.lua"), "return {}").unwrap();
+        install_probe(root, "scripts/game");
         services
           .env
           .package
@@ -615,10 +740,12 @@ mod tests {
         step(services, shell, now + Duration::from_millis(20), &[]);
 
         let after_down = selected_marker_row(services, shell, home);
-        assert_eq!(after_down, start_row + 2);
-        assert_eq!(
-          rendered_rows(services, shell, home)[start_row + 1].trim(),
-          "Continue"
+        assert_eq!(after_down, start_row + 1);
+        assert!(rendered_rows(services, shell, home)[after_down].contains("Continue - Probe"));
+        push_key(services, shell, Key::Enter, KeyTransitionKind::Press);
+        let outcome = step(services, shell, now + Duration::from_millis(30), &[]);
+        assert!(
+          matches!(outcome.commands.as_slice(),[(id,HostCommand::LaunchContinueGame)] if *id==home)
         );
         assert!(services.env.storage.continue_game_save().is_some());
       },
@@ -657,7 +784,11 @@ mod tests {
           shell,
           services,
           WindowSizeWarningUnit::spec(regions.global_overlay),
-          WindowSizeWarningUnit::new(95, 24),
+          WindowSizeWarningUnit::new(
+            95,
+            24,
+            crate::host_engine::app::host::WindowSizeExitMode::Host,
+          ),
         );
         cursor += Duration::from_millis(16);
         step(services, shell, cursor, &[]);
@@ -752,7 +883,9 @@ mod tests {
         );
         let release = pointer(MouseEventKind::Release, left, start + 2);
         let commands = step(services, shell, now + Duration::from_millis(40), &[release]).commands;
-        assert!(commands.is_empty());
+        assert!(
+          matches!(commands.as_slice(),[(id,HostCommand::PushRoute(HostRoute::Settings))] if *id==home)
+        );
         assert_eq!(
           selected_marker_row(services, shell, home),
           usize::from(start + 2)
@@ -768,7 +901,7 @@ mod tests {
           now + Duration::from_millis(50),
           &click_exit,
         );
-        assert_eq!(outcome.commands, vec![(home, HostCommand::Quit)]);
+        assert!(matches!(outcome.commands.as_slice(),[(id,HostCommand::Quit)] if *id==home));
         let selected = services.layers.layer_cell(layer, 60, start + 4).unwrap();
         assert_eq!(
           selected.style.foreground,
@@ -815,7 +948,9 @@ mod tests {
           if key == Key::Num(3) {
             push_key(services, shell, Key::Enter, KeyTransitionKind::Press);
             time += Duration::from_millis(20);
-            assert!(step(services, shell, time, &[]).commands.is_empty());
+            assert!(
+              matches!(step(services, shell, time, &[]).commands.as_slice(),[(id,HostCommand::PushRoute(HostRoute::Settings))] if *id==home)
+            );
             assert_eq!(selected_marker_row(services, shell, home), start + SETTINGS);
             push_key(services, shell, Key::Enter, KeyTransitionKind::Release);
             time += Duration::from_millis(1);
@@ -823,9 +958,8 @@ mod tests {
           }
         }
         push_key(services, shell, Key::Enter, KeyTransitionKind::Press);
-        assert_eq!(
-          step(services, shell, time + Duration::from_millis(20), &[]).commands,
-          [(home, HostCommand::Quit)]
+        assert!(
+          matches!(step(services, shell, time+Duration::from_millis(20), &[]).commands.as_slice(),[(id,HostCommand::Quit)] if *id==home)
         );
       },
     );
@@ -979,6 +1113,13 @@ mod tests {
             .env
             .storage
             .display_settings_profile()
+            .logo_sequence_cursor,
+          u64::MAX
+        );
+        assert_eq!(
+          services
+            .env
+            .effective_display_settings()
             .logo_sequence_cursor,
           0
         );

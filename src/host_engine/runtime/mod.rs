@@ -33,6 +33,11 @@ pub(crate) trait RuntimeDriver {
     commands: Vec<(UnitId, HostCommand)>,
   );
 
+  /// Keep the last application frame intact while a copy overlay is displayed.
+  fn copy_mode_active(&self) -> bool {
+    false
+  }
+
   /// Report whether this phase has finished its own work.
   fn is_finished(&self) -> bool {
     false
@@ -146,11 +151,18 @@ pub(crate) fn step_once(
     }
   }
   services.async_runtime.cancel_tasks(outcome.orphaned_tasks);
+  // A close command runs after rendering. That last overlay frame must not become the new snapshot.
+  let was_copying = driver.copy_mode_active();
   driver.handle_commands(now, services, world, shell, outcome.commands);
   if outcome.should_present {
     let cursor = outcome.cursor.filter(|_| services.input.is_focused());
     with_fault_domain(HostFaultDomain::TerminalRender, || {
-      present(services, now, cursor)
+      present(
+        services,
+        now,
+        cursor,
+        was_copying || driver.copy_mode_active(),
+      )
     })?;
   }
   // Callbacks and commands can both change clocks and retire application deadlines.
@@ -228,12 +240,14 @@ fn present(
   services: &mut EngineServices,
   now: Instant,
   cursor: Option<(u16, u16)>,
+  copy_mode_active: bool,
 ) -> Result<(), HostFault> {
-  let capture_popup_free = services
-    .layers
-    .ordered_layers()
-    .into_iter()
-    .any(|layer| layer.spec.visible && layer.spec.band == LayerBand::SystemPopup);
+  let capture_popup_free = !copy_mode_active
+    && services
+      .layers
+      .ordered_layers()
+      .into_iter()
+      .any(|layer| layer.spec.visible && layer.spec.band == LayerBand::SystemPopup);
   let redraw = services.layers.take_render_requested();
   let (frame, without_popups, dirty_rows) = services
     .compositor
@@ -246,9 +260,11 @@ fn present(
     services.frames.record_present(now);
   }
   services.layers.clear_dirty_tracking();
-  services
-    .copy_mode
-    .remember_presented_frame(without_popups.unwrap_or(frame));
+  if !copy_mode_active {
+    services
+      .copy_mode
+      .remember_presented_frame(without_popups.unwrap_or(frame));
+  }
   Ok(())
 }
 

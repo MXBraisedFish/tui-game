@@ -4,5 +4,13 @@
   "key_bindings.game": "f%Game",
   "key_bindings.action.select": "f%{key:key_bindings.focus_up}/{key:key_bindings.focus_down} Select",
   "key_bindings.action.confirm": "f%{key:key_bindings.confirm} Confirm",
-  "key_bindings.action.list.back": "f%{key:key_bindings.list.back} Back"
+  "key_bindings.action.list.back": "f%{key:key_bindings.list.back} Back",
+  "key_bindings.global_entry": "f%★ Global Shortcuts",
+  "key_bindings.button.record": "f%Record",
+  "key_bindings.button.clear": "f%Clear Slot",
+  "key_bindings.button.reset_row": "f%Reset Row",
+  "key_bindings.button.reset_scope": "f%Reset Scope",
+  "key_bindings.button.color_doc": "f%Color Legend",
+  "key_bindings.action.switch_panel": "f%[Tab] Switch Pane",
+  "key_bindings.action.search_back": "f%[Esc] Exit Search"
 }

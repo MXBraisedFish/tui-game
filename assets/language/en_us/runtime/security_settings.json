@@ -15,5 +15,13 @@
   "security_settings.action.select": "f%{key:security_settings.focus_up}/{key:security_settings.focus_down} Select",
   "security_settings.action.switch": "f%{key:security_settings.confirm} Switch",
   "security_settings.action.confirm": "f%{key:security_settings.confirm} Confirm",
-  "security_settings.action.back": "f%{key:security_settings.back} Back"
+  "security_settings.action.back": "f%{key:security_settings.back} Back",
+  "security_settings.confirm.reset_terminal.title": "f%Reset Terminal Capability Profile",
+  "security_settings.confirm.reset_terminal.description": "f%This will clear saved Unicode, color, mouse, and keyboard capability checks. You will need to re-run checks next time.",
+  "security_settings.confirm.disable_mods.title": "f%Disable All Mods",
+  "security_settings.confirm.disable_mods.description": "f%This will disable all currently discovered game and screensaver mods.",
+  "security_settings.confirm.disable_debug.title": "f%Disable All Mod Debug",
+  "security_settings.confirm.disable_debug.description": "f%This will turn off debug mode for all currently discovered mods.",
+  "security_settings.confirm.yes": "f%Confirm Reset",
+  "security_settings.confirm.no": "f%Cancel"
 }

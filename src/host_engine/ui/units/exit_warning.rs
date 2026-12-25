@@ -2,12 +2,12 @@
 
 use std::time::Duration;
 
-use super::draw_panel;
+use super::page::{join_rich_fragments, render_centered_panel};
 use crate::host_engine::app::host::{HostCommand, HostContext, HostEnv, HostEvent, on_demand};
-use crate::host_engine::services::EventEnvelope;
 use crate::host_engine::services::app_shell::{
   AppUnit, CursorAnchor, FixedRate, OcclusionPolicy, RenderSurface, UnitEvent, UnitSpec,
 };
+use crate::host_engine::services::{DrawTextParams, EventEnvelope, RichTextParams, TextMode};
 use crate::host_engine::services::{LayerBand, ViewportId};
 use tg_core_input::{ActionBinding, InputTrigger, Key, KeyState, TriggerPattern};
 
@@ -24,6 +24,7 @@ impl ExitWarningUnit {
   pub(crate) fn spec(region: ViewportId) -> UnitSpec {
     UnitSpec::new("exit-warning", region, LayerBand::Overlay, 900)
       .with_occlusion(OcclusionPolicy::Opaque)
+      .with_ime_lock(true)
       .with_timing(
         on_demand().with_fixed_rate(Some(FixedRate::hz(10).expect("nonzero constant rate"))),
       )
@@ -73,15 +74,38 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for ExitWarningUnit {
     ctx: &mut HostContext<'_>,
     surface: &mut RenderSurface<'_>,
   ) -> Option<CursorAnchor> {
-    let countdown = format!(
-      "Closing in {} s. Press Esc to exit now.",
-      self.remaining_seconds()
-    );
-    draw_panel(
-      ctx,
-      surface,
-      &["The application encountered an error.", &countdown],
-    );
+    let i18n = &ctx.env().i18n;
+    let lines = [
+      ("exit_warning.title.exception", "Unexpected Exit"),
+      (
+        "exit_warning.exception.tip",
+        "The application encountered an error. Check the log for details.",
+      ),
+      (
+        "exit_warning.exception.countdown",
+        "Closing in {value:second} s.",
+      ),
+      (
+        "exit_warning.exception.exit",
+        "{key:exit_warning.exit_now} Exit Now",
+      ),
+    ]
+    .map(|(key, english)| {
+      i18n
+        .try_get_runtime_text("exit_warning", key)
+        .unwrap_or(english)
+    });
+    let mut params = RichTextParams::default();
+    params
+      .values
+      .insert("second".into(), self.remaining_seconds().to_string());
+    params
+      .key_actions
+      .insert(EXIT_ACTION.into(), vec![vec!["esc".into()]]);
+    let mut draw = DrawTextParams::new(0, 0, join_rich_fragments(lines, "\n\n"));
+    draw.text_mode = TextMode::Rich;
+    draw.params = Some(params);
+    render_centered_panel(ctx, surface, draw);
     None
   }
 }

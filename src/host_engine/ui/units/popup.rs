@@ -14,7 +14,7 @@ use crate::host_engine::services::{
   next_event_seq,
 };
 
-const POPUP_PRIORITY: i32 = 900;
+const POPUP_PRIORITY: i32 = 980;
 
 /// A transparent unit with a dedicated group of popup slices and hit areas.
 pub(crate) struct PopupUnit {
@@ -232,11 +232,25 @@ mod tests {
         Some(submitted)
       );
       for (toolbar, main_y, popup_y) in [(false, 0, 1), (true, 2, 3)] {
-        services
-          .layout
-          .set_region_visible(world.regions.top_chrome, toolbar);
+        if toolbar {
+          driver.handle_commands(
+            submitted,
+            services,
+            world,
+            shell,
+            vec![(home, HostCommand::ToggleTopBar)],
+          );
+        }
         let deadline = step_once(driver, services, world, shell, submitted, &mut previous).unwrap();
-        assert_eq!(deadline, Some(submitted + Duration::from_secs(3)));
+        assert_eq!(
+          driver.deadline(services, submitted),
+          Some(submitted + Duration::from_secs(3))
+        );
+        // Visible chrome samples system metrics one second before the popup expires.
+        assert_eq!(
+          deadline,
+          Some(submitted + Duration::from_secs(if toolbar { 2 } else { 3 }))
+        );
         assert_eq!(services.layout.group_viewport_rect(slot).y, main_y);
         let id = popup_layer(services).unwrap();
         let slice = services.layers.layer(id).unwrap();

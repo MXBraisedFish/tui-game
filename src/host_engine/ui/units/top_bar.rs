@@ -49,6 +49,7 @@ struct SystemSnapshot {
 /// Host chrome unit displaying smoothed system metrics or user-defined custom text.
 pub(crate) struct TopBarUnit {
   view: TopBarView,
+  preview: Option<String>,
   system: System,
   networks: Networks,
   snapshot: SystemSnapshot,
@@ -68,6 +69,7 @@ impl TopBarUnit {
     system.refresh_memory();
     Self {
       view: TopBarView::default(),
+      preview: None,
       system,
       networks: Networks::new_with_refreshed_list(),
       snapshot: SystemSnapshot::default(),
@@ -92,6 +94,19 @@ impl TopBarUnit {
           .with_max_delta(SAMPLE_INTERVAL)
           .with_target_fps(TargetFps::OnDemand),
       )
+  }
+
+  fn set_visible(ctx: &mut HostContext<'_>, visible: bool) {
+    // Hidden chrome must not keep an otherwise idle scene awake.
+    ctx.reset_fixed_accumulator();
+    ctx.set_fixed_rate(if visible {
+      Some(FixedRate::from_interval(SAMPLE_INTERVAL).expect("nonzero toolbar sample interval"))
+    } else {
+      None
+    });
+    if visible {
+      ctx.request_render();
+    }
   }
 
   fn system_info_draw_params(&self, env: &HostEnv, max_width: u16) -> DrawTextParams {
@@ -162,13 +177,22 @@ impl TopBarUnit {
 }
 
 impl AppUnit<HostEnv, HostEvent, HostCommand> for TopBarUnit {
+  fn init(&mut self, ctx: &mut HostContext<'_>) {
+    let viewport = ctx.viewport();
+    Self::set_visible(ctx, viewport.width != 0 && viewport.height != 0);
+  }
+
   fn handle_event(
     &mut self,
     ctx: &mut HostContext<'_>,
     event: &EventEnvelope<UnitEvent<HostEvent>>,
   ) {
     match &event.payload {
-      UnitEvent::Custom(HostEvent::TopBarCycleRequested) => {
+      UnitEvent::Custom(HostEvent::TopBarPreview(text)) => {
+        self.preview.clone_from(text);
+        ctx.request_render();
+      }
+      UnitEvent::Custom(HostEvent::TopBarCycleRequested) if self.preview.is_none() => {
         self.view = self.view.next();
         ctx.request_render();
       }
@@ -177,10 +201,8 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for TopBarUnit {
       {
         ctx.request_render();
       }
-      UnitEvent::Custom(HostEvent::TopBarVisibilityChanged(true))
-      | UnitEvent::ViewportChanged { visible: true, .. } => {
-        ctx.request_render();
-      }
+      UnitEvent::Custom(HostEvent::TopBarVisibilityChanged(visible))
+      | UnitEvent::ViewportChanged { visible, .. } => Self::set_visible(ctx, *visible),
       _ => {}
     }
   }
@@ -235,17 +257,17 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for TopBarUnit {
       return None;
     }
 
-    let mut draw = match self.view {
-      TopBarView::SystemInfo => self.system_info_draw_params(ctx.env(), viewport.width),
-      TopBarView::Custom => DrawTextParams {
+    let mut draw = match (&self.preview, self.view) {
+      (None, TopBarView::SystemInfo) => self.system_info_draw_params(ctx.env(), viewport.width),
+      (preview, _) => DrawTextParams {
         x: 0,
         y: 0,
-        text: ctx
-          .env()
-          .storage
-          .display_settings_profile()
-          .top_toolbar_custom_text
-          .clone(),
+        text: preview.clone().unwrap_or_else(|| {
+          ctx
+            .env()
+            .effective_display_settings()
+            .top_toolbar_custom_text
+        }),
         text_mode: TextMode::Auto,
         text_direction: ctx.env().i18n.text_direction(),
         max_width: Some(viewport.width),
@@ -470,6 +492,34 @@ mod tests {
       assert!(outcome.should_present);
       let rows = rendered_rows(services, shell, unit);
       assert!(!rows[0].contains("CUSTOM BAR"));
+    });
+  }
+
+  #[test]
+  fn preview_preserves_view_and_reads_session_text_on_restore() {
+    with_top_bar(|services, shell, unit, now| {
+      let mut settings = services.env.effective_display_settings();
+      settings.top_toolbar_custom_text = "Session text".into();
+      services.env.session_display_override = Some(settings);
+      let mut send = |event| {
+        step_top_bar(services, shell, now, vec![(UnitTarget::Unit(unit), event)]);
+        rendered_rows(services, shell, unit)[0].clone()
+      };
+      assert!(send(HostEvent::TopBarPreview(Some("Draft".into()))).contains("Draft"));
+      assert!(send(HostEvent::TopBarCycleRequested).contains("Draft"));
+      let original = send(HostEvent::TopBarPreview(None));
+      assert!(!original.contains("Draft") && !original.contains("Session text"));
+      assert!(send(HostEvent::TopBarCycleRequested).contains("Session text"));
+      assert!(send(HostEvent::TopBarPreview(Some("Draft 2".into()))).contains("Draft 2"));
+      assert!(send(HostEvent::TopBarPreview(None)).contains("Session text"));
+      assert_ne!(
+        services
+          .env
+          .storage
+          .display_settings_profile()
+          .top_toolbar_custom_text,
+        "Session text"
+      );
     });
   }
 

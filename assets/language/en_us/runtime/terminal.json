@@ -13,5 +13,20 @@
   "terminal.mouse.no": "f%Not Supported",
   "terminal.action.select": "f%{key:terminal.focus_up}/{key:terminal.focus_down} Select",
   "terminal.action.confirm": "f%{key:terminal.confirm} Confirm",
-  "terminal.action.exit": "f%{key:terminal.exit} Exit"
+  "terminal.action.exit": "f%{key:terminal.exit} Exit",
+  "terminal.keyboard.title": "f%Terminal Keyboard & Input Check",
+  "terminal.keyboard.tip": "f%Press keyboard or mouse buttons to test response, then click the button below or press <fg:bright_cyan>[F10]</fg> to finish.",
+  "terminal.keyboard.status.backend": "f%Input Backend: {value:backend}",
+  "terminal.keyboard.status.release": "f%Key Release: {value:state}",
+  "terminal.keyboard.status.repeat": "f%Key Repeat: {value:state}",
+  "terminal.keyboard.status.modifiers": "f%Modifier Sides: {value:state}",
+  "terminal.keyboard.status.mouse": "f%Mouse Tier: {value:tier}",
+  "terminal.keyboard.status.focus": "f%Focus Tracking: {value:state}",
+  "terminal.keyboard.status.supported": "f%<fg:bright_green>Supported</fg>",
+  "terminal.keyboard.status.unsupported": "f%<fg:bright_yellow>Fallback</fg>",
+  "terminal.keyboard.fallback.pulse": "f%<fg:bright_yellow>Terminal uses pulse fallback (no key release events); compatibility fallback is active.</fg>",
+  "terminal.keyboard.panel.keyboard": "f%Keyboard",
+  "terminal.keyboard.panel.mouse": "f%Mouse",
+  "terminal.keyboard.confirm": "f%Confirm & Finish (F10)",
+  "terminal.keyboard.action.hint": "f%<fg:bright_cyan>[F10]</fg>/Click Confirm  <fg:bright_red>[Esc]</fg> Exit"
 }

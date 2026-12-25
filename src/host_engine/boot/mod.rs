@@ -47,6 +47,9 @@ pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
         format!("failed to enter terminal mode: {error}"),
       )
     })?;
+    services.env.terminal_capabilities = services.terminal.capabilities().clone();
+    services.env.keyboard_enhancement_status = services.terminal.keyboard_enhancement_status();
+    services.env.clipboard_available = services.clipboard.borrow().is_available();
     let reader = services.terminal.take_event_reader().ok_or_else(|| {
       HostFault::error(
         HostFaultDomain::TerminalRender,
@@ -84,8 +87,7 @@ pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
     if let Ok((width, height)) = TerminalService::query_physical_size() {
       services.layout.resize_physical(width, height);
     }
-    let toolbar = services.env.storage.display_settings_profile().top_toolbar;
-    world.regions = HostRegions::initialize(&mut services.layout, toolbar);
+    world.regions = HostRegions::initialize(&mut services.layout, false);
     prepare_supervised(&mut services, &mut world, &mut shell)
   });
   let cleanup = catch_host_fault(HostFaultDomain::Boot, || {
@@ -102,7 +104,7 @@ fn prepare_supervised(
 ) -> Result<(), HostFault> {
   let mut driver = HostDriver::boot(shell, services, world.regions);
   let mut previous = Instant::now();
-  driver.progress(BootProgress::new("Loading language resources", 30));
+  driver.progress(BootProgress::new("language", 30));
   step_once(
     &mut driver,
     services,
@@ -142,6 +144,7 @@ fn prepare_supervised(
         if in_registry && available {
           code.clone()
         } else {
+          services.env.language_selection_required = true;
           services.env.log.warn_message(
             LogSource::Boot,
             HostLogMessage::new(
@@ -192,7 +195,7 @@ fn prepare_supervised(
     )
     .param("phase", "boot"),
   );
-  driver.progress(BootProgress::new("Preparing package scan", 58));
+  driver.progress(BootProgress::new("packages", 58));
   step_once(
     &mut driver,
     services,
@@ -232,7 +235,7 @@ fn prepare_supervised(
     .env
     .package
     .start_watcher(&mut services.async_runtime);
-  driver.progress(BootProgress::new("Ready", 100));
+  driver.progress(BootProgress::new("ready", 100));
   step_once(
     &mut driver,
     services,

@@ -2,8 +2,8 @@
   "clear_warning.title": "f%Clear Data",
   "clear_warning.description.data": "f%Delete all data including saves, scores, settings, mods, logs, and cache.\n<fg:red>This action cannot be undone!</fg>",
   "clear_warning.description.cache": "f%Delete cached data.\n<fg:red>This action cannot be undone!</fg>",
-  "clear_warning.description.log": "f%The log/ directory stores all application and script logs.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all historical logs will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
-  "clear_warning.description.mod": "f%The mod/ directory stores all installed mods.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all installed mod data will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management -> Export Data]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
+  "clear_warning.description.log": "f%The log/ directory stores all application and script logs.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all historical logs will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
+  "clear_warning.description.mod": "f%The mod/ directory stores all installed mods.\nClearing this directory will permanently remove all contents. Missing files and directories will be recreated automatically, but all installed mod data will be lost.\nIf you need to proceed, it is recommended to create a backup via <fg:bright_blue>[Settings -> Storage Management]</fg> first.\n<fg:red>This action cannot be undone!</fg>",
   "clear_warning.description.profile": "f%Delete settings, key bindings, continue saves and best scores.\n<fg:red>This action cannot be undone!</fg>",
   "clear_warning.path": "f%Path:",
   "clear_warning.yes": "f%{key:clear_warning.yes.temporary} Clear",
@@ -12,5 +12,7 @@
   "clear_warning.save_failed": "f%Save failed. Check permissions or restore damaged settings and retry.",
   "clear_warning.busy": "f%Data in use. Wait for running tasks to finish and retry.",
   "clear_warning.clear_failed": "f%Cleanup incomplete. Some files may already be deleted. Check the target directory.",
-  "clear_warning.export_failed": "f%Export failed. Check the name, destination and write permissions."
+  "clear_warning.export_failed": "f%Export failed. Check the name, destination and write permissions.",
+  "clear_warning.button.confirm": "f%Confirm Clear",
+  "clear_warning.button.cancel": "f%Cancel"
 }

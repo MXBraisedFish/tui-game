@@ -5,5 +5,13 @@
   "storage_management.export": "f%导出数据",
   "storage_management.action.select": "f%{key:storage_management.focus_up}/{key:storage_management.focus_down} 选择",
   "storage_management.action.confirm": "f%{key:storage_management.confirm} 确认",
-  "storage_management.action.back": "f%{key:storage_management.back} 返回"
+  "storage_management.action.back": "f%{key:storage_management.back} 返回",
+  "storage_management.col.name": "f%目录名称",
+  "storage_management.col.path": "f%目录路径",
+  "storage_management.col.size": "f%占用大小",
+  "storage_management.full_path": "f%完整路径: {value:path}",
+  "storage_management.button.copy": "f%复制路径",
+  "storage_management.button.clear": "f%清理",
+  "storage_management.button.export": "f%导出",
+  "storage_management.button.refresh": "f%刷新占用"
 }

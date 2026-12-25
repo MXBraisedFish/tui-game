@@ -12,10 +12,10 @@
 //! 5. Private helpers.
 //! 6. Tests.
 
-use crate::host_engine::app::host::HostContext;
+use crate::host_engine::app::host::{HostContext, HostEnv};
 use crate::host_engine::services::{
-  ActionMapEntry, PopupService, app_shell::RenderSurface, translate_action_bindings,
-  ui::UiRenderContext,
+  ActionMapEntry, DrawTextParams, PopupService, RichTextParams, TextAlign,
+  app_shell::RenderSurface, translate_action_bindings, ui::UiRenderContext,
 };
 
 /// Borrow the unit's drawing services and render metadata for one callback.
@@ -77,4 +77,50 @@ pub(super) fn join_rich_fragments<'a>(
     joined.push_str(fragment.strip_prefix("f%").unwrap_or(fragment));
   }
   joined
+}
+
+/// Resolve a runtime key in the current language.
+///
+/// # Arguments
+///
+/// * `env` - The unit's read-only view of the host.
+/// * `namespace` - The runtime language file name.
+/// * `key` - The fully qualified translation key.
+pub(super) fn t(env: &HostEnv, namespace: &str, key: &str) -> String {
+  env.i18n.get_runtime_text(namespace, key)
+}
+
+/// Return the effective and default global key names for rich-text hints.
+pub(crate) fn host_key_rich_params(env: &HostEnv) -> RichTextParams {
+  env.host_keys.clone()
+}
+
+/// Center a wrapped panel in the unit's own viewport.
+///
+/// # Arguments
+///
+/// * `ctx` - Current host callback.
+/// * `surface` - Unit-owned destination.
+/// * `draw` - Text and substitutions with the caller's markup policy.
+pub(super) fn render_centered_panel(
+  ctx: &mut HostContext<'_>,
+  surface: &mut RenderSurface<'_>,
+  mut draw: DrawTextParams,
+) {
+  use crate::host_engine::services::{measure_draw_text_size, text_layout::TextWrapMode};
+  let mut render = host_render_context(ctx, surface);
+  let layer = render.ensure_primary_layer(0, true, None);
+  render.clear_primary_layer();
+  if render.viewport.width == 0 || render.viewport.height == 0 {
+    return;
+  }
+  draw.max_width = Some(render.viewport.width);
+  draw.max_height = Some(render.viewport.height);
+  draw.text_direction = render.text_direction;
+  draw.wrap_mode = TextWrapMode::Auto;
+  draw.line_align = TextAlign::Center;
+  let size = measure_draw_text_size(&draw);
+  draw.x = render.center_x(size.width);
+  draw.y = render.middle_y(size.height);
+  render.render.draw_text(render.layers, layer, &draw);
 }

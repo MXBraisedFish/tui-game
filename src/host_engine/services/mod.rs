@@ -42,11 +42,13 @@ pub use animation::{
   AnimationRepeatMode, AnimationRepeatOptions, AnimationService, AnimationSource, AnimationTarget,
   AnimationValue, TweenDefinition,
 };
-pub use app_shell::{ActionTransitionReason, EventEnvelope, InputSubscription, UnitKeyEvent};
+pub use app_shell::{
+  ActionTransitionReason, EventEnvelope, InputSubscription, TriggerRecorder, UnitKeyEvent,
+};
 pub use canvas::CanvasCell;
 pub use compositor::{ComposedCell, ComposedFrame, FrameCompositor};
 pub use effect::EffectService;
-pub use export::{ExportAsyncEvent, ExportService, ExportTask};
+pub use export::{ExportAsyncEvent, ExportFormat, ExportScope, ExportService, ExportTask};
 pub use file::FileEvent;
 pub use i18n::{I18nService, LanguageLoadReport, LanguageRegistryEntry};
 pub use image::{ImageConvertParams, ImageEvent, ImageService};
@@ -81,7 +83,7 @@ pub use storage::{
   ActionKeyMap, BestGameSave, DisplayFpsLimit, DisplayLogoMode, DisplayOrderMode,
   DisplaySettingsProfile, DisplaySourceMode, GamePackageState, GameSaveCapabilities,
   KeyBindingsProfile, PackageDefaultState, PackageStateProfile, ScreensaverPackageState,
-  StorageScan, StorageService, USAGE_PATHS,
+  StorageScan, StorageService, TerminalProfile, USAGE_PATHS,
 };
 pub use tg_service_app_shell as app_shell;
 pub use tg_service_async::{TaskId, next_event_seq};
@@ -92,11 +94,13 @@ pub use {tg_core_frame as frame, tg_core_ui_nav as ui_nav};
 
 pub use tg_service_input_capture::{GlobalHookPolicy, InputCaptureService};
 pub use tg_service_input_method::{ImCapabilityTier, ImPolicy, InputMethodService};
-pub use tg_service_popup::{PopupDismissEvent, PopupRequest, PopupService, PopupSpec};
+pub use tg_service_popup::{PopupDismissEvent, PopupRequest, PopupService, PopupSpec, PopupTone};
 pub use tg_service_rich_text::{
   RichTextParams, RichTextSegment, RichTextService, TerminalColor, TextColor, TextMode, TextStyle,
 };
-pub use tg_service_terminal::{ForegroundFocusState, TerminalService};
+pub use tg_service_terminal::{
+  ForegroundFocusState, KeyboardEnhancementStatus, TerminalCapabilities, TerminalService,
+};
 pub use tg_service_text_layout::{DrawTextParams, TextAlign, TextDirection};
 
 /// Measure localized or formatted text using the same layout rules as rendering.

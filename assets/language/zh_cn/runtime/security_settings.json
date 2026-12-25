@@ -15,5 +15,13 @@
   "security_settings.action.select": "f%{key:security_settings.focus_up}/{key:security_settings.focus_down} 选择",
   "security_settings.action.switch": "f%{key:security_settings.confirm} 切换",
   "security_settings.action.confirm": "f%{key:security_settings.confirm} 确认",
-  "security_settings.action.back": "f%{key:security_settings.back} 返回"
+  "security_settings.action.back": "f%{key:security_settings.back} 返回",
+  "security_settings.confirm.reset_terminal.title": "f%重置终端能力检测",
+  "security_settings.confirm.reset_terminal.description": "f%此操作将清空已保存的终端 Unicode、色彩、鼠标与键盘能力检测结果，下次启动需重新检测。",
+  "security_settings.confirm.disable_mods.title": "f%停用全部模组",
+  "security_settings.confirm.disable_mods.description": "f%此操作将把当前已发现的所有游戏模组与屏保模组设为禁用状态。",
+  "security_settings.confirm.disable_debug.title": "f%关闭全部模组调试",
+  "security_settings.confirm.disable_debug.description": "f%此操作将关闭当前已发现的所有模组的调试模式。",
+  "security_settings.confirm.yes": "f%确认重置",
+  "security_settings.confirm.no": "f%取消"
 }

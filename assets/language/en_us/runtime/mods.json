@@ -4,5 +4,9 @@
   "mods.screensaver": "f%Screensaver Pack",
   "mods.action.select": "f%{key:mods.focus_up}/{key:mods.focus_down} Select",
   "mods.action.confirm": "f%{key:mods.confirm} Confirm",
-  "mods.action.back": "f%{key:mods.back} Back"
+  "mods.action.back": "f%{key:mods.back} Back",
+  "mods.action.switch_tab": "f%[Tab] Switch Tab",
+  "mods.button.toggle_enabled": "f%Toggle Enabled",
+  "mods.button.toggle_debug": "f%Toggle Debug",
+  "mods.button.toggle_view": "f%Toggle View"
 }

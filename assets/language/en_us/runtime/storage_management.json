@@ -5,5 +5,13 @@
   "storage_management.export": "f%Export Data",
   "storage_management.action.select": "f%{key:storage_management.focus_up}/{key:storage_management.focus_down} Select",
   "storage_management.action.confirm": "f%{key:storage_management.confirm} Confirm",
-  "storage_management.action.back": "f%{key:storage_management.back} Back"
+  "storage_management.action.back": "f%{key:storage_management.back} Back",
+  "storage_management.col.name": "f%Directory",
+  "storage_management.col.path": "f%Path",
+  "storage_management.col.size": "f%Size",
+  "storage_management.full_path": "f%Full Path: {value:path}",
+  "storage_management.button.copy": "f%Copy Path",
+  "storage_management.button.clear": "f%Clear",
+  "storage_management.button.export": "f%Export",
+  "storage_management.button.refresh": "f%Refresh"
 }

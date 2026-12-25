@@ -1,5 +1,8 @@
 {
   "toolbar_custom.tip": "f%After enabling the Top Toolbar, use {key:host_key.top_toolbar} to switch to your custom text.\nThis item supports text of any length and f% style tags, but does not support line breaks or replacement tags.\nEnter text to preview the display effect above.",
   "toolbar_custom.placeholder": "f%Enter custom text",
-  "toolbar_custom.action.confirm": "f%[Enter] Confirm"
+  "toolbar_custom.action.confirm": "f%[Enter] Confirm",
+  "toolbar_custom.action.back": "f%[Esc] Cancel & Restore",
+  "toolbar_custom.button.save": "f%Save",
+  "toolbar_custom.button.cancel": "f%Cancel"
 }

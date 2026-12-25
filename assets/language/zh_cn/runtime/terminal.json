@@ -13,5 +13,20 @@
   "terminal.mouse.no": "f%不支持",
   "terminal.action.select": "f%{key:terminal.focus_up}/{key:terminal.focus_down} 选择",
   "terminal.action.confirm": "f%{key:terminal.confirm} 确认",
-  "terminal.action.exit": "f%{key:terminal.exit} 退出"
+  "terminal.action.exit": "f%{key:terminal.exit} 退出",
+  "terminal.keyboard.title": "f%终端键盘与输入能力检测",
+  "terminal.keyboard.tip": "f%请按下任意键盘或鼠标按键测试响应，确认无误后点击下方按钮或按 <fg:bright_cyan>[F10]</fg> 完成。",
+  "terminal.keyboard.status.backend": "f%输入后端: {value:backend}",
+  "terminal.keyboard.status.release": "f%真实松开: {value:state}",
+  "terminal.keyboard.status.repeat": "f%原生连发: {value:state}",
+  "terminal.keyboard.status.modifiers": "f%左右修饰: {value:state}",
+  "terminal.keyboard.status.mouse": "f%鼠标级别: {value:tier}",
+  "terminal.keyboard.status.focus": "f%焦点感知: {value:state}",
+  "terminal.keyboard.status.supported": "f%<fg:bright_green>支持</fg>",
+  "terminal.keyboard.status.unsupported": "f%<fg:bright_yellow>降级</fg>",
+  "terminal.keyboard.fallback.pulse": "f%<fg:bright_yellow>当前终端为脉冲降级模式（不支持检测松开），系统已自动启用兼容降级。</fg>",
+  "terminal.keyboard.panel.keyboard": "f%键盘测试",
+  "terminal.keyboard.panel.mouse": "f%鼠标测试",
+  "terminal.keyboard.confirm": "f%确认完成 (F10)",
+  "terminal.keyboard.action.hint": "f%<fg:bright_cyan>[F10]</fg>/点击按钮 完成  <fg:bright_red>[Esc]</fg> 退出"
 }

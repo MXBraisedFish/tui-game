@@ -2,7 +2,7 @@
 
 use super::page::{host_render_context, register_action_map};
 use crate::host_engine::app::host::{
-  DomainMask, HostCommand, HostContext, HostEnv, HostEvent, on_demand,
+  DomainMask, HostCommand, HostContext, HostEnv, HostEvent, WindowSizeExitMode, on_demand,
 };
 use crate::host_engine::core::{HostFaultDomain, with_fault_domain};
 use crate::host_engine::services::app_shell::{
@@ -38,15 +38,23 @@ pub(crate) struct WindowSizeWarningUnit {
   ui: UiHost,
   width: u64,
   height: u64,
+  mode: WindowSizeExitMode,
 }
 
 impl WindowSizeWarningUnit {
   /// Store the required terminal geometry in columns and rows.
-  pub(crate) fn new(width: u64, height: u64) -> Self {
+  ///
+  /// # Arguments
+  ///
+  /// * `width` - Minimum physical columns.
+  /// * `height` - Minimum physical rows including visible chrome.
+  /// * `mode` - The session that will handle the exit command.
+  pub(crate) fn new(width: u64, height: u64, mode: WindowSizeExitMode) -> Self {
     Self {
       ui: UiHost::new(),
       width,
       height,
+      mode,
     }
   }
 
@@ -75,23 +83,23 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
       UnitEvent::Action(action)
         if action.state == KeyState::Pressed && action.action == EXIT_ACTION =>
       {
-        // TODO(overlay-exit): route Esc to return-to-list vs exit-program based on active session mode once game/screensaver sessions are mounted.
-        ctx.emit_command(HostCommand::Quit);
+        ctx.emit_command(HostCommand::WindowSizeExit);
       }
       UnitEvent::Pointer(pointer)
         if pointer.inside_viewport
           && pointer.event.kind == MouseEventKind::Press
           && pointer.event.button == Some(MouseButton::Right) =>
       {
-        // TODO(overlay-exit): Follow the same session-dependent exit route as Esc for right clicks.
-        ctx.emit_command(HostCommand::Quit);
+        ctx.emit_command(HostCommand::WindowSizeExit);
       }
-      UnitEvent::Custom(HostEvent::WindowSizeRequirement {
+      UnitEvent::Custom(HostEvent::WindowSizeContext {
         required_width,
         required_height,
+        mode,
       }) => {
         self.width = *required_width;
         self.height = *required_height;
+        self.mode = *mode;
         ctx.request_render();
       }
       UnitEvent::Custom(HostEvent::DomainChanged(mask)) if mask.contains(DomainMask::I18N) => {
@@ -119,7 +127,14 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
     let tip = i18n.get_runtime_text("window_size", "window_size.tip");
     let required_prefix = i18n.get_runtime_text("window_size", "window_size.required");
     let current_prefix = i18n.get_runtime_text("window_size", "window_size.current");
-    let hint = i18n.get_runtime_text("window_size", "window_size.action.exit.host");
+    let hint = i18n.get_runtime_text(
+      "window_size",
+      match self.mode {
+        WindowSizeExitMode::Host => "window_size.action.exit.host",
+        WindowSizeExitMode::Game => "window_size.action.exit.game",
+        WindowSizeExitMode::Screensaver => "window_size.action.exit.screensaver",
+      },
+    );
 
     let required_line = format_dimension_line(&required_prefix, self.width, self.height);
     let current_line = format_dimension_line(
@@ -247,7 +262,7 @@ mod tests {
       &mut shell,
       &mut services,
       WindowSizeWarningUnit::spec(regions.global_overlay),
-      WindowSizeWarningUnit::new(95, 24),
+      WindowSizeWarningUnit::new(95, 24, WindowSizeExitMode::Host),
     );
     test(&mut services, &mut shell, unit, now);
     close_scene(&mut shell, &mut services);
@@ -276,9 +291,10 @@ mod tests {
         &[],
         vec![(
           UnitTarget::Unit(unit),
-          HostEvent::WindowSizeRequirement {
+          HostEvent::WindowSizeContext {
             required_width,
             required_height,
+            mode: WindowSizeExitMode::Host,
           },
         )],
         &[],
@@ -306,7 +322,43 @@ mod tests {
   }
 
   #[test]
-  fn escape_action_emits_quit() {
+  fn changing_session_mode_updates_the_localized_exit_action() {
+    use crate::host_engine::services::app_shell::UnitTarget;
+    with_warning(|services, shell, unit, now| {
+      services.env.i18n.load_embedded_fallback();
+      for (mode, hint) in [
+        (WindowSizeExitMode::Game, "Back to Game List"),
+        (WindowSizeExitMode::Screensaver, "Exit Screensaver"),
+        (WindowSizeExitMode::Host, "Quit"),
+      ] {
+        shell.step_tick(
+          now,
+          &mut ShellServices {
+            layout: &mut services.layout,
+            layers: &mut services.layers,
+            actions: &mut services.actions,
+            frames: &mut services.frames,
+          },
+          &mut services.env,
+          &[],
+          vec![(
+            UnitTarget::Unit(unit),
+            HostEvent::WindowSizeContext {
+              required_width: 95,
+              required_height: 24,
+              mode,
+            },
+          )],
+          &[],
+        );
+        let text = crate::host_engine::app::host::tests::rendered_text(services, shell, unit);
+        assert!(text.lines().last().unwrap().contains(hint), "{text}");
+      }
+    });
+  }
+
+  #[test]
+  fn escape_action_requests_window_exit() {
     with_warning(|services, shell, unit, now| {
       services.input.begin_frame();
       services.input.push_funnel_event(Sequenced {
@@ -343,12 +395,14 @@ mod tests {
         vec![],
         &[],
       );
-      assert_eq!(outcome.commands, vec![(unit, HostCommand::Quit)]);
+      assert!(
+        matches!(outcome.commands.as_slice(), [(id,HostCommand::WindowSizeExit)] if *id == unit)
+      );
     });
   }
 
   #[test]
-  fn right_click_inside_viewport_emits_quit_and_left_click_does_not() {
+  fn right_click_inside_viewport_requests_window_exit_and_left_click_does_not() {
     with_warning(|services, shell, unit, now| {
       let left = Sequenced {
         seq: EventSeq(next_event_seq()),
@@ -398,7 +452,9 @@ mod tests {
         vec![],
         &[],
       );
-      assert_eq!(outcome.commands, vec![(unit, HostCommand::Quit)]);
+      assert!(
+        matches!(outcome.commands.as_slice(), [(id,HostCommand::WindowSizeExit)] if *id == unit)
+      );
     });
   }
 
