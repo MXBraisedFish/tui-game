@@ -4,7 +4,9 @@ use tg_core_style::{CanvasCell, TerminalColor, TextColor, TextStyle};
 use tg_service_canvas::CanvasBuffer;
 use tg_service_layer::{LayerBand, LayerGroupId, LayerService};
 use tg_service_render::{BorderStyle, RenderService};
-use tg_service_text_layout::{DrawTextParams, TextMode, layout_text_lines};
+use tg_service_text_layout::{
+  DrawTextParams, TextAlign, TextDirection, TextMode, layout_text_lines,
+};
 
 fn main() {
   let mut layers = LayerService::new();
@@ -126,7 +128,30 @@ fn main() {
   assert_eq!(buffer.get(2, 0).unwrap().text, "L");
   assert_eq!(buffer.get(1, 1).unwrap().text, " ");
   assert_eq!(buffer.get(4, 2).unwrap().text, "┌");
+
+  let mut dir_buffer = CanvasBuffer::new(12, 4);
+  let block = layout_text_lines(&DrawTextParams::new(0, 0, "ABCD\nZ"));
+  assert!(render.draw_layout_lines_to_buffer_with_direction(
+    &mut dir_buffer,
+    1,
+    0,
+    TextAlign::Start,
+    TextDirection::Ltr,
+    &block,
+  ));
+  assert!(render.draw_layout_lines_to_buffer_with_direction(
+    &mut dir_buffer,
+    1,
+    2,
+    TextAlign::Start,
+    TextDirection::Rtl,
+    &block,
+  ));
+  assert_eq!(dir_buffer.get(1, 1).unwrap().text, "Z");
+  assert_eq!(dir_buffer.get(4, 3).unwrap().text, "Z");
+  assert_eq!(dir_buffer.get(1, 3).unwrap().text, " ");
+
   println!(
-    "render ok: text modes, wide cells, transparent backgrounds, shapes, and buffer drawing"
+    "render ok: text modes, wide cells, transparent backgrounds, shapes, buffer drawing, and directional alignment"
   );
 }

@@ -1,8 +1,8 @@
 {
-  "toolbar.system_info.cpu": "<fg:bright_red>CPU</fg> {cpu}",
-  "toolbar.system_info.mem": "<fg:yellow>MEM</fg> {mem}",
-  "toolbar.system_info.net": "<fg:bright_cyan>NET</fg>",
-  "toolbar.system_info.net.upload": "<fg:bright_green>↑</fg> {upload}",
-  "toolbar.system_info.net.download": "<fg:bright_red>↓</fg> {download}",
-  "toolbar.system_info.net.fps":"<fg:bright_magenta>FPS</fg> {fps}"
+  "toolbar.system_info.cpu": "f%<fg:bright_red>CPU</fg> {value:cpu}",
+  "toolbar.system_info.mem": "f%<fg:yellow>MEM</fg> {value:mem}",
+  "toolbar.system_info.net": "f%<fg:bright_cyan>NET</fg>",
+  "toolbar.system_info.net.upload": "f%<fg:bright_green>↑</fg> {value:upload}",
+  "toolbar.system_info.net.download": "f%<fg:bright_red>↓</fg> {value:download}",
+  "toolbar.system_info.fps": "f%<fg:bright_magenta>FPS</fg> {value:fps}"
 }

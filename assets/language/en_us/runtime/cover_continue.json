@@ -1,6 +1,6 @@
 {
-  "cover_continue.title": "Overwrite Save Warning",
+  "cover_continue.title": "f%Overwrite Save Warning",
   "cover_continue.tip": "f%Starting a new game will clear the save data for the current game, {value:continue_game}.\nThe existing save will be overwritten even if the new game does not support saving.",
-  "cover_continue.start": "{key:start} Start New Game",
-  "cover_continue.back": "{key:back} Back to Game List"
+  "cover_continue.start": "f%{key:cover_continue.start} Start New Game",
+  "cover_continue.back": "f%{key:cover_continue.back} Back to Game List"
 }

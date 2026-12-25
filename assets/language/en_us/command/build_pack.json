@@ -15,7 +15,7 @@
   "build_pack.screensaver.name.placeholder": "Screensaver display name",
   "build_pack.final.build": "Build",
   "build_pack.build.success": "Build succeeded. Use cd {namespace} to enter the development directory.",
-  "build_pack.build.faild": "Build failed:\n{error}",
+  "build_pack.build.failed": "Build failed:\n{error}",
   "build_pack.action.submit": "[Enter] Confirm",
   "build_pack.action.back": "[Bksp] Previous",
   "build_pack.action.cancel": "[Esc] Cancel"

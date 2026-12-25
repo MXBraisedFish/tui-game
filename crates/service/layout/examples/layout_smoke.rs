@@ -2,8 +2,8 @@
 
 use tg_core_geometry::{Rect, Size};
 use tg_service_layout::{
-  DockNode, FloatingBase, FloatingPlacement, FloatingRegionSpec, LayoutService, RegionSize,
-  SplitAxis,
+  ALIGN_END, ALIGN_START, DockNode, FloatingBase, FloatingPlacement, FloatingRegionSpec,
+  LayoutService, RegionSize, SplitAxis, TextDirection, resolve_x_for_direction,
 };
 
 fn main() {
@@ -44,6 +44,26 @@ fn main() {
     1,
   );
   assert_eq!((grouped.x, grouped.y), (15, 7));
+  let bounds = Size {
+    width: 20,
+    height: 10,
+  };
+  assert_eq!(
+    resolve_x_for_direction(bounds, ALIGN_START, 4, 1, TextDirection::Ltr),
+    1
+  );
+  assert_eq!(
+    LayoutService::resolve_x_in_direction(bounds, ALIGN_START, 4, 1, TextDirection::Rtl),
+    15
+  );
+  assert_eq!(
+    LayoutService::resolve_x_in_direction(bounds, ALIGN_END, 4, 1, TextDirection::Rtl),
+    1
+  );
+  assert_eq!(
+    layout.resolve_x_with_direction(LayoutService::ALIGN_START, 10, 2, TextDirection::Rtl),
+    78
+  );
   let (body, bar, sidebar, popup) = (
     layout.allocate_viewport(),
     layout.allocate_viewport(),

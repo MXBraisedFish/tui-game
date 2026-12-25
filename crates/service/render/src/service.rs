@@ -1,11 +1,11 @@
 //! Stateless drawing primitives over layer and canvas buffers.
 
 use tg_core_style::{CanvasCell, TextColor, TextStyle};
-use tg_core_unicode::{char_width, grapheme_columns};
+use tg_core_unicode::{char_width, contains_rtl_or_bidi_controls, grapheme_columns};
 use tg_service_canvas::CanvasBuffer;
 use tg_service_layer::{LayerId, LayerService};
 use tg_service_text_layout::{
-  self as text_layout, DrawTextParams, LayoutLine, TextAlign, TextMode,
+  self as text_layout, DrawTextParams, LayoutLine, TextAlign, TextDirection, TextMode,
 };
 
 use super::BorderStyle;
@@ -69,7 +69,7 @@ impl RenderService {
     true
   }
 
-  /// Draw pre-laid-out styled lines into `layer`.
+  /// Draw pre-laid-out styled lines into `layer` using left-to-right logical alignment.
   pub fn draw_layout_lines(
     &mut self,
     layers: &mut LayerService,
@@ -79,10 +79,35 @@ impl RenderService {
     align: TextAlign,
     lines: &[LayoutLine],
   ) -> bool {
+    self.draw_layout_lines_with_direction(layers, layer, x, y, align, TextDirection::Ltr, lines)
+  }
+
+  /// Draw pre-laid-out styled lines into `layer`, resolving logical alignment against `direction`.
+  ///
+  /// # Arguments
+  ///
+  /// * `layers` - Retained layer storage receiving the rendered cells.
+  /// * `layer` - Target layer identifier.
+  /// * `x` - Leftmost column of the text block in layer-local coordinates.
+  /// * `y` - Top row of the text block in layer-local coordinates.
+  /// * `align` - Horizontal alignment within the longest resolved line.
+  /// * `direction` - Writing direction used to resolve [`TextAlign::Start`] and [`TextAlign::End`].
+  /// * `lines` - Pre-laid-out lines to write sequentially from `y`.
+  #[allow(clippy::too_many_arguments)]
+  pub fn draw_layout_lines_with_direction(
+    &mut self,
+    layers: &mut LayerService,
+    layer: LayerId,
+    x: i32,
+    y: i32,
+    align: TextAlign,
+    direction: TextDirection,
+    lines: &[LayoutLine],
+  ) -> bool {
     let Some((buffer, bx, by)) = layers.layer_write_target(layer, x, y) else {
       return false;
     };
-    draw_layout_lines_to(buffer, bx, by, align, lines);
+    draw_layout_lines_to(buffer, bx, by, align.resolve(direction), lines);
     true
   }
 
@@ -215,7 +240,7 @@ impl RenderService {
     true
   }
 
-  /// Draw pre-laid-out lines into a standalone canvas buffer.
+  /// Draw pre-laid-out lines into a standalone canvas buffer using left-to-right logical alignment.
   pub fn draw_layout_lines_to_buffer(
     &mut self,
     buffer: &mut CanvasBuffer,
@@ -224,7 +249,30 @@ impl RenderService {
     align: TextAlign,
     lines: &[LayoutLine],
   ) -> bool {
-    draw_layout_lines_to(buffer, x, y, align, lines);
+    self.draw_layout_lines_to_buffer_with_direction(buffer, x, y, align, TextDirection::Ltr, lines)
+  }
+
+  /// Draw pre-laid-out lines into a standalone canvas buffer, resolving logical alignment against `direction`.
+  ///
+  /// # Arguments
+  ///
+  /// * `buffer` - Standalone canvas buffer receiving the rendered cells.
+  /// * `x` - Leftmost column of the text block.
+  /// * `y` - Top row of the text block.
+  /// * `align` - Horizontal alignment within the longest resolved line.
+  /// * `direction` - Writing direction used to resolve [`TextAlign::Start`] and [`TextAlign::End`].
+  /// * `lines` - Pre-laid-out lines to write sequentially from `y`.
+  #[allow(clippy::too_many_arguments)]
+  pub fn draw_layout_lines_to_buffer_with_direction(
+    &mut self,
+    buffer: &mut CanvasBuffer,
+    x: i32,
+    y: i32,
+    align: TextAlign,
+    direction: TextDirection,
+    lines: &[LayoutLine],
+  ) -> bool {
+    draw_layout_lines_to(buffer, x, y, align.resolve(direction), lines);
     true
   }
 
@@ -289,6 +337,7 @@ impl RenderService {
 }
 
 fn draw_text_params_to(buffer: &mut CanvasBuffer, x: i32, y: i32, params: &DrawTextParams) {
+  let resolved_align = params.line_align.resolve(params.text_direction);
   if params.params.is_none()
     && matches!(
       params.text_mode,
@@ -298,7 +347,9 @@ fn draw_text_params_to(buffer: &mut CanvasBuffer, x: i32, y: i32, params: &DrawT
     )
     && params.max_width.is_none()
     && params.max_height.is_none()
-    && params.line_align == TextAlign::Left
+    && resolved_align == TextAlign::Left
+    && params.text_direction == TextDirection::Ltr
+    && !contains_rtl_or_bidi_controls(&params.text)
     && !params.text.contains('\r')
   {
     let style = params.text_style();
@@ -315,12 +366,12 @@ fn draw_text_params_to(buffer: &mut CanvasBuffer, x: i32, y: i32, params: &DrawT
       styled_text_to(buffer, x, y, &params.text, style);
     } else {
       let lines = text_layout::layout_text_lines(params);
-      draw_layout_lines_to(buffer, x, y, params.line_align, &lines);
+      draw_layout_lines_to(buffer, x, y, resolved_align, &lines);
     }
     return;
   }
   let lines = text_layout::layout_text_lines(params);
-  draw_layout_lines_to(buffer, x, y, params.line_align, &lines);
+  draw_layout_lines_to(buffer, x, y, resolved_align, &lines);
 }
 
 fn styled_text_to(buffer: &mut CanvasBuffer, x: i32, y: i32, text: &str, style: TextStyle) {
@@ -408,9 +459,9 @@ fn draw_layout_lines_to(
     }
     let line_width = i32::try_from(line.width).unwrap_or(i32::MAX);
     let offset = match align {
-      TextAlign::Left => 0,
+      TextAlign::Left | TextAlign::Start => 0,
       TextAlign::Center => block_width.saturating_sub(line_width) / 2,
-      TextAlign::Right => block_width.saturating_sub(line_width),
+      TextAlign::Right | TextAlign::End => block_width.saturating_sub(line_width),
     };
     write_grapheme_run(
       buffer,
@@ -765,5 +816,84 @@ mod tests {
     assert_eq!(layers.layer_cell(layer, 2, 1).unwrap().text, "A");
     layers.set_layer_visible(layer, false);
     assert!(!render.draw_styled_text(&mut layers, layer, 2, 1, "B", TextStyle::default()));
+  }
+
+  #[test]
+  fn logical_alignment_and_rtl_text_resolve_cells_by_direction() {
+    let (mut layers, layer) = layers();
+    let mut render = RenderService::new();
+
+    let ltr_start = DrawTextParams {
+      x: 1,
+      y: 0,
+      text: "ABCD\nX".into(),
+      line_align: TextAlign::Start,
+      text_direction: TextDirection::Ltr,
+      ..Default::default()
+    };
+    assert!(render.draw_text(&mut layers, layer, &ltr_start));
+    assert_eq!(layers.layer_cell(layer, 1, 1).unwrap().text, "X");
+    assert_eq!(layers.layer_cell(layer, 4, 1).unwrap().text, " ");
+
+    let rtl_start = DrawTextParams {
+      x: 1,
+      y: 2,
+      text: "ABCD\nX".into(),
+      line_align: TextAlign::Start,
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    };
+    assert!(render.draw_text(&mut layers, layer, &rtl_start));
+    assert_eq!(layers.layer_cell(layer, 1, 3).unwrap().text, " ");
+    assert_eq!(layers.layer_cell(layer, 4, 3).unwrap().text, "X");
+
+    let rtl_word = DrawTextParams {
+      x: 6,
+      y: 0,
+      text: "مرحبا".into(),
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    };
+    assert!(render.draw_text(&mut layers, layer, &rtl_word));
+    let rendered: String = (6..11)
+      .map(|col| layers.layer_cell(layer, col, 0).unwrap().text.as_str())
+      .collect();
+    assert_eq!(rendered, "ابحرم");
+
+    let lines = text_layout::layout_text_lines(&DrawTextParams::new(0, 0, "ABCD\nY"));
+    assert!(render.draw_layout_lines_with_direction(
+      &mut layers,
+      layer,
+      6,
+      2,
+      TextAlign::End,
+      TextDirection::Rtl,
+      &lines,
+    ));
+    assert_eq!(layers.layer_cell(layer, 6, 3).unwrap().text, "Y");
+    assert_eq!(layers.layer_cell(layer, 9, 3).unwrap().text, " ");
+
+    let mut buffer = CanvasBuffer::new(10, 4);
+    assert!(render.draw_layout_lines_to_buffer_with_direction(
+      &mut buffer,
+      2,
+      0,
+      TextAlign::End,
+      TextDirection::Ltr,
+      &lines,
+    ));
+    assert_eq!(buffer.get(5, 1).unwrap().text, "Y");
+    assert_eq!(buffer.get(2, 1).unwrap().text, " ");
+
+    assert!(render.draw_layout_lines_to_buffer_with_direction(
+      &mut buffer,
+      2,
+      2,
+      TextAlign::Start,
+      TextDirection::Rtl,
+      &lines,
+    ));
+    assert_eq!(buffer.get(5, 3).unwrap().text, "Y");
+    assert_eq!(buffer.get(2, 3).unwrap().text, " ");
   }
 }

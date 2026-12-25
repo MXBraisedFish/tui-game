@@ -47,6 +47,7 @@ pub(super) fn host_render_context_with_popup<'a>(
     band,
     viewport,
     frame_number,
+    text_direction: env.i18n.text_direction(),
   };
   (render, &env.popup)
 }
@@ -58,4 +59,22 @@ pub(super) fn host_render_context_with_popup<'a>(
 /// Panic if the built-in map contains an invalid action or trigger binding.
 pub(super) fn register_action_map(ctx: &mut HostContext<'_>, entries: &[ActionMapEntry]) {
   ctx.set_actions(translate_action_bindings(entries).expect("valid built-in page action map"));
+}
+
+/// Strip optional `f%` rich-text prefixes from localized fragments and join them with `separator`.
+///
+/// Use with [`TextMode::Rich`](crate::host_engine::services::TextMode::Rich) when composing
+/// multiple localized entries onto a single line so literal `f%` markers never leak.
+pub(super) fn join_rich_fragments<'a>(
+  fragments: impl IntoIterator<Item = &'a str>,
+  separator: &str,
+) -> String {
+  let mut joined = String::new();
+  for (index, fragment) in fragments.into_iter().enumerate() {
+    if index > 0 {
+      joined.push_str(separator);
+    }
+    joined.push_str(fragment.strip_prefix("f%").unwrap_or(fragment));
+  }
+  joined
 }

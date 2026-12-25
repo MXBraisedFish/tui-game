@@ -4,14 +4,16 @@ use std::time::Duration;
 
 use sysinfo::{Networks, System};
 
-use crate::host_engine::app::host::{HostCommand, HostContext, HostEnv, HostEvent};
+use super::page::join_rich_fragments;
+use crate::host_engine::app::host::{DomainMask, HostCommand, HostContext, HostEnv, HostEvent};
 use crate::host_engine::core::{HostFaultDomain, with_fault_domain};
 use crate::host_engine::services::app_shell::{
   AppUnit, CursorAnchor, FixedRate, OcclusionPolicy, OcclusionScope, RenderSurface,
   SessionTimingPolicy, TargetFps, UnitEvent, UnitSpec,
 };
 use crate::host_engine::services::{
-  DrawTextParams, LayerBand, LayoutService, Size, ViewportId, measure_text_width,
+  DrawTextParams, LayerBand, LayoutService, RichTextParams, Size, TextMode, ViewportId,
+  measure_draw_text_width,
 };
 use crate::host_engine::services::{EventEnvelope, InputSubscription};
 
@@ -92,7 +94,7 @@ impl TopBarUnit {
       )
   }
 
-  fn format_system_info(&self, env: &HostEnv) -> String {
+  fn system_info_draw_params(&self, env: &HostEnv, max_width: u16) -> DrawTextParams {
     let cpu = percent_field(self.snapshot.cpu);
     let memory = percent_field(self.snapshot.memory);
     let upload = rate_field(self.snapshot.upload);
@@ -104,21 +106,58 @@ impl TopBarUnit {
     };
     let fps = format!("{:<6.1}", shown_fps.clamp(0.0, 9999.9));
 
-    let cpu_text = toolbar_value(env, "toolbar.system_info.cpu", "{cpu}", &cpu);
-    let memory_text = toolbar_value(env, "toolbar.system_info.mem", "{mem}", &memory);
-    let net_label = env
-      .i18n
-      .get_runtime_text("toolbar", "toolbar.system_info.net");
-    let upload_text = toolbar_value(env, "toolbar.system_info.net.upload", "{upload}", &upload);
-    let download_text = toolbar_value(
-      env,
+    let [
+      cpu_frag,
+      mem_frag,
+      net_frag,
+      upload_frag,
+      download_frag,
+      fps_frag,
+    ] = [
+      "toolbar.system_info.cpu",
+      "toolbar.system_info.mem",
+      "toolbar.system_info.net",
+      "toolbar.system_info.net.upload",
       "toolbar.system_info.net.download",
-      "{download}",
-      &download,
-    );
-    let fps_text = toolbar_value(env, "toolbar.system_info.net.fps", "{fps}", &fps);
+      "toolbar.system_info.fps",
+    ]
+    .map(|key| env.i18n.get_runtime_text("toolbar", key));
 
-    format!("f%{cpu_text}  {memory_text}  {net_label} {upload_text} {download_text}  {fps_text}")
+    let net_group = join_rich_fragments(
+      [
+        net_frag.as_str(),
+        upload_frag.as_str(),
+        download_frag.as_str(),
+      ],
+      " ",
+    );
+    let text = join_rich_fragments(
+      [
+        cpu_frag.as_str(),
+        mem_frag.as_str(),
+        net_group.as_str(),
+        fps_frag.as_str(),
+      ],
+      "  ",
+    );
+
+    let mut params = RichTextParams::default();
+    params.values.insert("cpu".into(), cpu);
+    params.values.insert("mem".into(), memory);
+    params.values.insert("upload".into(), upload);
+    params.values.insert("download".into(), download);
+    params.values.insert("fps".into(), fps);
+
+    DrawTextParams {
+      x: 0,
+      y: 0,
+      text,
+      text_mode: TextMode::Rich,
+      params: Some(params),
+      text_direction: env.i18n.text_direction(),
+      max_width: Some(max_width),
+      ..Default::default()
+    }
   }
 }
 
@@ -131,6 +170,11 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for TopBarUnit {
     match &event.payload {
       UnitEvent::Custom(HostEvent::TopBarCycleRequested) => {
         self.view = self.view.next();
+        ctx.request_render();
+      }
+      UnitEvent::Custom(HostEvent::DomainChanged(mask))
+        if mask.contains(DomainMask::I18N) || mask.contains(DomainMask::DISPLAY) =>
+      {
         ctx.request_render();
       }
       UnitEvent::Custom(HostEvent::TopBarVisibilityChanged(true))
@@ -191,14 +235,22 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for TopBarUnit {
       return None;
     }
 
-    let line = match self.view {
-      TopBarView::SystemInfo => self.format_system_info(ctx.env()),
-      TopBarView::Custom => ctx
-        .env()
-        .storage
-        .display_settings_profile()
-        .top_toolbar_custom_text
-        .clone(),
+    let mut draw = match self.view {
+      TopBarView::SystemInfo => self.system_info_draw_params(ctx.env(), viewport.width),
+      TopBarView::Custom => DrawTextParams {
+        x: 0,
+        y: 0,
+        text: ctx
+          .env()
+          .storage
+          .display_settings_profile()
+          .top_toolbar_custom_text
+          .clone(),
+        text_mode: TextMode::Auto,
+        text_direction: ctx.env().i18n.text_direction(),
+        max_width: Some(viewport.width),
+        ..Default::default()
+      },
     };
 
     with_fault_domain(HostFaultDomain::TerminalRender, || {
@@ -212,19 +264,10 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for TopBarUnit {
         width: viewport.width,
         height: viewport.height,
       };
-      let width = measure_text_width(&line, None).min(viewport.width);
-      let x = LayoutService::resolve_x_in(bounds, LayoutService::ALIGN_CENTER, width, 0);
-      renderer.draw_text(
-        layers,
-        layer,
-        &DrawTextParams {
-          x,
-          y: 0,
-          text: line,
-          max_width: Some(width),
-          ..Default::default()
-        },
-      );
+      let width = measure_draw_text_width(&draw).min(viewport.width);
+      draw.x = LayoutService::resolve_x_in(bounds, LayoutService::ALIGN_CENTER, width, 0);
+      draw.max_width = Some(width);
+      renderer.draw_text(layers, layer, &draw);
 
       if viewport.height >= 2 {
         renderer.draw_text(
@@ -242,13 +285,6 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for TopBarUnit {
     });
     None
   }
-}
-
-fn toolbar_value(env: &HostEnv, key: &str, placeholder: &str, value: &str) -> String {
-  env
-    .i18n
-    .get_runtime_text("toolbar", key)
-    .replace(placeholder, value)
 }
 
 fn smooth(current: f32, sample: f32, initialized: bool) -> f32 {
@@ -445,5 +481,49 @@ mod tests {
     assert_eq!(byte_rate(1536.0), "1.5KB/s");
     assert_eq!(percent_field(80.7), "80.7% ");
     assert_eq!(rate_field(1536.0), "1.5KB/s   ");
+  }
+
+  #[test]
+  fn system_info_renders_localized_metrics_without_prefix_or_placeholder_leaks() {
+    with_top_bar(|services, shell, unit, now| {
+      services.env.i18n.load_embedded_fallback();
+      assert!(step_top_bar(services, shell, now, vec![]).should_present);
+      let rows = rendered_rows(services, shell, unit);
+      for token in ["CPU", "MEM", "NET", "FPS"] {
+        assert!(rows[0].contains(token), "missing {token} in {:?}", rows[0]);
+      }
+      assert!(!rows[0].contains("f%"), "literal f% leaked: {:?}", rows[0]);
+      assert!(
+        !rows[0].contains("{value:"),
+        "unresolved placeholder leaked: {:?}",
+        rows[0]
+      );
+
+      // DomainChanged(I18N) and DomainChanged(DISPLAY) both schedule a redraw.
+      assert!(
+        step_top_bar(
+          services,
+          shell,
+          now + Duration::from_millis(100),
+          vec![(
+            UnitTarget::Broadcast,
+            HostEvent::DomainChanged(DomainMask::I18N),
+          )],
+        )
+        .should_present
+      );
+      assert!(
+        step_top_bar(
+          services,
+          shell,
+          now + Duration::from_millis(200),
+          vec![(
+            UnitTarget::Broadcast,
+            HostEvent::DomainChanged(DomainMask::DISPLAY),
+          )],
+        )
+        .should_present
+      );
+    });
   }
 }

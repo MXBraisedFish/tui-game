@@ -241,10 +241,15 @@ pub(super) fn cursor_from_point(state: &TextInputState, x: u16, y: u16) -> (usiz
   let offset_x = if state.mode == TextInputMode::SingleLine {
     0
   } else {
-    match hit.text_align {
-      super::types::TextAlign::Left => 0,
+    match hit
+      .text_align
+      .resolve(tg_service_text_layout::TextDirection::Ltr)
+    {
+      super::types::TextAlign::Left | super::types::TextAlign::Start => 0,
       super::types::TextAlign::Center => (hit.max_line_width.saturating_sub(line_width)) / 2,
-      super::types::TextAlign::Right => hit.max_line_width.saturating_sub(line_width),
+      super::types::TextAlign::Right | super::types::TextAlign::End => {
+        hit.max_line_width.saturating_sub(line_width)
+      }
     }
   };
   let local_x = (i32::from(x) - hit.content_origin.0 - i32::from(offset_x)).max(0) as usize;

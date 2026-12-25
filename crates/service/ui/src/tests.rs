@@ -26,6 +26,10 @@ fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect {
 }
 
 fn with_context(test: impl FnOnce(&mut UiRenderContext<'_>)) {
+  with_direction_context(TextDirection::Ltr, test);
+}
+
+fn with_direction_context(direction: TextDirection, test: impl FnOnce(&mut UiRenderContext<'_>)) {
   let mut layout = LayoutService::new();
   layout.resize_physical(40, 20);
   let mut layers = LayerService::new();
@@ -40,6 +44,7 @@ fn with_context(test: impl FnOnce(&mut UiRenderContext<'_>)) {
     band: LayerBand::Session,
     viewport: VIEWPORT,
     frame_number: 7,
+    text_direction: direction,
   });
 }
 
@@ -148,7 +153,7 @@ fn menu_preserves_a_reordered_label_and_prefers_the_existing_duplicate_slot() {
 }
 
 #[test]
-fn renders_literal_unicode_selected_styles_and_registers_only_enabled_rows() {
+fn renders_auto_rich_and_literal_unicode_rows_and_registers_only_enabled_rows() {
   with_context(|ctx| {
     let mut host = UiHost::new();
     let override_color = TextColor::Terminal(TerminalColor::Magenta);
@@ -156,9 +161,10 @@ fn renders_literal_unicode_selected_styles_and_registers_only_enabled_rows() {
     let menu = MenuList::new(
       &mut host,
       vec![
-        MenuListItem::new("界").with_selected_fg(override_color),
-        MenuListItem::new("Locked").with_enabled(false),
-        MenuListItem::new("f%<bold>Z"),
+        MenuListItem::new("f%界").with_selected_fg(override_color),
+        MenuListItem::new("f%Locked").with_enabled(false),
+        MenuListItem::new("f%<fg:green><b>Z</b></fg>"),
+        MenuListItem::new("<tag>"),
       ],
       MenuListStyle {
         row_gap: 1,
@@ -172,7 +178,12 @@ fn renders_literal_unicode_selected_styles_and_registers_only_enabled_rows() {
     assert!(host.end_render(EventSeq(1), 7).is_empty());
     assert_eq!(
       rows,
-      vec![rect(7, 1, 6, 1), rect(7, 3, 6, 1), rect(5, 5, 9, 1)]
+      vec![
+        rect(7, 1, 6, 1),
+        rect(7, 3, 6, 1),
+        rect(9, 5, 1, 1),
+        rect(7, 7, 5, 1),
+      ]
     );
     assert_eq!(ctx.layers.layer_cell(primary, 7, 1).unwrap().text, "❯");
     assert_eq!(ctx.layers.layer_cell(primary, 9, 1).unwrap().text, "界");
@@ -205,11 +216,21 @@ fn renders_literal_unicode_selected_styles_and_registers_only_enabled_rows() {
         b: 83
       })
     );
-    assert_eq!(ctx.layers.layer_cell(primary, 5, 5).unwrap().text, "f");
+    let rich_cell = ctx.layers.layer_cell(primary, 9, 5).unwrap();
+    assert_eq!(rich_cell.text, "Z");
+    assert!(rich_cell.style.bold);
+    assert_eq!(
+      rich_cell.style.foreground,
+      Some(TextColor::Terminal(TerminalColor::Green))
+    );
+    let plain_tag: String = (7..12)
+      .map(|x| ctx.layers.layer_cell(primary, x, 7).unwrap().text.as_str())
+      .collect();
+    assert_eq!(plain_tag, "<tag>");
     assert_eq!(
       ctx
         .layers
-        .layer_cell(primary, 5, 5)
+        .layer_cell(primary, 7, 7)
         .unwrap()
         .style
         .foreground,
@@ -227,6 +248,93 @@ fn renders_literal_unicode_selected_styles_and_registers_only_enabled_rows() {
         .registered_rect(menu.hit_area_id(1).unwrap()),
       None
     );
+    assert_eq!(
+      host
+        .hit_areas()
+        .registered_rect(menu.hit_area_id(2).unwrap()),
+      Some(rect(17, 8, 1, 1))
+    );
+  });
+}
+
+#[test]
+fn rtl_menu_mirrors_affixes_reorders_label_and_resolves_logical_alignment() {
+  with_direction_context(TextDirection::Rtl, |ctx| {
+    let mut host = UiHost::new();
+    let mut menu = MenuList::new(
+      &mut host,
+      vec![
+        MenuListItem::new("f%<fg:yellow>مرحبا</fg>"),
+        MenuListItem::new("f%<tag>"),
+      ],
+      MenuListStyle {
+        selected_prefix: "[> ".into(),
+        selected_suffix: " <]".into(),
+        align: MenuListAlign::Start,
+        ..MenuListStyle::default()
+      },
+    );
+    let primary = ctx.ensure_primary_layer(0, true, None);
+    host.begin_render();
+    let rows = menu.render(&mut host, ctx, primary, 2, 1);
+    assert!(host.end_render(EventSeq(1), 7).is_empty());
+    // Selected row: "[> " (3) + "ابحرم" (5) + " <]" (3) = width 11, RTL Start inset 2 => x = 20 - 11 - 2 = 7.
+    assert_eq!(rows[0], rect(7, 1, 11, 1));
+    let rendered: String = (7..18)
+      .map(|x| ctx.layers.layer_cell(primary, x, 1).unwrap().text.as_str())
+      .collect();
+    assert_eq!(rendered, "[> ابحرم <]");
+    assert_eq!(
+      ctx
+        .layers
+        .layer_cell(primary, 10, 1)
+        .unwrap()
+        .style
+        .foreground,
+      Some(TextColor::Terminal(TerminalColor::Yellow))
+    );
+    assert_eq!(
+      ctx
+        .layers
+        .layer_cell(primary, 7, 1)
+        .unwrap()
+        .style
+        .foreground,
+      Some(TextColor::Terminal(TerminalColor::BrightCyan))
+    );
+
+    // Switch alignment to End in RTL -> aligns to physical left edge inset by origin_x = 2.
+    menu = MenuList::new(
+      &mut host,
+      vec![MenuListItem::new("f%مرحبا")],
+      MenuListStyle {
+        selected_prefix: "> ".into(),
+        selected_suffix: String::new(),
+        align: MenuListAlign::End,
+        ..MenuListStyle::default()
+      },
+    );
+    ctx.clear_primary_layer();
+    host.begin_render();
+    let end_rows = menu.render(&mut host, ctx, primary, 2, 3);
+    assert!(host.end_render(EventSeq(2), 7).is_empty());
+    assert_eq!(end_rows[0], rect(2, 3, 7, 1));
+    let end_rendered: String = (2..9)
+      .map(|x| ctx.layers.layer_cell(primary, x, 3).unwrap().text.as_str())
+      .collect();
+    assert_eq!(end_rendered, "ابحرم <");
+  });
+}
+
+#[test]
+fn render_context_resolve_x_respects_writing_direction() {
+  with_direction_context(TextDirection::Ltr, |ctx| {
+    assert_eq!(ctx.resolve_x(LayoutService::ALIGN_START, 4, 2), 2);
+    assert_eq!(ctx.resolve_x(LayoutService::ALIGN_END, 4, 2), 14);
+  });
+  with_direction_context(TextDirection::Rtl, |ctx| {
+    assert_eq!(ctx.resolve_x(LayoutService::ALIGN_START, 4, 2), 14);
+    assert_eq!(ctx.resolve_x(LayoutService::ALIGN_END, 4, 2), 2);
   });
 }
 

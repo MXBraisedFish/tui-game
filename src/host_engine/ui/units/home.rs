@@ -2,7 +2,9 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::host_engine::app::host::{HostCommand, HostContext, HostEnv, HostEvent, on_demand};
+use crate::host_engine::app::host::{
+  DomainMask, HostCommand, HostContext, HostEnv, HostEvent, on_demand,
+};
 use crate::host_engine::core::{HostFaultDomain, with_fault_domain};
 use crate::host_engine::services::app_shell::{
   AppUnit, CursorAnchor, FixedRate, NavRepeater, OcclusionPolicy, OcclusionScope, RenderSurface,
@@ -18,11 +20,11 @@ use crate::host_engine::services::{
 };
 
 use super::home_logo::{HomeLogoRenderer, dynamic_mode_for_cursor};
-use super::page::{host_render_context, register_action_map};
+use super::page::{host_render_context, join_rich_fragments, register_action_map};
 
 const MENU_LABELS: [&str; 5] = [
   "home.game_list",
-  "home.countinue",
+  "home.continue",
   "home.settings",
   "home.about",
   "home.exit",
@@ -90,6 +92,7 @@ pub(crate) struct HomeUnit {
   repeater: NavRepeater<NavDirection>,
   repeat_armed: bool,
   continue_game_placeholder: Option<String>,
+  seen_i18n_rev: u64,
   version: DrawTextParams,
   action_hint: DrawTextParams,
 }
@@ -108,6 +111,7 @@ impl HomeUnit {
       repeater: NavRepeater::new(REPEAT_INITIAL_DELAY, REPEAT_INTERVAL),
       repeat_armed: false,
       continue_game_placeholder: None,
+      seen_i18n_rev: 0,
       version,
       action_hint: DrawTextParams::default(),
     }
@@ -119,6 +123,7 @@ impl HomeUnit {
       .with_occlusion(OcclusionPolicy::Transparent)
       .with_occlusion_scope(OcclusionScope::Region(region))
       .with_timing(on_demand())
+      .with_ime_lock(true)
   }
 }
 
@@ -145,12 +150,7 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
     self.logo = Some(logo);
 
     self.continue_game_placeholder = continue_game_placeholder();
-    let mut items =
-      MENU_LABELS.map(|key| MenuListItem::new(env.i18n.get_runtime_text("home", key)));
-    items[CONTINUE_GAME].enabled = self.continue_game_placeholder.is_some();
-    items[EXIT].selected_fg = Some(TextColor::Terminal(TerminalColor::BrightRed));
-    self.menu.set_items(&mut self.ui, Vec::from(items));
-    self.action_hint = action_hint(env, &actions);
+    self.sync_localized_content(env);
 
     ctx.set_target_fps(target);
     ctx.request_render();
@@ -203,7 +203,16 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
       | UnitEvent::Window(WindowEvent::FocusChanged { focused: false }) => {
         self.cancel_interactions(ctx, event.sequence, event.frame);
       }
-      UnitEvent::ViewportChanged { .. } | UnitEvent::RouteActiveChanged { active: true } => {
+      UnitEvent::Custom(HostEvent::DomainChanged(mask)) if mask.contains(DomainMask::I18N) => {
+        if self.sync_localized_content(ctx.env()) {
+          ctx.request_render();
+        }
+      }
+      UnitEvent::RouteActiveChanged { active: true } => {
+        self.sync_localized_content(ctx.env());
+        ctx.request_render();
+      }
+      UnitEvent::ViewportChanged { .. } => {
         ctx.request_render();
       }
       _ => {}
@@ -267,6 +276,7 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
         .menu
         .render(&mut self.ui, &mut render, layer, 0, menu_y);
       draw_centered(&mut render, layer, &mut self.version, version_y);
+      self.action_hint.text_direction = render.text_direction;
       draw_centered(&mut render, layer, &mut self.action_hint, version_y + 2);
       self
         .ui
@@ -344,6 +354,22 @@ impl HomeUnit {
     self.stop_repeat(ctx);
     self.ui.cancel_interactions(seq, frame);
   }
+
+  fn sync_localized_content(&mut self, env: &HostEnv) -> bool {
+    let revision = env.i18n.revision();
+    if !self.menu.items().is_empty() && self.seen_i18n_rev == revision {
+      return false;
+    }
+    self.seen_i18n_rev = revision;
+    let actions = Self::action_map();
+    let mut items =
+      MENU_LABELS.map(|key| MenuListItem::new(env.i18n.get_runtime_text("home", key)));
+    items[CONTINUE_GAME].enabled = self.continue_game_placeholder.is_some();
+    items[EXIT].selected_fg = Some(TextColor::Terminal(TerminalColor::BrightRed));
+    self.menu.set_items(&mut self.ui, Vec::from(items));
+    self.action_hint = action_hint(env, &actions);
+    true
+  }
 }
 
 fn continue_game_placeholder() -> Option<String> {
@@ -379,8 +405,10 @@ fn action_hint(env: &HostEnv, actions: &[ActionMapEntry]) -> DrawTextParams {
     "home.action.confirm",
   ]
   .map(|key| env.i18n.get_runtime_text("home", key));
-  let mut hint = DrawTextParams::new(0, 0, format!("{focus}  {select}  {confirm}"));
+  let text = join_rich_fragments([focus.as_str(), select.as_str(), confirm.as_str()], "  ");
+  let mut hint = DrawTextParams::new(0, 0, text);
   hint.text_mode = TextMode::Rich;
+  hint.text_direction = env.i18n.text_direction();
   hint.fg = Some(VERSION_COLOR);
   hint.params = Some(RichTextParams::from_action_map(actions, "home."));
   hint
@@ -962,6 +990,145 @@ mod tests {
             .target_fps,
           TargetFps::limited(60).unwrap()
         );
+      },
+    );
+  }
+
+  #[test]
+  fn home_spec_enables_ime_lock_and_renders_without_rich_prefix_leaks() {
+    let spec = HomeUnit::spec(ViewportId(1));
+    assert!(spec.input.ime_lock);
+
+    with_home(
+      DisplayLogoMode::Classic,
+      |_, _| {},
+      |services, _, shell, home, now| {
+        let outcome = step(services, shell, now, &[]);
+        assert!(outcome.ime_locked);
+        let screen = rendered_rows(services, shell, home).join("\n");
+        for expected in ["Start Game", "Continue", "Settings", "About", "Quit"] {
+          assert!(screen.contains(expected), "missing {expected}");
+        }
+        assert!(!screen.contains("f%"), "literal f% leaked:\n{screen}");
+      },
+    );
+  }
+
+  #[test]
+  fn parked_home_refreshes_translations_on_route_return_and_domain_change() {
+    use crate::host_engine::services::app_shell::UnitTarget;
+    use std::collections::HashMap;
+
+    struct SubPage;
+    impl AppUnit<HostEnv, HostEvent, HostCommand> for SubPage {}
+
+    with_home(
+      DisplayLogoMode::Classic,
+      |_, _| {},
+      |services, regions, _shell, _home, now| {
+        // Re-mount HomeUnit via push_route so route parking/return can be exercised.
+        let mut route_shell = HostShell::new();
+        let mut parts = ShellServices {
+          layout: &mut services.layout,
+          layers: &mut services.layers,
+          actions: &mut services.actions,
+          frames: &mut services.frames,
+        };
+        let parked_home = route_shell.push_route(
+          regions.main_slot,
+          HomeUnit::spec(regions.main_slot),
+          HomeUnit::new(),
+          &mut parts,
+          &mut services.env,
+        );
+        step(services, &mut route_shell, now, &[]);
+        assert!(
+          rendered_rows(services, &route_shell, parked_home)
+            .join("\n")
+            .contains("Start Game")
+        );
+
+        let mut parts = ShellServices {
+          layout: &mut services.layout,
+          layers: &mut services.layers,
+          actions: &mut services.actions,
+          frames: &mut services.frames,
+        };
+        route_shell.push_route(
+          regions.main_slot,
+          UnitSpec::new("sub", regions.main_slot, LayerBand::Session, 100).with_timing(on_demand()),
+          SubPage,
+          &mut parts,
+          &mut services.env,
+        );
+
+        // Mutate runtime language while HomeUnit is parked.
+        services.env.i18n.insert_runtime_namespace(
+          "home",
+          HashMap::from([
+            ("home.game_list".into(), "f%开始游戏".into()),
+            ("home.continue".into(), "f%继续游戏".into()),
+            ("home.settings".into(), "f%设置".into()),
+            ("home.about".into(), "f%关于".into()),
+            ("home.exit".into(), "f%退出".into()),
+            (
+              "home.action.focus".into(),
+              "f%{key:home.focus_start_game} 聚焦".into(),
+            ),
+            (
+              "home.action.select".into(),
+              "f%{key:home.focus_up} 选择".into(),
+            ),
+            (
+              "home.action.confirm".into(),
+              "f%{key:home.confirm} 确认".into(),
+            ),
+          ]),
+        );
+        services.env.i18n.set_current_language("zh_cn");
+
+        // Returning to the parked route refreshes menus and action hints without f% leaks.
+        let mut parts = ShellServices {
+          layout: &mut services.layout,
+          layers: &mut services.layers,
+          actions: &mut services.actions,
+          frames: &mut services.frames,
+        };
+        route_shell.pop_route(regions.main_slot, &mut parts, &mut services.env);
+        step(
+          services,
+          &mut route_shell,
+          now + Duration::from_millis(20),
+          &[],
+        );
+        let zh_screen = rendered_rows(services, &route_shell, parked_home).join("\n");
+        assert!(zh_screen.contains("开始游戏"));
+        assert!(zh_screen.contains("继续游戏"));
+        assert!(zh_screen.contains("确认"));
+        assert!(!zh_screen.contains("f%"));
+
+        // Live DomainChanged(I18N) updates active HomeUnit immediately as well.
+        services.env.i18n.load_embedded_fallback();
+        route_shell.step_tick(
+          now + Duration::from_millis(40),
+          &mut ShellServices {
+            layout: &mut services.layout,
+            layers: &mut services.layers,
+            actions: &mut services.actions,
+            frames: &mut services.frames,
+          },
+          &mut services.env,
+          &[],
+          vec![(
+            UnitTarget::Broadcast,
+            HostEvent::DomainChanged(DomainMask::I18N),
+          )],
+          &[],
+        );
+        let en_screen = rendered_rows(services, &route_shell, parked_home).join("\n");
+        assert!(en_screen.contains("Start Game"));
+        assert!(!en_screen.contains("f%"));
+        close_scene(&mut route_shell, services);
       },
     );
   }

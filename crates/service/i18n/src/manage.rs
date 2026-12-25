@@ -1,6 +1,10 @@
 //! Language availability checks and updates to translated log labels.
 
-use super::{I18nService, LanguageInfo, load_language_registry};
+use super::embedded::EMBEDDED_LANGUAGE;
+use super::namespaces::RUNTIME_NAMESPACES;
+use super::registry::valid_language_code;
+use super::runtime::read_namespace;
+use super::{I18nService, LanguageInfo, embedded_namespace, load_language_registry};
 
 use tg_service_log::{LogService, LogSource};
 use tg_service_storage::StorageService;
@@ -12,12 +16,8 @@ impl I18nService {
   ///
   /// Propagate the log service's error if translated label data cannot be applied.
   pub fn apply_log_translations(&self, log: &mut LogService) -> std::io::Result<()> {
-    let missing_template = self.get_runtime_text("language_warning", "language_warning.missing");
     log.refresh_labels(
-      |key| {
-        let value = self.get_runtime_text("log", key);
-        (value != missing_template.replace("{value:missing_key}", key)).then_some(value)
-      },
+      |key| self.try_get_runtime_text("log", key).map(str::to_owned),
       self
         .runtime_namespace("log_info")
         .cloned()
@@ -45,7 +45,9 @@ impl I18nService {
     log: &mut LogService,
     language_code: &str,
   ) -> bool {
-    let _ = storage;
+    if self.language_registry().is_empty() {
+      self.refresh_language_registry(storage, log);
+    }
     if let Some(entry) = self
       .language_registry()
       .iter()
@@ -53,7 +55,7 @@ impl I18nService {
     {
       self.set_current_language_info(Some(LanguageInfo {
         code: entry.code.clone(),
-        direction: entry.direction.clone(),
+        direction: entry.text_direction(),
       }));
       return true;
     }
@@ -68,7 +70,9 @@ impl I18nService {
     false
   }
 
-  /// Check whether a registered language package has its required deployed resources.
+  /// Check for a registered package with at least one readable and valid runtime namespace.
+  ///
+  /// Registered default English remains available through the embedded resources.
   ///
   /// # Arguments
   ///
@@ -81,7 +85,32 @@ impl I18nService {
     log: &mut LogService,
     language_code: &str,
   ) -> bool {
-    let _ = (storage, log);
-    self.is_registered_language(language_code)
+    if !self.is_registered_language(language_code) || !valid_language_code(language_code) {
+      return false;
+    }
+    if storage.language_runtime_path(language_code).is_dir()
+      && RUNTIME_NAMESPACES.iter().any(|&(name, kind)| {
+        let path = storage.language_runtime_namespace_path(language_code, name);
+        read_namespace(&path, kind).is_ok()
+      })
+    {
+      return true;
+    }
+    let embedded = language_code == storage.default_language_code()
+      && language_code == EMBEDDED_LANGUAGE
+      && RUNTIME_NAMESPACES
+        .iter()
+        .all(|&(name, _)| embedded_namespace(name).is_some());
+    log.warn_operation_failed(
+      LogSource::I18n,
+      "check_language_package",
+      language_code,
+      if embedded {
+        "no usable runtime files, using embedded English"
+      } else {
+        "no usable runtime files"
+      },
+    );
+    embedded
   }
 }

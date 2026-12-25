@@ -4,5 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+unicode-bidi = { workspace = true }
 unicode-segmentation = { workspace = true }
 unicode-width = { workspace = true }

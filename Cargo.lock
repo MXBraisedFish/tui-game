@@ -2261,6 +2261,7 @@ version = "2.0.0"
 name = "tg-core-unicode"
 version = "2.0.0"
 dependencies = [
+ "unicode-bidi",
  "unicode-segmentation",
  "unicode-width",
 ]
@@ -2429,6 +2430,7 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tg-core-unicode",
  "tg-service-log",
  "tg-service-storage",
 ]
@@ -2487,6 +2489,7 @@ name = "tg-service-layout"
 version = "2.0.0"
 dependencies = [
  "tg-core-geometry",
+ "tg-core-unicode",
 ]
 
 [[package]]
@@ -2636,6 +2639,7 @@ name = "tg-service-terminal"
 version = "2.0.0"
 dependencies = [
  "crossterm",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2996,6 +3000,12 @@ name = "unicase"
 version = "2.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142"
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
 
 [[package]]
 name = "unicode-ident"

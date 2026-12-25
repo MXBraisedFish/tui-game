@@ -261,12 +261,39 @@ impl InputService {
     self.focused
   }
 
-  /// Return whether terminal focus or terminal input has confirmed foreground ownership.
+  /// Return whether a startup probe, focus report, or terminal input confirmed foreground ownership.
   ///
   /// Starts unconfirmed because terminals may omit an initial focus-gained report. Global hook
   /// transitions and resize events do not establish ownership on their own.
   pub fn has_confirmed_focus(&self) -> bool {
     self.focused && self.focus_confirmed
+  }
+
+  /// Apply a known startup focus result only while focus is still unconfirmed.
+  ///
+  /// Return `true` if the result was accepted. An unfocused result closes held
+  /// inputs without inventing a window event. Subsequent window reports still
+  /// take precedence. Skip this call when the platform probe is inconclusive.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_input::InputService;
+  /// let mut input = InputService::new();
+  /// assert!(input.confirm_initial_focus(false));
+  /// assert!(!input.confirm_initial_focus(true));
+  /// assert!(!input.is_focused());
+  /// ```
+  pub fn confirm_initial_focus(&mut self, focused: bool) -> bool {
+    if self.focus_confirmed {
+      return false;
+    }
+    self.focus_confirmed = true;
+    self.focused = focused;
+    if !focused {
+      self.close_on_focus_loss(self.last_seq);
+    }
+    true
   }
 
   /// Return the last terminal dimensions reported by [`WindowEvent::Resized`].
@@ -410,8 +437,13 @@ impl InputService {
       FunnelInputEvent::Pointer(pointer) => self.apply_pointer_event(seq, pointer),
       FunnelInputEvent::Text(text_event) => self.apply_text_event(seq, text_event),
       FunnelInputEvent::TerminalActivity => {
-        if self.focused {
-          self.focus_confirmed = true;
+        self.focus_confirmed = true;
+        if !self.focused {
+          self.focused = true;
+          self.frame_events.push(Sequenced {
+            seq,
+            event: InputFrameEvent::Window(WindowEvent::FocusChanged { focused: true }),
+          });
         }
       }
     }
@@ -425,9 +457,7 @@ impl InputService {
           return;
         }
         if !focused {
-          self.close_held_inputs(seq, true);
-          self.raw_key_events.clear();
-          self.raw_mouse_events.clear();
+          self.close_on_focus_loss(seq);
           self.focused = false;
           self.focus_lost_in_frame = true;
         } else {
@@ -460,6 +490,12 @@ impl InputService {
         });
       }
     }
+  }
+
+  fn close_on_focus_loss(&mut self, seq: EventSeq) {
+    self.close_held_inputs(seq, true);
+    self.raw_key_events.clear();
+    self.raw_mouse_events.clear();
   }
 
   fn close_held_inputs(&mut self, seq: EventSeq, block_until_release: bool) {
@@ -593,21 +629,37 @@ impl InputService {
 
   fn apply_pointer_event(&mut self, seq: EventSeq, pointer: PointerEvent) {
     if !self.focused {
-      if let Some(button) = pointer.button {
-        match pointer.kind {
-          MouseEventKind::Release => {
-            self.blocked_mouse_buttons.remove(&button);
-            self
-              .unfocused_trigger_releases
-              .push(InputTrigger::Mouse(button));
+      // Primary terminal clicks with cell coordinates only come from direct terminal input.
+      let direct_terminal_click = pointer.kind == MouseEventKind::Press
+        && pointer.position.is_some()
+        && matches!(
+          pointer.button,
+          Some(MouseButton::Left | MouseButton::Right | MouseButton::Middle)
+        );
+      if direct_terminal_click {
+        self.focus_confirmed = true;
+        self.focused = true;
+        self.frame_events.push(Sequenced {
+          seq,
+          event: InputFrameEvent::Window(WindowEvent::FocusChanged { focused: true }),
+        });
+      } else {
+        if let Some(button) = pointer.button {
+          match pointer.kind {
+            MouseEventKind::Release => {
+              self.blocked_mouse_buttons.remove(&button);
+              self
+                .unfocused_trigger_releases
+                .push(InputTrigger::Mouse(button));
+            }
+            MouseEventKind::Press => {
+              self.blocked_mouse_buttons.insert(button);
+            }
+            _ => {}
           }
-          MouseEventKind::Press => {
-            self.blocked_mouse_buttons.insert(button);
-          }
-          _ => {}
         }
+        return;
       }
-      return;
     }
 
     if matches!(pointer.kind, MouseEventKind::Press | MouseEventKind::Scroll)
@@ -836,6 +888,155 @@ mod tests {
         modifiers: ModifiersState::default(),
       }),
     )
+  }
+
+  #[test]
+  fn startup_focus_is_accepted_once_and_window_reports_override_it() {
+    for focused in [true, false] {
+      let mut input = InputService::new();
+      assert!(!input.has_confirmed_focus());
+      assert!(input.confirm_initial_focus(focused));
+      assert!(!input.confirm_initial_focus(!focused));
+      assert_eq!(input.is_focused(), focused);
+      assert_eq!(input.has_confirmed_focus(), focused);
+      assert!(input.frame_events().is_empty());
+
+      input.begin_frame();
+      input.push_funnel_event(seq(
+        1,
+        FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: !focused }),
+      ));
+      input.poll();
+      assert_eq!(input.is_focused(), !focused);
+      assert_eq!(input.has_confirmed_focus(), !focused);
+      assert!(!input.confirm_initial_focus(focused));
+    }
+  }
+
+  #[test]
+  fn terminal_evidence_prevents_a_late_startup_probe_from_changing_focus() {
+    for (event, focused) in [
+      (FunnelInputEvent::TerminalActivity, true),
+      (
+        FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: true }),
+        true,
+      ),
+      (
+        FunnelInputEvent::Window(WindowEvent::FocusChanged { focused: false }),
+        false,
+      ),
+    ] {
+      let mut input = InputService::new();
+      input.begin_frame();
+      input.push_funnel_event(seq(1, event));
+      input.poll();
+      assert!(!input.confirm_initial_focus(!focused));
+      assert_eq!(input.is_focused(), focused);
+      assert_eq!(input.has_confirmed_focus(), focused);
+    }
+  }
+
+  #[test]
+  fn terminal_activity_recovers_focus_when_focus_gained_was_missed() {
+    let mut input = InputService::new();
+    assert!(input.confirm_initial_focus(false));
+    assert!(!input.is_focused());
+    assert!(!input.has_confirmed_focus());
+
+    input.begin_frame();
+    input.ingest_funnel_events([
+      seq(1, FunnelInputEvent::TerminalActivity),
+      key_evt(2, Key::Down, KeyTransitionKind::Press),
+    ]);
+    input.poll();
+
+    assert!(input.is_focused());
+    assert!(input.has_confirmed_focus());
+    assert!(input.was_pressed(Key::Down));
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: true })
+    ));
+    assert!(matches!(
+      input.frame_events()[1].event,
+      InputFrameEvent::Key {
+        key: Key::Down,
+        state: KeyState::Pressed,
+        ..
+      }
+    ));
+  }
+
+  #[test]
+  fn direct_terminal_primary_click_recovers_focus_while_positionless_side_click_stays_blocked() {
+    let mut input = InputService::new();
+    assert!(input.confirm_initial_focus(false));
+    assert!(!input.is_focused());
+
+    // Positionless side-button press while unfocused remains ignored and blocked.
+    input.begin_frame();
+    input.push_funnel_event(pointer_evt(
+      1,
+      MouseEventKind::Press,
+      Some(MouseButton::Back),
+      None,
+    ));
+    input.poll();
+    assert!(!input.is_focused());
+    assert!(input.frame_events().is_empty());
+
+    // A positioned primary click from the terminal recovers focus and delivers the press.
+    input.begin_frame();
+    input.push_funnel_event(pointer_evt(
+      2,
+      MouseEventKind::Press,
+      Some(MouseButton::Left),
+      Some((10, 5)),
+    ));
+    input.poll();
+    assert!(input.is_focused());
+    assert!(input.has_confirmed_focus());
+    assert!(input.is_mouse_down(MouseButton::Left));
+    assert!(matches!(
+      input.frame_events()[0].event,
+      InputFrameEvent::Window(WindowEvent::FocusChanged { focused: true })
+    ));
+    assert!(matches!(
+      input.frame_events()[1].event,
+      InputFrameEvent::Pointer(PointerEvent {
+        kind: MouseEventKind::Press,
+        button: Some(MouseButton::Left),
+        position: Some((10, 5)),
+        ..
+      })
+    ));
+  }
+
+  #[test]
+  fn unfocused_startup_closes_unconfirmed_keys_and_positionless_buttons() {
+    let mut input = InputService::new();
+    input.enable_raw_key_capture();
+    input.enable_raw_mouse_capture();
+    input.begin_frame();
+    input.ingest_funnel_events([
+      key_evt(1, Key::LeftCtrl, KeyTransitionKind::Press),
+      pointer_evt(2, MouseEventKind::Press, Some(MouseButton::Back), None),
+    ]);
+    input.poll();
+    assert!(input.is_down(Key::LeftCtrl) && input.is_mouse_down(MouseButton::Back));
+    input.begin_frame();
+    assert!(input.confirm_initial_focus(false));
+    assert!(!input.is_down(Key::LeftCtrl) && !input.is_mouse_down(MouseButton::Back));
+    assert!(input.was_released(Key::LeftCtrl) && input.modifiers().is_empty());
+    assert!(input.take_raw_key_events().is_empty());
+    assert!(input.take_raw_mouse_events().is_empty());
+    assert_eq!(input.trigger_edges().len(), 2);
+    assert!(
+      input
+        .trigger_edges()
+        .iter()
+        .all(|edge| !edge.pressed && edge.seq == EventSeq(2))
+    );
   }
 
   #[test]

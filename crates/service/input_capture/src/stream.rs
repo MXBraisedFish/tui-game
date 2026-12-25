@@ -280,6 +280,12 @@ impl Stream {
       TerminalEvent::Key(raw) => {
         self.last_modifiers = terminal::modifiers(raw.modifiers);
         if raw.kind != TerminalKeyEventKind::Release {
+          if !self.focused {
+            self.focused = true;
+            for release in std::mem::take(&mut self.released_while_away) {
+              self.send(release);
+            }
+          }
           self.send(Input::TerminalActivity);
         }
         self.physical(raw);
@@ -328,6 +334,13 @@ impl Stream {
           && matches!(pointer.kind, MouseEventKind::Move | MouseEventKind::Drag)
         {
           return;
+        }
+        if pointer.kind == MouseEventKind::Press && !self.focused {
+          self.focused = true;
+          for release in std::mem::take(&mut self.released_while_away) {
+            self.send(release);
+          }
+          self.send(Input::TerminalActivity);
         }
         self.last_pointer_position = pointer.position;
         self.last_modifiers = pointer.modifiers;
@@ -885,6 +898,31 @@ mod tests {
     assert_eq!(stream.status.pointer_tier, PointerTier::BasicClicks);
     stream.set_basic_clicks_only(false);
     assert_eq!(stream.status.pointer_tier, PointerTier::TerminalStandard);
+  }
+
+  #[test]
+  fn direct_terminal_click_while_unfocused_restores_focus_and_emits_activity() {
+    let mut stream = Stream::new(Default::default(), 16);
+    stream.begin(WindowsNative, Ok(HookMode::SideButtons));
+    stream.drain_funnel();
+    stream.terminal(TerminalEvent::FocusLost);
+    stream.drain_funnel();
+    assert!(!stream.focused);
+
+    stream.terminal(mouse(Motion::Down(TerminalMouseButton::Left)));
+    assert!(stream.focused);
+    let events = payloads(&mut stream);
+    assert!(matches!(
+      events.as_slice(),
+      [
+        Input::TerminalActivity,
+        Input::Pointer(PointerEvent {
+          kind: MouseEventKind::Press,
+          button: Some(MouseButton::Left),
+          ..
+        })
+      ]
+    ));
   }
 
   #[test]

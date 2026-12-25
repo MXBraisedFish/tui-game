@@ -1,12 +1,12 @@
 {
-  "boot_loading.title": "TUI GAME is starting",
-  "boot_loading.stage.storage": "Reading storage and loading logs",
-  "boot_loading.stage.terminal": "Starting terminal renderer",
-  "boot_loading.stage.language": "Loading language packs",
-  "boot_loading.stage.services": "Starting core services",
-  "boot_loading.stage.packages": "Preparing mod packages",
-  "boot_loading.stage.listeners": "Registering event listeners",
-  "boot_loading.stage.runtime": "Starting engine environment",
-  "boot_loading.stage.ready": "Ready",
-  "boot_loading.scan_timeout": "Package scan timed out."
+  "boot_loading.title": "f%TUI GAME is starting",
+  "boot_loading.stage.storage": "f%Reading storage and loading logs",
+  "boot_loading.stage.terminal": "f%Starting terminal renderer",
+  "boot_loading.stage.language": "f%Loading language packs",
+  "boot_loading.stage.services": "f%Starting core services",
+  "boot_loading.stage.packages": "f%Preparing mod packages",
+  "boot_loading.stage.listeners": "f%Registering event listeners",
+  "boot_loading.stage.runtime": "f%Starting engine environment",
+  "boot_loading.stage.ready": "f%Ready",
+  "boot_loading.scan_timeout": "f%Package scan timed out."
 }

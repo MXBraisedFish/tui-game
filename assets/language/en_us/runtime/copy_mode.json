@@ -4,6 +4,6 @@
   "copy_mode.menu.copy_rich_text": "f%Copy rich text {key:copy_mode.copy_rich_text}",
   "copy_mode.menu.select_all": "f%Select all {key:copy_mode.select_all}",
   "copy_mode.menu.exit": "f%Exit Copy Mode {key:copy_mode.exit}",
-  "copy_mode.copied": "Copied to clipboard",
-  "copy_mode.copy_failed": "Could not copy to clipboard"
+  "copy_mode.copied": "f%Copied to clipboard",
+  "copy_mode.copy_failed": "f%Could not copy to clipboard"
 }

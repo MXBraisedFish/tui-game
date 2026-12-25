@@ -1,11 +1,11 @@
 {
-  "language.title": "Language",
+  "language.title": "f%Language",
   "language.flip.forward": "f%❮ {key:language.flip_forward}",
   "language.flip.backward": "f%{key:language.flip_backward} ❯",
-  "language.action.focus": "{key:language.focus_up}/{key:language.focus_down}/{key:language.focus_left}/{key:language.right} Select",
-  "language.action.flip": "{key:language.flip_forward}/{key:language.flip_backward} Page",
-  "language.action.confirm": "{key:language.confirm} Confirm",
-  "language.action.confirm.two": "{key:language.confirm} Confirm Again & Apply",
-  "language.action.back": "{key:language.back} Back & Apply",
-  "language.action.exit": "{key:language.back} Quit"
+  "language.action.select": "f%{key:language.focus_up}/{key:language.focus_down}/{key:language.focus_left}/{key:language.focus_right} Select",
+  "language.action.flip": "f%{key:language.flip_forward}/{key:language.flip_backward} Page",
+  "language.action.confirm": "f%{key:language.confirm} Confirm",
+  "language.action.confirm.two": "f%{key:language.confirm} Confirm Again & Apply",
+  "language.action.back": "f%{key:language.back} Back & Apply",
+  "language.action.exit": "f%{key:language.back} Quit"
 }

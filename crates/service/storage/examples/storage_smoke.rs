@@ -16,6 +16,24 @@ fn main() {
 
   let mut log = LogService::new();
   let storage = StorageService::new(root.clone(), &mut log).expect("initialize explicit root");
+  let registry: serde_json::Value =
+    serde_json::from_slice(&std::fs::read(storage.language_registry_path()).unwrap()).unwrap();
+  assert_eq!(
+    registry,
+    serde_json::json!([{"code":"en_us","name":"English","direction":"ltr"}])
+  );
+  let profile = storage.read_terminal_profile(&mut log).unwrap();
+  assert_eq!(profile.keyboard_checked, None);
+  storage
+    .update_terminal_profile(&mut log, |profile| {
+      profile.unicode = Some(true);
+      profile.color = Some("256".into());
+      profile.mouse = Some(false);
+      assert!(!profile.is_complete());
+      profile.keyboard_checked = Some(true);
+    })
+    .unwrap();
+  assert!(storage.is_terminal_profile_complete(&mut log));
   assert!(
     storage.data_dir_path().is_dir(),
     "data directory is created"

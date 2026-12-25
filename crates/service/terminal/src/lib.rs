@@ -29,6 +29,7 @@ use crossterm::terminal::{
 
 mod capabilities;
 mod events;
+mod focus;
 mod keyboard;
 
 pub use capabilities::TerminalCapabilities;
@@ -37,6 +38,7 @@ pub use events::{
   TerminalMediaKeyCode, TerminalModifierKeyCode, TerminalMouseButton, TerminalMouseEvent,
   TerminalMouseEventKind, TerminalRawKeyEvent,
 };
+pub use focus::ForegroundFocusState;
 pub use keyboard::KeyboardEnhancementStatus;
 
 static SURFACE_TAKEN: AtomicBool = AtomicBool::new(false);
@@ -183,6 +185,40 @@ impl TerminalService {
   /// ```
   pub fn query_physical_size() -> io::Result<(u16, u16)> {
     crossterm::terminal::size()
+  }
+
+  /// Sample foreground ownership without entering raw mode or taking the event reader.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_terminal::TerminalService;
+  /// let terminal = TerminalService::new();
+  /// let _focus = terminal.probe_foreground_focus();
+  /// assert!(!terminal.is_active());
+  /// ```
+  pub fn probe_foreground_focus(&self) -> ForegroundFocusState {
+    Self::query_foreground_focus()
+  }
+
+  /// Query the current foreground window without opening a terminal session.
+  ///
+  /// On Windows, compare the visible console window or, for a pseudoconsole, the
+  /// foreground process against this process and up to eight ancestors. A shared
+  /// terminal host cannot distinguish its individual tabs. Other platforms and
+  /// inconclusive probes return [`ForegroundFocusState::Unknown`].
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_terminal::{ForegroundFocusState, TerminalService};
+  /// let focus = TerminalService::query_foreground_focus();
+  /// if !cfg!(windows) {
+  ///   assert_eq!(focus, ForegroundFocusState::Unknown);
+  /// }
+  /// ```
+  pub fn query_foreground_focus() -> ForegroundFocusState {
+    focus::query()
   }
 
   /// Return the negotiation outcome for the current session, or disabled outside a session.

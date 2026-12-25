@@ -125,6 +125,7 @@ pub struct AppShell<Ctx, E, Cmd> {
   pending_actions: VecDeque<(EventSeq, LayeredActionEvent)>,
   focused: Option<UnitId>,
   requested_focus: Option<UnitId>,
+  suppress_text_this_frame: bool,
   commands: Vec<(UnitId, Cmd)>,
 }
 
@@ -145,6 +146,7 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
       pending_actions: VecDeque::new(),
       focused: None,
       requested_focus: None,
+      suppress_text_this_frame: false,
       commands: Vec::new(),
     }
   }
@@ -352,6 +354,8 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
     if edits.redraw && entry.route_active {
       services.frames.mark_dirty(clock);
     }
+    self.suppress_text_this_frame |=
+      edits.suppress_text || (!old.input.text_input && spec.input.text_input);
     self
       .commands
       .extend(edits.commands.into_iter().map(|cmd| (id, cmd)));

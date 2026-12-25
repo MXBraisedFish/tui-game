@@ -1,20 +1,17 @@
 {
-  "terminal.unicode.title": "Unicode 检测",
-  "terminal.unicode.tip": "请确认您的终端能否正常显示以下文本：",
-  "terminal.unicode.yes": "支持",
-  "terminal.unicode.no": "不支持 (No)",
-
-  "terminal.truecolor.title": "色彩检测",
-  "terminal.truecolor.tip": "请确认以下色带是否为连续平滑过渡（无明显色块边界或条纹）：",
-  "terminal.truecolor.yes": "支持（平滑过渡）",
-  "terminal.truecolor.no-256": "不支持（仅支持256色）",
-  "terminal.truecolor.no-other": "不支持（颜色支持低于256色）",
-
-  "terminal.mouse.title": "鼠标检测",
-  "terminal.mouse.tip": "请点击这里",
-  "terminal.mouse.no": "不支持",
-
-  "terminal.action.select": "{key:terminal.focus_up}/{key:terminal.focus_down} 选择",
-  "terminal.action.confirm": "{key:terminal.confirm} 确认",
-  "terminal.action.exit": "{key:terminal.exit} 退出"
+  "terminal.unicode.title": "f%Unicode 检测",
+  "terminal.unicode.tip": "f%请确认您的终端能否正常显示以下文本：",
+  "terminal.unicode.yes": "f%支持",
+  "terminal.unicode.no": "f%不支持 (No)",
+  "terminal.truecolor.title": "f%色彩检测",
+  "terminal.truecolor.tip": "f%请确认以下色带是否为连续平滑过渡（无明显色块边界或条纹）：",
+  "terminal.truecolor.yes": "f%支持（平滑过渡）",
+  "terminal.truecolor.no-256": "f%不支持（仅支持256色）",
+  "terminal.truecolor.no-other": "f%不支持（颜色支持低于256色）",
+  "terminal.mouse.title": "f%鼠标检测",
+  "terminal.mouse.tip": "f%请点击这里",
+  "terminal.mouse.no": "f%不支持",
+  "terminal.action.select": "f%{key:terminal.focus_up}/{key:terminal.focus_down} 选择",
+  "terminal.action.confirm": "f%{key:terminal.confirm} 确认",
+  "terminal.action.exit": "f%{key:terminal.exit} 退出"
 }

@@ -1,15 +1,17 @@
-//! Language info support for the i18n service.
+//! Presentation metadata for the active runtime language.
+
+use crate::TextDirection;
 
 /// Display metadata for a selectable language package.
 ///
 /// # Fields
 ///
-/// * `code` - The stable error or language code.
-/// * `direction` - The direction.
-#[derive(Clone, Debug)]
+/// * `code` - The language package identifier.
+/// * `direction` - The horizontal writing direction.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LanguageInfo {
-  /// The stable error or language code.
+  /// The language package identifier.
   pub code: String,
-  /// The direction.
-  pub direction: String,
+  /// The horizontal writing direction.
+  pub direction: TextDirection,
 }

@@ -19,10 +19,10 @@ pub(super) struct LayerOrigin {
 
 fn align_offset(align: TextAlign, container: u16, content: u16) -> u16 {
   let clamped = content.min(container);
-  match align {
-    TextAlign::Left => 0,
+  match align.resolve(tg_service_text_layout::TextDirection::Ltr) {
+    TextAlign::Left | TextAlign::Start => 0,
     TextAlign::Center => (container - clamped) / 2,
-    TextAlign::Right => container - clamped,
+    TextAlign::Right | TextAlign::End => container - clamped,
   }
 }
 

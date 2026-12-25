@@ -48,12 +48,13 @@ pub use compositor::{ComposedCell, ComposedFrame, FrameCompositor};
 pub use effect::EffectService;
 pub use export::{ExportAsyncEvent, ExportService, ExportTask};
 pub use file::FileEvent;
-pub use i18n::{I18nService, LanguageRegistryEntry};
+pub use i18n::{I18nService, LanguageLoadReport, LanguageRegistryEntry};
 pub use image::{ImageConvertParams, ImageEvent, ImageService};
 pub use input::{
-  EditCommand, EventSeq, InputBackendKind, InputFrameEvent, InputService, InputTrigger, Key,
-  KeyState, KeyTransitionKind, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
-  Sequenced, TextInputEvent as FunnelTextInputEvent, WindowEvent, format_key_display, key_token,
+  EditCommand, EventSeq, InputBackendKind, InputBackendStatus, InputFrameEvent, InputService,
+  InputTrigger, Key, KeyState, KeyTransitionKind, ModifiersState, MouseButton, MouseEventKind,
+  PointerEvent, Sequenced, TextInputEvent as FunnelTextInputEvent, WindowEvent, format_key_display,
+  key_token,
 };
 pub use layer::{LayerBand, LayerGroupId, LayerId, LayerService, LayerSpec};
 pub use layout::{
@@ -90,13 +91,13 @@ pub use tg_service_frame::FrameService;
 pub use {tg_core_frame as frame, tg_core_ui_nav as ui_nav};
 
 pub use tg_service_input_capture::{GlobalHookPolicy, InputCaptureService};
-pub use tg_service_input_method::{ImPolicy, InputMethodService};
+pub use tg_service_input_method::{ImCapabilityTier, ImPolicy, InputMethodService};
 pub use tg_service_popup::{PopupDismissEvent, PopupRequest, PopupService, PopupSpec};
 pub use tg_service_rich_text::{
   RichTextParams, RichTextSegment, RichTextService, TerminalColor, TextColor, TextMode, TextStyle,
 };
-pub use tg_service_terminal::TerminalService;
-pub use tg_service_text_layout::{DrawTextParams, TextAlign};
+pub use tg_service_terminal::{ForegroundFocusState, TerminalService};
+pub use tg_service_text_layout::{DrawTextParams, TextAlign, TextDirection};
 
 /// Measure localized or formatted text using the same layout rules as rendering.
 #[allow(dead_code, reason = "Text measurement shared by hosted pages")]

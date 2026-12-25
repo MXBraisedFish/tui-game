@@ -11,7 +11,7 @@ use crate::host_engine::app::{BootOutput, EngineServices, RuntimeWorld};
 use crate::host_engine::core::{HostFault, HostFaultDomain, catch_host_fault, with_fault_domain};
 use crate::host_engine::runtime::{run_loop, step_once};
 use crate::host_engine::services::{
-  GlobalHookPolicy, HOST_VERSION, HostLogMessage, LogSource, TerminalService,
+  ForegroundFocusState, GlobalHookPolicy, HOST_VERSION, HostLogMessage, LogSource, TerminalService,
 };
 
 /// Initialize host services and run the boot unit to completion.
@@ -70,6 +70,16 @@ pub fn prepare(deployment_root: PathBuf) -> io::Result<BootOutput> {
         "input capture already running",
       ));
     }
+    match services.terminal.probe_foreground_focus() {
+      ForegroundFocusState::Focused => {
+        services.input.confirm_initial_focus(true);
+      }
+      ForegroundFocusState::Unfocused => {
+        services.input.confirm_initial_focus(false);
+      }
+      ForegroundFocusState::Unknown => {}
+    }
+    services.env.input_backend_status = services.input.backend_status().clone();
 
     if let Ok((width, height)) = TerminalService::query_physical_size() {
       services.layout.resize_physical(width, height);
@@ -152,11 +162,12 @@ fn prepare_supervised(
       &mut services.env.log,
       &selected_language,
     );
-    services.env.i18n.load_runtime_language(
+    let _ = services.env.i18n.load_runtime_language(
       &services.env.storage,
       &mut services.env.log,
       &selected_language,
     );
+    services.env.revisions.i18n = services.env.i18n.revision();
     let _ = services
       .env
       .i18n
@@ -200,10 +211,11 @@ fn prepare_supervised(
     .env
     .i18n
     .get_runtime_text("language_warning", "language_warning.missing");
+  let missing = missing.strip_prefix("f%").unwrap_or(&missing);
   services
     .env
     .package
-    .configure_scan(&root, &language, &missing);
+    .configure_scan(&root, &language, missing);
   if !services.env.package.request_rescan(&services.async_runtime) {
     return Err(HostFault::error(
       HostFaultDomain::Boot,

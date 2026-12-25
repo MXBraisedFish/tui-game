@@ -1,7 +1,9 @@
 //! Render a full-screen localized warning until the terminal meets the required size.
 
 use super::page::{host_render_context, register_action_map};
-use crate::host_engine::app::host::{HostCommand, HostContext, HostEnv, HostEvent, on_demand};
+use crate::host_engine::app::host::{
+  DomainMask, HostCommand, HostContext, HostEnv, HostEvent, on_demand,
+};
 use crate::host_engine::core::{HostFaultDomain, with_fault_domain};
 use crate::host_engine::services::app_shell::{
   AppUnit, CursorAnchor, OcclusionPolicy, OcclusionScope, RenderSurface, UnitEvent, UnitSpec,
@@ -9,10 +11,16 @@ use crate::host_engine::services::app_shell::{
 use crate::host_engine::services::ui::{UiHost, UiRenderContext};
 use crate::host_engine::services::{
   ActionMapEntry, DrawTextParams, EventEnvelope, EventSeq, KeyState, LayerBand, LayerId,
-  MouseButton, MouseEventKind, RichTextParams, ViewportId, measure_text_width, next_event_seq,
+  MouseButton, MouseEventKind, RichTextParams, TerminalColor, TextColor, TextMode, ViewportId,
+  measure_draw_text_width, next_event_seq,
 };
 
 const EXIT_ACTION: &str = "window_size.exit";
+const HINT_COLOR: TextColor = TextColor::Rgb {
+  r: 85,
+  g: 87,
+  b: 83,
+};
 
 impl WindowSizeWarningUnit {
   fn action_map() -> [ActionMapEntry; 1] {
@@ -48,6 +56,7 @@ impl WindowSizeWarningUnit {
       .with_occlusion(OcclusionPolicy::Opaque)
       .with_occlusion_scope(OcclusionScope::Global)
       .with_timing(on_demand())
+      .with_ime_lock(true)
   }
 }
 
@@ -83,6 +92,9 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
       }) => {
         self.width = *required_width;
         self.height = *required_height;
+        ctx.request_render();
+      }
+      UnitEvent::Custom(HostEvent::DomainChanged(mask)) if mask.contains(DomainMask::I18N) => {
         ctx.request_render();
       }
       UnitEvent::ViewportChanged { .. } => {
@@ -129,25 +141,33 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for WindowSizeWarningUnit {
       title_y.saturating_add(1)
     };
 
-    let title_rich = format!("f%<fg:bright_yellow><b>{title}</b></fg>");
-    let required_rich = format!("f%<fg:bright_yellow>{required_line}</fg>");
-    let current_rich = format!("f%<fg:bright_red>{current_line}</fg>");
-    let hint_rich = format!("f%<fg:rgb(85,87,83)>{hint}</fg>");
+    let yellow = Some(TextColor::Terminal(TerminalColor::BrightYellow));
+    let red = Some(TextColor::Terminal(TerminalColor::BrightRed));
 
     with_fault_domain(HostFaultDomain::TerminalRender, || {
       let mut render = host_render_context(ctx, surface);
       let layer = render.ensure_primary_layer(0, true, None);
       render.clear_primary_layer();
       self.ui.begin_render();
-      draw_centered_line(&mut render, layer, title_y, title_rich, None);
-      for (offset, line) in [tip, required_rich, current_rich].into_iter().enumerate() {
+      draw_centered_line(&mut render, layer, title_y, title, yellow, None);
+      for (offset, (line, fg)) in [(tip, None), (required_line, yellow), (current_line, red)]
+        .into_iter()
+        .enumerate()
+      {
         let y = content_start_y.saturating_add(offset as u16);
         if y < viewport.height {
-          draw_centered_line(&mut render, layer, y, line, None);
+          draw_centered_line(&mut render, layer, y, line, fg, None);
         }
       }
       if hint_y != title_y {
-        draw_centered_line(&mut render, layer, hint_y, hint_rich, Some(key_params));
+        draw_centered_line(
+          &mut render,
+          layer,
+          hint_y,
+          hint,
+          Some(HINT_COLOR),
+          Some(key_params),
+        );
       }
       self
         .ui
@@ -171,22 +191,23 @@ fn draw_centered_line(
   layer: LayerId,
   y: u16,
   text: String,
+  fg: Option<TextColor>,
   params: Option<RichTextParams>,
 ) {
-  let width = measure_text_width(&text, params.as_ref()).min(render.viewport.width);
-  let x = render.center_x(width);
-  render.render.draw_text(
-    render.layers,
-    layer,
-    &DrawTextParams {
-      x,
-      y,
-      text,
-      params,
-      max_width: Some(render.viewport.width),
-      ..Default::default()
-    },
-  );
+  let mut draw = DrawTextParams {
+    x: 0,
+    y,
+    text,
+    text_mode: TextMode::Auto,
+    params,
+    fg,
+    text_direction: render.text_direction,
+    max_width: Some(render.viewport.width),
+    ..Default::default()
+  };
+  let width = measure_draw_text_width(&draw).min(render.viewport.width);
+  draw.x = render.center_x(width);
+  render.render.draw_text(render.layers, layer, &draw);
 }
 
 #[cfg(test)]
@@ -378,6 +399,82 @@ mod tests {
         &[],
       );
       assert_eq!(outcome.commands, vec![(unit, HostCommand::Quit)]);
+    });
+  }
+
+  #[test]
+  fn spec_enables_ime_lock_and_language_pack_styles_override_default_fg() {
+    use crate::host_engine::services::app_shell::UnitTarget;
+    use std::collections::HashMap;
+
+    let spec = WindowSizeWarningUnit::spec(ViewportId(1));
+    assert!(spec.input.ime_lock);
+
+    with_warning(|services, shell, unit, now| {
+      services.env.i18n.load_embedded_fallback();
+      let outcome = shell.step_tick(
+        now,
+        &mut ShellServices {
+          layout: &mut services.layout,
+          layers: &mut services.layers,
+          actions: &mut services.actions,
+          frames: &mut services.frames,
+        },
+        &mut services.env,
+        &[],
+        vec![],
+        &[],
+      );
+      assert!(outcome.ime_locked);
+
+      services.env.i18n.insert_runtime_namespace(
+        "window_size",
+        HashMap::from([
+          (
+            "window_size.title".into(),
+            "f%<fg:cyan><b>Custom</b></fg>".into(),
+          ),
+          ("window_size.tip".into(), "f%Resize".into()),
+          ("window_size.required".into(), "f%Need: ".into()),
+          ("window_size.current".into(), "f%Now: ".into()),
+          (
+            "window_size.action.exit.host".into(),
+            "f%{key:window_size.exit} Bye".into(),
+          ),
+        ]),
+      );
+      services.env.i18n.set_current_language("en_us");
+      shell.step_tick(
+        now + std::time::Duration::from_millis(16),
+        &mut ShellServices {
+          layout: &mut services.layout,
+          layers: &mut services.layers,
+          actions: &mut services.actions,
+          frames: &mut services.frames,
+        },
+        &mut services.env,
+        &[],
+        vec![(
+          UnitTarget::Broadcast,
+          HostEvent::DomainChanged(DomainMask::I18N),
+        )],
+        &[],
+      );
+
+      let group = shell.unit_layer_group(unit).unwrap();
+      let layer = services.layers.primary_layer(group).unwrap();
+      let cells = services.layers.layer(layer).unwrap().buffer.cells_slice();
+      let all_text: String = cells.iter().map(|cell| cell.text.as_str()).collect();
+      assert!(!all_text.contains("f%"));
+      let title_row = &cells[60..120];
+      let title_line: String = title_row.iter().map(|cell| cell.text.as_str()).collect();
+      assert_eq!(title_line.trim(), "Custom");
+      let start = title_line.find("Custom").unwrap();
+      assert_eq!(
+        title_row[start].style.foreground,
+        Some(TextColor::Terminal(TerminalColor::Cyan))
+      );
+      assert!(title_row[start].style.bold);
     });
   }
 }

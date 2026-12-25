@@ -63,6 +63,6 @@ pub use layout::{
 pub use profile::{
   ActionKeyMap, DisplayFpsLimit, DisplayLogoMode, DisplayOrderMode, DisplaySettingsProfile,
   DisplaySourceMode, GamePackageState, KeyBindingMapGroup, KeyBindingsProfile, PackageDefaultState,
-  PackageStateProfile, ScreensaverPackageState,
+  PackageStateProfile, ScreensaverPackageState, TerminalProfile,
 };
 pub use service::StorageService;

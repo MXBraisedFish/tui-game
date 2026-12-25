@@ -5,6 +5,7 @@ use tg_service_layer::LayerSpec;
 use crate::{
   EffectError, EffectPass, EffectPipeline, EffectService, LayerBand, LayerGroupId, LayerId,
   LayerPointerPolicy, LayerService, LayoutService, Rect, RenderService, Size, TextColor,
+  TextDirection,
 };
 
 /// The shared rendering services and the current unit's drawing destination.
@@ -19,6 +20,7 @@ use crate::{
 /// * `band` - The visual stacking band.
 /// * `viewport` - The physical rectangle assigned to the unit.
 /// * `frame_number` - The current frame number.
+/// * `text_direction` - The active writing direction for logical alignment and BiDi reordering.
 pub struct UiRenderContext<'a> {
   /// The shared layout service.
   pub layout: &'a LayoutService,
@@ -36,6 +38,8 @@ pub struct UiRenderContext<'a> {
   pub viewport: Rect,
   /// The frame number supplied by the caller.
   pub frame_number: u64,
+  /// The active writing direction for logical alignment and BiDi reordering.
+  pub text_direction: TextDirection,
 }
 
 impl UiRenderContext<'_> {
@@ -181,6 +185,24 @@ impl UiRenderContext<'_> {
       LayoutService::ALIGN_CENTER,
       content_width,
       0,
+    )
+  }
+
+  /// Return the viewport-local column for `anchor`, resolving logical anchors against
+  /// [`Self::text_direction`].
+  ///
+  /// # Arguments
+  ///
+  /// * `anchor` - Horizontal anchor keyword (such as [`LayoutService::ALIGN_START`]).
+  /// * `content_width` - Content width in terminal columns.
+  /// * `offset_x` - Horizontal inset from the resolved anchor edge.
+  pub fn resolve_x(&self, anchor: &str, content_width: u16, offset_x: u16) -> u16 {
+    LayoutService::resolve_x_in_direction(
+      self.viewport_size(),
+      anchor,
+      content_width,
+      offset_x,
+      self.text_direction,
     )
   }
 

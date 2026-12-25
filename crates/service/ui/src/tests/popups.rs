@@ -264,3 +264,27 @@ fn empty_viewport_reclaims_areas_and_dispose_preserves_other_components() {
     assert_eq!(ui.host.hit_areas().len(), 2);
   });
 }
+
+#[test]
+fn auto_rich_popup_renders_without_prefix_leak_and_applies_inline_style() {
+  with_context(|ctx| {
+    let mut ui = Popups::default();
+    let mut spec = PopupSpec::new("f%<fg:green><b>Saved</b></fg>");
+    spec.text_mode = TextMode::Auto;
+    ui.queue.enqueue(spec);
+    assert_eq!(ui.render(ctx), 1);
+    let layer = ctx.layers.ordered_group_layers(ctx.layer_group)[0];
+    let row: String = (0..layer.spec.rect.width)
+      .map(|x| ctx.layers.layer_cell(layer.id, x, 1).unwrap().text.as_str())
+      .collect();
+    assert!(row.contains("Saved"));
+    assert!(!row.contains("f%"));
+    let start = row.find('S').unwrap() as u16;
+    let cell = ctx.layers.layer_cell(layer.id, start, 1).unwrap();
+    assert!(cell.style.bold);
+    assert_eq!(
+      cell.style.foreground,
+      Some(TextColor::Terminal(TerminalColor::Green))
+    );
+  });
+}

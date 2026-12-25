@@ -1,7 +1,7 @@
 {
-  "host_key.copy_mode": "Toggle Copy Mode",
-  "host_key.screensaver": "Toggle Screensaver",
-  "host_key.force_stop": "Force Quit",
-  "host_key.top_toolbar": "Cycle Toolbar Information",
-  "host_key.top_toolbar.switch": "Toggle Top Toolbar"
+  "host_key.copy_mode": "f%Toggle Copy Mode",
+  "host_key.screensaver": "f%Toggle Screensaver",
+  "host_key.force_stop": "f%Force Quit",
+  "host_key.top_toolbar": "f%Cycle Toolbar Information",
+  "host_key.top_toolbar.switch": "f%Toggle Top Toolbar"
 }

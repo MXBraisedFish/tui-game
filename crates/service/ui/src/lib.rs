@@ -45,4 +45,4 @@ pub use tg_service_layer::{LayerBand, LayerGroupId, LayerId, LayerPointerPolicy,
 pub use tg_service_layout::LayoutService;
 pub use tg_service_popup::{PopupDismissEvent, PopupId, PopupService, PopupSpec, PopupTone};
 pub use tg_service_render::RenderService;
-pub use tg_service_text_layout::{DrawTextParams, TextAlign};
+pub use tg_service_text_layout::{DrawTextParams, TextAlign, TextDirection, TextMode};

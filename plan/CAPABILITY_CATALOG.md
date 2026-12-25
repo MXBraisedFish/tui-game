@@ -70,7 +70,7 @@
 | 确定性随机/种子序列 | `tg-core-random` | ChaCha8 流、配置序列、快照 |
 | 颜色/样式/单元格/合成帧 | `tg-core-style` | `CellText`、`CanvasCell`、`TextStyle`、`ComposedFrame` |
 | 动态优先级遮蔽/路由栈/焦点列表分页网格/连发 | `tg-core-ui-nav` | `PriorityStack`、`RouteStack`、`FocusRing`、`ListSelection`、`PageWindow`、`GridSelection`、`RepeatClock` |
-| grapheme 分段/列宽 | `tg-core-unicode` | 依赖 `unicode-segmentation`/`unicode-width` |
+| grapheme 分段/列宽/书写方向与 BiDi 重排 | `tg-core-unicode` | 依赖 `unicode-segmentation`/`unicode-width`/`unicode-bidi`，提供 `TextDirection`、视觉重排与字符镜像 |
 | 有界运行时缓存/SLRU/会话回收 | `tg-core-cache` | `RuntimeCache`、条数与字节上限、受保护热区、owner 批量回收 |
 | 版本常量/API 需求表达式 | `tg-core-version` | 版本常量与 `ApiVersion::matches` |
 | 安全相对路径/根目录约束 | `tg-core-sandbox-path` | `SafeRelativePath`、`resolve_sandbox_path` |
@@ -80,14 +80,14 @@
 | 硬件键鼠/终端采集与多级降级 | `tg-service-input-capture` | `InputCaptureService`、`GlobalHookPolicy`、键盘原生优先与鼠标 L3–L0 侧键补强、有序 `Sequenced<FunnelInputEvent>` |
 | 纯逻辑单队列输入状态机/原始录制 | `tg-service-input` | `InputService`（零硬件/线程/动作映射）、`InputFrameEvent`、控制键与文本轨隔离、`TriggerTransition` / 权威 `TriggerEdge` 输出 |
 | 设备无关作用域动作映射/组合抢占 | `tg-service-action` | `ActionService`、`ActionScope`（`System > Overlay > Page`）、1–3 触发组合/侧键绑定、防粘键与组合松开防幻影触发 |
-| 系统输入法/IME 限制恢复 | `tg-service-input-method` | `InputMethodService`、`ImPolicy` |
-| 终端尺寸/raw mode/增强协议/独占事件读 | `tg-service-terminal` | `TerminalService`、`TerminalEventReader`、`KeyboardEnhancementStatus` 与 1:1 恢复 |
+| 系统输入法/IME 三级降级与限制恢复 | `tg-service-input-method` | `InputMethodService`、`ImPolicy`、`ImCapabilityTier`（L2/L1/L0）、`next_retry_in` |
+| 终端尺寸/前景焦点探针/raw mode/增强协议/独占事件读 | `tg-service-terminal` | `TerminalService`、`ForegroundFocusState`、`probe_foreground_focus`、`TerminalEventReader`、`KeyboardEnhancementStatus` 与 1:1 恢复 |
 | 日志会话/文件输出 | `tg-service-log` | `LogService`、`LogSessionKind` |
 | 异步文件读写/目录 | `tg-service-file` | `FileService`、`FileTask` |
 | 存档/设置档案/用量扫描 | `tg-service-storage` | `StorageService`、各 Profile |
 | 玩家数据导出归档 | `tg-service-export` | ZIP/TAR/TAR.GZ |
 | 包扫描/校验/资源/watcher | `tg-service-package` | `PackageService`、`PackageSnapshot` |
-| 语言注册表/回退 | `tg-service-i18n` | `I18nService`、`LanguageInfo` |
+| 语言注册表/强制富文本校验/预览与回退 | `tg-service-i18n` | `I18nService`、`LanguageInfo`、`LanguageLoadReport`、`TextDirection`、`preview_namespace` |
 | 基础画布网格/宽字符/单元格效果 | `tg-service-canvas` | `CanvasBuffer`、`CellSource`、`CellSurface`、`CellEffectRegion` |
 | 视觉图层切片/父子裁剪/分组排序 | `tg-service-layer` | `LayerService`、`LayerGroupId`、`LayerBand`、`LayerId`、`LayerSpec` |
 | 视口注册/对齐坐标解析 | `tg-service-layout` | `LayoutService`、`ViewportId` |
@@ -123,7 +123,7 @@
 - `tg-core-random`：需要确定性随机流/种子序列/快照查它；不要在组件或 Lua 自建 RNG。
 - `tg-core-style`：需要颜色/样式/单元格/合成帧数据查它；不要在 canvas/render 重复定义 TextStyle/CanvasCell。
 - `tg-core-ui-nav`：需要动态优先级堆叠与遮蔽求解、泛型路由历史栈、焦点环、列表选区滚动、分页、网格选区与固定步长连发节拍查它；不要在页面或服务内手写重复导航与遮蔽逻辑。
-- `tg-core-unicode`：需要 grapheme 分段/终端列宽查它；不要在文本服务另写宽度与分段规则。
+- `tg-core-unicode`：需要 grapheme 分段、终端列宽、`TextDirection`、单行 BiDi 视觉重排与成对字符镜像查它；不要在文本或布局服务另写宽度、方向枚举或反转规则。
 - `tg-core-version`：需要版本常量/API 需求匹配查它；不要在 CLI/包服务硬编码版本或重写比较器。
 - `tg-core-fault`：需要故障域/panic 监督/退出码/崩溃记录查它；不要在宿主各阶段另装 panic 钩子或自定退出码。
 - `tg-service-action`：需要设备无关的 3 层作用域动作映射、1–3 触发组合抢占、Overlay 遮蔽与防粘键查它；不要把动作映射耦合回 `tg-service-input` 或在页面层手写组合键判定。
@@ -272,9 +272,9 @@
 - **路径**：crates/core/unicode
 - **内部依赖**：无
 - **独立冒烟**：unicode_smoke
-- **定位**：grapheme 分段与终端列宽测量适配层。
-- **核心公开能力**：`GraphemeInfo`、`char_width`、`display_width`、`graphemes`、`grapheme_columns`。
-- **明确不负责**：终端渲染、Unicode 宽度表维护、文本换行与测量缓存。
+- **定位**：grapheme 分段、终端列宽测量、书写方向（LTR/RTL）与 UAX #9 单行 BiDi 视觉重排/成对符号镜像适配层。
+- **核心公开能力**：`GraphemeInfo`、`TextDirection`（`Ltr`/`Rtl`、`parse`/`as_str`/`is_rtl`/`opposite`）、`VisualGraphemeOrder`、`char_width`、`display_width`、`graphemes`、`grapheme_columns`、`mirror_char`、`contains_rtl_or_bidi_controls`、`reorder_visual_graphemes`。
+- **明确不负责**：终端渲染、Unicode 宽度表维护、字体连字、文本换行与测量缓存。
 
 ### `tg-core-version`
 - **类型**：core
@@ -329,7 +329,7 @@
 - **内部依赖**：`tg-core-input`
 - **独立冒烟**：input_smoke
 - **定位**：纯逻辑单队列输入状态机，消费有序 `Sequenced<FunnelInputEvent>` 维护键鼠/修饰键/窗口尺寸/焦点/跨帧 Held 与鼠标 Hold/控制键与文本轨隔离及原始录制，输出 `InputFrameEvent`、`TriggerTransition` 与逐边沿权威 `TriggerEdge`，零硬件、零线程、零日志、零动作映射依赖。
-- **核心公开能力**：`InputService`、`InputFrameEvent`、`TriggerEdge` 重导出、`new`、`push_funnel_event`、`ingest_funnel_events`、`begin_frame`、`poll`、`clear`、`is_down`、`was_pressed`、`was_released`、`key_state`、`modifiers`、`mouse_position`、`is_mouse_down`、`backend_status`、`is_focused`、`has_confirmed_focus`、`window_size`、`set_text_input_active`、`is_text_input_active`、`suppress_text_for_current_frame`、`frame_events`、`trigger_transitions`、`trigger_edges`、`unfocused_trigger_releases`、`focus_lost_in_frame`、`backend_generation_changed_in_frame`、原始键鼠录制开关与读取接口。
+- **核心公开能力**：`InputService`、`InputFrameEvent`、`TriggerEdge` 重导出、`new`、`push_funnel_event`、`ingest_funnel_events`、`begin_frame`、`poll`、`clear`、`is_down`、`was_pressed`、`was_released`、`key_state`、`modifiers`、`mouse_position`、`is_mouse_down`、`backend_status`、`is_focused`、`has_confirmed_focus`、`confirm_initial_focus`、`window_size`、`set_text_input_active`、`is_text_input_active`、`suppress_text_for_current_frame`、`frame_events`、`trigger_transitions`、`trigger_edges`、`unfocused_trigger_releases`、`focus_lost_in_frame`、`backend_generation_changed_in_frame`、原始键鼠录制开关与读取接口。
 - **明确不负责**：硬件采集线程、全局键盘钩子、平台事件转换、动作映射与作用域绑定、日志记录、宿主 UI 路由。
 
 ### `tg-service-input-capture`
@@ -346,8 +346,8 @@
 - **路径**：crates/service/input_method
 - **内部依赖**：无
 - **独立冒烟**：input_method_smoke
-- **定位**：按宿主规则通过 `im-switch` 限制/恢复系统输入法与 IME 状态，支持策略合并与失败冷却退避。
-- **核心公开能力**：`ImPolicy`、`InputMethodService`、`set_policy`、`restrict_input_method`、`release_input_method`、`unlock_input_method`、`update`、`reconcile_now`、`ascii_input_method`、`last_error`。
+- **定位**：按宿主规则通过 `im-switch` 实施三级降级（L2 布局+IME / L1 仅 IME 开关 / L0 不可用安全降级）限制/恢复系统输入法与 IME 状态，支持策略合并、连续失败上限与有界退避唤醒。
+- **核心公开能力**：`ImPolicy`、`ImCapabilityTier`（`LayoutAndIme`/`ImeToggleOnly`/`Unavailable`）、`InputMethodService`、`capability_tier`、`set_policy`、`policy`、`restrict_input_method`、`release_input_method`、`unlock_input_method`、`is_input_method_restricted`、`update`、`reconcile_now`、`next_retry_in`、`ascii_input_method`、`last_error`。
 - **明确不负责**：键盘事件采集、输入法候选窗 UI、跨用户会话管理、宿主规则决策来源。
 
 ### `tg-service-log`
@@ -373,8 +373,8 @@
 - **路径**：crates/service/terminal
 - **内部依赖**：无
 - **独立冒烟**：terminal_smoke
-- **定位**：物理终端唯一权威出入口，负责无备用屏尺寸查询、raw mode/备用屏/捕获开关、安全限时键盘增强协商与 1:1 原子 Push/Pop 恢复、以及独占终端事件读取。
-- **核心公开能力**：`TerminalService`、`TerminalCapabilities`、`KeyboardEnhancementStatus`、`TerminalEventReader`、`TerminalEvent`、`TerminalRawKeyEvent`、`TerminalKeyCode`、`TerminalKeyEventKind`、`TerminalKeyModifiers`、`TerminalMouseEvent`、`query_physical_size`、`take_event_reader`、`keyboard_enhancement_status`、`supports_real_key_release`、`is_kitty_enhancement_active`、`enter`、`exit`、`try_exit`、`force_restore`、`writer_mut`、`set_title`、`clear_all_and_home`、`apply_capability_profile`。
+- **定位**：物理终端唯一权威出入口，负责无备用屏尺寸查询、无状态瞬时前景窗口焦点探测、raw mode/备用屏/捕获开关、安全限时键盘增强协商与 1:1 原子 Push/Pop 恢复、以及独占终端事件读取。
+- **核心公开能力**：`TerminalService`、`TerminalCapabilities`、`ForegroundFocusState`（`Focused`/`Unfocused`/`Unknown`）、`KeyboardEnhancementStatus`、`TerminalEventReader`、`TerminalEvent`、`TerminalRawKeyEvent`、`TerminalKeyCode`、`TerminalKeyEventKind`、`TerminalKeyModifiers`、`TerminalMouseEvent`、`query_physical_size`、`probe_foreground_focus`、`query_foreground_focus`、`take_event_reader`、`keyboard_enhancement_status`、`supports_real_key_release`、`is_kitty_enhancement_active`、`enter`、`exit`、`try_exit`、`force_restore`、`writer_mut`、`set_title`、`clear_all_and_home`、`apply_capability_profile`。
 - **明确不负责**：视口布局、帧合成、全局键盘钩子、输入状态机与动作映射、窗口/标签页管理。
 
 ## 3.3 文件与数据（7）
@@ -412,7 +412,7 @@
 - **内部依赖**：`tg-core-atomic-fs`、`tg-core-package-id`、`tg-service-async`、`tg-service-log`、`tg-service-package`
 - **独立冒烟**：storage_smoke
 - **定位**：部署目录、配置档案、玩家存档、系统文件安全解析与可取消使用量扫描。
-- **核心公开能力**：`StorageService`、各 Profile 类型（显示/键位/语言/包状态等）、游戏存档与最佳存档类型、`StorageScan`、布局/路径与使用量扫描入口。
+- **核心公开能力**：`StorageService`、`TerminalProfile`（含 `keyboard_checked` 与完整性判定）、各 Profile 类型（显示/键位/语言/包状态等）、游戏存档与最佳存档类型、`StorageScan`、合法数组默认语言注册表与布局/路径/使用量扫描入口。
 - **明确不负责**：UI 展示、业务导航、包扫描解析、日志输出实现。
 
 ### `tg-service-export`
@@ -436,10 +436,10 @@
 ### `tg-service-i18n`
 - **类型**：service
 - **路径**：crates/service/i18n
-- **内部依赖**：`tg-service-log`、`tg-service-storage`
+- **内部依赖**：`tg-core-unicode`、`tg-service-log`、`tg-service-storage`
 - **独立冒烟**：i18n_smoke
-- **定位**：加载语言注册表、语言元数据、运行时命名空间、嵌入英文回退并向日志应用翻译。
-- **核心公开能力**：`I18nService`、`LanguageRegistryEntry`、`LanguageInfo`、命名空间加载/查询/翻译与回退接口。
+- **定位**：加载语言注册表（含损坏/缺失时的内嵌英文兜底）、语言元数据与书写方向、UI 强制 `f%` 富文本与日志/命令纯文本分治校验、静态零分配内嵌英文回退、按命名空间预览及向日志应用借用翻译。
+- **核心公开能力**：`I18nService`（含 `revision`/`text_direction`/`try_get_runtime_text`/`get_runtime_text`/`preview_namespace`/`is_language_package_available`/`load_runtime_language`/`load_language_package_info`/`refresh_language_registry`/`apply_log_translations`）、`LanguageRegistryEntry`（含 `text_direction`）、`LanguageInfo`（含 `TextDirection`）、`LanguageLoadReport`、`embedded_namespace`、`fill_embedded_namespace`、`load_language_registry` 及 `TextDirection` 重导出。
 - **明确不负责**：保存语言设置、UI 语言选择页、翻译文本内容创作。
 
 ## 3.4 视觉与渲染（11）
@@ -465,10 +465,10 @@
 ### `tg-service-layout`
 - **类型**：service
 - **路径**：crates/service/layout
-- **内部依赖**：`tg-core-geometry`
+- **内部依赖**：`tg-core-geometry`、`tg-core-unicode`
 - **独立冒烟**：layout_smoke
-- **定位**：纯逻辑物理尺寸持有（脱机默认 95×24、支持外部注入）、默认开发视口与多视口注册、动态停靠分割树与浮动锚定区域求解器及对齐锚点坐标解析。
-- **核心公开能力**：`LayoutService`、`new`、`with_physical_size`、`ViewportId`、`Position`、`Rect`、`Size`、`SplitAxis`、`RegionSize`、`DockNode`、`FloatingBase`、`FloatingPlacement`、`FloatingRegionSpec`、`RegionChange`、`allocate_viewport`、`set_dock_tree`、`dock_tree`、`set_region_visible`、`set_region_size`、`split_region`、`remove_dock_region`、`upsert_floating_region`、`remove_floating_region`、`is_region_visible`、`recompute_regions`、`take_region_changes` 及视口尺寸/注册/锚点坐标解析接口。
+- **定位**：纯逻辑物理尺寸持有（脱机默认 95×24、支持外部注入）、默认开发视口与多视口注册、动态停靠分割树与浮动锚定区域求解器及方向感知对齐锚点坐标解析。
+- **核心公开能力**：`LayoutService`（含 `ALIGN_START`/`ALIGN_END`/`resolve_x_in_direction`/`resolve_x_with_direction`）、`new`、`with_physical_size`、`ViewportId`、`Position`、`Rect`、`Size`、`SplitAxis`、`RegionSize`、`DockNode`、`FloatingBase`、`FloatingPlacement`、`FloatingRegionSpec`、`RegionChange`、`ALIGN_START`、`ALIGN_END`、`resolve_x_for_direction`、`TextDirection` 重导出、`allocate_viewport`、`set_dock_tree`、`dock_tree`、`set_region_visible`、`set_region_size`、`split_region`、`remove_dock_region`、`upsert_floating_region`、`remove_floating_region`、`is_region_visible`、`recompute_regions`、`take_region_changes` 及视口尺寸/注册/锚点坐标解析接口。
 - **明确不负责**：物理终端查询（由 `tg-service-terminal` 负责）、文本测量与断行算法、富文本解析、绘制缓冲、图层管理、终端输出。
 
 ### `tg-service-render`
@@ -476,8 +476,8 @@
 - **路径**：crates/service/render
 - **内部依赖**：`tg-core-style`、`tg-core-unicode`、`tg-service-canvas`、`tg-service-layer`、`tg-service-text-layout`
 - **独立冒烟**：render_smoke
-- **定位**：全引擎唯一权威绘制原语服务，面向 `LayerService` 与 `CanvasBuffer` 提供文本、排版行、字面量单行、填充矩形、边框与擦除落格。
-- **核心公开能力**：`RenderService`、`BorderStyle`、`BorderCharacter`、`CustomBorder`、`BoxGridStyle`、`BoxGridGlyphs`、`BoxGridEdge`、`draw_text`、`draw_text_at`、`draw_styled_text`、`draw_layout_lines`、`draw_filled_rect`、`draw_filled_rect_styled`、`draw_border_rect`、`erase_rect` 及对称 `*_to_buffer` 入口。
+- **定位**：全引擎唯一权威绘制原语服务，面向 `LayerService` 与 `CanvasBuffer` 提供方向感知文本、排版行、字面量单行、填充矩形、边框与擦除落格。
+- **核心公开能力**：`RenderService`、`BorderStyle`、`BorderCharacter`、`CustomBorder`、`BoxGridStyle`、`BoxGridGlyphs`、`BoxGridEdge`、`draw_text`、`draw_text_at`、`draw_styled_text`、`draw_layout_lines`、`draw_layout_lines_with_direction`、`draw_filled_rect`、`draw_filled_rect_styled`、`draw_border_rect`、`erase_rect` 及对称 `*_to_buffer`（含 `draw_layout_lines_to_buffer_with_direction`）入口。
 - **明确不负责**：图层所有权、富文本语法解析本体、文本排版算法、宿主专属格式后门、帧合成与终端输出。
 
 ### `tg-service-effect`
@@ -521,8 +521,8 @@
 - **路径**：crates/service/text_layout
 - **内部依赖**：`tg-core-cache`、`tg-core-unicode`、`tg-service-rich-text`
 - **独立冒烟**：text_layout_smoke
-- **定位**：消费富文本样式流与宽字符核，完成自动换行、对齐、截断、溢出标记、宽高测量及基于运行时内存缓存核的有界布局缓存。
-- **核心公开能力**：`DrawTextParams`、`LayoutLine`、`StyledGrapheme`、`TextAlign`、`TextWrapMode`、`layout_text_lines`、`layout_text_lines_owned`、`layout_rich_text_segments`、`layout_rich_text_segments_owned`、`measure_draw_text`、`measure_draw_text_owned`、`measure_rich_text_segments`、`measure_rich_text_segments_owned`、`measure_lines`、`evict_cache_owner`、`cache_stats`。
+- **定位**：消费富文本样式流与宽字符/BiDi 核，完成自动换行、逻辑与物理对齐、行内 RTL/BiDi 视觉重排与字符镜像、截断、溢出标记、宽高测量及基于运行时内存缓存核的有界布局缓存。
+- **核心公开能力**：`DrawTextParams`（含 `text_direction`）、`LayoutLine`、`StyledGrapheme`、`TextAlign`（含 `Start`/`End`/`resolve`）、`TextWrapMode`、`TextDirection` 与 `TextMode` 重导出、`layout_text_lines`、`layout_text_lines_owned`、`layout_rich_text_segments`、`layout_rich_text_segments_owned`、`measure_draw_text`、`measure_draw_text_owned`、`measure_rich_text_segments`、`measure_rich_text_segments_owned`、`measure_lines`、`evict_cache_owner`、`cache_stats`。
 - **明确不负责**：颜色标签解析本体、画布写入、终端呈现、宿主专属格式包装。
 
 ### `tg-service-code-highlight`
@@ -560,7 +560,7 @@
 - **内部依赖**：`tg-core-geometry`、`tg-core-input`、`tg-core-style`、`tg-core-ui-nav`、`tg-core-unicode`、`tg-service-animation`、`tg-service-effect`、`tg-service-hit-area`、`tg-service-layer`、`tg-service-layout`、`tg-service-popup`、`tg-service-render`、`tg-service-rich-text`、`tg-service-text-layout`
 - **独立冒烟**：ui_smoke
 - **定位**：新 `AppShell` 体系下的统一 UI 组件出入口与复合控件库，将图层切片、绘制与字符特效、时间域数值动画、图层鼠标热区、弹窗浮层与导航数学收口为统一每单元宿主与渲染上下文协议。
-- **核心公开能力**：`UiHost`（`new`/`animations`/`hit_areas`/`update_animations`/`has_active_animations`/`begin_render`/`end_render`/`dispatch_pointer`/`point_is_absorbed`/`handle_pointer`/`cancel_interactions`）、`UiRenderContext`（`ensure_primary_layer`/`clear_primary_layer`/`create_slice`/`create_slice_with_policy`/`apply_effect_pass`/`apply_effect_pipeline`/`center_x`/`middle_y`）、`MenuList`、`MenuListItem`、`MenuListStyle`、`MenuListAlign`、`MenuListEvent`、`PopupOverlay`、`PopupInteraction` 及基础支柱与弹窗类型重导出（含 `LayerPointerPolicy`/`PointerDispatchOutcome`/`PopupDismissEvent`/`PopupId`/`PopupService`/`PopupSpec`/`PopupTone`/`TextAlign`）。
+- **核心公开能力**：`UiHost`（`new`/`animations`/`hit_areas`/`update_animations`/`has_active_animations`/`begin_render`/`end_render`/`dispatch_pointer`/`point_is_absorbed`/`handle_pointer`/`cancel_interactions`）、`UiRenderContext`（含 `text_direction`、`ensure_primary_layer`/`clear_primary_layer`/`create_slice`/`create_slice_with_policy`/`apply_effect_pass`/`apply_effect_pipeline`/`center_x`/`middle_y`/`resolve_x`）、`MenuList`（支持 `TextMode::Auto`、`TextDirection` 前后缀镜像与整字形裁切）、`MenuListItem`、`MenuListStyle`、`MenuListAlign`（`Left`/`Center`/`Right`/`Start`/`End`）、`MenuListEvent`、`PopupOverlay`、`PopupInteraction` 及基础支柱与弹窗类型重导出（含 `LayerPointerPolicy`/`PointerDispatchOutcome`/`PopupDismissEvent`/`PopupId`/`PopupService`/`PopupSpec`/`PopupTone`/`TextAlign`/`TextDirection`/`TextMode`）。
 - **明确不负责**：应用路由与覆盖屏生命周期调度（归 `tg-service-app-shell`）、具体页面业务逻辑与文案存储、旧 `UiObjectPool` 与 Lua VM。
 
 ### `tg-service-widget`
@@ -607,7 +607,7 @@
 - **内部依赖**：`tg-core-arena`、`tg-core-frame`、`tg-core-geometry`、`tg-core-input`、`tg-core-ui-nav`、`tg-service-action`、`tg-service-async`、`tg-service-frame`、`tg-service-input`、`tg-service-layer`、`tg-service-layout`
 - **独立冒烟**：app_shell_smoke
 - **定位**：全应用层一等公民统一生命周期与多区域动态调度服务，联动动态优先级遮蔽堆叠、动态动作作用域、绑定视口图层组、独立双时钟与异步任务自动回收，确保被覆盖屏遮住的活跃单元仍正常运行非阻断 `HandleEvent`/`Update`/`UpdateFrame` 且仅跳过不透明遮蔽下的 `Render`。
-- **核心公开能力**：`AppShell`、`AppUnit`（`handle_event` 接收 `EventEnvelope<UnitEvent<E>>`）、`UnitId`、`UnitSpec`（含 `with_pointer_passthrough`/`with_observe_keys`）、`InputSubscription`（含 `pointer_passthrough`/`observe_keys`）、`UnitContext`（含只读 `layout()`、`layout_and_env_mut()`、`consume_pointer()` 及输入订阅与 `ime_lock` 接口）、`UnitEvent`（含 `FocusChanged` 与 `UnitKeyEvent`）、`UnitKeyEvent`、`UnitPointerEvent`、`UnitTarget`、`CursorAnchor`、`RenderSurface`（含 `layers()`/`layers_mut()`）、`ShellServices`、`StepOutcome`（含 `ime_locked`）、`NavRepeater`、`TriggerRecorder`，支持 `sync_input_actions`（逐边沿坐标/序号/修饰键同步与主三键区域门控）、透明浮层指针穿透/吞噬与非抢占式按键观察、`focus_unit`、`focus_region`、`focused_region`、`cycle_focus_region`、`spawn_unit`、`despawn_unit`、`despawn_all`、`set_unit_priority`、`set_unit_occlusion`、`set_unit_region`、`push_route`、`pop_route`、`pop_route_keeping_root`、`replace_route`、`step_tick` 及 `EventEnvelope`/`ActionTransitionReason`/`ModifiersState`/`KeyState`/`InputBackendKind`/`EventSeq`/`InputService` 等核心类型重导出。
+- **核心公开能力**：`AppShell`、`AppUnit`（`handle_event` 接收 `EventEnvelope<UnitEvent<E>>`）、`UnitId`、`UnitSpec`（含 `with_pointer_passthrough`/`with_observe_keys`）、`InputSubscription`（含 `pointer_passthrough`/`observe_keys`）、`UnitContext`（含只读 `layout()`、`layout_and_env_mut()`、`consume_pointer()`、`suppress_text_this_frame()` 及输入订阅与 `ime_lock` 接口）、`UnitEvent`（含 `FocusChanged` 与 `UnitKeyEvent`）、`UnitKeyEvent`、`UnitPointerEvent`、`UnitTarget`、`CursorAnchor`、`RenderSurface`（含 `layers()`/`layers_mut()`）、`ShellServices`、`StepOutcome`（含以单一有效焦点统一裁决的 `text_input_active`/`ime_locked` 与同帧文本抑制标记 `suppress_text_in_frame`）、`NavRepeater`、`TriggerRecorder`，支持 `sync_input_actions`（逐边沿坐标/序号/修饰键同步与主三键区域门控）、透明浮层指针穿透/吞噬与非抢占式按键观察、`focus_unit`、`focus_region`、`focused_region`、`cycle_focus_region`、`spawn_unit`、`despawn_unit`、`despawn_all`、`set_unit_priority`、`set_unit_occlusion`、`set_unit_region`、`push_route`、`pop_route`、`pop_route_keeping_root`、`replace_route`、`step_tick` 及 `EventEnvelope`/`ActionTransitionReason`/`ModifiersState`/`KeyState`/`InputBackendKind`/`EventSeq`/`InputService` 等核心类型重导出。
 - **明确不负责**：声明式布局/数据绑定框架、具体页面业务逻辑与文案存储、控件绘制、Lua VM 与终端设备读写。
 
 ### `tg-service-frame`

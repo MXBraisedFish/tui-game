@@ -3,7 +3,7 @@
 //! Run `cargo run -p tg-service-terminal --example terminal_smoke --locked` for passive checks.
 //! Add `-- --interactive` to exercise raw mode, title output, and restoration on a real terminal.
 
-use tg_service_terminal::TerminalService;
+use tg_service_terminal::{ForegroundFocusState, TerminalService};
 
 fn main() {
   let mut terminal = TerminalService::new();
@@ -14,6 +14,13 @@ fn main() {
   assert!(!terminal.is_kitty_enhancement_active());
   let _size = TerminalService::query_physical_size();
   let reader = terminal.take_event_reader().expect("first reader");
+  let focus = terminal.probe_foreground_focus();
+  let queried = TerminalService::query_foreground_focus();
+  if !cfg!(windows) {
+    assert_eq!(focus, ForegroundFocusState::Unknown);
+    assert_eq!(queried, ForegroundFocusState::Unknown);
+  }
+  assert!(!terminal.is_active());
   assert!(TerminalService::new().take_event_reader().is_none());
   drop(reader);
   assert!(terminal.take_event_reader().is_some());
@@ -27,5 +34,8 @@ fn main() {
     terminal.exit();
     assert!(!terminal.is_active());
   }
-  println!("terminal ok: {:?}", terminal.capabilities());
+  println!(
+    "terminal ok: {:?}, focus={focus:?}",
+    terminal.capabilities()
+  );
 }

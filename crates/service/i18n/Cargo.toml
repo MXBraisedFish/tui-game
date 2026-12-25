@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+tg-core-unicode = { path = "../../core/unicode" }
 tg-service-log = { path = "../log" }
 tg-service-storage = { path = "../storage" }
 

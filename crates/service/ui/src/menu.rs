@@ -2,12 +2,13 @@
 
 use std::ops::Range;
 
-use tg_core_unicode::grapheme_columns;
-use tg_service_text_layout::TextMode;
+use tg_core_unicode::{grapheme_columns, mirror_char};
+use tg_service_text_layout::{LayoutLine, TextWrapMode, layout_text_lines};
 
 use crate::{
   DrawTextParams, EventEnvelope, FocusRing, HitAreaEvent, HitAreaId, HitAreaOptions, LayerId,
-  MouseButton, Rect, TerminalColor, TextColor, UiHost, UiRenderContext,
+  LayoutService, MouseButton, Rect, TerminalColor, TextAlign, TextColor, TextDirection, TextMode,
+  UiHost, UiRenderContext,
 };
 
 /// The horizontal placement of menu rows.
@@ -17,18 +18,24 @@ pub enum MenuListAlign {
   Left,
   /// Center each row in the unit viewport.
   Center,
+  /// Align each row to the physical right edge of the unit viewport, inset by `origin_x`.
+  Right,
+  /// Align each row to the logical start edge of the active writing direction, inset by `origin_x`.
+  Start,
+  /// Align each row to the logical end edge of the active writing direction, inset by `origin_x`.
+  End,
 }
 
 /// A single row of a menu.
 ///
 /// # Fields
 ///
-/// * `label` - The literal row text.
+/// * `label` - Row text rendered in [`TextMode::Auto`] (plain by default, or rich with `f%`).
 /// * `enabled` - Whether the row accepts focus and activation.
 /// * `selected_fg` - The optional per-item focus color.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuListItem {
-  /// Literal text displayed on one row.
+  /// Row text rendered in [`TextMode::Auto`] (plain by default, or rich with `f%`).
   pub label: String,
   /// Whether the row is selectable.
   pub enabled: bool,
@@ -324,35 +331,46 @@ impl MenuList {
       if i32::from(y) < rows.start {
         continue;
       }
-      let (text, fg) = self.row_text(index, item);
+      let row_line = self.layout_row(index, item, ctx.text_direction);
+      let row_width = u16::try_from(row_line.width).unwrap_or(u16::MAX);
+      let viewport_offset = i32::from(ctx.viewport.x) - layer_x;
       let x = match self.style.align {
         MenuListAlign::Left => i32::from(origin_x),
-        MenuListAlign::Center => {
-          let width = grapheme_columns(&text)
-            .map(|(_, width)| width)
-            .sum::<usize>();
-          let width = u16::try_from(width).unwrap_or(u16::MAX);
-          i32::from(ctx.viewport.x) - layer_x + i32::from(ctx.center_x(width))
+        MenuListAlign::Center => viewport_offset + i32::from(ctx.center_x(row_width)),
+        MenuListAlign::Right => {
+          viewport_offset
+            + i32::from(ctx.resolve_x(LayoutService::ALIGN_RIGHT, row_width, origin_x))
+        }
+        MenuListAlign::Start => {
+          viewport_offset
+            + i32::from(ctx.resolve_x(LayoutService::ALIGN_START, row_width, origin_x))
+        }
+        MenuListAlign::End => {
+          viewport_offset + i32::from(ctx.resolve_x(LayoutService::ALIGN_END, row_width, origin_x))
         }
       };
-      if let Some((text, x, width)) = clip_text(&text, x, &columns) {
-        let mut params = DrawTextParams::new(x, y, text);
-        params.text_mode = TextMode::Plain;
-        params.fg = fg;
-        if ctx.render.draw_text(ctx.layers, layer, &params) {
-          let rect = Rect {
-            x,
-            y,
-            width,
-            height: 1,
-          };
-          if item.enabled {
-            host
-              .hit_areas_mut()
-              .register_rect(area, layer, rect, ctx.layers);
-          }
-          drawn.push(rect);
+      if let Some((clipped, x, width)) = clip_layout_line(row_line, x, &columns)
+        && ctx.render.draw_layout_lines(
+          ctx.layers,
+          layer,
+          i32::from(x),
+          i32::from(y),
+          TextAlign::Left,
+          std::slice::from_ref(&clipped),
+        )
+      {
+        let rect = Rect {
+          x,
+          y,
+          width,
+          height: 1,
+        };
+        if item.enabled {
+          host
+            .hit_areas_mut()
+            .register_rect(area, layer, rect, ctx.layers);
         }
+        drawn.push(rect);
       }
     }
     drawn
@@ -373,7 +391,7 @@ impl MenuList {
     }
   }
 
-  fn row_text(&self, index: usize, item: &MenuListItem) -> (String, Option<TextColor>) {
+  fn layout_row(&self, index: usize, item: &MenuListItem, direction: TextDirection) -> LayoutLine {
     let (prefix, suffix, fg) = if !item.enabled {
       ("", "", Some(self.style.disabled_fg))
     } else if self.selected() == Some(index) {
@@ -385,13 +403,83 @@ impl MenuList {
     } else {
       ("", "", self.style.normal_fg)
     };
-    let text = [prefix, item.label.as_str(), suffix]
-      .into_iter()
-      .flat_map(str::chars)
-      .map(|ch| if ch.is_control() { ' ' } else { ch })
-      .collect();
-    (text, fg)
+    let label_line = layout_single_line(
+      sanitize_single_line(&item.label),
+      TextMode::Auto,
+      fg,
+      direction,
+    );
+    let prefix_line = layout_single_line(
+      sanitize_single_line(prefix),
+      TextMode::Plain,
+      fg,
+      TextDirection::Ltr,
+    );
+    let suffix_line = layout_single_line(
+      sanitize_single_line(suffix),
+      TextMode::Plain,
+      fg,
+      TextDirection::Ltr,
+    );
+    match direction {
+      TextDirection::Ltr => concat_layout_lines([prefix_line, label_line, suffix_line]),
+      TextDirection::Rtl => concat_layout_lines([
+        mirror_affix_line(suffix_line),
+        label_line,
+        mirror_affix_line(prefix_line),
+      ]),
+    }
   }
+}
+
+fn sanitize_single_line(text: &str) -> String {
+  text
+    .chars()
+    .map(|ch| if ch.is_control() { ' ' } else { ch })
+    .collect()
+}
+
+fn layout_single_line(
+  text: String,
+  text_mode: TextMode,
+  fg: Option<TextColor>,
+  text_direction: TextDirection,
+) -> LayoutLine {
+  if text.is_empty() {
+    return LayoutLine::default();
+  }
+  let mut params = DrawTextParams::new(0, 0, text);
+  params.text_mode = text_mode;
+  params.fg = fg;
+  params.text_direction = text_direction;
+  params.wrap_mode = TextWrapMode::None;
+  layout_text_lines(&params)
+    .into_iter()
+    .next()
+    .unwrap_or_default()
+}
+
+fn mirror_affix_line(line: LayoutLine) -> LayoutLine {
+  let mut result = LayoutLine::default();
+  for mut item in line.items.into_iter().rev() {
+    let mirrored: String = item.text.chars().map(mirror_char).collect();
+    if mirrored != item.text {
+      item.width = grapheme_columns(&mirrored).map(|(_, width)| width).sum();
+      item.text = mirrored;
+    }
+    result.width = result.width.saturating_add(item.width);
+    result.items.push(item);
+  }
+  result
+}
+
+fn concat_layout_lines(parts: [LayoutLine; 3]) -> LayoutLine {
+  let mut combined = LayoutLine::default();
+  for part in parts {
+    combined.width = combined.width.saturating_add(part.width);
+    combined.items.extend(part.items);
+  }
+  combined
 }
 
 // Intersect the layer clip, the unit viewport, and the available backing storage.
@@ -408,26 +496,32 @@ fn visible_axis(
   start..end.min(i32::from(u16::MAX) + 1)
 }
 
-fn clip_text<'a>(
-  text: &'a str,
+fn clip_layout_line(
+  line: LayoutLine,
   mut column: i32,
   bounds: &Range<i32>,
-) -> Option<(&'a str, u16, u16)> {
-  let mut start = None;
-  let mut byte = 0;
-  let mut end = (0, 0);
-  for (glyph, width) in grapheme_columns(text) {
-    let next = column + width as i32;
+) -> Option<(LayoutLine, u16, u16)> {
+  let mut clipped = LayoutLine::default();
+  let mut start_col = None;
+  let mut end_col = 0i32;
+  for item in line.items {
+    let width = i32::try_from(item.width).unwrap_or(i32::MAX);
+    let next = column.saturating_add(width);
     if next > bounds.end {
       break;
     }
-    if width != 0 && column >= bounds.start {
-      start.get_or_insert((byte, column));
-      end = (byte + glyph.len(), next);
+    if item.width == 0 {
+      if start_col.is_some() && column >= bounds.start {
+        clipped.items.push(item);
+      }
+    } else if column >= bounds.start {
+      start_col.get_or_insert(column);
+      end_col = next;
+      clipped.width = clipped.width.saturating_add(item.width);
+      clipped.items.push(item);
     }
-    byte += glyph.len();
     column = next;
   }
-  let (byte, column) = start?;
-  Some((&text[byte..end.0], column as u16, (end.1 - column) as u16))
+  let start = start_col?;
+  Some((clipped, start as u16, (end_col - start) as u16))
 }

@@ -4,6 +4,6 @@
   "copy_mode.menu.copy_rich_text": "f%复制富文本 {key:copy_mode.copy_rich_text}",
   "copy_mode.menu.select_all": "f%全选 {key:copy_mode.select_all}",
   "copy_mode.menu.exit": "f%退出复制模式 {key:copy_mode.exit}",
-  "copy_mode.copied": "已复制到剪贴板",
-  "copy_mode.copy_failed": "复制到剪贴板失败"
+  "copy_mode.copied": "f%已复制到剪贴板",
+  "copy_mode.copy_failed": "f%复制到剪贴板失败"
 }

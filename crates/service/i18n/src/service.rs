@@ -2,13 +2,14 @@
 
 use std::collections::HashMap;
 
-use super::{LanguageInfo, LanguageRegistryEntry};
+use super::{LanguageInfo, LanguageRegistryEntry, TextDirection};
 
 const HARD_CODED_MISSING_TEMPLATE: &str = "[Missing i18n Key: {value:missing_key}]";
 
 /// The public entry point for i18n operations.
 pub struct I18nService {
   current_language: String,
+  revision: u64,
   current_language_info: Option<LanguageInfo>,
   language_registry: Vec<LanguageRegistryEntry>,
   runtime_texts: HashMap<String, HashMap<String, String>>,
@@ -25,6 +26,7 @@ impl I18nService {
   pub fn new() -> Self {
     Self {
       current_language: String::new(),
+      revision: 0,
       current_language_info: None,
       language_registry: Vec::new(),
       runtime_texts: HashMap::new(),
@@ -41,9 +43,31 @@ impl I18nService {
     &self.current_language
   }
 
-  /// Update the current language used by this i18n service.
+  /// Return the revision of the active runtime language, starting at zero before the first load.
+  pub fn revision(&self) -> u64 {
+    self.revision
+  }
+
+  /// Return the active writing direction, defaulting to left-to-right before a load.
+  pub fn text_direction(&self) -> TextDirection {
+    self
+      .current_language_info()
+      .map_or(TextDirection::Ltr, |info| info.direction)
+  }
+
+  /// Publish the active language and its direction, advancing the revision even on a reload.
   pub fn set_current_language(&mut self, language_code: impl Into<String>) {
     self.current_language = language_code.into();
+    let direction = self
+      .language_registry
+      .iter()
+      .find(|entry| entry.code == self.current_language)
+      .map_or(TextDirection::Ltr, LanguageRegistryEntry::text_direction);
+    self.current_language_info = Some(LanguageInfo {
+      code: self.current_language.clone(),
+      direction,
+    });
+    self.revision = self.revision.saturating_add(1);
   }
 
   /// Clear the runtime texts retained by this i18n service.
@@ -65,27 +89,18 @@ impl I18nService {
     self.runtime_texts.insert(namespace.into(), texts);
   }
 
-  /// Add translation values while preserving keys already present in the namespace.
-  pub(super) fn merge_runtime_namespace(
-    &mut self,
-    namespace: impl Into<String>,
-    texts: HashMap<String, String>,
-  ) {
-    let namespace = self.runtime_texts.entry(namespace.into()).or_default();
-    for (key, value) in texts {
-      namespace.entry(key).or_insert(value);
-    }
+  /// Borrow a stored translation without allocating a string or formatting a missing-key notice.
+  pub fn try_get_runtime_text(&self, namespace: &str, key: &str) -> Option<&str> {
+    self
+      .runtime_namespace(namespace)?
+      .get(key)
+      .map(String::as_str)
   }
 
   /// Resolve a namespaced runtime translation key.
   pub fn get_runtime_text(&self, namespace: &str, key: &str) -> String {
-    if let Some(text) = self
-      .runtime_texts
-      .get(namespace)
-      .and_then(|texts| texts.get(key))
-      .cloned()
-    {
-      return text;
+    if let Some(text) = self.try_get_runtime_text(namespace, key) {
+      return text.to_owned();
     }
 
     let missing_key = if key.starts_with(&format!("{namespace}.")) {
@@ -94,10 +109,7 @@ impl I18nService {
       format!("{namespace}.{key}")
     };
     let template = self
-      .runtime_texts
-      .get("language_warning")
-      .and_then(|texts| texts.get("language_warning.missing"))
-      .map(String::as_str)
+      .try_get_runtime_text("language_warning", "language_warning.missing")
       .unwrap_or(HARD_CODED_MISSING_TEMPLATE);
     if namespace == "language_warning" && key == "language_warning.missing" {
       return template.to_string();
@@ -154,27 +166,23 @@ mod tests {
   }
 
   #[test]
-  fn fallback_merge_fills_only_missing_keys() {
+  fn borrowed_lookup_never_synthesizes_missing_text() {
     let mut service = I18nService::new();
     service.insert_runtime_namespace(
       "screen",
       HashMap::from([("screen.current".to_string(), "当前语言".to_string())]),
     );
-    service.merge_runtime_namespace(
-      "screen",
-      HashMap::from([
-        ("screen.current".to_string(), "English".to_string()),
-        ("screen.fallback".to_string(), "Fallback".to_string()),
-      ]),
-    );
-
     assert_eq!(
-      service.get_runtime_text("screen", "screen.current"),
-      "当前语言"
+      service.try_get_runtime_text("screen", "screen.current"),
+      Some("当前语言")
     );
     assert_eq!(
-      service.get_runtime_text("screen", "screen.fallback"),
-      "Fallback"
+      service.try_get_runtime_text("screen", "screen.fallback"),
+      None
+    );
+    assert_eq!(
+      service.try_get_runtime_text("other", "screen.current"),
+      None
     );
   }
 

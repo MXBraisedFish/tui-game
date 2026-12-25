@@ -1,12 +1,11 @@
 {
-  "storage_management_clear.title": "Clear Data",
-  "storage_management.clear.cache": "Clear Cache",
-  "storage_management.clear.log": "Clear Logs",
-  "storage_management.clear.mod": "Remove Mods",
-  "storage_management.clear.profile": "Reset Profile",
-  "storage_management.clear.data": "Reset Data",
-  "storage_management_clear.action.select": "{key:storage_management_clear.focus_up}/{key:storage_management_clear.focus_down} Select",
-  "storage_management_clear.action.focus": "{key:storage_management_clear.focus_cache}/{key:storage_management_clear.focus_log}/{key:storage_management_clear.focus_mod}/{key:storage_management_clear.focus_profile}/{key:storage_management_clear.focus_data} Focus",
-  "storage_management_clear.action.confirm": "{key:storage_management_clear.confirm} Confirm",
-  "storage_management_clear.action.back": "{key:storage_management_clear.back} Back"
+  "storage_management_clear.title": "f%Clear Data",
+  "storage_management_clear.cache": "f%Clear Cache",
+  "storage_management_clear.log": "f%Clear Logs",
+  "storage_management_clear.mod": "f%Remove Mods",
+  "storage_management_clear.profile": "f%Reset Profile",
+  "storage_management_clear.data": "f%Reset Data",
+  "storage_management_clear.action.select": "f%{key:storage_management_clear.focus_up}/{key:storage_management_clear.focus_down} Select",
+  "storage_management_clear.action.confirm": "f%{key:storage_management_clear.confirm} Confirm",
+  "storage_management_clear.action.back": "f%{key:storage_management_clear.back} Back"
 }

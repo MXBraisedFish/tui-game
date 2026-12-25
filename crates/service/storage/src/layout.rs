@@ -104,7 +104,7 @@ pub const REQUIRED_DIRECTORIES: &[&str] = &[
 pub const DEFAULT_FILES: &[(&str, &str)] = &[
   (
     PROFILE_TERMINAL_FILE,
-    r#"{"unicode":null,"color":null,"mouse":null}"#,
+    r#"{"unicode":null,"color":null,"mouse":null,"keyboard_checked":null}"#,
   ),
   (
     PROFILE_PACKAGE_STATE_FILE,
@@ -124,5 +124,8 @@ pub const DEFAULT_FILES: &[(&str, &str)] = &[
   ),
   (TUI_LOG_FILE, ""),
   (PACKAGE_LOG_FILE, ""),
-  (LANGUAGE_REGISTRY_FILE, "{}"),
+  (
+    LANGUAGE_REGISTRY_FILE,
+    r#"[{"code":"en_us","name":"English","direction":"ltr"}]"#,
+  ),
 ];

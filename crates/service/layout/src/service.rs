@@ -8,6 +8,8 @@ pub use regions::{
   SplitAxis,
 };
 
+use tg_core_unicode::TextDirection;
+
 use super::position;
 use super::types::{Position, Rect, Size};
 
@@ -171,6 +173,42 @@ impl LayoutService {
     position::resolve_x(bounds, x_anchor, content_width, offset_x)
   }
 
+  /// Resolve a symbolic horizontal position within an explicit container size for `direction`.
+  ///
+  /// # Arguments
+  ///
+  /// * `bounds` - The target viewport size in terminal cells.
+  /// * `x_anchor` - The horizontal anchor keyword.
+  /// * `content_width` - The content width in terminal columns.
+  /// * `offset_x` - The horizontal inset from the resolved anchor edge.
+  /// * `direction` - The writing direction used to resolve logical anchors.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_geometry::Size;
+  /// use tg_service_layout::{LayoutService, TextDirection};
+  ///
+  /// let bounds = Size { width: 20, height: 5 };
+  /// assert_eq!(
+  ///   LayoutService::resolve_x_in_direction(bounds, LayoutService::ALIGN_START, 4, 1, TextDirection::Ltr),
+  ///   1
+  /// );
+  /// assert_eq!(
+  ///   LayoutService::resolve_x_in_direction(bounds, LayoutService::ALIGN_START, 4, 1, TextDirection::Rtl),
+  ///   15
+  /// );
+  /// ```
+  pub fn resolve_x_in_direction(
+    bounds: Size,
+    x_anchor: &str,
+    content_width: u16,
+    offset_x: u16,
+    direction: TextDirection,
+  ) -> u16 {
+    position::resolve_x_for_direction(bounds, x_anchor, content_width, offset_x, direction)
+  }
+
   /// Resolve a symbolic vertical position within an explicit container size.
   ///
   /// # Arguments
@@ -231,6 +269,47 @@ impl LayoutService {
   /// * `offset_x` - The offset x.
   pub fn resolve_x(&self, x_anchor: &str, content_width: u16, offset_x: u16) -> u16 {
     position::resolve_x(self.developer_size(), x_anchor, content_width, offset_x)
+  }
+
+  /// Resolve a symbolic horizontal position within the developer viewport for `direction`.
+  ///
+  /// # Arguments
+  ///
+  /// * `x_anchor` - The horizontal anchor keyword.
+  /// * `content_width` - The content width in terminal columns.
+  /// * `offset_x` - The horizontal inset from the resolved anchor edge.
+  /// * `direction` - The writing direction used to resolve logical anchors.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_core_geometry::Size;
+  /// use tg_service_layout::{LayoutService, TextDirection};
+  ///
+  /// let layout = LayoutService::with_physical_size(Size { width: 30, height: 10 });
+  /// assert_eq!(
+  ///   layout.resolve_x_with_direction(LayoutService::ALIGN_END, 6, 2, TextDirection::Ltr),
+  ///   22
+  /// );
+  /// assert_eq!(
+  ///   layout.resolve_x_with_direction(LayoutService::ALIGN_END, 6, 2, TextDirection::Rtl),
+  ///   2
+  /// );
+  /// ```
+  pub fn resolve_x_with_direction(
+    &self,
+    x_anchor: &str,
+    content_width: u16,
+    offset_x: u16,
+    direction: TextDirection,
+  ) -> u16 {
+    position::resolve_x_for_direction(
+      self.developer_size(),
+      x_anchor,
+      content_width,
+      offset_x,
+      direction,
+    )
   }
 
   /// Resolve a horizontal position relative to the base/developer viewport.
@@ -377,6 +456,10 @@ impl LayoutService {
   pub const ALIGN_CENTER: &'static str = position::ALIGN_CENTER;
   /// The align right used by this module.
   pub const ALIGN_RIGHT: &'static str = position::ALIGN_RIGHT;
+  /// Logical horizontal start anchor (`left` in LTR, `right` in RTL).
+  pub const ALIGN_START: &'static str = position::ALIGN_START;
+  /// Logical horizontal end anchor (`right` in LTR, `left` in RTL).
+  pub const ALIGN_END: &'static str = position::ALIGN_END;
   /// The align top used by this module.
   pub const ALIGN_TOP: &'static str = position::ALIGN_TOP;
   /// The align middle used by this module.
@@ -564,6 +647,84 @@ mod tests {
         width: 80,
         height: 20,
       }
+    );
+  }
+
+  #[test]
+  fn directional_horizontal_anchors_mirror_logical_and_preserve_physical_edges() {
+    let bounds = Size {
+      width: 20,
+      height: 10,
+    };
+    assert_eq!(
+      position::resolve_x_for_direction(
+        bounds,
+        LayoutService::ALIGN_START,
+        4,
+        1,
+        TextDirection::Ltr
+      ),
+      1
+    );
+    assert_eq!(
+      position::resolve_x_for_direction(
+        bounds,
+        LayoutService::ALIGN_START,
+        4,
+        1,
+        TextDirection::Rtl
+      ),
+      15
+    );
+    assert_eq!(
+      position::resolve_x_for_direction(bounds, LayoutService::ALIGN_END, 4, 1, TextDirection::Ltr),
+      15
+    );
+    assert_eq!(
+      position::resolve_x_for_direction(bounds, LayoutService::ALIGN_END, 4, 1, TextDirection::Rtl),
+      1
+    );
+    assert_eq!(
+      LayoutService::resolve_x_in_direction(
+        bounds,
+        LayoutService::ALIGN_LEFT,
+        4,
+        1,
+        TextDirection::Rtl
+      ),
+      1
+    );
+    assert_eq!(
+      LayoutService::resolve_x_in_direction(
+        bounds,
+        LayoutService::ALIGN_RIGHT,
+        4,
+        1,
+        TextDirection::Rtl
+      ),
+      15
+    );
+    assert_eq!(
+      LayoutService::resolve_x_in_direction(
+        bounds,
+        LayoutService::ALIGN_CENTER,
+        4,
+        1,
+        TextDirection::Rtl
+      ),
+      9
+    );
+
+    let layout = LayoutService::with_physical_size(bounds);
+    assert_eq!(layout.resolve_x(LayoutService::ALIGN_START, 4, 1), 1);
+    assert_eq!(layout.resolve_x(LayoutService::ALIGN_END, 4, 1), 15);
+    assert_eq!(
+      layout.resolve_x_with_direction(LayoutService::ALIGN_START, 4, 1, TextDirection::Rtl),
+      15
+    );
+    assert_eq!(
+      layout.resolve_x_with_direction(LayoutService::ALIGN_END, 4, 1, TextDirection::Rtl),
+      1
     );
   }
 }

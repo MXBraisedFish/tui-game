@@ -407,7 +407,7 @@ fn main() {
   );
   check_input_routing(now);
   println!(
-    "app shell ok: scoped modal input, covered clocks, routes, cleanup, trigger debounce, sequenced split input and pointer passthrough"
+    "app shell ok: scoped modal input, covered clocks, routes, cleanup, trigger debounce, sequenced split input, pointer passthrough, focused IME and text suppression"
   );
 }
 
@@ -441,6 +441,10 @@ impl AppUnit<RoutingLog, (), ()> for RoutedUnit {
       && matches!(event.payload, UnitEvent::Pointer(pointer) if pointer.inside_viewport && pointer.event.kind == MouseEventKind::Press)
     {
       ctx.consume_pointer();
+    }
+    if matches!(event.payload, UnitEvent::Key(key) if key.key == Key::Space && key.state == KeyState::Pressed)
+    {
+      ctx.set_text_input_focus(true);
     }
     if matches!(event.payload, UnitEvent::Custom(())) {
       ctx.set_input_subscription(
@@ -608,8 +612,15 @@ fn check_input_routing(now: Instant) {
   let outcome = shell.step_tick(now, &mut services, &mut log, &[], vec![], &[]);
   assert!(outcome.ime_locked);
 
+  let text = |value: &str| {
+    FunnelInputEvent::Text(TextInputEvent::Commit {
+      text: value.into(),
+      is_paste: false,
+    })
+  };
   input.begin_frame();
   push(&mut input, press_key(Key::Space));
+  push(&mut input, text(" "));
   input.poll();
   shell.sync_input_actions(&mut services, &input);
   let outcome = shell.step_tick(
@@ -621,6 +632,12 @@ fn check_input_routing(now: Instant) {
     &[],
   );
   assert!(outcome.text_input_active && !outcome.ime_locked);
+  assert!(outcome.suppress_text_in_frame);
+  assert!(
+    !log
+      .iter()
+      .any(|(_, event)| matches!(event.payload, UnitEvent::Text(_)))
+  );
   assert!(log.iter().any(|(tag, event)| *tag == "right"
     && matches!(
       event.payload,
@@ -641,9 +658,10 @@ fn check_input_routing(now: Instant) {
   );
   log.clear();
   input.begin_frame();
+  let text_seq = push(&mut input, text("a"));
   input.poll();
   shell.sync_input_actions(&mut services, &input);
-  shell.step_tick(
+  let outcome = shell.step_tick(
     now,
     &mut services,
     &mut log,
@@ -651,6 +669,9 @@ fn check_input_routing(now: Instant) {
     vec![],
     &[],
   );
+  assert!(!outcome.suppress_text_in_frame);
+  assert!(log.iter().any(|(tag, event)| *tag == "right" && event.sequence == text_seq
+    && matches!(&event.payload, UnitEvent::Text(TextInputEvent::Commit { text, .. }) if text == "a")));
   for (owner, reason) in [
     ("right", ActionTransitionReason::Disabled),
     ("left", ActionTransitionReason::Occluded),
@@ -691,4 +712,31 @@ fn check_input_routing(now: Instant) {
   );
   assert_eq!(shell.focused_unit(), Some(right_id));
   shell.despawn_unit(popup, &mut services, &mut log).unwrap();
+
+  let menu = shell.spawn_unit(
+    UnitSpec::new("menu", left, LayerBand::Session, 1).with_ime_lock(true),
+    RoutedUnit(vec![]),
+    &mut services,
+    &mut log,
+  );
+  assert!(shell.focus_unit(menu, &mut services, &mut log));
+  log.clear();
+  input.begin_frame();
+  push(&mut input, text("b"));
+  input.poll();
+  shell.sync_input_actions(&mut services, &input);
+  let outcome = shell.step_tick(
+    now,
+    &mut services,
+    &mut log,
+    input.frame_events(),
+    vec![],
+    &[],
+  );
+  assert!(!outcome.text_input_active && !outcome.raw_key_capture_active && outcome.ime_locked);
+  assert!(
+    !log
+      .iter()
+      .any(|(_, event)| matches!(event.payload, UnitEvent::Text(_)))
+  );
 }

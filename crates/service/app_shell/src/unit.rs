@@ -15,7 +15,7 @@ pub struct UnitId(pub(super) (u32, u32));
 /// * `raw_keys` - Receive device-independent key transitions.
 /// * `mouse` - Receive routed pointer events.
 /// * `text_input` - Receive committed text and editing commands.
-/// * `ime_lock` - Request ASCII input when no text subscription is active.
+/// * `ime_lock` - Request ASCII input while this unit owns keyboard focus without text input.
 /// * `pointer_passthrough` - Let a transparent mouse subscriber pass unconsumed pointers through.
 /// * `observe_keys` - Receive key transitions without claiming raw key focus.
 ///
@@ -40,7 +40,7 @@ pub struct InputSubscription {
   pub mouse: bool,
   /// Receive committed text and editing commands.
   pub text_input: bool,
-  /// Request ASCII input when no text subscription is active.
+  /// Request ASCII input while this unit owns keyboard focus without text input.
   pub ime_lock: bool,
   /// Let a transparent unit with mouse delivery pass unconsumed pointer events through.
   pub pointer_passthrough: bool,
@@ -293,7 +293,7 @@ pub enum UnitEvent<E> {
   Pointer(UnitPointerEvent),
   /// Committed text or a text editing command.
   Text(TextInputEvent),
-  /// A raw keyboard transition delivered to the highest eligible capture unit.
+  /// A keyboard transition delivered to a raw key owner or an eligible observer.
   Key(UnitKeyEvent),
   /// The unit acquired or lost interaction focus.
   FocusChanged {
@@ -443,8 +443,9 @@ pub struct ShellServices<'a> {
 /// * `should_present` - Whether to present the composed frame.
 /// * `cursor` - The highest-ranked rendering unit's clipped cursor.
 /// * `next_wakeup_deadline` - The earliest clock or external deadline.
-/// * `text_input_active` - Whether a unit can currently receive text input.
-/// * `raw_key_capture_active` - Whether a unit can currently receive raw key input.
+/// * `text_input_active` - Whether the keyboard target subscribes to text input.
+/// * `suppress_text_in_frame` - Whether a callback suppressed remaining text this tick.
+/// * `raw_key_capture_active` - Whether the keyboard target accepts new raw key presses.
 /// * `ime_locked` - Whether to restrict the input method for this tick.
 #[derive(Debug)]
 pub struct StepOutcome<Cmd> {
@@ -458,9 +459,11 @@ pub struct StepOutcome<Cmd> {
   pub cursor: Option<(u16, u16)>,
   /// The earliest clock or external deadline.
   pub next_wakeup_deadline: Option<Instant>,
-  /// Whether a unit can currently receive text input.
+  /// Whether the keyboard target subscribes to text input, independent of frame suppression.
   pub text_input_active: bool,
-  /// Whether a unit can currently receive raw key input.
+  /// Whether text activation or [`UnitContext::suppress_text_this_frame`] suppressed text this tick.
+  pub suppress_text_in_frame: bool,
+  /// Whether the keyboard target accepts new raw key presses.
   pub raw_key_capture_active: bool,
   /// Whether to restrict the input method for this tick.
   pub ime_locked: bool,
@@ -511,6 +514,7 @@ pub trait AppUnit<Ctx, E, Cmd> {
 
 pub(super) struct Edits<Cmd> {
   pub pointer_consumed: Option<bool>,
+  pub suppress_text: bool,
   pub spec: UnitSpec,
   pub actions: Option<Vec<ActionBinding>>,
   pub reset_fixed: bool,
@@ -523,6 +527,7 @@ impl<Cmd> Edits<Cmd> {
   pub(super) fn new(spec: UnitSpec) -> Self {
     Self {
       pointer_consumed: None,
+      suppress_text: false,
       spec,
       actions: None,
       reset_fixed: false,
@@ -756,9 +761,48 @@ impl<Ctx, Cmd> UnitContext<'_, Ctx, Cmd> {
     self.edits.spec.input.raw_keys = value;
   }
 
-  /// Buffer the preference for text input.
+  /// Buffer the preference for text input. Enabling it during a tick suppresses
+  /// subsequent text and edit commands until the next tick.
   pub fn set_text_input_focus(&mut self, value: bool) {
     self.edits.spec.input.text_input = value;
+  }
+
+  /// Discard subsequent text and edit commands for all units in this tick.
+  ///
+  /// Use this when switching fields within an existing text subscription. The
+  /// request takes effect after the callback and leaves earlier deliveries intact.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use std::time::Instant;
+  /// use tg_service_app_shell::*;
+  /// struct Editor;
+  /// impl AppUnit<(), (), ()> for Editor {
+  ///   fn handle_event(&mut self, ctx: &mut UnitContext<'_, (), ()>,
+  ///                   event: &EventEnvelope<UnitEvent<()>>) {
+  ///     if let UnitEvent::Custom(()) = event.payload {
+  ///       ctx.suppress_text_this_frame();
+  ///     }
+  ///   }
+  /// }
+  /// let now = Instant::now();
+  /// let mut layout = LayoutService::new();
+  /// let region = layout.allocate_viewport();
+  /// let mut services = ShellServices {
+  ///   layout: &mut layout, layers: &mut LayerService::new(),
+  ///   actions: &mut ActionService::new(), frames: &mut FrameService::new(now),
+  /// };
+  /// let mut shell = AppShell::new();
+  /// let spec = UnitSpec::new("editor", region, LayerBand::Session, 0).with_text_input_focus(true);
+  /// shell.spawn_unit(spec, Editor, &mut services, &mut ());
+  /// let events = vec![(UnitTarget::Broadcast, ())];
+  /// let step = shell.step_tick(now, &mut services, &mut (), &[], events, &[]);
+  /// assert!(step.text_input_active && step.suppress_text_in_frame);
+  /// assert!(!shell.step_tick(now, &mut services, &mut (), &[], vec![], &[]).suppress_text_in_frame);
+  /// ```
+  pub fn suppress_text_this_frame(&mut self) {
+    self.edits.suppress_text = true;
   }
 
   /// Buffer the fixed update rate.

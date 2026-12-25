@@ -29,6 +29,9 @@ fn main() {
   };
 
   assert!(!input.has_confirmed_focus());
+  let mut startup = InputService::new();
+  assert!(startup.confirm_initial_focus(false));
+  assert!(!startup.is_focused() && !startup.confirm_initial_focus(true));
 
   // Frame 1: resize + key press + mouse press.
   input.begin_frame();
@@ -51,6 +54,7 @@ fn main() {
   assert!(input.is_down(Key::A) && input.was_pressed(Key::A));
   assert!(input.is_mouse_down(MouseButton::Left));
   assert!(input.has_confirmed_focus());
+  assert!(!input.confirm_initial_focus(false));
   assert_eq!(
     input.trigger_transitions(),
     &[
@@ -93,6 +97,8 @@ fn main() {
   })));
   input.poll();
   assert!(input.focus_lost_in_frame());
+  assert!(!input.confirm_initial_focus(true));
+  assert!(!input.is_focused());
   assert!(!input.is_down(Key::A));
   assert!(!input.is_mouse_down(MouseButton::Left));
   assert!(matches!(
@@ -127,5 +133,7 @@ fn main() {
     InputFrameEvent::Text(TextInputEvent::Commit { text, .. }) if text == "hello"
   )));
 
-  println!("input ok: single funnel queue, focus guard, mouse hold, text isolation verified");
+  println!(
+    "input ok: single funnel queue, startup focus, focus guard, mouse hold, text isolation verified"
+  );
 }

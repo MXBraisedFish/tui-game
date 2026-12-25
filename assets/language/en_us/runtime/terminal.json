@@ -1,20 +1,17 @@
 {
-  "terminal.unicode.title": "Unicode Check",
-  "terminal.unicode.tip": "Verify that the following text displays correctly in your terminal.",
-  "terminal.unicode.yes": "Yes",
-  "terminal.unicode.no": "No",
-
-  "terminal.truecolor.title": "Color Check",
-  "terminal.truecolor.tip": "Verify that the gradient appears smooth.",
-  "terminal.truecolor.yes": "Supported (Smooth Gradient)",
-  "terminal.truecolor.no-256": "Not Supported (256 Colors Only)",
-  "terminal.truecolor.no-other": "Not Supported (Less Than 256 Colors)",
-
-  "terminal.mouse.title": "Mouse Check",
-  "terminal.mouse.tip": "Click here",
-  "terminal.mouse.no": "Not Supported",
-
-  "terminal.action.select": "{key:terminal.focus_up}/{key:terminal.focus_down} Select",
-  "terminal.action.confirm": "{key:terminal.confirm} Confirm",
-  "terminal.action.exit": "{key:terminal.exit} Exit"
+  "terminal.unicode.title": "f%Unicode Check",
+  "terminal.unicode.tip": "f%Verify that the following text displays correctly in your terminal.",
+  "terminal.unicode.yes": "f%Yes",
+  "terminal.unicode.no": "f%No",
+  "terminal.truecolor.title": "f%Color Check",
+  "terminal.truecolor.tip": "f%Verify that the gradient appears smooth.",
+  "terminal.truecolor.yes": "f%Supported (Smooth Gradient)",
+  "terminal.truecolor.no-256": "f%Not Supported (256 Colors Only)",
+  "terminal.truecolor.no-other": "f%Not Supported (Less Than 256 Colors)",
+  "terminal.mouse.title": "f%Mouse Check",
+  "terminal.mouse.tip": "f%Click here",
+  "terminal.mouse.no": "f%Not Supported",
+  "terminal.action.select": "f%{key:terminal.focus_up}/{key:terminal.focus_down} Select",
+  "terminal.action.confirm": "f%{key:terminal.confirm} Confirm",
+  "terminal.action.exit": "f%{key:terminal.exit} Exit"
 }

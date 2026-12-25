@@ -1,9 +1,8 @@
 {
-  "mods.title": "Mods",
-  "mods.game": "Game Pack",
-  "mods.screensaver": "Screensaver Pack",
-  "mods.action.focus": "{key:settings.focus_game}/{key:settings.screensaver} Focus",
-  "mods.action.select": "{key:settings.focus_up}/{key:settings.focus_down} Select",
-  "mods.action.confirm": "{key:settings.confirm} Confirm",
-  "mods.action.back": "{key:settings.back} Back"
+  "mods.title": "f%Mods",
+  "mods.game": "f%Game Pack",
+  "mods.screensaver": "f%Screensaver Pack",
+  "mods.action.select": "f%{key:mods.focus_up}/{key:mods.focus_down} Select",
+  "mods.action.confirm": "f%{key:mods.confirm} Confirm",
+  "mods.action.back": "f%{key:mods.back} Back"
 }

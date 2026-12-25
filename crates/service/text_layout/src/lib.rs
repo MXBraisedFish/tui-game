@@ -26,14 +26,18 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use tg_core_cache::{CacheConfig, CacheOwnerId, CacheStats, RuntimeCache};
-use tg_core_unicode::grapheme_columns;
+pub use tg_core_unicode::TextDirection;
+use tg_core_unicode::{
+  char_width, contains_rtl_or_bidi_controls, grapheme_columns, mirror_char,
+  reorder_visual_graphemes,
+};
 pub use tg_service_rich_text::TextMode;
 use tg_service_rich_text::{
   RichTextParams, RichTextSegment, RichTextService, TextColor, TextStyle,
 };
 
 /// Horizontal alignment within the longest resolved line of a text block.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextAlign {
   /// Align each line to the left edge of the text block.
   #[default]
@@ -42,6 +46,35 @@ pub enum TextAlign {
   Center,
   /// Align each line to the right edge of the longest resolved line.
   Right,
+  /// Align each line to the logical start edge of the active writing direction.
+  Start,
+  /// Align each line to the logical end edge of the active writing direction.
+  End,
+}
+
+impl TextAlign {
+  /// Resolve logical [`TextAlign::Start`] and [`TextAlign::End`] against `direction`.
+  ///
+  /// Physical variants (`Left`, `Center`, `Right`) are returned unchanged.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_text_layout::{TextAlign, TextDirection};
+  ///
+  /// assert_eq!(TextAlign::Start.resolve(TextDirection::Ltr), TextAlign::Left);
+  /// assert_eq!(TextAlign::Start.resolve(TextDirection::Rtl), TextAlign::Right);
+  /// assert_eq!(TextAlign::End.resolve(TextDirection::Ltr), TextAlign::Right);
+  /// assert_eq!(TextAlign::End.resolve(TextDirection::Rtl), TextAlign::Left);
+  /// assert_eq!(TextAlign::Center.resolve(TextDirection::Rtl), TextAlign::Center);
+  /// ```
+  pub const fn resolve(self, direction: TextDirection) -> Self {
+    match (self, direction) {
+      (Self::Start, TextDirection::Ltr) | (Self::End, TextDirection::Rtl) => Self::Left,
+      (Self::Start, TextDirection::Rtl) | (Self::End, TextDirection::Ltr) => Self::Right,
+      (other, _) => other,
+    }
+  }
 }
 
 /// The rule used to wrap or clip text at the requested width.
@@ -71,6 +104,7 @@ pub enum TextWrapMode {
 /// * `fg` - The foreground color override, or `None` to inherit the default.
 /// * `bg` - The background color override, or `None` to inherit the default.
 /// * `line_align` - Horizontal placement of each line within the longest resolved line.
+/// * `text_direction` - Base writing direction for inline BiDi reordering and logical alignment.
 /// * `wrap_mode` - The policy for wrapping or clipping text at the width limit.
 /// * `non_truncate_word_wrap` - Whether words should be kept intact when a legal word wrap is
 ///   available.
@@ -104,6 +138,8 @@ pub struct DrawTextParams {
   pub bg: Option<TextColor>,
   /// Horizontal placement of each line within the longest resolved line.
   pub line_align: TextAlign,
+  /// Base writing direction for inline BiDi reordering and logical alignment.
+  pub text_direction: TextDirection,
   /// The policy for wrapping or clipping text at the width limit.
   pub wrap_mode: TextWrapMode,
   /// Whether words should be kept intact when a legal word wrap is available.
@@ -143,6 +179,7 @@ impl Default for DrawTextParams {
       fg: None,
       bg: None,
       line_align: TextAlign::default(),
+      text_direction: TextDirection::default(),
       wrap_mode: TextWrapMode::default(),
       non_truncate_word_wrap: true,
       max_width: None,
@@ -351,9 +388,17 @@ impl Eq for dyn LayoutKeyView + '_ {}
 
 impl Hash for dyn LayoutKeyView + '_ {
   fn hash<H: Hasher>(&self, state: &mut H) {
+    let params = self.params();
     self.owner().hash(state);
-    self.params().text.hash(state);
-    self.params().max_width.hash(state);
+    params.text.hash(state);
+    std::mem::discriminant(&params.text_mode).hash(state);
+    params.line_align.hash(state);
+    params.text_direction.hash(state);
+    std::mem::discriminant(&params.wrap_mode).hash(state);
+    params.non_truncate_word_wrap.hash(state);
+    params.max_width.hash(state);
+    params.max_height.hash(state);
+    params.overflow_marker.hash(state);
     if let Some(segments) = self.segments() {
       segments.len().hash(state);
       for segment in segments {
@@ -676,6 +721,7 @@ fn layout_tokens(
     );
   }
 
+  reorder_visual_lines(&mut lines, params.text_direction);
   lines
 }
 
@@ -704,7 +750,55 @@ fn layout_tokens_auto(
     params.max_width.map(|width| width as usize),
   ));
 
-  limit_lines(lines, params, default_style)
+  let mut lines = limit_lines(lines, params, default_style);
+  reorder_visual_lines(&mut lines, params.text_direction);
+  lines
+}
+
+/// Apply inline BiDi visual reordering and RTL paired mirroring to each laid-out line.
+fn reorder_visual_lines(lines: &mut [LayoutLine], direction: TextDirection) {
+  for line in lines {
+    reorder_visual_line(line, direction);
+  }
+}
+
+/// Reorder a single laid-out line into visual order while preserving styles and source offsets.
+fn reorder_visual_line(line: &mut LayoutLine, direction: TextDirection) {
+  if line.items.is_empty() {
+    return;
+  }
+  if direction == TextDirection::Ltr
+    && line
+      .items
+      .iter()
+      .all(|item| !contains_rtl_or_bidi_controls(&item.text))
+  {
+    return;
+  }
+
+  let graphemes: Vec<&str> = line.items.iter().map(|item| item.text.as_str()).collect();
+  let visual_order = reorder_visual_graphemes(&graphemes, direction);
+  let mut reordered = Vec::with_capacity(visual_order.len());
+  let mut total_width = 0usize;
+
+  for entry in visual_order {
+    let mut item = line.items[entry.logical_index].clone();
+    if entry.mirrored {
+      let mut chars = item.text.chars();
+      if let (Some(ch), None) = (chars.next(), chars.next()) {
+        let mirrored = mirror_char(ch);
+        if mirrored != ch {
+          item.text = mirrored.to_string();
+          item.width = char_width(mirrored);
+        }
+      }
+    }
+    total_width += item.width;
+    reordered.push(item);
+  }
+
+  line.items = LayoutItems(Arc::new(reordered));
+  line.width = total_width;
 }
 
 fn wrap_paragraph(items: &[StyledGrapheme], max_width: Option<usize>) -> Vec<LayoutLine> {
@@ -1492,5 +1586,139 @@ This action cannot be undone!";
           .collect::<Vec<_>>()
       );
     }
+  }
+
+  fn line_text(line: &LayoutLine) -> String {
+    line
+      .items
+      .iter()
+      .map(|item| item.text.as_str())
+      .collect::<String>()
+  }
+
+  #[test]
+  fn text_align_resolves_logical_variants_against_direction() {
+    assert_eq!(
+      TextAlign::Start.resolve(TextDirection::Ltr),
+      TextAlign::Left
+    );
+    assert_eq!(
+      TextAlign::Start.resolve(TextDirection::Rtl),
+      TextAlign::Right
+    );
+    assert_eq!(TextAlign::End.resolve(TextDirection::Ltr), TextAlign::Right);
+    assert_eq!(TextAlign::End.resolve(TextDirection::Rtl), TextAlign::Left);
+    assert_eq!(TextAlign::Left.resolve(TextDirection::Rtl), TextAlign::Left);
+    assert_eq!(
+      TextAlign::Right.resolve(TextDirection::Rtl),
+      TextAlign::Right
+    );
+    assert_eq!(
+      TextAlign::Center.resolve(TextDirection::Rtl),
+      TextAlign::Center
+    );
+  }
+
+  #[test]
+  fn pure_ltr_layout_fast_path_preserves_order_and_source_offsets() {
+    let lines = layout_text_lines(&DrawTextParams::new(0, 0, "Hello (world) 123"));
+    assert_eq!(lines.len(), 1);
+    assert_eq!(line_text(&lines[0]), "Hello (world) 123");
+    let offsets: Vec<Option<usize>> = lines[0]
+      .items
+      .iter()
+      .map(|item| item.source_offset)
+      .collect();
+    assert_eq!(
+      offsets,
+      (0.."Hello (world) 123".len()).map(Some).collect::<Vec<_>>()
+    );
+  }
+
+  #[test]
+  fn rtl_layout_reorders_arabic_and_hebrew_lines() {
+    let arabic = layout_text_lines(&DrawTextParams {
+      text: "مرحبا".into(),
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    });
+    assert_eq!(line_text(&arabic[0]), "ابحرم");
+
+    let hebrew = layout_text_lines(&DrawTextParams {
+      text: "שלום".into(),
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    });
+    assert_eq!(line_text(&hebrew[0]), "םולש");
+  }
+
+  #[test]
+  fn rtl_mixed_line_keeps_embedded_latin_and_digits_forward_with_styles() {
+    let lines = layout_text_lines(&DrawTextParams {
+      text: "f%<fg:red>مرحبا</fg> <fg:blue>abc 123</fg>".into(),
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    });
+    assert_eq!(lines.len(), 1);
+    assert_eq!(line_text(&lines[0]), "abc 123 ابحرم");
+    assert_eq!(lines[0].width, line_width("abc 123 ابحرم"));
+    assert_eq!(
+      lines[0].items[0].style.foreground,
+      Some(TextColor::Terminal(TerminalColor::Blue))
+    );
+    assert_eq!(
+      lines[0].items.last().unwrap().style.foreground,
+      Some(TextColor::Terminal(TerminalColor::Red))
+    );
+    assert_eq!(lines[0].items.last().unwrap().source_offset, Some(0));
+  }
+
+  #[test]
+  fn rtl_layout_mirrors_paired_brackets_and_ui_chevrons() {
+    let parenthesized = layout_text_lines(&DrawTextParams {
+      text: "(مرحبا)".into(),
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    });
+    assert_eq!(line_text(&parenthesized[0]), "(ابحرم)");
+
+    let chevron = layout_text_lines(&DrawTextParams {
+      text: "❯ مرحبا".into(),
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    });
+    assert_eq!(line_text(&chevron[0]), "ابحرم ❮");
+
+    let auto_wrapped = layout_text_lines(&DrawTextParams {
+      text: "(مرحبا)".into(),
+      text_direction: TextDirection::Rtl,
+      wrap_mode: TextWrapMode::Auto,
+      max_width: Some(12),
+      ..Default::default()
+    });
+    assert_eq!(line_text(&auto_wrapped[0]), "(ابحرم)");
+  }
+
+  #[test]
+  fn layout_cache_distinguishes_ltr_and_rtl_directions() {
+    let owner = 0x4249_4449;
+    let ltr_params = DrawTextParams {
+      text: "مرحبا !".into(),
+      text_direction: TextDirection::Ltr,
+      ..Default::default()
+    };
+    let rtl_params = DrawTextParams {
+      text: "مرحبا !".into(),
+      text_direction: TextDirection::Rtl,
+      ..Default::default()
+    };
+
+    let ltr = layout_text_lines_owned(owner, &ltr_params);
+    let rtl = layout_text_lines_owned(owner, &rtl_params);
+    assert_eq!(line_text(&ltr[0]), "ابحرم !");
+    assert_eq!(line_text(&rtl[0]), "! ابحرم");
+    assert_eq!(layout_text_lines_owned(owner, &ltr_params), ltr);
+    assert_eq!(layout_text_lines_owned(owner, &rtl_params), rtl);
+    assert!(evict_cache_owner(owner) >= 2);
   }
 }

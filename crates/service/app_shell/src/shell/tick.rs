@@ -26,6 +26,7 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
     custom_events: Vec<(UnitTarget, E)>,
     external_deadlines: &[Instant],
   ) -> StepOutcome<Cmd> {
+    self.suppress_text_this_frame = false;
     let changes = services.layout.take_region_changes();
     services.layers.begin_frame(services.layout);
     let changed_regions: std::collections::HashSet<_> =
@@ -188,16 +189,8 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
       .is_some();
     let ime_locked = !text_input_active
       && self
-        .focused
-        .and_then(|id| self.get(id).filter(|entry| entry.can_take_input()))
-        .map_or_else(
-          || {
-            self
-              .input_target(|entry| entry.spec.input.ime_lock)
-              .is_some()
-          },
-          |entry| entry.spec.input.ime_lock,
-        );
+        .keyboard_target(|entry| entry.spec.input.ime_lock)
+        .is_some();
     StepOutcome {
       commands: std::mem::take(&mut self.commands),
       orphaned_tasks: Vec::new(),
@@ -207,6 +200,7 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
         .frames
         .next_wakeup_deadline(now, external_deadlines),
       text_input_active,
+      suppress_text_in_frame: self.suppress_text_this_frame,
       raw_key_capture_active: self
         .keyboard_target(|entry| entry.spec.input.raw_keys)
         .is_some(),
@@ -253,14 +247,13 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
   }
 
   fn keyboard_target(&self, accepts: impl Fn(&Unit<Ctx, E, Cmd>) -> bool) -> Option<UnitId> {
-    self
-      .focused
-      .filter(|&id| {
-        self
-          .get(id)
-          .is_some_and(|entry| entry.can_take_input() && accepts(entry))
-      })
-      .or_else(|| self.input_target(accepts))
+    if let Some(id) = self.focused
+      && let Some(entry) = self.get(id).filter(|entry| entry.can_take_input())
+    {
+      // An eligible focus owner may decline input without passing it to another region.
+      return accepts(entry).then_some(id);
+    }
+    self.input_target(accepts)
   }
 
   fn route_input(
@@ -286,7 +279,9 @@ impl<Ctx, E, Cmd> AppShell<Ctx, E, Cmd> {
         );
       }
       InputFrameEvent::Text(text) => {
-        if let Some(id) = self.keyboard_target(|entry| entry.spec.input.text_input) {
+        if !self.suppress_text_this_frame
+          && let Some(id) = self.keyboard_target(|entry| entry.spec.input.text_input)
+        {
           self.notify(
             id,
             &EventEnvelope::new(sequence, frame, UnitEvent::Text(text.clone())),

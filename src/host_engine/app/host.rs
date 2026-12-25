@@ -34,6 +34,64 @@ pub(crate) fn required_terminal_size(toolbar_visible: bool) -> (u64, u64) {
   )
 }
 
+/// Bitmask identifying host data domains invalidated by a state mutation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct DomainMask(u32);
+
+#[allow(
+  dead_code,
+  reason = "Shared domain invalidation flags for hosted units"
+)]
+impl DomainMask {
+  /// No invalidated domains.
+  pub(crate) const EMPTY: Self = Self(0);
+  /// Active runtime language, translations, or writing direction changed.
+  pub(crate) const I18N: Self = Self(1 << 0);
+  /// Display settings profile changed.
+  pub(crate) const DISPLAY: Self = Self(1 << 1);
+  /// Global or game key bindings profile changed.
+  pub(crate) const KEY_BINDINGS: Self = Self(1 << 2);
+  /// Discovered package catalog changed.
+  pub(crate) const PACKAGES: Self = Self(1 << 3);
+  /// Package enabled or default state profile changed.
+  pub(crate) const PACKAGE_STATE: Self = Self(1 << 4);
+  /// Saved game slots or continue-game save changed.
+  pub(crate) const SAVES: Self = Self(1 << 5);
+  /// Storage usage scan results changed.
+  pub(crate) const STORAGE_USAGE: Self = Self(1 << 6);
+
+  /// Return whether every flag in `other` is present in `self`.
+  pub(crate) const fn contains(self, other: Self) -> bool {
+    (self.0 & other.0) == other.0
+  }
+
+  /// Return the bitwise union of `self` and `other`.
+  pub(crate) const fn union(self, other: Self) -> Self {
+    Self(self.0 | other.0)
+  }
+
+  /// Return whether no domain flags are set.
+  pub(crate) const fn is_empty(self) -> bool {
+    self.0 == 0
+  }
+}
+
+/// Monotonic per-domain revision counters used by units to refresh lazily when revisited.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(
+  dead_code,
+  reason = "Revision ledger shared across hosted pages and overlays"
+)]
+pub(crate) struct HostRevisions {
+  pub i18n: u64,
+  pub display: u64,
+  pub key_bindings: u64,
+  pub packages: u64,
+  pub package_state: u64,
+  pub saves: u64,
+  pub storage_usage: u64,
+}
+
 /// The domain services available to application callbacks.
 ///
 /// Layout is borrowed through the unit context and layers through the render surface.
@@ -52,6 +110,8 @@ pub(crate) struct HostEnv {
   pub time: TimeService,
   pub log: LogService,
   pub runtime_objects: RuntimeObjectPool,
+  pub revisions: HostRevisions,
+  pub input_backend_status: InputBackendStatus,
   global_fps: f64,
 }
 
@@ -70,6 +130,8 @@ impl HostEnv {
       time: TimeService::new(),
       log,
       runtime_objects: RuntimeObjectPool::new(),
+      revisions: HostRevisions::default(),
+      input_backend_status: InputBackendStatus::default(),
       global_fps: 0.0,
     }
   }
@@ -174,8 +236,13 @@ impl BootProgress {
 
 /// Application events addressed to the shell's units.
 #[derive(Clone, Debug)]
+#[allow(
+  dead_code,
+  reason = "Application event contract shared across hosted units"
+)]
 pub(crate) enum HostEvent {
   BootProgress(BootProgress),
+  DomainChanged(DomainMask),
   PackageScanFinished,
   /// Advance visible popup lifetimes by the elapsed host time.
   PopupTick(Duration),
@@ -425,6 +492,7 @@ impl RuntimeDriver for HostDriver {
             }
             Some(PackageEvent::ScanFinished { .. }) => {
               self.scan_finished = self.scan_deadline.take().is_some();
+              services.env.revisions.packages = services.env.revisions.packages.saturating_add(1);
               if self.scene == Scene::Boot {
                 self.progress(BootProgress::new("Packages ready", 82));
               }
@@ -502,6 +570,8 @@ impl RuntimeDriver for HostDriver {
               "display_settings",
               error.to_string(),
             );
+          } else {
+            services.env.revisions.display = services.env.revisions.display.saturating_add(1);
           }
           services
             .layout
@@ -519,7 +589,9 @@ impl RuntimeDriver for HostDriver {
           services.frames.mark_global_dirty();
         }
         HostCommand::ShowNotice { text } => {
-          self.enqueue_popup(now, services, shell, PopupSpec::new(text));
+          let mut spec = PopupSpec::new(text);
+          spec.text_mode = TextMode::Auto;
+          self.enqueue_popup(now, services, shell, spec);
         }
         HostCommand::RequestGlobalRedraw => {
           services.frames.mark_global_dirty();
@@ -942,6 +1014,83 @@ pub(crate) mod tests {
       );
       assert!(rendered_text(services, &shell, home).contains(&format!("v{HOST_VERSION}")));
       close_scene(&mut shell, services);
+    });
+  }
+
+  #[test]
+  fn domain_mask_revisions_and_auto_rich_notice_work_end_to_end() {
+    assert!(DomainMask::EMPTY.is_empty());
+    let mask = DomainMask::I18N.union(DomainMask::DISPLAY);
+    assert!(!mask.is_empty());
+    assert!(mask.contains(DomainMask::I18N));
+    assert!(mask.contains(DomainMask::DISPLAY));
+    assert!(!mask.contains(DomainMask::PACKAGES));
+
+    with_host(|services, world, now| {
+      let mut shell = HostShell::new();
+      let mut driver = HostDriver::new(Scene::Exception);
+      let unit = spawn(
+        &mut shell,
+        services,
+        ExitWarningUnit::spec(world.regions.global_overlay),
+        ExitWarningUnit::default(),
+      );
+      assert_eq!(services.env.revisions.display, 0);
+      driver.handle_commands(
+        now,
+        services,
+        world,
+        &mut shell,
+        vec![(unit, HostCommand::ToggleTopBar)],
+      );
+      assert_eq!(services.env.revisions.display, 1);
+      close_scene(&mut shell, services);
+    });
+
+    with_home_scene(|driver, services, world, shell, now| {
+      let mut previous = now;
+      let home = shell.active_route(world.regions.main_slot).unwrap();
+      driver.handle_commands(
+        now,
+        services,
+        world,
+        shell,
+        vec![(
+          home,
+          HostCommand::ShowNotice {
+            text: "f%<fg:green>Saved</fg>".into(),
+          },
+        )],
+      );
+      step_once(driver, services, world, shell, now, &mut previous).unwrap();
+      let slice = services
+        .layers
+        .ordered_layers()
+        .into_iter()
+        .find(|layer| layer.spec.band == LayerBand::SystemPopup)
+        .expect("visible popup slice");
+      let row: String = (0..slice.spec.rect.width)
+        .map(|x| {
+          services
+            .layers
+            .layer_cell(slice.id, x, 1)
+            .unwrap()
+            .text
+            .as_str()
+        })
+        .collect();
+      assert!(row.contains("Saved"));
+      assert!(!row.contains("f%"));
+      let start = row.find('S').unwrap() as u16;
+      assert_eq!(
+        services
+          .layers
+          .layer_cell(slice.id, start, 1)
+          .unwrap()
+          .style
+          .foreground,
+        Some(TextColor::Terminal(TerminalColor::Green))
+      );
     });
   }
 }

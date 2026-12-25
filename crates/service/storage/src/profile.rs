@@ -21,6 +21,7 @@ use tg_service_log::{HostLogMessage, LogService, LogSource};
 /// * `unicode` - Whether Unicode output is supported; `None` keeps the detected setting.
 /// * `color` - The color assigned to the target property.
 /// * `mouse` - Whether terminal pointer input is supported; `None` keeps the detected setting.
+/// * `keyboard_checked` - Whether the user acknowledged the keyboard capability check.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerminalProfile {
@@ -32,6 +33,10 @@ pub struct TerminalProfile {
 
   /// Whether terminal pointer input is supported; `None` keeps the detected setting.
   pub mouse: Option<bool>,
+
+  /// Whether the user acknowledged the keyboard capability check.
+  #[serde(default)]
+  pub keyboard_checked: Option<bool>,
 }
 
 /// Persisted user settings for package state.
@@ -486,7 +491,7 @@ impl Default for PackageDefaultState {
 }
 
 impl TerminalProfile {
-  /// Report whether this terminal profile is complete.
+  /// Require recorded Unicode and mouse results, a supported color mode and keyboard confirmation.
   pub fn is_complete(&self) -> bool {
     self.unicode.is_some()
       && self
@@ -494,6 +499,7 @@ impl TerminalProfile {
         .as_deref()
         .is_some_and(|c| c == "truecolor" || c == "256")
       && self.mouse.is_some()
+      && self.keyboard_checked == Some(true)
   }
 }
 
@@ -1105,6 +1111,32 @@ mod tests {
   }
 
   #[test]
+  fn new_terminal_profiles_include_an_unconfirmed_keyboard_field() {
+    let root = temp_storage("terminal_defaults").root_dir().to_owned();
+    let storage = StorageService::new(root.clone(), &mut LogService::new()).unwrap();
+    let profile: Value =
+      serde_json::from_slice(&fs::read(storage.profile_terminal_path()).unwrap()).unwrap();
+    assert_eq!(profile.get("keyboard_checked"), Some(&Value::Null));
+    assert_eq!(
+      profile,
+      serde_json::to_value(TerminalProfile::default()).unwrap()
+    );
+    fs::remove_dir_all(root).unwrap();
+  }
+
+  #[test]
+  fn terminal_profile_requires_explicit_keyboard_confirmation() {
+    let mut profile: TerminalProfile =
+      serde_json::from_str(r#"{"unicode":false,"color":"256","mouse":false}"#).unwrap();
+    assert_eq!(profile.keyboard_checked, None);
+    assert!(!profile.is_complete());
+    profile.keyboard_checked = Some(false);
+    assert!(!profile.is_complete());
+    profile.keyboard_checked = Some(true);
+    assert!(profile.is_complete());
+  }
+
+  #[test]
   fn reset_terminal_profile_clears_only_capability_results() {
     let storage = temp_storage("reset_terminal_profile");
     let mut log = LogService::new();
@@ -1115,6 +1147,7 @@ mod tests {
           unicode: Some(true),
           color: Some("truecolor".to_string()),
           mouse: Some(true),
+          keyboard_checked: Some(true),
         },
         &mut log,
       )
@@ -1127,6 +1160,7 @@ mod tests {
     assert!(profile.unicode.is_none());
     assert!(profile.color.is_none());
     assert!(profile.mouse.is_none());
+    assert!(profile.keyboard_checked.is_none());
     assert!(!profile.is_complete());
     assert_eq!(
       storage.read_language_code(&mut log).as_deref(),

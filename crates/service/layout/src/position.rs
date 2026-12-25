@@ -1,5 +1,7 @@
 //! Resolution of symbolic positions against available terminal-cell bounds.
 
+use tg_core_unicode::TextDirection;
+
 use super::types::{Position, Size};
 
 /// The align left used by this module.
@@ -10,6 +12,12 @@ pub const ALIGN_CENTER: &str = "center";
 
 /// The align right used by this module.
 pub const ALIGN_RIGHT: &str = "right";
+
+/// Logical horizontal start anchor (`left` in LTR, `right` in RTL).
+pub const ALIGN_START: &str = "start";
+
+/// Logical horizontal end anchor (`right` in LTR, `left` in RTL).
+pub const ALIGN_END: &str = "end";
 
 /// The align top used by this module.
 pub const ALIGN_TOP: &str = "top";
@@ -22,6 +30,8 @@ pub const ALIGN_BOTTOM: &str = "bottom";
 
 /// Resolve a symbolic horizontal position within the available terminal columns.
 ///
+/// Logical anchors ([`ALIGN_START`], [`ALIGN_END`]) default to [`TextDirection::Ltr`].
+///
 /// # Arguments
 ///
 /// * `size` - The size.
@@ -29,8 +39,36 @@ pub const ALIGN_BOTTOM: &str = "bottom";
 /// * `content_width` - The content width in terminal columns.
 /// * `offset_x` - The offset x.
 pub fn resolve_x(size: Size, x_anchor: &str, content_width: u16, offset_x: u16) -> u16 {
+  resolve_x_for_direction(size, x_anchor, content_width, offset_x, TextDirection::Ltr)
+}
+
+/// Resolve a symbolic horizontal position within the available terminal columns for `direction`.
+///
+/// Logical anchors ([`ALIGN_START`], [`ALIGN_END`]) mirror between left and right under
+/// [`TextDirection::Rtl`], whereas physical anchors ([`ALIGN_LEFT`], [`ALIGN_CENTER`],
+/// [`ALIGN_RIGHT`]) keep fixed physical edges.
+///
+/// # Arguments
+///
+/// * `size` - The available container size in terminal cells.
+/// * `x_anchor` - The horizontal anchor keyword.
+/// * `content_width` - The content width in terminal columns.
+/// * `offset_x` - The horizontal inset from the resolved anchor edge.
+/// * `direction` - The writing direction used to resolve logical anchors.
+pub fn resolve_x_for_direction(
+  size: Size,
+  x_anchor: &str,
+  content_width: u16,
+  offset_x: u16,
+  direction: TextDirection,
+) -> u16 {
+  let resolved_anchor = match (x_anchor, direction) {
+    (ALIGN_START, TextDirection::Ltr) | (ALIGN_END, TextDirection::Rtl) => ALIGN_LEFT,
+    (ALIGN_START, TextDirection::Rtl) | (ALIGN_END, TextDirection::Ltr) => ALIGN_RIGHT,
+    (other, _) => other,
+  };
   let term_w = size.width;
-  match x_anchor {
+  match resolved_anchor {
     ALIGN_LEFT => offset_x,
     ALIGN_CENTER => (term_w.saturating_sub(content_width) / 2).saturating_add(offset_x),
     ALIGN_RIGHT => term_w

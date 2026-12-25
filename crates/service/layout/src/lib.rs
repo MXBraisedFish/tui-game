@@ -37,8 +37,10 @@ mod position;
 mod service;
 use tg_core_geometry as types;
 
+pub use position::{ALIGN_END, ALIGN_START, resolve_x_for_direction};
 pub use service::{
   DockNode, FloatingBase, FloatingPlacement, FloatingRegionSpec, LayoutService, RegionChange,
   RegionSize, SplitAxis, ViewportId,
 };
+pub use tg_core_unicode::TextDirection;
 pub use types::{Position, Rect, Size};

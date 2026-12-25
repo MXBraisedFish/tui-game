@@ -1,12 +1,12 @@
 {
-  "boot_loading.title": "TUI GAME 正在启动",
-  "boot_loading.stage.storage": "读取存储和加载日志",
-  "boot_loading.stage.terminal": "启动终端渲染器",
-  "boot_loading.stage.language": "加载语言包",
-  "boot_loading.stage.services": "启动核心服务",
-  "boot_loading.stage.packages": "准备模组包",
-  "boot_loading.stage.listeners": "注册事件监听器",
-  "boot_loading.stage.runtime": "启动引擎环境",
-  "boot_loading.stage.ready": "准备完成",
-  "boot_loading.scan_timeout": "模组扫描超时。"
+  "boot_loading.title": "f%TUI GAME 正在启动",
+  "boot_loading.stage.storage": "f%读取存储和加载日志",
+  "boot_loading.stage.terminal": "f%启动终端渲染器",
+  "boot_loading.stage.language": "f%加载语言包",
+  "boot_loading.stage.services": "f%启动核心服务",
+  "boot_loading.stage.packages": "f%准备模组包",
+  "boot_loading.stage.listeners": "f%注册事件监听器",
+  "boot_loading.stage.runtime": "f%启动引擎环境",
+  "boot_loading.stage.ready": "f%准备完成",
+  "boot_loading.scan_timeout": "f%模组扫描超时。"
 }

@@ -6,10 +6,10 @@ use tg_service_animation::{AnimationOwner, AnimationValue};
 use tg_service_effect::NativeEffectPass;
 use tg_service_ui::{
   AnimationClock, AnimationService, EffectPass, EffectPipeline, EffectService, EventEnvelope,
-  EventSeq, HitAreaEvent, LayerBand, LayerService, LayoutService, MenuList, MenuListEvent,
-  MenuListItem, MenuListStyle, ModifiersState, MouseButton, MouseEventKind, PointerEvent,
-  PopupDismissEvent, PopupOverlay, PopupService, PopupSpec, PopupTone, Rect, RenderService,
-  TextColor, UiHost, UiRenderContext,
+  EventSeq, HitAreaEvent, LayerBand, LayerService, LayoutService, MenuList, MenuListAlign,
+  MenuListEvent, MenuListItem, MenuListStyle, ModifiersState, MouseButton, MouseEventKind,
+  PointerEvent, PopupDismissEvent, PopupOverlay, PopupService, PopupSpec, PopupTone, Rect,
+  RenderService, TerminalColor, TextColor, TextDirection, UiHost, UiRenderContext,
 };
 
 fn pointer(
@@ -84,6 +84,7 @@ fn main() {
     band: LayerBand::Session,
     viewport,
     frame_number: 1,
+    text_direction: TextDirection::Ltr,
   };
   let layer = ctx.ensure_primary_layer(-1, false, None);
   let y = ctx.middle_y(menu.height());
@@ -174,10 +175,64 @@ fn main() {
   assert!(menu.handle_hit_events(&release).is_empty());
   menu.dispose(&mut host);
   assert!(host.hit_areas().is_empty());
+  smoke_rich_and_rtl_menu(&mut ctx);
   smoke_popup(&mut ctx);
   println!(
-    "ui smoke passed: menu navigation, effect, animation, focus cancellation, popup rendering, click capture and outside passthrough"
+    "ui smoke passed: menu navigation, rich text, rtl mirroring, effect, animation, focus cancellation, popup rendering, click capture and outside passthrough"
   );
+}
+
+fn smoke_rich_and_rtl_menu(ctx: &mut UiRenderContext<'_>) {
+  let mut host = UiHost::new();
+  let layer = ctx.ensure_primary_layer(-1, true, None);
+  ctx.clear_primary_layer();
+  let mut menu = MenuList::new(
+    &mut host,
+    vec![
+      MenuListItem::new("f%<fg:green><b>Play</b></fg>"),
+      MenuListItem::new("<plain>"),
+    ],
+    MenuListStyle::default(),
+  );
+  host.begin_render();
+  let rows = menu.render(&mut host, ctx, layer, 0, 1);
+  assert!(host.end_render(EventSeq(20), ctx.frame_number).is_empty());
+  let play_start = rows[0].x + 2;
+  let play_cell = ctx.layers.layer_cell(layer, play_start, 1).unwrap();
+  assert_eq!(play_cell.text, "P");
+  assert!(play_cell.style.bold);
+  assert_eq!(
+    play_cell.style.foreground,
+    Some(TextColor::Terminal(TerminalColor::Green))
+  );
+  let plain_row: String = (rows[1].x..rows[1].x + rows[1].width)
+    .map(|x| ctx.layers.layer_cell(layer, x, 2).unwrap().text.as_str())
+    .collect();
+  assert_eq!(plain_row, "<plain>");
+
+  ctx.text_direction = TextDirection::Rtl;
+  ctx.clear_primary_layer();
+  let mut rtl_menu = MenuList::new(
+    &mut host,
+    vec![MenuListItem::new("f%مرحبا")],
+    MenuListStyle {
+      selected_prefix: "> ".into(),
+      selected_suffix: String::new(),
+      align: MenuListAlign::Start,
+      ..MenuListStyle::default()
+    },
+  );
+  host.begin_render();
+  let rtl_rows = rtl_menu.render(&mut host, ctx, layer, 1, 4);
+  assert!(host.end_render(EventSeq(21), ctx.frame_number).is_empty());
+  assert_eq!(rtl_rows[0].x, ctx.viewport.width - 7 - 1);
+  let rtl_text: String = (rtl_rows[0].x..rtl_rows[0].x + rtl_rows[0].width)
+    .map(|x| ctx.layers.layer_cell(layer, x, 4).unwrap().text.as_str())
+    .collect();
+  assert_eq!(rtl_text, "ابحرم <");
+  ctx.text_direction = TextDirection::Ltr;
+  menu.dispose(&mut host);
+  rtl_menu.dispose(&mut host);
 }
 
 fn smoke_popup(ctx: &mut UiRenderContext<'_>) {

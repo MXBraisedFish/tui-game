@@ -2,7 +2,7 @@
 
 use tg_core_geometry::{Rect, Size};
 use tg_service_text_layout::{
-  DrawTextParams, LayoutLine, TextAlign, layout_text_lines, measure_lines,
+  DrawTextParams, LayoutLine, TextAlign, TextDirection, layout_text_lines, measure_lines,
 };
 
 use crate::types::{
@@ -262,10 +262,10 @@ fn layout_single(
     .enumerate()
     .map(|(row_idx, line)| {
       let line_w = line.width.min(block_w);
-      let align_offset = match spec.line_align {
-        TextAlign::Left => 0,
+      let align_offset = match spec.line_align.resolve(TextDirection::Ltr) {
+        TextAlign::Left | TextAlign::Start => 0,
         TextAlign::Center => block_w.saturating_sub(line_w) / 2,
-        TextAlign::Right => block_w.saturating_sub(line_w),
+        TextAlign::Right | TextAlign::End => block_w.saturating_sub(line_w),
       } as u16;
       PopupPlacedLine {
         x: content_rect.x.saturating_add(align_offset),

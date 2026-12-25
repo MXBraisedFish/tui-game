@@ -1,7 +1,7 @@
 {
-  "host_key.copy_mode": "切换复制模式",
-  "host_key.screensaver": "开启/关闭屏保",
-  "host_key.force_stop": "强制退出",
-  "host_key.top_toolbar": "切换顶部工具栏信息",
-  "host_key.top_toolbar.switch": "打开/关闭顶部工具栏"
+  "host_key.copy_mode": "f%切换复制模式",
+  "host_key.screensaver": "f%开启/关闭屏保",
+  "host_key.force_stop": "f%强制退出",
+  "host_key.top_toolbar": "f%切换顶部工具栏信息",
+  "host_key.top_toolbar.switch": "f%打开/关闭顶部工具栏"
 }

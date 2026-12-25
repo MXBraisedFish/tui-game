@@ -48,6 +48,12 @@ impl AppUnit<InputLog, u8, ()> for InputProbe {
         ctx.set_mouse_enabled(true);
       }
       UnitEvent::Custom(3) => ctx.set_ime_lock(false),
+      UnitEvent::Action(ref action) if tag == "activate" && action.state == KeyState::Pressed => {
+        ctx.set_text_input_focus(true);
+      }
+      UnitEvent::Key(key) if tag == "suppress" && key.state == KeyState::Pressed => {
+        ctx.suppress_text_this_frame();
+      }
       UnitEvent::Pointer(pointer)
         if tag == "popup"
           && pointer.inside_viewport
@@ -89,6 +95,13 @@ fn key_frame(key: Key, kind: KeyTransitionKind) -> Sequenced<FunnelInputEvent> {
     modifiers: ModifiersState::default(),
     source: InputBackendKind::Mock,
     synthetic: false,
+  }))
+}
+
+fn committed_text(text: &str) -> Sequenced<FunnelInputEvent> {
+  funnel(FunnelInputEvent::Text(TextInputEvent::Commit {
+    text: text.into(),
+    is_paste: false,
   }))
 }
 
@@ -1154,6 +1167,240 @@ fn global_masks_keep_system_hotkeys_and_deliver_covered_viewport_changes() {
     }))
   )));
   assert!(!trace.contains(&("page", Seen::Render)));
+}
+
+#[test]
+fn focused_region_alone_controls_text_raw_keys_and_ime_but_releases_return_to_the_owner() {
+  let now = Instant::now();
+  let mut layout = LayoutService::new();
+  let (left, right) = split(&mut layout);
+  let mut services = ShellServices {
+    layout: &mut layout,
+    layers: &mut LayerService::new(),
+    actions: &mut ActionService::new(),
+    frames: &mut FrameService::new(now),
+  };
+  let (mut shell, mut log, mut input) = (AppShell::new(), InputLog::new(), InputService::new());
+  let editor = shell.spawn_unit(
+    UnitSpec::new("editor", left, LayerBand::Session, 10)
+      .with_text_input_focus(true)
+      .with_raw_key_capture(true)
+      .with_ime_lock(true),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  let menu = shell.spawn_unit(
+    UnitSpec::new("menu", right, LayerBand::Session, 0).with_ime_lock(true),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  assert_eq!(shell.focused_unit(), Some(editor));
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [
+      key_frame(Key::A, KeyTransitionKind::Press),
+      committed_text("a"),
+    ],
+    now,
+  );
+  assert!(outcome.text_input_active && outcome.raw_key_capture_active && !outcome.ime_locked);
+  assert!(
+    log
+      .iter()
+      .any(|(tag, event)| *tag == "editor" && matches!(event.payload, UnitEvent::Text(_)))
+  );
+
+  assert!(shell.focus_unit(menu, &mut services, &mut log));
+  log.clear();
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [
+      key_frame(Key::A, KeyTransitionKind::Release),
+      key_frame(Key::B, KeyTransitionKind::Press),
+      committed_text("b"),
+    ],
+    now,
+  );
+  assert!(!outcome.text_input_active && !outcome.raw_key_capture_active && outcome.ime_locked);
+  assert!(!outcome.suppress_text_in_frame);
+  let keys = log
+    .iter()
+    .filter_map(|(tag, event)| match event.payload {
+      UnitEvent::Key(key) => Some((*tag, key.key, key.state)),
+      _ => None,
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(keys, [("editor", Key::A, KeyState::Released)]);
+  assert!(
+    !log
+      .iter()
+      .any(|(_, event)| matches!(event.payload, UnitEvent::Text(_)))
+  );
+}
+
+#[test]
+fn pointerless_text_fallback_yields_to_a_modal_editor_without_mouse_delivery() {
+  let now = Instant::now();
+  let mut layout = LayoutService::new();
+  let region = pane(&mut layout);
+  let mut services = ShellServices {
+    layout: &mut layout,
+    layers: &mut LayerService::new(),
+    actions: &mut ActionService::new(),
+    frames: &mut FrameService::new(now),
+  };
+  let (mut shell, mut log, mut input) = (AppShell::new(), InputLog::new(), InputService::new());
+  let spec = |tag, priority| {
+    UnitSpec::new(tag, region, LayerBand::Overlay, priority)
+      .with_mouse_enabled(false)
+      .with_text_input_focus(true)
+  };
+  shell.spawn_unit(
+    spec("fallback", 0),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  assert_eq!(shell.focused_unit(), None);
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [committed_text("a")],
+    now,
+  );
+  assert!(outcome.text_input_active);
+  let modal = shell.spawn_unit(
+    spec("modal", 10).with_occlusion(OcclusionPolicy::InputOnly),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  assert_eq!(shell.focused_unit(), Some(modal));
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [committed_text("b")],
+    now,
+  );
+  assert!(outcome.text_input_active);
+  let recipients = log
+    .iter()
+    .filter_map(|(tag, event)| matches!(event.payload, UnitEvent::Text(_)).then_some(*tag))
+    .collect::<Vec<_>>();
+  assert_eq!(recipients, ["fallback", "modal"]);
+}
+
+#[test]
+fn action_activating_text_input_suppresses_the_trigger_character_for_one_tick() {
+  let now = Instant::now();
+  let mut layout = LayoutService::new();
+  let region = pane(&mut layout);
+  let mut services = ShellServices {
+    layout: &mut layout,
+    layers: &mut LayerService::new(),
+    actions: &mut ActionService::new(),
+    frames: &mut FrameService::new(now),
+  };
+  let (mut shell, mut log, mut input) = (AppShell::new(), InputLog::new(), InputService::new());
+  shell.spawn_unit(
+    UnitSpec::new("activate", region, LayerBand::Session, 0).with_ime_lock(true),
+    InputProbe(vec![InputTrigger::Key(Key::C)]),
+    &mut services,
+    &mut log,
+  );
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [
+      key_frame(Key::C, KeyTransitionKind::Press),
+      committed_text("c"),
+    ],
+    now,
+  );
+  assert!(outcome.text_input_active && outcome.suppress_text_in_frame && !outcome.ime_locked);
+  assert!(
+    !log
+      .iter()
+      .any(|(_, event)| matches!(event.payload, UnitEvent::Text(_)))
+  );
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [
+      key_frame(Key::C, KeyTransitionKind::Release),
+      committed_text("a"),
+    ],
+    now,
+  );
+  assert!(outcome.text_input_active && !outcome.suppress_text_in_frame);
+  assert!(log.iter().any(|(_, event)| matches!(
+    &event.payload, UnitEvent::Text(TextInputEvent::Commit { text, .. }) if text == "a"
+  )));
+}
+
+#[test]
+fn explicit_suppression_drops_only_subsequent_text_and_edits() {
+  let now = Instant::now();
+  let mut layout = LayoutService::new();
+  let region = pane(&mut layout);
+  let mut services = ShellServices {
+    layout: &mut layout,
+    layers: &mut LayerService::new(),
+    actions: &mut ActionService::new(),
+    frames: &mut FrameService::new(now),
+  };
+  let (mut shell, mut log, mut input) = (AppShell::new(), InputLog::new(), InputService::new());
+  shell.spawn_unit(
+    UnitSpec::new("suppress", region, LayerBand::Session, 0)
+      .with_text_input_focus(true)
+      .with_raw_key_capture(true),
+    InputProbe::default(),
+    &mut services,
+    &mut log,
+  );
+  let first = committed_text("before");
+  let first_seq = first.seq;
+  let outcome = frame_with_input(
+    &mut shell,
+    &mut services,
+    &mut log,
+    &mut input,
+    [
+      first,
+      key_frame(Key::C, KeyTransitionKind::Press),
+      committed_text("after"),
+      funnel(FunnelInputEvent::Text(TextInputEvent::Edit(
+        tg_core_input::EditCommand::Enter,
+      ))),
+      key_frame(Key::C, KeyTransitionKind::Release),
+    ],
+    now,
+  );
+  assert!(outcome.suppress_text_in_frame && outcome.text_input_active);
+  let delivered = log
+    .iter()
+    .filter_map(|(_, event)| matches!(event.payload, UnitEvent::Text(_)).then_some(event.sequence))
+    .collect::<Vec<_>>();
+  assert_eq!(delivered, [first_seq]);
+  assert!(log.iter().any(
+    |(_, event)| matches!(event.payload, UnitEvent::Key(key) if key.state == KeyState::Released)
+  ));
 }
 
 #[test]

@@ -1,14 +1,13 @@
 {
-  "settings.title": "Settings",
-  "settings.language": "Language",
-  "settings.key_bindings": "Key Bindings",
-  "settings.mod": "Mods",
-  "settings.storage_management": "Storage Management",
-  "settings.security_settings": "Security Settings",
-  "settings.display_settings": "Display Settings",
-  "settings.screensaver_list": "Screensaver List",
-  "settings.action.focus": "{key:settings.focus_language}/{key:settings.focus_key_bindings}/{key:settings.focus_mod}/{key:settings.focus_storage_management}/{key:settings.focus_security_settings}/{key:settings.focus_display_settings}/{key:settings.focus_screensaver_list} Focus",
-  "settings.action.select": "{key:settings.focus_up}/{key:settings.focus_down} Select",
-  "settings.action.confirm": "{key:settings.confirm} Confirm",
-  "settings.action.back": "{key:settings.back} Back"
+  "settings.title": "f%Settings",
+  "settings.language": "f%Language",
+  "settings.key_bindings": "f%Key Bindings",
+  "settings.mod": "f%Mods",
+  "settings.storage_management": "f%Storage Management",
+  "settings.security_settings": "f%Security Settings",
+  "settings.display_settings": "f%Display Settings",
+  "settings.screensaver_list": "f%Screensaver List",
+  "settings.action.select": "f%{key:settings.focus_up}/{key:settings.focus_down} Select",
+  "settings.action.confirm": "f%{key:settings.confirm} Confirm",
+  "settings.action.back": "f%{key:settings.back} Back"
 }
