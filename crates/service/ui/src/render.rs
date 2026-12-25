@@ -8,6 +8,61 @@ use crate::{
   TextDirection,
 };
 
+/// Configuration for creating or updating a clipped child slice inside a parent slice.
+///
+/// # Fields
+///
+/// * `parent` - The parent slice that clips this child.
+/// * `rect` - The child viewport rectangle relative to the group viewport.
+/// * `content_size` - Backing buffer dimensions in terminal cells.
+/// * `scroll_x` - Horizontal scroll offset into the backing buffer.
+/// * `scroll_y` - Vertical scroll offset into the backing buffer.
+/// * `order` - The layer order within the group and band.
+/// * `opaque` - Whether unwritten cells cover lower layers.
+/// * `background` - The slice's fallback background.
+/// * `pointer_policy` - How the slice affects pointer input to lower layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChildSliceSpec {
+  /// The parent slice that clips this child.
+  pub parent: LayerId,
+  /// The child viewport rectangle relative to the group viewport.
+  pub rect: Rect,
+  /// Backing buffer dimensions in terminal cells.
+  pub content_size: Size,
+  /// Horizontal scroll offset into the backing buffer.
+  pub scroll_x: u16,
+  /// Vertical scroll offset into the backing buffer.
+  pub scroll_y: u16,
+  /// The layer order within the group and band.
+  pub order: i32,
+  /// Whether unwritten cells cover lower layers.
+  pub opaque: bool,
+  /// The slice's fallback background.
+  pub background: Option<TextColor>,
+  /// How the slice affects pointer input to lower layers.
+  pub pointer_policy: LayerPointerPolicy,
+}
+
+impl ChildSliceSpec {
+  /// Create a child slice specification whose backing size matches `rect`.
+  pub fn new(parent: LayerId, rect: Rect) -> Self {
+    Self {
+      parent,
+      rect,
+      content_size: Size {
+        width: rect.width,
+        height: rect.height,
+      },
+      scroll_x: 0,
+      scroll_y: 0,
+      order: 0,
+      opaque: false,
+      background: None,
+      pointer_policy: LayerPointerPolicy::Auto,
+    }
+  }
+}
+
 /// The shared rendering services and the current unit's drawing destination.
 ///
 /// # Fields
@@ -131,6 +186,32 @@ impl UiRenderContext<'_> {
   ) -> LayerId {
     let mut spec = self.slice_spec(rect, order, opaque, background);
     spec.pointer_policy = pointer_policy;
+    self.layers.create_layer(spec)
+  }
+
+  /// Create or update a clipped child slice owned by `child.parent`.
+  ///
+  /// When `existing` refers to a live slice, its identity is preserved and its backing
+  /// buffer is retained whenever the resolved [`LayerSpec`] is unchanged.
+  pub fn ensure_child_slice(
+    &mut self,
+    existing: Option<LayerId>,
+    child: ChildSliceSpec,
+  ) -> LayerId {
+    let mut spec = self.slice_spec(child.rect, child.order, child.opaque, child.background);
+    spec.parent = Some(child.parent);
+    spec.content_size = child.content_size;
+    spec.scroll_x = child.scroll_x;
+    spec.scroll_y = child.scroll_y;
+    spec.pointer_policy = child.pointer_policy;
+    if let Some(id) = existing
+      && let Some(layer) = self.layers.layer(id)
+    {
+      if layer.spec == spec {
+        return id;
+      }
+      return self.layers.upsert_layer(id, spec);
+    }
     self.layers.create_layer(spec)
   }
 

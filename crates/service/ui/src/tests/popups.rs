@@ -78,6 +78,34 @@ fn rounded_borders_and_centered_lines_use_slice_local_cell_coordinates() {
 }
 
 #[test]
+fn rtl_overlay_resolves_rich_popup_edges_and_draws_visual_runs_once() {
+  with_direction_context(TextDirection::Rtl, |ctx| {
+    let mut ui = Popups::default();
+    for (align, short_x) in [(TextAlign::Start, 7), (TextAlign::End, 2)] {
+      ui.queue.clear();
+      let mut spec = PopupSpec::new("f%<fg:green><b>مرحبا</b></fg> !\nOK").with_line_align(align);
+      spec.text_mode = TextMode::Auto;
+      ui.queue.enqueue(spec);
+      assert_eq!(ui.render(ctx), 1);
+      let slice = ctx.layers.ordered_group_layers(ctx.layer_group)[0];
+      assert_eq!(slice.spec.rect.width, 11);
+      let cell = |x, y| ctx.layers.layer_cell(slice.id, x, y).unwrap();
+      let first: String = (2..9).map(|x| cell(x, 1).text.as_str()).collect();
+      assert_eq!(first, "! ابحرم");
+      assert!(!cell(2, 1).style.bold);
+      assert!(cell(4, 1).style.bold);
+      assert_eq!(
+        cell(4, 1).style.foreground,
+        Some(TextColor::Terminal(TerminalColor::Green))
+      );
+      assert_eq!(cell(short_x, 2).text, "O");
+      assert_eq!(cell(short_x + 1, 2).text, "K");
+      assert_eq!(cell(9 - short_x, 2).text, " ");
+    }
+  });
+}
+
+#[test]
 fn default_popup_consumes_press_and_release_without_dismissing() {
   with_context(|ctx| {
     let mut ui = Popups::default();

@@ -189,6 +189,7 @@ impl AppUnit<HostEnv, HostEvent, HostCommand> for HomeUnit {
               self.activate(ctx, index);
               redraw |= self.menu.selected() != selection;
             }
+            MenuListEvent::StepPrev(_) | MenuListEvent::StepNext(_) => {}
           }
         }
         if redraw {

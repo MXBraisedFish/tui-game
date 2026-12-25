@@ -327,6 +327,336 @@ fn rtl_menu_mirrors_affixes_reorders_label_and_resolves_logical_alignment() {
 }
 
 #[test]
+fn menu_substitutes_rich_labels_and_values_without_formatting_literal_rows() {
+  with_context(|ctx| {
+    let mut params = RichTextParams::default();
+    params.values.insert("title".into(), "Rate".into());
+    params.values.insert("hz".into(), "60".into());
+    let mut host = UiHost::new();
+    let value_color = TextColor::Terminal(TerminalColor::Yellow);
+    let menu = MenuList::new(
+      &mut host,
+      vec![
+        MenuListItem::new("f%<b>{value:title}</b>")
+          .with_value("f%<u>{value:hz}</u>")
+          .with_rich_params(params.clone()),
+        MenuListItem::new("f%<fg:green>{value:title}</fg>").with_rich_params(params.clone()),
+        MenuListItem::new("{value:title}").with_rich_params(params),
+        MenuListItem::new("Mode").with_value("f%<fg:blue>on</fg>"),
+      ],
+      MenuListStyle {
+        value_fg: Some(value_color),
+        ..Default::default()
+      },
+    );
+    let layer = ctx.ensure_primary_layer(0, false, None);
+    host.begin_render();
+    let rows = menu.render(&mut host, ctx, layer, 0, 0);
+    host.end_render(EventSeq(1), 7);
+    assert_eq!(
+      rows,
+      [
+        rect(2, 0, 16, 1),
+        rect(8, 1, 4, 1),
+        rect(3, 2, 13, 1),
+        rect(4, 3, 12, 1)
+      ]
+    );
+    let cell = |x, y| ctx.layers.layer_cell(layer, x, y).unwrap();
+    let contents = |row: Rect| -> String {
+      (row.x..row.x + row.width)
+        .map(|x| cell(x, row.y).text.as_str())
+        .collect()
+    };
+    assert_eq!(contents(rows[0]), "❯ Rate: ❮ 60 ❯ ❮");
+    assert!(cell(4, 0).style.bold);
+    assert!(!cell(8, 0).style.bold);
+    assert_eq!(
+      cell(10, 0).style.foreground,
+      Some(MenuListStyle::default().selected_fg)
+    );
+    assert!(cell(12, 0).style.underline);
+    assert_eq!(cell(12, 0).style.foreground, Some(value_color));
+    assert_eq!(contents(rows[1]), "Rate");
+    assert_eq!(
+      cell(8, 1).style.foreground,
+      Some(TextColor::Terminal(TerminalColor::Green))
+    );
+    assert_eq!(contents(rows[2]), "{value:title}");
+    assert_eq!(contents(rows[3]), "Mode: ❮ on ❯");
+    assert_eq!(
+      cell(12, 3).style.foreground,
+      Some(TextColor::Terminal(TerminalColor::Blue))
+    );
+    assert_eq!(host.hit_areas().len(), 8);
+  });
+}
+
+/// Press and release the primary button through the real hit area registry.
+///
+/// # Arguments
+///
+/// * `menu` - Menu receiving both batches of hit events.
+/// * `host` - Owner of the registered row and arrow areas.
+/// * `at` - Physical terminal position of the click.
+fn click_menu(menu: &mut MenuList, host: &mut UiHost, at: (u16, u16)) -> Vec<MenuListEvent> {
+  let mut events = Vec::new();
+  for kind in [MouseEventKind::Press, MouseEventKind::Release] {
+    let hits = host.handle_pointer(&pointer(kind, Some(MouseButton::Left), at));
+    events.extend(menu.handle_hit_events(&hits));
+  }
+  events
+}
+
+#[test]
+fn menu_value_substitutions_keep_controls_on_one_row_and_arrows_aligned() {
+  with_context(|ctx| {
+    let mut host = UiHost::new();
+    let mut params = RichTextParams::default();
+    params.values.insert("label".into(), "a\nb".into());
+    params.values.insert("choice".into(), "c\td".into());
+    let item = MenuListItem::new("f%{value:label}")
+      .with_value("f%{value:choice}")
+      .with_rich_params(params);
+    let mut menu = MenuList::new(&mut host, vec![item], MenuListStyle::default());
+    let layer = ctx.ensure_primary_layer(0, false, None);
+    host.begin_render();
+    let rows = menu.render(&mut host, ctx, layer, 0, 0);
+    host.end_render(EventSeq(1), 7);
+    assert_eq!(rows, [rect(2, 0, 16, 1)]);
+    let text: String = (2..18)
+      .map(|x| ctx.layers.layer_cell(layer, x, 0).unwrap().text.as_str())
+      .collect();
+    assert_eq!(text, "❯ a b: ❮ c d ❯ ❮");
+    for (x, event) in [
+      (9, MenuListEvent::StepPrev(0)),
+      (15, MenuListEvent::StepNext(0)),
+    ] {
+      let at = (VIEWPORT.x + x, VIEWPORT.y);
+      assert_eq!(click_menu(&mut menu, &mut host, at), [event]);
+    }
+  });
+}
+
+#[test]
+fn menu_value_arrows_follow_logical_direction_and_never_activate_the_body() {
+  for (direction, expected, left, right, value, label) in [
+    (TextDirection::Ltr, "ابحرم !: ❮ 60 ❯", 9, 14, 11, 0),
+    (TextDirection::Rtl, "❮ 60 ❯ :! ابحرم", 0, 5, 2, 8),
+  ] {
+    with_direction_context(direction, |ctx| {
+      let mut host = UiHost::new();
+      let mut params = RichTextParams::default();
+      params.values.insert("label".into(), "مرحبا !".into());
+      params.values.insert("rate".into(), "60".into());
+      let mut menu = MenuList::new(
+        &mut host,
+        vec![
+          MenuListItem::new("Back"),
+          MenuListItem::new("f%{value:label}")
+            .with_value("f%<b>{value:rate}</b>")
+            .with_rich_params(params),
+        ],
+        MenuListStyle {
+          selected_prefix: String::new(),
+          selected_suffix: String::new(),
+          align: MenuListAlign::Start,
+          ..Default::default()
+        },
+      );
+      assert_eq!(menu.step_prev(), None);
+      assert_eq!(menu.step_next(), None);
+      let layer = ctx.ensure_primary_layer(0, false, None);
+      host.begin_render();
+      let row = menu.render(&mut host, ctx, layer, 1, 1)[1];
+      host.end_render(EventSeq(1), 7);
+      assert_eq!(row, rect(if direction.is_rtl() { 4 } else { 1 }, 2, 15, 1));
+      let rendered: String = (row.x..row.x + row.width)
+        .map(|x| {
+          ctx
+            .layers
+            .layer_cell(layer, x, row.y)
+            .unwrap()
+            .text
+            .as_str()
+        })
+        .collect();
+      assert_eq!(rendered, expected);
+      assert!(
+        ctx
+          .layers
+          .layer_cell(layer, row.x + value, row.y)
+          .unwrap()
+          .style
+          .bold
+      );
+
+      let at = |dx| (VIEWPORT.x + row.x + dx, VIEWPORT.y + row.y);
+      let hover = host.handle_pointer(&pointer(MouseEventKind::Move, None, at(left)));
+      assert_eq!(menu.handle_hit_events(&hover), [MenuListEvent::Hovered(1)]);
+      assert_eq!(menu.step_prev(), Some(1));
+      assert_eq!(menu.step_next(), Some(1));
+      let body = menu.hit_area_id(1).unwrap();
+      let left_id = host.hit_areas().hovered_ids()[0];
+      assert_ne!(left_id, body);
+      let (prev, next) = if direction.is_rtl() {
+        (right, left)
+      } else {
+        (left, right)
+      };
+      assert_eq!(
+        click_menu(&mut menu, &mut host, at(prev)),
+        [MenuListEvent::StepPrev(1)]
+      );
+      assert_eq!(
+        click_menu(&mut menu, &mut host, at(next)),
+        [MenuListEvent::StepNext(1)]
+      );
+      assert_eq!(
+        click_menu(&mut menu, &mut host, at(value)),
+        [MenuListEvent::Activated(1)]
+      );
+      assert_eq!(host.hit_areas().hovered_ids(), [body]);
+      assert_eq!(
+        click_menu(&mut menu, &mut host, at(label)),
+        [MenuListEvent::Activated(1)]
+      );
+      assert!(menu.focus_index(0));
+      let hover = host.handle_pointer(&pointer(MouseEventKind::Move, None, at(right)));
+      assert_eq!(menu.handle_hit_events(&hover), [MenuListEvent::Hovered(1)]);
+      let right_id = host.hit_areas().hovered_ids()[0];
+      assert_ne!(right_id, body);
+      assert_ne!(right_id, left_id);
+      for kind in [MouseEventKind::Press, MouseEventKind::Release] {
+        let hits = host.handle_pointer(&pointer(kind, Some(MouseButton::Right), at(right)));
+        assert!(menu.handle_hit_events(&hits).is_empty());
+      }
+    });
+  }
+}
+
+#[test]
+fn menu_value_areas_reuse_capture_and_release_on_disable_replacement_and_disposal() {
+  with_context(|ctx| {
+    let mut host = UiHost::new();
+    let item = MenuListItem::new("Rate").with_value("60");
+    let mut menu = MenuList::new(
+      &mut host,
+      vec![item.clone().with_enabled(false)],
+      MenuListStyle {
+        align: MenuListAlign::Left,
+        ..Default::default()
+      },
+    );
+    let layer = ctx.ensure_primary_layer(0, false, None);
+    let mut draw = |host: &mut UiHost, menu: &MenuList| {
+      ctx.clear_primary_layer();
+      host.begin_render();
+      let row = menu.render(host, ctx, layer, 0, 0)[0];
+      host.end_render(EventSeq(1), 7);
+      (row.x..row.x + row.width)
+        .map(|x| {
+          ctx
+            .layers
+            .layer_cell(layer, x, row.y)
+            .unwrap()
+            .text
+            .as_str()
+        })
+        .collect::<String>()
+    };
+    let body = menu.hit_area_id(0).unwrap();
+    assert_eq!(draw(&mut host, &menu), "Rate: 60");
+    assert_eq!(host.hit_areas().len(), 1);
+    assert_eq!(host.hit_areas().registered_rect(body), None);
+    assert_eq!(menu.step_prev(), None);
+    assert_eq!(menu.step_next(), None);
+    assert!(click_menu(&mut menu, &mut host, (VIEWPORT.x, VIEWPORT.y)).is_empty());
+
+    assert!(menu.set_item_enabled(0, true));
+    assert_eq!(draw(&mut host, &menu), "❯ Rate: ❮ 60 ❯ ❮");
+    assert_eq!(host.hit_areas().len(), 3);
+    let button = MouseButton::Left;
+    let at = (VIEWPORT.x + 8, VIEWPORT.y);
+    host.handle_pointer(&pointer(MouseEventKind::Press, Some(button), at));
+    let captured = host.hit_areas().hovered_ids()[0];
+    assert_ne!(captured, body);
+    menu.set_items(&mut host, vec![item.clone().with_value("90")]);
+    assert_eq!(draw(&mut host, &menu), "❯ Rate: ❮ 90 ❯ ❮");
+    assert_eq!(host.hit_areas().len(), 3);
+    assert!(host.hit_areas().is_pressed(captured, button));
+    let hits = host.handle_pointer(&pointer(MouseEventKind::Release, Some(button), at));
+    assert_eq!(menu.handle_hit_events(&hits), [MenuListEvent::StepPrev(0)]);
+
+    assert!(menu.set_item_enabled(0, false));
+    assert_eq!(menu.step_prev(), None);
+    assert_eq!(menu.step_next(), None);
+    assert!(menu.handle_hit_events(&hits).is_empty());
+    assert_eq!(draw(&mut host, &menu), "Rate: 90");
+    assert_eq!(host.hit_areas().len(), 1);
+    assert!(!host.hit_areas().exists(captured));
+    menu.set_items(&mut host, vec![item.clone(), item.clone()]);
+    assert_eq!(host.hit_areas().len(), 6);
+    draw(&mut host, &menu);
+    host.handle_pointer(&pointer(MouseEventKind::Press, Some(button), at));
+    let arrow = host.hit_areas().hovered_ids()[0];
+    menu.set_items(&mut host, vec![MenuListItem::new("Rate")]);
+    assert_eq!(menu.hit_area_id(0), Some(body));
+    assert_eq!(host.hit_areas().len(), 1);
+    assert!(!host.hit_areas().exists(arrow));
+    assert!(!host.hit_areas().is_pressed(arrow, button));
+    menu.set_items(&mut host, Vec::new());
+    assert!(host.hit_areas().is_empty());
+    menu.set_items(&mut host, vec![item]);
+    assert_eq!(host.hit_areas().len(), 3);
+    menu.dispose(&mut host);
+    menu.dispose(&mut host);
+    assert!(host.hit_areas().is_empty());
+  });
+}
+
+#[test]
+fn menu_value_hits_use_visible_cell_spans_in_a_clipped_child_slice() {
+  with_context(|ctx| {
+    let mut host = UiHost::new();
+    let mut menu = MenuList::new(
+      &mut host,
+      vec![MenuListItem::new("界").with_value("界")],
+      MenuListStyle {
+        selected_prefix: String::new(),
+        selected_suffix: String::new(),
+        value_separator: "=".into(),
+        value_left_arrow: "<".into(),
+        value_right_arrow: ">>".into(),
+        ..Default::default()
+      },
+    );
+    let layer = ctx.create_slice(rect(7, 1, 6, 1), 0, false, None);
+    host.begin_render();
+    assert_eq!(menu.render(&mut host, ctx, layer, 0, 0), [rect(1, 0, 5, 1)]);
+    host.end_render(EventSeq(1), 7);
+    assert_eq!(ctx.layers.layer_cell(layer, 0, 0).unwrap().text, " ");
+    assert_eq!(ctx.layers.layer_cell(layer, 2, 0).unwrap().text, "<");
+    assert_eq!(ctx.layers.layer_cell(layer, 5, 0).unwrap().text, ">");
+    let at = |x| (VIEWPORT.x + 7 + x, VIEWPORT.y + 1);
+    assert!(click_menu(&mut menu, &mut host, at(0)).is_empty());
+    assert_eq!(
+      click_menu(&mut menu, &mut host, at(2)),
+      [MenuListEvent::StepPrev(0)]
+    );
+    assert_eq!(
+      click_menu(&mut menu, &mut host, at(4)),
+      [MenuListEvent::Activated(0)]
+    );
+    assert_eq!(
+      click_menu(&mut menu, &mut host, at(5)),
+      [MenuListEvent::StepNext(0)]
+    );
+    assert!(click_menu(&mut menu, &mut host, at(6)).is_empty());
+  });
+}
+
+#[test]
 fn render_context_resolve_x_respects_writing_direction() {
   with_direction_context(TextDirection::Ltr, |ctx| {
     assert_eq!(ctx.resolve_x(LayoutService::ALIGN_START, 4, 2), 2);

@@ -254,17 +254,40 @@ impl FramePresenter {
         }
       }
       let mut run: Option<(u16, TextStyle)> = None;
+      let mut x = 0u16;
 
-      for x in 0..frame.width() {
+      while x < frame.width() {
         let current = frame.get(x, y).unwrap_or(&ComposedCell::Empty);
 
         match current {
           ComposedCell::Text(current_cell) => {
             if current_cell.is_continuation() {
+              // An orphaned continuation cannot advance the cursor; close any open run and force
+              // an explicit MoveTo before emitting subsequent cells on this row.
+              if let Some((start, style)) = run.take() {
+                queue_text_run_delta(
+                  stdout,
+                  frame,
+                  y,
+                  start,
+                  x,
+                  &style,
+                  truecolor,
+                  &mut active_style,
+                  &mut cursor_pos,
+                )?;
+              }
+              cursor_pos = None;
+              x += 1;
               continue;
             }
 
-            let changed = full_redraw || self.previous_cell(x, y) != current;
+            let span = cell_span(frame, x, y);
+            let changed = full_redraw
+              || (0..span).any(|offset| {
+                let col = x + offset;
+                self.previous_cell(col, y) != frame.get(col, y).unwrap_or(&ComposedCell::Empty)
+              });
 
             match run {
               None if changed => run = Some((x, current_cell.style)),
@@ -291,6 +314,7 @@ impl FramePresenter {
                 }
               }
             }
+            x += span;
           }
           ComposedCell::Empty => {
             if let Some((start, style)) = run {
@@ -307,6 +331,7 @@ impl FramePresenter {
               )?;
             }
             run = None;
+            x += 1;
           }
         }
       }
@@ -336,6 +361,19 @@ impl FramePresenter {
       .and_then(|previous| previous.get(x, y))
       .unwrap_or(&ComposedCell::Empty)
   }
+}
+
+fn cell_span(frame: &ComposedFrame, x: u16, y: u16) -> u16 {
+  let mut span = 1u16;
+  while x.saturating_add(span) < frame.width()
+    && matches!(
+      frame.get(x + span, y),
+      Some(ComposedCell::Text(cell)) if cell.is_continuation()
+    )
+  {
+    span += 1;
+  }
+  span
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -372,7 +410,11 @@ fn queue_text_run_delta(
     if let Some(ComposedCell::Text(cell)) = frame.get(x, y)
       && !cell.is_continuation()
     {
-      stdout.extend_from_slice(cell.text.as_bytes());
+      if cell.text.is_empty() {
+        stdout.push(b' ');
+      } else {
+        stdout.extend_from_slice(cell.text.as_bytes());
+      }
     }
   }
   *cursor_pos = Some((end, y));
@@ -1080,6 +1122,104 @@ mod tests {
       .unwrap();
 
     assert!(String::from_utf8(writer.bytes).unwrap().ends_with("A "));
+  }
+
+  #[test]
+  fn wide_cell_redraws_when_its_continuation_differs_from_previous_frame() {
+    let mut previous = ComposedFrame::new(3, 1);
+    previous.set(
+      0,
+      0,
+      ComposedCell::Text(CanvasCell::styled("交", TextStyle::default())),
+    );
+    previous.set(
+      1,
+      0,
+      ComposedCell::Text(CanvasCell::styled("╭", TextStyle::default())),
+    );
+    previous.set(
+      2,
+      0,
+      ComposedCell::Text(CanvasCell::styled("2", TextStyle::default())),
+    );
+
+    let mut restored = ComposedFrame::new(3, 1);
+    restored.set(
+      0,
+      0,
+      ComposedCell::Text(CanvasCell::styled("交", TextStyle::default())),
+    );
+    restored.set(1, 0, ComposedCell::Text(CanvasCell::continuation()));
+    restored.set(
+      2,
+      0,
+      ComposedCell::Text(CanvasCell::styled("2", TextStyle::default())),
+    );
+
+    let mut presenter = FramePresenter::new();
+    presenter
+      .present_to_writer(
+        &previous,
+        &mut TrackingWriter::default(),
+        false,
+        None,
+        true,
+        None,
+      )
+      .unwrap();
+
+    let mut writer = TrackingWriter::default();
+    presenter
+      .present_to_writer(&restored, &mut writer, false, None, true, None)
+      .unwrap();
+    let output = String::from_utf8(writer.bytes).unwrap();
+    assert!(
+      output.contains("\x1b[1;1H") && output.contains("交"),
+      "wide glyph head must redraw when its continuation column changed: {output:?}"
+    );
+  }
+
+  #[test]
+  fn orphaned_continuation_forces_explicit_move_for_following_run() {
+    let mut orphan_start = ComposedFrame::new(2, 1);
+    orphan_start.set(0, 0, ComposedCell::Text(CanvasCell::continuation()));
+    orphan_start.set(
+      1,
+      0,
+      ComposedCell::Text(CanvasCell::styled("B", TextStyle::default())),
+    );
+    let mut presenter = FramePresenter::new();
+    let mut writer = TrackingWriter::default();
+    presenter
+      .present_to_writer(&orphan_start, &mut writer, true, None, true, None)
+      .unwrap();
+    assert_eq!(
+      String::from_utf8(writer.bytes).unwrap(),
+      "\x1b[1;2H\x1b[0mB"
+    );
+
+    let mut orphan_after_empty = ComposedFrame::new(4, 1);
+    orphan_after_empty.set(
+      0,
+      0,
+      ComposedCell::Text(CanvasCell::styled("A", TextStyle::default())),
+    );
+    orphan_after_empty.set(1, 0, ComposedCell::Empty);
+    orphan_after_empty.set(2, 0, ComposedCell::Text(CanvasCell::continuation()));
+    orphan_after_empty.set(
+      3,
+      0,
+      ComposedCell::Text(CanvasCell::styled("B", TextStyle::default())),
+    );
+    let mut writer2 = TrackingWriter::default();
+    presenter
+      .present_to_writer(&orphan_after_empty, &mut writer2, true, None, true, None)
+      .unwrap();
+    let output2 = String::from_utf8(writer2.bytes).unwrap();
+    assert!(
+      output2.contains("\x1b[1;1H") && output2.contains("\x1b[1;4H") && output2.ends_with('B'),
+      "expected explicit cursor reposition past orphan continuation: {output2:?}"
+    );
   }
 
   #[test]

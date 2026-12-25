@@ -1,8 +1,10 @@
 //! Pure multi-line, multi-anchor, non-overlapping popup layout built on `tg-service-text-layout`.
 
 use tg_core_geometry::{Rect, Size};
+use tg_service_rich_text::{RichTextService, TextMode};
 use tg_service_text_layout::{
-  DrawTextParams, LayoutLine, TextAlign, TextDirection, layout_text_lines, measure_lines,
+  DrawTextParams, LayoutLine, TextAlign, TextDirection, TextWrapMode, layout_text_lines,
+  measure_lines,
 };
 
 use crate::types::{
@@ -18,9 +20,16 @@ pub(crate) struct LayoutCandidate<'a> {
 }
 
 /// Compute non-overlapping popup frame layouts for the given viewport dimensions.
+///
+/// # Arguments
+///
+/// * `candidates` - Active popups in placement order.
+/// * `viewport` - Available terminal cells.
+/// * `default_direction` - Writing direction for popups without an override.
 pub(crate) fn layout_candidates(
   candidates: &[LayoutCandidate<'_>],
   viewport: Size,
+  default_direction: TextDirection,
 ) -> PopupFrameLayout {
   let mut frame = PopupFrameLayout {
     viewport,
@@ -36,7 +45,7 @@ pub(crate) fn layout_candidates(
 
   let mut placed_rects: Vec<Rect> = Vec::new();
   for candidate in candidates {
-    match layout_single(candidate, viewport, &placed_rects) {
+    match layout_single(candidate, viewport, &placed_rects, default_direction) {
       Some(layout) => {
         placed_rects.push(layout.frame_rect);
         frame.items.push(layout);
@@ -48,12 +57,22 @@ pub(crate) fn layout_candidates(
 }
 
 /// Return the number of pages a popup requires at the given viewport size.
-pub(crate) fn page_count_for_viewport(spec: &PopupSpec, viewport: Size) -> usize {
+///
+/// # Arguments
+///
+/// * `spec` - The popup to measure.
+/// * `viewport` - Available terminal cells.
+/// * `default_direction` - Writing direction when the popup has no override.
+pub(crate) fn page_count_for_viewport(
+  spec: &PopupSpec,
+  viewport: Size,
+  default_direction: TextDirection,
+) -> usize {
   if viewport.width == 0 || viewport.height == 0 {
     return 1;
   }
   let geometry = BoxGeometry::resolve(spec, viewport);
-  let full_params = build_measure_params(spec, geometry.content_w_limit, None, None);
+  let full_params = build_measure_params(spec, geometry.content_w_limit, default_direction);
   let all_lines = layout_text_lines(&full_params);
   let page_h = usize::from(geometry.content_h_limit).max(1);
   all_lines.len().max(1).div_ceil(page_h)
@@ -142,17 +161,23 @@ impl BoxGeometry {
   }
 }
 
+/// Build the unbounded-height layout shared by pagination and placement.
+///
+/// # Arguments
+///
+/// * `spec` - Text, styles, and wrapping policy.
+/// * `max_width` - Available content columns after padding and borders.
+/// * `default_direction` - Writing direction when the popup has no override.
 fn build_measure_params(
   spec: &PopupSpec,
   max_width: u16,
-  max_height: Option<u16>,
-  overflow_marker: Option<String>,
+  default_direction: TextDirection,
 ) -> DrawTextParams {
+  let effective_direction = spec.text_direction.unwrap_or(default_direction);
   DrawTextParams {
-    x: 0,
-    y: 0,
     text: spec.text.clone(),
     text_mode: spec.text_mode,
+    text_direction: effective_direction,
     params: spec.rich_text_params.clone(),
     fg: Some(spec.color),
     bg: spec.background,
@@ -160,57 +185,63 @@ fn build_measure_params(
     wrap_mode: spec.wrap_mode,
     non_truncate_word_wrap: spec.non_truncate_word_wrap,
     max_width: Some(max_width),
-    max_height,
-    overflow_marker,
     ..Default::default()
   }
 }
 
+/// Place one popup using the same direction for measurement, alignment, and drawing.
+///
+/// # Arguments
+///
+/// * `candidate` - The active popup and its current page.
+/// * `viewport` - Available terminal cells.
+/// * `placed_rects` - Rectangles reserved by higher-priority popups.
+/// * `default_direction` - Writing direction when the popup has no override.
 fn layout_single(
   candidate: &LayoutCandidate<'_>,
   viewport: Size,
   placed_rects: &[Rect],
+  default_direction: TextDirection,
 ) -> Option<PopupLayout> {
   let spec = candidate.spec;
   let geom = BoxGeometry::resolve(spec, viewport);
-  let full_params = build_measure_params(spec, geom.content_w_limit, None, None);
-  let all_lines = layout_text_lines(&full_params);
+  let mut text_params = build_measure_params(spec, geom.content_w_limit, default_direction);
+  let effective_direction = text_params.text_direction;
+  let all_lines = layout_text_lines(&text_params);
   let page_h = usize::from(geom.content_h_limit).max(1);
   let total_pages = all_lines.len().max(1).div_ceil(page_h);
 
-  let (visible_lines, page_index, truncated, effective_marker, page_text_override) =
-    if spec.paginated {
-      let page_index = candidate.page_index.min(total_pages.saturating_sub(1));
-      let start = page_index * page_h;
-      let end = (start + page_h).min(all_lines.len());
-      let slice = if start < all_lines.len() {
-        all_lines[start..end].to_vec()
-      } else {
-        vec![LayoutLine::default()]
-      };
-      let page_text = (page_index > 0 || total_pages > 1).then(|| join_layout_lines(&slice));
-      (slice, page_index, total_pages > 1, None, page_text)
+  let (visible_lines, page_index, truncated) = if spec.paginated {
+    let page_index = candidate.page_index.min(total_pages.saturating_sub(1));
+    let start = page_index * page_h;
+    let end = (start + page_h).min(all_lines.len());
+    let slice = if start < all_lines.len() {
+      all_lines[start..end].to_vec()
     } else {
-      let clipped_by_height = all_lines.len() > page_h;
-      let effective_marker =
-        choose_safe_overflow_marker(spec, geom.content_w_limit, geom.content_h_limit, &all_lines);
-      let bounded_params = build_measure_params(
-        spec,
-        geom.content_w_limit,
-        Some(geom.content_h_limit),
-        effective_marker.clone(),
-      );
-      let bounded_lines = layout_text_lines(&bounded_params);
-      let clipped_by_width = !clipped_by_height
-        && lines_lost_content(&all_lines, &bounded_lines, effective_marker.as_deref());
-      (
-        bounded_lines,
-        0,
-        clipped_by_height || clipped_by_width,
-        effective_marker,
-        None,
-      )
+      vec![LayoutLine::default()]
     };
+    if total_pages > 1 {
+      text_params.text = logical_page_text(spec, &slice);
+      text_params.text_mode = TextMode::Plain;
+      text_params.params = None;
+      text_params.wrap_mode = TextWrapMode::Normal;
+      text_params.non_truncate_word_wrap = false;
+    }
+    (slice, page_index, total_pages > 1)
+  } else {
+    let clipped_by_height = all_lines.len() > page_h;
+    text_params.overflow_marker =
+      choose_safe_overflow_marker(spec, geom.content_w_limit, geom.content_h_limit, &all_lines);
+    text_params.max_height = Some(geom.content_h_limit);
+    let bounded_lines = layout_text_lines(&text_params);
+    let clipped_by_width = !clipped_by_height
+      && lines_lost_content(
+        &all_lines,
+        &bounded_lines,
+        text_params.overflow_marker.as_deref(),
+      );
+    (bounded_lines, 0, clipped_by_height || clipped_by_width)
+  };
 
   let (measured_w, measured_h) = measure_lines(&visible_lines);
   let content_w = measured_w.max(1).min(geom.content_w_limit);
@@ -262,7 +293,7 @@ fn layout_single(
     .enumerate()
     .map(|(row_idx, line)| {
       let line_w = line.width.min(block_w);
-      let align_offset = match spec.line_align.resolve(TextDirection::Ltr) {
+      let align_offset = match spec.line_align.resolve(effective_direction) {
         TextAlign::Left | TextAlign::Start => 0,
         TextAlign::Center => block_w.saturating_sub(line_w) / 2,
         TextAlign::Right | TextAlign::End => block_w.saturating_sub(line_w),
@@ -275,41 +306,10 @@ fn layout_single(
     })
     .collect();
 
-  let text_params = if let Some(page_text) = page_text_override {
-    DrawTextParams {
-      x: content_rect.x,
-      y: content_rect.y,
-      text: page_text,
-      text_mode: tg_service_rich_text::TextMode::Plain,
-      params: None,
-      fg: Some(spec.color),
-      bg: spec.background,
-      line_align: spec.line_align,
-      wrap_mode: tg_service_text_layout::TextWrapMode::Normal,
-      non_truncate_word_wrap: false,
-      max_width: Some(content_rect.width),
-      max_height: Some(content_rect.height),
-      overflow_marker: None,
-      ..Default::default()
-    }
-  } else {
-    DrawTextParams {
-      x: content_rect.x,
-      y: content_rect.y,
-      text: spec.text.clone(),
-      text_mode: spec.text_mode,
-      params: spec.rich_text_params.clone(),
-      fg: Some(spec.color),
-      bg: spec.background,
-      line_align: spec.line_align,
-      wrap_mode: spec.wrap_mode,
-      non_truncate_word_wrap: spec.non_truncate_word_wrap,
-      max_width: Some(content_rect.width),
-      max_height: Some(content_rect.height),
-      overflow_marker: effective_marker,
-      ..Default::default()
-    }
-  };
+  text_params.x = content_rect.x;
+  text_params.y = content_rect.y;
+  text_params.max_width = Some(content_rect.width);
+  text_params.max_height = Some(content_rect.height);
 
   Some(PopupLayout {
     id: candidate.id,
@@ -398,18 +398,44 @@ fn lines_lost_content(
   false
 }
 
-fn join_layout_lines(lines: &[LayoutLine]) -> String {
-  lines
-    .iter()
-    .map(|line| {
-      line
-        .items
-        .iter()
-        .map(|item| item.text.as_str())
-        .collect::<String>()
-    })
-    .collect::<Vec<_>>()
-    .join("\n")
+// A second layout pass must receive logical text, never the already reordered visual runs.
+fn logical_page_text(spec: &PopupSpec, lines: &[LayoutLine]) -> String {
+  let parsed;
+  let source = if spec.text_mode == TextMode::Plain {
+    &spec.text
+  } else {
+    parsed = RichTextService::new().visible_text(
+      &spec.text,
+      spec.text_mode,
+      spec.rich_text_params.as_ref(),
+    );
+    &parsed
+  };
+  let mut page = String::new();
+  for (row, line) in lines.iter().enumerate() {
+    if row > 0 {
+      page.push('\n');
+    }
+    // Wrapping takes contiguous runs. Mirroring preserves byte lengths, while a generated
+    // hyphen shares the last source offset and adds one extra byte to the visual line.
+    let mut start = usize::MAX;
+    let mut end = 0;
+    let mut bytes = 0;
+    for item in &line.items {
+      if let Some(offset) = item.source_offset {
+        start = start.min(offset);
+        end = end.max(offset + item.text.len());
+        bytes += item.text.len();
+      }
+    }
+    if let Some(text) = source.get(start..end) {
+      page.push_str(text);
+      if bytes > text.len() {
+        page.push('-');
+      }
+    }
+  }
+  page
 }
 
 fn anchored_rect(

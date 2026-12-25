@@ -2,7 +2,7 @@
 //!
 //! Legacy callers may convert [`PopupRequest`] into [`PopupSpec`]; new callers can
 //! submit [`PopupSpec`] values through [`PopupService::enqueue`] and render the non-overlapping
-//! [`PopupFrameLayout`] returned by [`PopupService::layout`].
+//! [`PopupFrameLayout`] returned by [`PopupService::layout_with_direction`] or [`PopupService::layout`].
 //!
 //! # Examples
 //!
@@ -48,6 +48,10 @@
 mod layout;
 mod types;
 
+#[cfg(test)]
+#[path = "tests.rs"]
+mod direction_tests;
+
 use std::{
   collections::{HashMap, HashSet},
   time::Duration,
@@ -59,7 +63,7 @@ pub use crate::types::{
   PopupAnchor, PopupDismissEvent, PopupEnqueueResult, PopupFrameLayout, PopupId, PopupLayout,
   PopupMargin, PopupPadding, PopupPlacedLine, PopupPriority, PopupRequest, PopupSpec, PopupTone,
   PopupView, Rect, RichTextParams, Size, StyledGrapheme, TerminalColor, TextAlign, TextColor,
-  TextMode, TextStyle, TextWrapMode,
+  TextDirection, TextMode, TextStyle, TextWrapMode,
 };
 
 #[derive(Clone, Debug)]
@@ -386,7 +390,7 @@ impl PopupService {
     if !active.spec.paginated {
       return false;
     }
-    let total = page_count_for_viewport(&active.spec, viewport);
+    let total = page_count_for_viewport(&active.spec, viewport, TextDirection::Ltr);
     if active.page_index + 1 < total {
       active.page_index += 1;
       true
@@ -407,7 +411,7 @@ impl PopupService {
     if !active.spec.paginated {
       return false;
     }
-    let total = page_count_for_viewport(&active.spec, viewport);
+    let total = page_count_for_viewport(&active.spec, viewport, TextDirection::Ltr);
     let clamped = active.page_index.min(total.saturating_sub(1));
     if clamped > 0 {
       active.page_index = clamped - 1;
@@ -426,8 +430,33 @@ impl PopupService {
     })
   }
 
-  /// Compute the pure, non-overlapping frame layout for all active popups within `viewport`.
+  /// Lay out active popups with a left-to-right default for unspecified directions.
   pub fn layout(&self, viewport: Size) -> PopupFrameLayout {
+    self.layout_with_direction(viewport, TextDirection::Ltr)
+  }
+
+  /// Lay out active popups without overlap using the caller's default writing direction.
+  ///
+  /// Each [`PopupSpec::text_direction`] override takes precedence. Logical alignment and
+  /// inline bidirectional ordering use the same direction for each popup.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_popup::{PopupService, PopupSpec, Size, TextAlign, TextDirection};
+  ///
+  /// let mut popups = PopupService::new();
+  /// popups.enqueue(PopupSpec::new("ABCD\nX").with_line_align(TextAlign::Start));
+  /// let size = Size { width: 24, height: 8 };
+  /// let frame = popups.layout_with_direction(size, TextDirection::Rtl);
+  /// let item = &frame.items[0];
+  /// assert_eq!(item.lines[1].x, item.content_rect.x + 3);
+  /// ```
+  pub fn layout_with_direction(
+    &self,
+    viewport: Size,
+    default_direction: TextDirection,
+  ) -> PopupFrameLayout {
     let mut active_entries: Vec<&PopupEntry> = self
       .slots
       .values()
@@ -455,7 +484,7 @@ impl PopupService {
         merged_count: entry.merged_count,
       })
       .collect();
-    layout_candidates(&candidates, viewport)
+    layout_candidates(&candidates, viewport, default_direction)
   }
 
   /// Return the number of currently active (non-suspended) popups across all anchors.

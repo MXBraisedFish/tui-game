@@ -4,6 +4,13 @@ use crate::cell_source::{BufferCellSources, OwnedCellBuffer};
 use crate::{CellSource, CellSurface};
 use tg_core_style::{CanvasCell, TextColor, TextStyle};
 
+#[inline]
+const fn neutralized_space(background: Option<TextColor>) -> CanvasCell {
+  let mut cell = CanvasCell::blank();
+  cell.style.background = background;
+  cell
+}
+
 /// A terminal-cell buffer retaining explicit writes, wide-grapheme continuation state,
 /// row-written masks, and O(1) dirty-row tracking.
 #[derive(Clone, Debug)]
@@ -149,6 +156,7 @@ impl CanvasBuffer {
     let Some(index) = self.index(x, y) else {
       return;
     };
+    let writing_continuation = cell.is_continuation();
     if let Some(sources) = &mut self.sources {
       if let Some(owned) = &mut sources.owned {
         owned.buffer.set(x, y, cell.clone());
@@ -161,6 +169,7 @@ impl CanvasBuffer {
         sources.sources[index] = None;
       }
     }
+    self.clear_split_wide_neighbors(x, y, writing_continuation, false);
     self.cells[index] = cell;
     self.written[index] = true;
     self.mark_dirty_row(y);
@@ -178,7 +187,11 @@ impl CanvasBuffer {
     let row_base = usize::from(y) * usize::from(self.width);
     let start = row_base + usize::from(x_start);
     let end = start + count;
+    let last_col = x_start + (count as u16) - 1;
     let transparent_bg = matches!(style.background, Some(TextColor::Transparent));
+
+    self.clear_split_wide_left(x_start, y, false);
+    self.clear_split_wide_right(last_col, y, false);
 
     if !transparent_bg {
       if let Some(sources) = &mut self.sources {
@@ -250,6 +263,7 @@ impl CanvasBuffer {
     let Some(index) = self.index(x, y) else {
       return;
     };
+    self.clear_split_wide_neighbors(x, y, false, true);
     self.cells[index] = CanvasCell::blank();
     self.written[index] = false;
     if let Some(sources) = &mut self.sources {
@@ -317,12 +331,91 @@ impl CanvasBuffer {
     let Some(index) = self.index(x, y) else {
       return;
     };
+    self.clear_split_wide_neighbors(x, y, cell.is_continuation(), false);
     self.cells[index] = cell;
     self.written[index] = true;
     if let Some(sources) = &mut self.sources {
       sources.sources[index] = source;
     }
     self.mark_dirty_row(y);
+  }
+
+  fn clear_split_wide_neighbors(
+    &mut self,
+    x: u16,
+    y: u16,
+    writing_continuation: bool,
+    erase: bool,
+  ) {
+    if !writing_continuation {
+      self.clear_split_wide_left(x, y, erase);
+    }
+    self.clear_split_wide_right(x, y, erase);
+  }
+
+  fn clear_split_wide_left(&mut self, x: u16, y: u16, erase: bool) {
+    let Some(index) = self.index(x, y) else {
+      return;
+    };
+    if !self.cells[index].is_continuation() {
+      return;
+    }
+    let row_base = usize::from(y) * usize::from(self.width);
+    let mut col = x;
+    while col > 0 {
+      col -= 1;
+      let left_idx = row_base + usize::from(col);
+      let was_cont = self.cells[left_idx].is_continuation();
+      let bg = self.cells[left_idx].style.background;
+      if erase {
+        self.cells[left_idx] = CanvasCell::blank();
+        self.written[left_idx] = false;
+        if let Some(sources) = &mut self.sources {
+          sources.sources[left_idx] = None;
+        }
+      } else {
+        self.cells[left_idx] = neutralized_space(bg);
+        if let Some(sources) = &mut self.sources
+          && sources.owned.is_none()
+        {
+          sources.sources[left_idx] = None;
+        }
+      }
+      if !was_cont {
+        break;
+      }
+    }
+  }
+
+  fn clear_split_wide_right(&mut self, x: u16, y: u16, erase: bool) {
+    let Some(index) = self.index(x, y) else {
+      return;
+    };
+    let overwritten_bg = self.cells[index].style.background;
+    let row_base = usize::from(y) * usize::from(self.width);
+    let mut col = x.saturating_add(1);
+    while col < self.width {
+      let right_idx = row_base + usize::from(col);
+      if !self.cells[right_idx].is_continuation() {
+        break;
+      }
+      let bg = self.cells[right_idx].style.background.or(overwritten_bg);
+      if erase {
+        self.cells[right_idx] = CanvasCell::blank();
+        self.written[right_idx] = false;
+        if let Some(sources) = &mut self.sources {
+          sources.sources[right_idx] = None;
+        }
+      } else {
+        self.cells[right_idx] = neutralized_space(bg);
+        if let Some(sources) = &mut self.sources
+          && sources.owned.is_none()
+        {
+          sources.sources[right_idx] = None;
+        }
+      }
+      col += 1;
+    }
   }
 
   pub fn owned_cells(&self) -> Option<&OwnedCellBuffer> {
@@ -413,5 +506,84 @@ impl CanvasBuffer {
       return None;
     }
     Some(y as usize * self.width as usize + x as usize)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use tg_core_style::TerminalColor;
+
+  fn write_wide(buf: &mut CanvasBuffer, x: u16, y: u16, ch: &str, style: TextStyle) {
+    buf.set(x, y, CanvasCell::styled(ch, style));
+    buf.set(x + 1, y, CanvasCell::continuation());
+  }
+
+  #[test]
+  fn overwriting_either_half_of_wide_cell_neutralizes_its_sibling() {
+    let bg = TextStyle {
+      background: Some(TextColor::Terminal(TerminalColor::Blue)),
+      ..TextStyle::default()
+    };
+    let mut buf = CanvasBuffer::new(4, 1);
+    write_wide(&mut buf, 0, 0, "中", bg);
+    write_wide(&mut buf, 2, 0, "文", bg);
+
+    // Overwrite continuation of "中" at column 1: head at column 0 becomes a background-preserving space.
+    buf.set(1, 0, CanvasCell::styled("A", TextStyle::default()));
+    assert_eq!(buf.get(0, 0).unwrap().text, " ");
+    assert!(!buf.get(0, 0).unwrap().is_continuation());
+    assert_eq!(buf.get(0, 0).unwrap().style.background, bg.background);
+    assert_eq!(buf.get(1, 0).unwrap().text, "A");
+
+    // Overwrite head of "文" at column 2: continuation at column 3 becomes a background-preserving space.
+    buf.set(2, 0, CanvasCell::styled("B", TextStyle::default()));
+    assert_eq!(buf.get(2, 0).unwrap().text, "B");
+    assert_eq!(buf.get(3, 0).unwrap().text, " ");
+    assert!(!buf.get(3, 0).unwrap().is_continuation());
+    assert_eq!(buf.get(3, 0).unwrap().style.background, bg.background);
+  }
+
+  #[test]
+  fn shifted_wide_overwrite_and_ascii_span_preserve_wide_integrity() {
+    let mut buf = CanvasBuffer::new(4, 1);
+    write_wide(&mut buf, 0, 0, "中", TextStyle::default());
+    write_wide(&mut buf, 2, 0, "文", TextStyle::default());
+
+    // Write "新" across columns 1..3 over "中文": both outer halves become clean spaces.
+    write_wide(&mut buf, 1, 0, "新", TextStyle::default());
+    assert_eq!(buf.get(0, 0).unwrap().text, " ");
+    assert_eq!(buf.get(1, 0).unwrap().text, "新");
+    assert!(buf.get(2, 0).unwrap().is_continuation());
+    assert_eq!(buf.get(3, 0).unwrap().text, " ");
+
+    // ASCII span overwriting columns 1..3 on "中文" clears both cut neighbors cleanly.
+    buf.clear();
+    write_wide(&mut buf, 0, 0, "中", TextStyle::default());
+    write_wide(&mut buf, 2, 0, "文", TextStyle::default());
+    buf.write_ascii_span(1, 0, b"XY", TextStyle::default());
+    assert_eq!(buf.get(0, 0).unwrap().text, " ");
+    assert_eq!(buf.get(1, 0).unwrap().text, "X");
+    assert_eq!(buf.get(2, 0).unwrap().text, "Y");
+    assert_eq!(buf.get(3, 0).unwrap().text, " ");
+    assert!(!buf.get(3, 0).unwrap().is_continuation());
+  }
+
+  #[test]
+  fn erasing_either_half_of_wide_cell_erases_whole_glyph() {
+    let mut buf = CanvasBuffer::new(4, 1);
+    write_wide(&mut buf, 0, 0, "中", TextStyle::default());
+    write_wide(&mut buf, 2, 0, "文", TextStyle::default());
+
+    buf.erase(1, 0);
+    assert!(!buf.is_written(0, 0));
+    assert!(!buf.is_written(1, 0));
+    assert_eq!(buf.get(0, 0).unwrap().text, " ");
+    assert!(!buf.get(1, 0).unwrap().is_continuation());
+
+    buf.erase(2, 0);
+    assert!(!buf.is_written(2, 0));
+    assert!(!buf.is_written(3, 0));
+    assert!(!buf.get(3, 0).unwrap().is_continuation());
   }
 }

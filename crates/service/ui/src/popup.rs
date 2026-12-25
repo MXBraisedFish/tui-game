@@ -70,7 +70,7 @@ impl PopupOverlay {
     popups: &PopupService,
   ) -> usize {
     ctx.layers.clear_group_layers(ctx.layer_group);
-    let mut frame = popups.layout(ctx.viewport_size());
+    let mut frame = popups.layout_with_direction(ctx.viewport_size(), ctx.text_direction);
     frame
       .items
       .retain(|item| item.frame_rect.width > 0 && item.frame_rect.height > 0);

@@ -100,9 +100,9 @@
 | 代码语法高亮 | `tg-service-code-highlight` | `CodeHighlightService`、tree-sitter |
 | 图片转终端字符/缓存 | `tg-service-image` | `ImageService`、`ImageTask` |
 | 轻量图层鼠标热区与指针状态机 | `tg-service-hit-area` | `HitAreaRegistry`、`HitAreaEvent`、`HitAreaOptions`、`PointerDispatchOutcome`、`dispatch_pointer`/`point_is_absorbed` 与按组阻挡隔离（直读 `LayerService` 裁剪、`LayerPointerPolicy` 与 Z 序） |
-| 统一组件出入口/宿主容器/菜单列表/统一弹窗 | `tg-service-ui` | `UiHost`、`UiRenderContext`、`MenuList`、`PopupOverlay`、`PopupInteraction`（聚合切片/绘制/特效/动画/热区/弹窗与导航） |
+| 统一组件出入口/页面骨架/菜单/轻控件/文本输入/滚动视口/表格分页/弹窗 | `tg-service-ui` | `UiHost`、`UiRenderContext`、`ChildSliceSpec`、`PageScaffold`、`MenuList`、`ProgressBar`、`ButtonRow`、`TabBar`、`TextInput`、`ScrollView`、`DataTable`、`PaginationBar`、`PopupOverlay` |
 | 控件/hitbox/输入框/表格/Markdown（旧 Lua 兼容） | `tg-service-widget` | 8 类控件与 `UiObjectPool` |
-| 弹窗队列/分页/防重叠 | `tg-service-popup` | `PopupService`、`PopupSpec` |
+| 弹窗队列/方向化分页/防重叠 | `tg-service-popup` | `PopupService`（含 `layout_with_direction`）、`PopupSpec`（含 `text_direction`）、`TextDirection` |
 | 关键帧动画/缓动/回调 | `tg-service-animation` | `AnimationService`、`AnimationClip` |
 | 帧选区复制/富文本提取 | `tg-service-copy-mode` | `CopyModeService`、`CopyRect` |
 | 平等应用单元生命周期/多区域路由/动态遮蔽调度 | `tg-service-app-shell` | `AppShell`、`AppUnit`、`UnitContext`、`UnitSpec`、`InputSubscription`、逐边沿 `sync_input_actions`、多区域焦点与 `NavRepeater`/`TriggerRecorder` |
@@ -154,7 +154,7 @@
 - `tg-service-code-highlight`：需要语法高亮/语言识别查它；不要在 Markdown 或 UI 新接 tree-sitter。
 - `tg-service-image`：需要图片转终端富文本与版本缓存查它；不要在 Lua/UI 自写图片解码与缓存。
 - `tg-service-hit-area`：需要基于 `LayerService` 真实裁剪与权威 Z 序、原生消费 `EventEnvelope<PointerEvent>` 的轻量鼠标热区状态机查它；不要在页面手写矩形碰撞或维护影子 `LayerPointerMeta`。
-- `tg-service-ui`：需要在新 `AppShell` 体系下以统一入口组合图层切片、绘制/特效、数值动画、鼠标热区、弹窗与焦点导航（如 `UiHost`、`UiRenderContext`、`MenuList`、`PopupOverlay`）查它；不要在宿主页面重复拼装三底座胶水代码。
+- `tg-service-ui`：需要在新 `AppShell` 体系下以统一入口组合图层切片、绘制/特效、数值动画、鼠标热区、弹窗与焦点导航，或使用标准新架构组件（`UiHost`、`UiRenderContext`、`PageScaffold`、`MenuList`、`ProgressBar`、`ButtonRow`、`TabBar`、`TextInput`、`ScrollView`、`DataTable`、`PaginationBar`、`PopupOverlay`）查它；不要在宿主页面重复拼装底座胶水代码或新建散装控件。
 - `tg-service-widget`：需要旧版兼容的 hitbox/输入框/链接/Markdown/滚动框/切片/进度条/表格控件查它；新正式 UI 优先走 `tg-service-hit-area` + `tg-service-ui`。
 - `tg-service-popup`：需要弹窗队列/优先级/分页/来源挂起/防重叠定位查它；不要在宿主各模块自建提示队列。
 - `tg-service-animation`：需要关键帧/缓动/循环/回调/属性写入查它；不要在 UI/控件自写补间定时器。
@@ -559,9 +559,9 @@
 - **路径**：crates/service/ui
 - **内部依赖**：`tg-core-geometry`、`tg-core-input`、`tg-core-style`、`tg-core-ui-nav`、`tg-core-unicode`、`tg-service-animation`、`tg-service-effect`、`tg-service-hit-area`、`tg-service-layer`、`tg-service-layout`、`tg-service-popup`、`tg-service-render`、`tg-service-rich-text`、`tg-service-text-layout`
 - **独立冒烟**：ui_smoke
-- **定位**：新 `AppShell` 体系下的统一 UI 组件出入口与复合控件库，将图层切片、绘制与字符特效、时间域数值动画、图层鼠标热区、弹窗浮层与导航数学收口为统一每单元宿主与渲染上下文协议。
-- **核心公开能力**：`UiHost`（`new`/`animations`/`hit_areas`/`update_animations`/`has_active_animations`/`begin_render`/`end_render`/`dispatch_pointer`/`point_is_absorbed`/`handle_pointer`/`cancel_interactions`）、`UiRenderContext`（含 `text_direction`、`ensure_primary_layer`/`clear_primary_layer`/`create_slice`/`create_slice_with_policy`/`apply_effect_pass`/`apply_effect_pipeline`/`center_x`/`middle_y`/`resolve_x`）、`MenuList`（支持 `TextMode::Auto`、`TextDirection` 前后缀镜像与整字形裁切）、`MenuListItem`、`MenuListStyle`、`MenuListAlign`（`Left`/`Center`/`Right`/`Start`/`End`）、`MenuListEvent`、`PopupOverlay`、`PopupInteraction` 及基础支柱与弹窗类型重导出（含 `LayerPointerPolicy`/`PointerDispatchOutcome`/`PopupDismissEvent`/`PopupId`/`PopupService`/`PopupSpec`/`PopupTone`/`TextAlign`/`TextDirection`/`TextMode`）。
-- **明确不负责**：应用路由与覆盖屏生命周期调度（归 `tg-service-app-shell`）、具体页面业务逻辑与文案存储、旧 `UiObjectPool` 与 Lua VM。
+- **定位**：新 `AppShell` 体系下的统一 UI 组件出入口与标准复合控件库，将图层切片、绘制与字符特效、时间域数值动画、图层鼠标热区、弹窗浮层与导航数学收口为统一每单元宿主协议，提供 LTR/RTL 全链路感知的页面骨架、菜单、轻控件、单多行文本输入、子切片滚动视口、数据表格与分页及弹窗浮层。
+- **核心公开能力**：`UiHost`（`new`/`animations`/`hit_areas`/`update_animations`/`has_active_animations`/`begin_render`/`end_render`/`dispatch_pointer`/`point_is_absorbed`/`handle_pointer`/`cancel_interactions`）、`UiRenderContext`（含 `text_direction`、`ensure_primary_layer`/`clear_primary_layer`/`create_slice`/`create_slice_with_policy`/`ensure_child_slice`/`apply_effect_pass`/`apply_effect_pipeline`/`center_x`/`middle_y`/`resolve_x`）、`ChildSliceSpec`、`PageScaffold`（`PageScaffoldSpec`/`PageScaffoldLayout`/`PageScaffoldEvent`）、`MenuList`（`MenuListItem` 含 `rich_params`/`value`、`MenuListStyle` 含值切换箭头、`MenuListAlign::{Left,Center,Right,Start,End}`、`MenuListEvent::{Hovered,Activated,StepPrev,StepNext}`、`step_prev`/`step_next`）、`ProgressBar`（`ProgressBarStyle`/`ProgressFillOrigin`/`ProgressSegmentStyle`）、`ActionButton`/`ButtonRow`（`ActionButtonTone`/`ActionButtonStyle`/`ButtonRowEvent`）、`TabBar`（`TabBarItem`/`TabBarStyle`/`TabBarEvent`）、`TextInput`（`TextInputMode::{SingleLine,MultiLine}`、`TextInputOptions`/`TextInputStyle`/`TextInputAction`/`TextInputOutcome`，零剪贴板依赖）、`ScrollView`（`ScrollViewOptions`/`ScrollViewStyle`/`ScrollbarPolicy`/`ScrollbarVisibility`/`ScrollViewFrame`/`ScrollViewEvent`）、`DataTable`/`PaginationBar`（`ColumnWidth`/`TableOverflow`/`TableSelectionMode::{Row,Cell}`、`DataTableColumn`/`DataTableRow`/`DataTableStyle`/`DataTableEvent`/`PaginationBarStyle`/`PaginationBarEvent`）、`PopupOverlay`/`PopupInteraction` 及基础支柱重导出（含 `BorderStyle`/`EditCommand`/`LayerPointerPolicy`/`PointerDispatchOutcome`/`PopupDismissEvent`/`PopupId`/`PopupService`/`PopupSpec`/`PopupTone`/`RichTextParams`/`TextAlign`/`TextDirection`/`TextInputEvent`/`TextMode`/`TextWrapMode`）。
+- **明确不负责**：应用路由与覆盖屏生命周期调度（归 `tg-service-app-shell`）、系统剪贴板访问（归 `tg-service-clipboard`，由调用方响应 `TextInputAction` 桥接）、具体页面业务逻辑与文案存储、旧 `UiObjectPool` 与 Lua VM。
 
 ### `tg-service-widget`
 - **类型**：service
@@ -577,8 +577,8 @@
 - **路径**：crates/service/popup
 - **内部依赖**：`tg-core-geometry`、`tg-core-style`、`tg-service-rich-text`、`tg-service-text-layout`
 - **独立冒烟**：popup_smoke
-- **定位**：调度多行自动测量边框、语义边框色、双开关覆盖优先级（`allow_preempted > preempt_current`）、分页、去重、来源挂起、精准过期唤醒与防重叠定位的弹窗队列。
-- **核心公开能力**：`PopupService`（含 `enqueue`/`update`/`update_with_viewport`/`next_deadline_in`/`dismiss`/`dismiss_id`/`dismiss_id_on`/`dismiss_by_key`/`layout`）、`PopupId`、`PopupSpec`（含 `new`/`info`/`warning`/`error`/`with_tone`/`with_border_color`/`with_duration`/`with_preempt_current`/`with_allow_preempted`/`with_click_passthrough`/`with_dismiss_on`/`with_dismiss_event`/`with_dismiss_delay`）、`PopupTone`（`Default`/`Info`/`Warning`/`Error`）、`PopupRequest`、`PopupLayout`（含 `click_passthrough`）、`PopupFrameLayout`、`PopupAnchor`、`PopupPriority`、`PopupDismissEvent`（`UiInput`/`ClickSelf`/`ClickOutside`/`MouseMove`/`KeyPress`）、`PopupEnqueueResult`、`PopupView`。
+- **定位**：调度多行自动测量边框、语义边框色、双开关覆盖优先级（`allow_preempted > preempt_current`）、方向化 BiDi 排版分页、去重、来源挂起、精准过期唤醒与防重叠定位的弹窗队列。
+- **核心公开能力**：`PopupService`（含 `enqueue`/`update`/`update_with_viewport`/`next_deadline_in`/`dismiss`/`dismiss_id`/`dismiss_id_on`/`dismiss_by_key`/`layout`/`layout_with_direction`）、`PopupId`、`PopupSpec`（含 `new`/`info`/`warning`/`error`/`with_tone`/`with_border_color`/`with_duration`/`with_text_direction`/`with_preempt_current`/`with_allow_preempted`/`with_click_passthrough`/`with_dismiss_on`/`with_dismiss_event`/`with_dismiss_delay`）、`PopupTone`（`Default`/`Info`/`Warning`/`Error`）、`TextDirection`（重导出）、`PopupRequest`、`PopupLayout`（含 `click_passthrough`）、`PopupFrameLayout`、`PopupAnchor`、`PopupPriority`、`PopupDismissEvent`（`UiInput`/`ClickSelf`/`ClickOutside`/`MouseMove`/`KeyPress`）、`PopupEnqueueResult`、`PopupView`。
 - **明确不负责**：直接绘制弹窗、弹窗图层提交、输入事件处理。
 
 ### `tg-service-animation`

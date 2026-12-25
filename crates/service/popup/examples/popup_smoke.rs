@@ -6,7 +6,7 @@ use std::time::Duration;
 use tg_core_style::{TerminalColor, TextColor};
 use tg_service_popup::{
   PopupAnchor, PopupDismissEvent, PopupEnqueueResult, PopupMargin, PopupPadding, PopupPriority,
-  PopupRequest, PopupService, PopupSpec, PopupTone, RichTextParams, Size, TextAlign,
+  PopupRequest, PopupService, PopupSpec, PopupTone, RichTextParams, Size, TextAlign, TextDirection,
 };
 
 fn main() {
@@ -161,6 +161,38 @@ fn main() {
   );
 
   smoke_semantic_popup();
+  smoke_popup_direction();
+}
+
+fn smoke_popup_direction() {
+  let viewport = Size {
+    width: 24,
+    height: 8,
+  };
+  for (align, offset) in [(TextAlign::Start, 5), (TextAlign::End, 0)] {
+    let mut popups = PopupService::new();
+    let spec = PopupSpec::new("مرحبا !\nOK").with_line_align(align);
+    popups.enqueue(spec.clone());
+    let frame = popups.layout_with_direction(viewport, TextDirection::Rtl);
+    let item = &frame.items[0];
+    let visual: String = item.lines[0]
+      .line
+      .items
+      .iter()
+      .map(|g| g.text.as_str())
+      .collect();
+    assert_eq!(visual, "! ابحرم");
+    assert_eq!(item.lines[1].x, item.content_rect.x + offset);
+
+    popups.clear();
+    popups.enqueue(spec.with_text_direction(TextDirection::Ltr));
+    let frame = popups.layout_with_direction(viewport, TextDirection::Rtl);
+    let item = &frame.items[0];
+    assert_eq!(item.text_params.text_direction, TextDirection::Ltr);
+    assert_eq!(item.lines[1].x, item.content_rect.x + 5 - offset);
+    assert_eq!(item.lines[0].line.items.last().unwrap().text, "!");
+  }
+  println!("popup direction ok: RTL logical edges, mixed runs, per-popup override");
 }
 
 fn smoke_semantic_popup() {

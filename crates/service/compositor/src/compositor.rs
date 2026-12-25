@@ -19,10 +19,75 @@ struct PresentationGrid<'a> {
   height: u16,
 }
 
+#[inline]
+const fn neutralized_space(background: Option<TextColor>) -> CanvasCell {
+  let mut cell = CanvasCell::blank();
+  cell.style.background = background;
+  cell
+}
+
+fn clip_wide_cell(cell: &mut CanvasCell, px: u16, clip_left: u16, clip_right: u16) {
+  if cell.is_continuation() && px == clip_left {
+    // Clip a wide grapheme whose head sits left of the visible clip edge.
+    *cell = CanvasCell::blank();
+    cell.text.clear();
+  } else if !cell.is_continuation() {
+    let width = grapheme_width(&cell.text);
+    if width > 1 && px.saturating_add(width as u16) > clip_right {
+      *cell = CanvasCell::blank();
+      cell.text.clear();
+    }
+  }
+}
+
 impl PresentationGrid<'_> {
   fn index(&self, x: u16, y: u16) -> Option<usize> {
     (x < self.width && y < self.height)
       .then(|| usize::from(y) * usize::from(self.width) + usize::from(x))
+  }
+
+  fn clear_split_wide_neighbors(&mut self, x: u16, y: u16, writing_continuation: bool) {
+    let Some(index) = self.index(x, y) else {
+      return;
+    };
+    let row_base = usize::from(y) * usize::from(self.width);
+    let overwritten_bg = match &self.cells[index] {
+      ComposedCell::Text(cell) => cell.style.background,
+      ComposedCell::Empty => None,
+    };
+
+    if !writing_continuation
+      && matches!(&self.cells[index], ComposedCell::Text(cell) if cell.is_continuation())
+    {
+      let mut col = x;
+      while col > 0 {
+        col -= 1;
+        let left_idx = row_base + usize::from(col);
+        let ComposedCell::Text(left_cell) = &self.cells[left_idx] else {
+          break;
+        };
+        let was_cont = left_cell.is_continuation();
+        let bg = left_cell.style.background;
+        self.cells[left_idx] = ComposedCell::Text(neutralized_space(bg));
+        if !was_cont {
+          break;
+        }
+      }
+    }
+
+    let mut col = x.saturating_add(1);
+    while col < self.width {
+      let right_idx = row_base + usize::from(col);
+      let ComposedCell::Text(right_cell) = &self.cells[right_idx] else {
+        break;
+      };
+      if !right_cell.is_continuation() {
+        break;
+      }
+      let bg = right_cell.style.background.or(overwritten_bg);
+      self.cells[right_idx] = ComposedCell::Text(neutralized_space(bg));
+      col += 1;
+    }
   }
 }
 
@@ -40,6 +105,7 @@ impl CompositionTarget for PresentationGrid<'_> {
       cell.text.push(' ');
     }
     if let Some(index) = self.index(x, y) {
+      self.clear_split_wide_neighbors(x, y, cell.is_continuation());
       self.cells[index] = ComposedCell::Text(cell);
     }
   }
@@ -306,7 +372,8 @@ impl FrameCompositor {
         continue;
       }
       let dst_y = (py_i32 - parent_phys_y + i32::from(parent_layer.spec.scroll_y)) as u16;
-      for px in overlap.x..overlap.x.saturating_add(overlap.width) {
+      let overlap_right = overlap.x.saturating_add(overlap.width);
+      for px in overlap.x..overlap_right {
         let px_i32 = i32::from(px);
         let src_x = (px_i32 - child_phys_x + i32::from(child_snapshot.spec.scroll_x)) as u16;
         let written = child_snapshot.buffer.is_written(src_x, src_y);
@@ -320,6 +387,8 @@ impl FrameCompositor {
         let mut cell = src_cell.clone();
         if !written {
           cell.text.clear();
+        } else {
+          clip_wide_cell(&mut cell, px, overlap.x, overlap_right);
         }
         if cell.style.background.is_none() {
           cell.style.background = child_snapshot.spec.background;
@@ -430,7 +499,8 @@ impl FrameCompositor {
         if dst_y >= frame.height() {
           continue;
         }
-        for px in overlap.x..overlap.x.saturating_add(overlap.width) {
+        let overlap_right = overlap.x.saturating_add(overlap.width);
+        for px in overlap.x..overlap_right {
           let src_x = (i32::from(px) - child_origin_x + i32::from(child.spec.scroll_x)) as u16;
           let written = child.buffer.is_written(src_x, src_y);
           if !child.spec.opaque && !written {
@@ -446,6 +516,8 @@ impl FrameCompositor {
           let mut cell = src_cell.clone();
           if !written {
             cell.text.clear();
+          } else {
+            clip_wide_cell(&mut cell, px, overlap.x, overlap_right);
           }
           if cell.style.background.is_none() {
             cell.style.background = child.spec.background;
@@ -615,16 +687,8 @@ fn composite_layer(
       let mut cell = raw.clone();
       if !is_written {
         cell.text.clear();
-      } else if cell.is_continuation() && px == clip.x {
-        // Clip a wide grapheme whose head sits left of the visible clip edge.
-        cell = CanvasCell::blank();
-        cell.text.clear();
-      } else if !cell.is_continuation() {
-        let width = grapheme_width(&cell.text);
-        if width > 1 && px.saturating_add(width as u16) > clip_right {
-          cell = CanvasCell::blank();
-          cell.text.clear();
-        }
+      } else {
+        clip_wide_cell(&mut cell, px, clip.x, clip_right);
       }
       if cell.style.background.is_none() {
         cell.style.background = layer.spec.background;
@@ -914,5 +978,68 @@ mod tests {
     );
     assert_eq!(child_cells[0].cell.text, "A");
     assert_eq!(child_cells[0].cell.style.foreground, Some(green));
+  }
+
+  #[test]
+  fn popup_slicing_underlay_wide_glyphs_neutralizes_both_cut_edges() {
+    let mut canvas = LayerService::new();
+    canvas.resize_physical(10, 1);
+    let base = canvas.ensure_primary_layer(
+      LayerGroupId::DEFAULT_SESSION,
+      LayerBand::Session,
+      0,
+      true,
+      None,
+    );
+    let bg = TextStyle {
+      background: Some(TextColor::Terminal(TerminalColor::Blue)),
+      ..TextStyle::default()
+    };
+    // Place four wide glyphs across columns 0..8: "组"(0..2) "交"(2..4) "互"(4..6) "滚"(6..8).
+    for (col, glyph) in [(0u16, "组"), (2, "交"), (4, "互"), (6, "滚")] {
+      canvas.set_cell(base, col, 0, CanvasCell::styled(glyph, bg));
+      canvas.set_cell(base, col + 1, 0, CanvasCell::continuation());
+    }
+    canvas.set_cell(base, 8, 0, CanvasCell::styled("2", TextStyle::default()));
+    canvas.set_cell(base, 9, 0, CanvasCell::styled("0", TextStyle::default()));
+
+    // Overlay covers columns 3..7: cuts the continuation of "交" on the left and the head of "滚" on the right.
+    let mut popup_spec = LayerSpec::new(
+      LayerGroupId::SYSTEM_POPUP,
+      LayerBand::SystemPopup,
+      Rect {
+        x: 3,
+        y: 0,
+        width: 4,
+        height: 1,
+      },
+    );
+    popup_spec.opaque = true;
+    let popup = canvas.create_layer(popup_spec);
+    let green = TextStyle {
+      foreground: Some(TextColor::Terminal(TerminalColor::Green)),
+      ..TextStyle::default()
+    };
+    write_text(&mut canvas, popup, 0, 0, "╭──╮", green);
+
+    let frame = FrameCompositor::new().compose(&canvas);
+    assert_eq!(text_at(&frame, 0, 0), "组");
+    assert!(matches!(frame.get(1, 0), Some(ComposedCell::Text(c)) if c.is_continuation()));
+    // Left cut: head of "交" at col 2 neutralized to space with its original background.
+    assert_eq!(text_at(&frame, 2, 0), " ");
+    assert!(
+      matches!(frame.get(2, 0), Some(ComposedCell::Text(c)) if !c.is_continuation() && c.style.background == bg.background)
+    );
+    assert_eq!(text_at(&frame, 3, 0), "╭");
+    assert_eq!(text_at(&frame, 4, 0), "─");
+    assert_eq!(text_at(&frame, 5, 0), "─");
+    assert_eq!(text_at(&frame, 6, 0), "╮");
+    // Right cut: continuation of "滚" at col 7 neutralized to space with its head's background.
+    assert_eq!(text_at(&frame, 7, 0), " ");
+    assert!(
+      matches!(frame.get(7, 0), Some(ComposedCell::Text(c)) if !c.is_continuation() && c.style.background == bg.background)
+    );
+    assert_eq!(text_at(&frame, 8, 0), "2");
+    assert_eq!(text_at(&frame, 9, 0), "0");
   }
 }

@@ -1,14 +1,18 @@
 //! A list of selectable rows with shared keyboard focus and pointer hit areas.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use tg_core_unicode::{grapheme_columns, mirror_char};
-use tg_service_text_layout::{LayoutLine, TextWrapMode, layout_text_lines};
+use tg_service_rich_text::RichTextService;
+use tg_service_text_layout::{
+  LayoutLine, TextWrapMode, layout_rich_text_segments, layout_text_lines,
+};
 
 use crate::{
-  DrawTextParams, EventEnvelope, FocusRing, HitAreaEvent, HitAreaId, HitAreaOptions, LayerId,
-  LayoutService, MouseButton, Rect, TerminalColor, TextAlign, TextColor, TextDirection, TextMode,
-  UiHost, UiRenderContext,
+  DrawTextParams, EventEnvelope, FocusRing, HitAreaEvent, HitAreaId, HitAreaOptions,
+  HitAreaRegistry, LayerId, LayoutService, MouseButton, Rect, RichTextParams, TerminalColor,
+  TextAlign, TextColor, TextDirection, TextMode, UiHost, UiRenderContext,
 };
 
 /// The horizontal placement of menu rows.
@@ -31,12 +35,18 @@ pub enum MenuListAlign {
 /// # Fields
 ///
 /// * `label` - Row text rendered in [`TextMode::Auto`] (plain by default, or rich with `f%`).
+/// * `rich_params` - Optional substitutions shared by the label and displayed value.
+/// * `value` - An optional value whose enabled row offers previous and next steps.
 /// * `enabled` - Whether the row accepts focus and activation.
 /// * `selected_fg` - The optional per-item focus color.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuListItem {
   /// Row text rendered in [`TextMode::Auto`] (plain by default, or rich with `f%`).
   pub label: String,
+  /// Named substitutions for the rich portions of this row.
+  pub rich_params: Option<RichTextParams>,
+  /// Displayed value in [`TextMode::Auto`], or `None` for an ordinary row.
+  pub value: Option<String>,
   /// Whether the row is selectable.
   pub enabled: bool,
   /// A foreground color used when this row is selected.
@@ -48,9 +58,49 @@ impl MenuListItem {
   pub fn new(label: impl Into<String>) -> Self {
     Self {
       label: label.into(),
+      rich_params: None,
+      value: None,
       enabled: true,
       selected_fg: None,
     }
+  }
+
+  /// Supply substitutions for both the label and the value in [`TextMode::Auto`].
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_ui::{MenuListItem, RichTextParams};
+  ///
+  /// let mut params = RichTextParams::default();
+  /// params.values.insert("unit".into(), "Hz".into());
+  /// let item = MenuListItem::new("f%Rate ({value:unit})").with_rich_params(params);
+  /// assert_eq!(item.rich_params.unwrap().values["unit"], "Hz");
+  /// ```
+  pub fn with_rich_params(mut self, params: RichTextParams) -> Self {
+    self.rich_params = Some(params);
+    self
+  }
+
+  /// Display a value with previous and next arrows when the row is enabled.
+  ///
+  /// The caller owns the available choices and supplies the new value after a step.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_ui::MenuListItem;
+  ///
+  /// let item = MenuListItem::new("Quality").with_value("f%<b>High</b>");
+  /// assert_eq!(item.value.as_deref(), Some("f%<b>High</b>"));
+  /// ```
+  pub fn with_value(mut self, value: impl Into<String>) -> Self {
+    self.value = Some(value.into());
+    self
+  }
+
+  fn can_step(&self) -> bool {
+    self.enabled && self.value.is_some()
   }
 
   /// Set whether the item can be selected.
@@ -75,6 +125,10 @@ impl MenuListItem {
 /// * `selected_fg` - Default selected foreground.
 /// * `disabled_fg` - Disabled foreground.
 /// * `normal_fg` - Unselected foreground or the terminal default.
+/// * `value_separator` - Literal separator between the label and value controls.
+/// * `value_left_arrow` - Previous-step marker in left-to-right order.
+/// * `value_right_arrow` - Next-step marker in left-to-right order.
+/// * `value_fg` - Optional base color for the value, falling back to the row's foreground.
 /// * `align` - Horizontal alignment.
 /// * `row_gap` - Empty rows inserted between items.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +143,14 @@ pub struct MenuListStyle {
   pub disabled_fg: TextColor,
   /// Unselected foreground or the terminal default.
   pub normal_fg: Option<TextColor>,
+  /// Literal separator, mirrored along with the arrows in right-to-left layouts.
+  pub value_separator: String,
+  /// Previous-step marker, mirrored to the right of the value in RTL.
+  pub value_left_arrow: String,
+  /// Next-step marker, mirrored to the left of the value in RTL.
+  pub value_right_arrow: String,
+  /// Base foreground for the value, overridden by its inline rich colors.
+  pub value_fg: Option<TextColor>,
   /// Horizontal alignment.
   pub align: MenuListAlign,
   /// Empty rows between consecutive items.
@@ -107,6 +169,10 @@ impl Default for MenuListStyle {
         b: 83,
       },
       normal_fg: None,
+      value_separator: ": ".into(),
+      value_left_arrow: "❮ ".into(),
+      value_right_arrow: " ❯".into(),
+      value_fg: None,
       align: MenuListAlign::Center,
       row_gap: 0,
     }
@@ -120,9 +186,36 @@ pub enum MenuListEvent {
   Hovered(usize),
   /// A primary left-button click activated the item at this index.
   Activated(usize),
+  /// Request the previous value via the visual left arrow in LTR or right arrow in RTL.
+  StepPrev(usize),
+  /// Request the next value via the visual right arrow in LTR or left arrow in RTL.
+  StepNext(usize),
 }
 
-/// A menu with wrapping keyboard navigation and one hit area per item slot.
+struct RowAreas {
+  body: HitAreaId,
+  // set_item_enabled has no host. Reconcile the two logical steps on the next render.
+  steps: Cell<Option<[HitAreaId; 2]>>,
+}
+
+impl RowAreas {
+  fn sync_steps(&self, registry: &mut HitAreaRegistry, enabled: bool) {
+    match (enabled, self.steps.get()) {
+      (true, None) => self.steps.set(Some(std::array::from_fn(|_| {
+        registry.create(HitAreaOptions::default())
+      }))),
+      (false, Some(ids)) => {
+        for id in ids {
+          registry.remove(id);
+        }
+        self.steps.set(None);
+      }
+      _ => {}
+    }
+  }
+}
+
+/// A menu with wrapping keyboard navigation, row hit areas, and optional value controls.
 ///
 /// Use the same [`UiHost`] throughout the menu's lifetime. Call [`Self::dispose`]
 /// when removing the menu while that host stays alive.
@@ -130,7 +223,7 @@ pub struct MenuList {
   items: Vec<MenuListItem>,
   style: MenuListStyle,
   focus: FocusRing,
-  areas: Vec<HitAreaId>,
+  areas: Vec<RowAreas>,
 }
 
 impl MenuList {
@@ -173,12 +266,17 @@ impl MenuList {
     });
     let len = items.len();
     let registry = host.hit_areas_mut();
-    for id in self.areas.drain(len.min(self.areas.len())..) {
-      registry.remove(id);
+    for row in self.areas.drain(len.min(self.areas.len())..) {
+      registry.remove(row.body);
+      row.sync_steps(registry, false);
     }
-    self
-      .areas
-      .resize_with(len, || registry.create(HitAreaOptions::default()));
+    self.areas.resize_with(len, || RowAreas {
+      body: registry.create(HitAreaOptions::default()),
+      steps: Cell::new(None),
+    });
+    for (row, item) in self.areas.iter().zip(&items) {
+      row.sync_steps(registry, item.can_step());
+    }
     self.items = items;
 
     self.focus.set_len(len);
@@ -190,6 +288,9 @@ impl MenuList {
   }
 
   /// Change the item's eligibility and report whether the index exists.
+  ///
+  /// Focus and keyboard commands reflect the change immediately. The next visible
+  /// render creates or releases the value row's arrow areas on the owning host.
   pub fn set_item_enabled(&mut self, index: usize, enabled: bool) -> bool {
     let Some(item) = self.items.get_mut(index) else {
       return false;
@@ -211,7 +312,7 @@ impl MenuList {
 
   /// Return the hit area identity for an existing item slot.
   pub fn hit_area_id(&self, index: usize) -> Option<HitAreaId> {
-    self.areas.get(index).copied()
+    self.areas.get(index).map(|row| row.body)
   }
 
   /// Return the total row count including internal gaps, saturating at `u16::MAX`.
@@ -243,35 +344,97 @@ impl MenuList {
     self.selected()
   }
 
+  /// Return the focused, enabled value row for a previous-value command.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_ui::{MenuList, MenuListItem, UiHost};
+  ///
+  /// let mut host = UiHost::new();
+  /// let item = MenuListItem::new("Rate").with_value("60");
+  /// let mut menu = MenuList::new(&mut host, vec![item], Default::default());
+  /// assert_eq!(menu.step_prev(), Some(0));
+  /// menu.set_item_enabled(0, false);
+  /// assert_eq!(menu.step_prev(), None);
+  /// ```
+  pub fn step_prev(&self) -> Option<usize> {
+    self
+      .selected()
+      .filter(|&index| self.items[index].can_step())
+  }
+
+  /// Return the focused, enabled value row for a next-value command.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_ui::{MenuList, MenuListItem, UiHost};
+  ///
+  /// let mut host = UiHost::new();
+  /// let rows = vec![MenuListItem::new("Apply"), MenuListItem::new("Rate").with_value("60")];
+  /// let mut menu = MenuList::new(&mut host, rows, Default::default());
+  /// assert_eq!(menu.step_next(), None);
+  /// menu.focus_next();
+  /// assert_eq!(menu.step_next(), Some(1));
+  /// ```
+  pub fn step_next(&self) -> Option<usize> {
+    self
+      .selected()
+      .filter(|&index| self.items[index].can_step())
+  }
+
   /// Process pointer entry and left clicks for this menu in event order.
   ///
   /// Emit [`MenuListEvent::Hovered`] only when an enabled row gains focus through
-  /// pointer entry. Emit [`MenuListEvent::Activated`] on each enabled row's left click.
+  /// pointer entry, including entry on an arrow. An arrow click emits only its logical
+  /// step event. A click elsewhere on the row emits [`MenuListEvent::Activated`].
   pub fn handle_hit_events(
     &mut self,
     events: &[EventEnvelope<HitAreaEvent>],
   ) -> Vec<MenuListEvent> {
     let mut output = Vec::new();
     for envelope in events {
-      let event = envelope.payload;
-      if let Ok(index) = self.areas.binary_search(&event.id()) {
-        match event {
-          HitAreaEvent::HoverEnter { .. }
-            if self.selected() != Some(index) && self.focus_index(index) =>
+      match envelope.payload {
+        HitAreaEvent::HoverEnter { id, .. } => {
+          if let Some((index, _)) = self.hit_action(id)
+            && self.selected() != Some(index)
+            && self.focus_index(index)
           {
             output.push(MenuListEvent::Hovered(index));
           }
-          HitAreaEvent::Click {
-            button: MouseButton::Left,
-            ..
-          } if self.focus_index(index) => {
-            output.push(MenuListEvent::Activated(index));
-          }
-          _ => {}
         }
+        HitAreaEvent::Click {
+          id,
+          button: MouseButton::Left,
+          ..
+        } => {
+          if let Some((index, action)) = self.hit_action(id)
+            && self.focus_index(index)
+          {
+            output.push(action);
+          }
+        }
+        _ => {}
       }
     }
     output
+  }
+
+  fn hit_action(&self, id: HitAreaId) -> Option<(usize, MenuListEvent)> {
+    if let Ok(index) = self.areas.binary_search_by_key(&id, |row| row.body) {
+      return Some((index, MenuListEvent::Activated(index)));
+    }
+    self.areas.iter().enumerate().find_map(|(index, row)| {
+      let [prev, next] = row.steps.get()?;
+      if id == prev {
+        Some((index, MenuListEvent::StepPrev(index)))
+      } else if id == next {
+        Some((index, MenuListEvent::StepNext(index)))
+      } else {
+        None
+      }
+    })
   }
 
   /// Draw the visible rows and register the exact rectangles of enabled rows.
@@ -320,7 +483,7 @@ impl MenuList {
 
     let step = usize::from(self.style.row_gap) + 1;
     let mut drawn = Vec::new();
-    for (index, (item, &area)) in self.items.iter().zip(&self.areas).enumerate() {
+    for (index, (item, areas)) in self.items.iter().zip(&self.areas).enumerate() {
       let y = usize::from(origin_y).saturating_add(index.saturating_mul(step));
       let Ok(y) = u16::try_from(y) else {
         break;
@@ -331,10 +494,13 @@ impl MenuList {
       if i32::from(y) < rows.start {
         continue;
       }
-      let row_line = self.layout_row(index, item, ctx.text_direction);
-      let row_width = u16::try_from(row_line.width).unwrap_or(u16::MAX);
+      if item.value.is_some() {
+        areas.sync_steps(host.hit_areas_mut(), item.enabled);
+      }
+      let row = self.layout_row(index, item, ctx.text_direction);
+      let row_width = u16::try_from(row.line.width).unwrap_or(u16::MAX);
       let viewport_offset = i32::from(ctx.viewport.x) - layer_x;
-      let x = match self.style.align {
+      let row_x = match self.style.align {
         MenuListAlign::Left => i32::from(origin_x),
         MenuListAlign::Center => viewport_offset + i32::from(ctx.center_x(row_width)),
         MenuListAlign::Right => {
@@ -349,7 +515,7 @@ impl MenuList {
           viewport_offset + i32::from(ctx.resolve_x(LayoutService::ALIGN_END, row_width, origin_x))
         }
       };
-      if let Some((clipped, x, width)) = clip_layout_line(row_line, x, &columns)
+      if let Some((clipped, x, width)) = clip_layout_line(row.line, row_x, &columns)
         && ctx.render.draw_layout_lines(
           ctx.layers,
           layer,
@@ -366,9 +532,16 @@ impl MenuList {
           height: 1,
         };
         if item.enabled {
-          host
-            .hit_areas_mut()
-            .register_rect(area, layer, rect, ctx.layers);
+          let registry = host.hit_areas_mut();
+          registry.register_rect(areas.body, layer, rect, ctx.layers);
+          // Later registrations on the same layer win, so an arrow cannot also activate the row.
+          if let Some([prev, next]) = areas.steps.get() {
+            for (id, span) in [(prev, row.prev), (next, row.next)] {
+              if let Some(arrow) = clipped_arrow(span, row_x, rect) {
+                registry.register_rect(id, layer, arrow, ctx.layers);
+              }
+            }
+          }
         }
         drawn.push(rect);
       }
@@ -391,7 +564,14 @@ impl MenuList {
     }
   }
 
-  fn layout_row(&self, index: usize, item: &MenuListItem, direction: TextDirection) -> LayoutLine {
+  /// Compose visual runs and retain the logical step spans before clipping.
+  ///
+  /// # Arguments
+  ///
+  /// * `index` - Row index used for focus styling.
+  /// * `item` - Label and optional value to lay out.
+  /// * `direction` - Base direction of each run and the row as a whole.
+  fn layout_row(&self, index: usize, item: &MenuListItem, direction: TextDirection) -> RowLayout {
     let (prefix, suffix, fg) = if !item.enabled {
       ("", "", Some(self.style.disabled_fg))
     } else if self.selected() == Some(index) {
@@ -403,33 +583,100 @@ impl MenuList {
     } else {
       ("", "", self.style.normal_fg)
     };
-    let label_line = layout_single_line(
-      sanitize_single_line(&item.label),
-      TextMode::Auto,
-      fg,
-      direction,
-    );
-    let prefix_line = layout_single_line(
-      sanitize_single_line(prefix),
-      TextMode::Plain,
-      fg,
-      TextDirection::Ltr,
-    );
-    let suffix_line = layout_single_line(
-      sanitize_single_line(suffix),
-      TextMode::Plain,
-      fg,
-      TextDirection::Ltr,
-    );
-    match direction {
-      TextDirection::Ltr => concat_layout_lines([prefix_line, label_line, suffix_line]),
-      TextDirection::Rtl => concat_layout_lines([
-        mirror_affix_line(suffix_line),
-        label_line,
-        mirror_affix_line(prefix_line),
-      ]),
+    let content = |text: &str, color| {
+      layout_single_line(
+        text,
+        TextMode::Auto,
+        item.rich_params.as_ref(),
+        color,
+        direction,
+      )
+    };
+    let affix = |text: &str| {
+      let line = layout_single_line(text, TextMode::Plain, None, fg, TextDirection::Ltr);
+      if direction.is_rtl() {
+        mirror_affix_line(line)
+      } else {
+        line
+      }
+    };
+    let (leading, trailing) = if direction.is_rtl() {
+      (suffix, prefix)
+    } else {
+      (prefix, suffix)
+    };
+    let mut row = RowLayout::default();
+    row.append(affix(leading));
+    let label = content(&item.label, fg);
+    if let Some(value) = &item.value {
+      let value = content(value, self.style.value_fg.or(fg));
+      let separator = affix(&self.style.value_separator);
+      let prev = affix(if item.enabled {
+        &self.style.value_left_arrow
+      } else {
+        ""
+      });
+      let next = affix(if item.enabled {
+        &self.style.value_right_arrow
+      } else {
+        ""
+      });
+      match direction {
+        TextDirection::Ltr => {
+          row.append(label);
+          row.append(separator);
+          row.prev = row.append(prev);
+          row.append(value);
+          row.next = row.append(next);
+        }
+        TextDirection::Rtl => {
+          row.next = row.append(next);
+          row.append(value);
+          row.prev = row.append(prev);
+          row.append(separator);
+          row.append(label);
+        }
+      }
+    } else {
+      row.append(label);
     }
+    row.append(affix(trailing));
+    row
   }
+}
+
+#[derive(Default)]
+struct RowLayout {
+  line: LayoutLine,
+  prev: Range<usize>,
+  next: Range<usize>,
+}
+
+impl RowLayout {
+  fn append(&mut self, part: LayoutLine) -> Range<usize> {
+    let start = self.line.width;
+    self.line.width = start.saturating_add(part.width);
+    self.line.items.extend(part.items);
+    start..self.line.width
+  }
+}
+
+/// Intersect one arrow with the visible, whole-grapheme portion of the row.
+///
+/// # Arguments
+///
+/// * `span` - Arrow columns relative to the original, uncut row.
+/// * `origin` - Signed row start in layer coordinates.
+/// * `visible` - The rectangle actually drawn on the layer.
+fn clipped_arrow(span: Range<usize>, origin: i32, visible: Rect) -> Option<Rect> {
+  let column = |offset| origin.saturating_add(i32::try_from(offset).unwrap_or(i32::MAX));
+  let start = column(span.start).max(i32::from(visible.x));
+  let end = column(span.end).min(i32::from(visible.x) + i32::from(visible.width));
+  (start < end).then(|| Rect {
+    x: start as u16,
+    width: (end - start) as u16,
+    ..visible
+  })
 }
 
 fn sanitize_single_line(text: &str) -> String {
@@ -439,24 +686,44 @@ fn sanitize_single_line(text: &str) -> String {
     .collect()
 }
 
+/// Lay out one run without wrapping it across menu rows.
+///
+/// # Arguments
+///
+/// * `text` - Content or decoration for the row.
+/// * `text_mode` - Automatic markup recognition or literal text.
+/// * `rich_params` - Shared substitutions for the item's label and value.
+/// * `fg` - Base foreground for this run.
+/// * `text_direction` - Base writing direction for inline reordering.
 fn layout_single_line(
-  text: String,
+  text: &str,
   text_mode: TextMode,
+  rich_params: Option<&RichTextParams>,
   fg: Option<TextColor>,
   text_direction: TextDirection,
 ) -> LayoutLine {
   if text.is_empty() {
     return LayoutLine::default();
   }
-  let mut params = DrawTextParams::new(0, 0, text);
+  let mut params = DrawTextParams::new(0, 0, sanitize_single_line(text));
   params.text_mode = text_mode;
   params.fg = fg;
   params.text_direction = text_direction;
   params.wrap_mode = TextWrapMode::None;
-  layout_text_lines(&params)
-    .into_iter()
-    .next()
-    .unwrap_or_default()
+  let lines = if rich_params.is_some() {
+    // Borrow the substitution maps for both runs instead of cloning a key map per draw.
+    let mut rich = RichTextService::new().parse_mode(&params.text, text_mode, rich_params);
+    // A substitution can introduce controls after the template has been sanitized.
+    for segment in &mut rich.segments {
+      if segment.text.chars().any(char::is_control) {
+        segment.text = sanitize_single_line(&segment.text);
+      }
+    }
+    layout_rich_text_segments(&rich.segments, &params)
+  } else {
+    layout_text_lines(&params)
+  };
+  lines.into_iter().next().unwrap_or_default()
 }
 
 fn mirror_affix_line(line: LayoutLine) -> LayoutLine {
@@ -471,15 +738,6 @@ fn mirror_affix_line(line: LayoutLine) -> LayoutLine {
     result.items.push(item);
   }
   result
-}
-
-fn concat_layout_lines(parts: [LayoutLine; 3]) -> LayoutLine {
-  let mut combined = LayoutLine::default();
-  for part in parts {
-    combined.width = combined.width.saturating_add(part.width);
-    combined.items.extend(part.items);
-  }
-  combined
 }
 
 // Intersect the layer clip, the unit viewport, and the available backing storage.

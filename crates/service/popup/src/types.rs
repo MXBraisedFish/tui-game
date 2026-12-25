@@ -6,7 +6,7 @@ pub use tg_core_geometry::{Rect, Size};
 pub use tg_core_style::{TerminalColor, TextColor, TextStyle};
 pub use tg_service_rich_text::{RichTextParams, TextMode};
 pub use tg_service_text_layout::{
-  DrawTextParams, LayoutLine, StyledGrapheme, TextAlign, TextWrapMode,
+  DrawTextParams, LayoutLine, StyledGrapheme, TextAlign, TextDirection, TextWrapMode,
 };
 
 /// Default minimum visible duration before a conditional dismiss event can close a popup.
@@ -221,6 +221,7 @@ pub struct PopupView {
 ///
 /// * `text` - The popup message text.
 /// * `text_mode` - Explicit plain, rich, or auto text parsing mode.
+/// * `text_direction` - Optional writing direction overriding the caller's default.
 /// * `rich_text_params` - Optional substitution parameters for rich text.
 /// * `wrap_mode` - Line-wrapping policy applied by `tg-service-text-layout`.
 /// * `non_truncate_word_wrap` - Whether automatic wrapping preserves whole words when possible.
@@ -253,6 +254,8 @@ pub struct PopupSpec {
   pub text: String,
   /// Explicit plain, rich, or auto text parsing mode.
   pub text_mode: TextMode,
+  /// Override the layout direction, or inherit it from the caller when absent.
+  pub text_direction: Option<TextDirection>,
   /// Optional substitution parameters for rich text.
   pub rich_text_params: Option<RichTextParams>,
   /// Line-wrapping policy applied by `tg-service-text-layout`.
@@ -354,6 +357,7 @@ impl PopupSpec {
     Self {
       text: text.into(),
       text_mode: TextMode::Plain,
+      text_direction: None,
       rich_text_params: None,
       wrap_mode: TextWrapMode::Auto,
       non_truncate_word_wrap: true,
@@ -408,6 +412,25 @@ impl PopupSpec {
   /// Set horizontal line alignment within the popup content block.
   pub fn with_line_align(mut self, line_align: TextAlign) -> Self {
     self.line_align = line_align;
+    self
+  }
+
+  /// Override the caller's writing direction for line ordering and logical alignment.
+  ///
+  /// This leaves the physical viewport anchor unchanged.
+  ///
+  /// # Examples
+  ///
+  /// ```rust
+  /// use tg_service_popup::{PopupSpec, TextDirection};
+  ///
+  /// let spec = PopupSpec::new("مرحبا");
+  /// assert_eq!(spec.text_direction, None);
+  /// let spec = spec.with_text_direction(TextDirection::Rtl);
+  /// assert_eq!(spec.text_direction, Some(TextDirection::Rtl));
+  /// ```
+  pub fn with_text_direction(mut self, direction: TextDirection) -> Self {
+    self.text_direction = Some(direction);
     self
   }
 
@@ -656,6 +679,8 @@ pub struct PopupLayout {
   /// Resolved styled lines with exact `(x, y)` coordinates.
   pub lines: Vec<PopupPlacedLine>,
   /// Ready-to-draw [`DrawTextParams`] aligned with `content_rect`.
+  /// For a multi-page popup this contains the current page in logical plain text order.
+  /// Draw [`Self::lines`] directly to keep the inline styles and resolved visual order.
   pub text_params: DrawTextParams,
   /// Zero-based visible page index (always `0` when not paginated).
   pub page_index: usize,
